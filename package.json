@@ -1,0 +1,17 @@
+{
+  "name": "salina-monorepo",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "bun --filter @sandblaster/sandbox dev",
+    "schema": "bun --filter @sandblaster/schema build",
+    "typecheck": "bun --filter '*' typecheck"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.9",
+    "typescript": "~6.0.3"
+  }
+}
