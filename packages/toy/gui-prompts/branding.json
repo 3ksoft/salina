@@ -1,0 +1,109 @@
+{
+  "id": "branding",
+  "width": 1024,
+  "height": 1024,
+  "prompt": {
+    "high_level_description": "A branding sheet for the physics sandbox game Sandblaster.",
+    "style_description": {
+      "aesthetics": "playful hand drawn game branding, gritty sand texture accents, bold and readable",
+      "lighting": "flat with subtle warm glow",
+      "medium": "digital illustration",
+      "art_style": "hand drawn game logo lettering",
+      "color_palette": [
+        "#0B0E14",
+        "#FFFFFF",
+        "#35C3DD",
+        "#E8590C",
+        "#F5C542"
+      ]
+    },
+    "compositional_deconstruction": {
+      "background": "Solid very dark navy, flat, subtle paper grain.",
+      "elements": [
+        {
+          "type": "text",
+          "bbox": [
+            0,
+            0,
+            300,
+            1000
+          ],
+          "text": "SANDBLASTER",
+          "desc": "Hand drawn logo lettering, bold chunky letters with gritty sand texture and a slight bounce to the baseline, white with warm sand colored edge.",
+          "color_palette": [
+            "#FFFFFF",
+            "#F5C542",
+            "#E8590C"
+          ]
+        },
+        {
+          "type": "obj",
+          "bbox": [
+            300,
+            0,
+            1000,
+            500
+          ],
+          "desc": "A round app icon: a small round black bomb with a lit sparking fuse, half buried in a splash of golden sand and a wave of blue water, bold circular composition filling the area.",
+          "color_palette": [
+            "#0B0E14",
+            "#F5C542",
+            "#35C3DD",
+            "#E8590C"
+          ]
+        },
+        {
+          "type": "obj",
+          "bbox": [
+            300,
+            500,
+            1000,
+            1000
+          ],
+          "desc": "The same bomb in sand mark drawn as a single white thick outline, monochrome line art filling the area.",
+          "color_palette": [
+            "#FFFFFF"
+          ]
+        }
+      ]
+    }
+  },
+  "cut": [
+    {
+      "name": "logo-text",
+      "out": "icons/logo-text.png",
+      "kind": "art",
+      "cutPx": 1024,
+      "bbox": [
+        0,
+        0,
+        300,
+        1000
+      ]
+    },
+    {
+      "name": "app-icon",
+      "out": "icons/app-icon.png",
+      "kind": "art",
+      "cutPx": 512,
+      "bbox": [
+        300,
+        0,
+        1000,
+        500
+      ]
+    },
+    {
+      "name": "app-icon-mono",
+      "out": "icons/app-icon-mono.png",
+      "kind": "line",
+      "cutPx": 256,
+      "bbox": [
+        300,
+        500,
+        1000,
+        1000
+      ]
+    }
+  ]
+}

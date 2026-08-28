@@ -1,0 +1,60 @@
+{
+  "id": "splash",
+  "width": 720,
+  "height": 1280,
+  "prompt": {
+    "high_level_description": "A splash screen for the physics sandbox game Sandblaster.",
+    "style_description": {
+      "aesthetics": "playful, moody, tactile, hand drawn game art",
+      "lighting": "soft top light, warm glow from a bomb fuse, cool reflections on water",
+      "medium": "digital painting",
+      "art_style": "hand drawn game splash illustration",
+      "color_palette": [
+        "#0B0E14",
+        "#35C3DD",
+        "#F5C542",
+        "#E8590C",
+        "#8B98B8"
+      ]
+    },
+    "compositional_deconstruction": {
+      "background": "Very dark navy night sky with subtle paper grain filling the upper area, calm dark water across the bottom third with gentle ripples.",
+      "elements": [
+        {
+          "type": "obj",
+          "bbox": [
+            80,
+            100,
+            380,
+            900
+          ],
+          "desc": "A small round black bomb with a long lit sparking fuse falling from above, warm glow around the spark."
+        },
+        {
+          "type": "obj",
+          "bbox": [
+            380,
+            0,
+            1000,
+            1000
+          ],
+          "desc": "A tall stacked pile of chipped grey rocks and wooden crates rising out of dark water, a coiled rope hanging off the pile into the water, gentle ripples around the base."
+        }
+      ]
+    }
+  },
+  "cut": [
+    {
+      "name": "splash-bg",
+      "out": "icons/splash-bg.png",
+      "kind": "art",
+      "cutPx": 0,
+      "bbox": [
+        0,
+        0,
+        1000,
+        1000
+      ]
+    }
+  ]
+}

@@ -1,0 +1,259 @@
+{
+  "id": "swatches-mpm",
+  "width": 960,
+  "height": 960,
+  "prompt": {
+    "high_level_description": "A sprite sheet of glossy material spheres.",
+    "style_description": {
+      "aesthetics": "glossy game inventory material orbs, tactile, readable at small size",
+      "lighting": "soft studio key light from upper left, subtle rim light",
+      "medium": "digital painting",
+      "art_style": "stylized hand painted 3D material spheres, game asset sheet",
+      "color_palette": [
+        "#0B0E14",
+        "#FFFFFF"
+      ]
+    },
+    "compositional_deconstruction": {
+      "background": "Solid very dark navy, flat, subtle paper grain.",
+      "elements": [
+        {
+          "type": "obj",
+          "bbox": [
+            0,
+            0,
+            333,
+            333
+          ],
+          "desc": "A glossy sphere of deep blue water with rolling waves.",
+          "color_palette": [
+            "#1E6FD9",
+            "#0B3E8C"
+          ]
+        },
+        {
+          "type": "obj",
+          "bbox": [
+            0,
+            333,
+            333,
+            667
+          ],
+          "desc": "A glossy sphere of thick amber oil with slow bubbles.",
+          "color_palette": [
+            "#E8A013",
+            "#8C5A08"
+          ]
+        },
+        {
+          "type": "obj",
+          "bbox": [
+            0,
+            667,
+            333,
+            1000
+          ],
+          "desc": "A glossy sphere of molten lava, glowing orange cracks through dark cooling crust.",
+          "color_palette": [
+            "#FF6B1A",
+            "#2B1008"
+          ]
+        },
+        {
+          "type": "obj",
+          "bbox": [
+            333,
+            0,
+            667,
+            333
+          ],
+          "desc": "A sphere packed with small grey pebbles, granular surface.",
+          "color_palette": [
+            "#8C8F94",
+            "#4A4E57"
+          ]
+        },
+        {
+          "type": "obj",
+          "bbox": [
+            333,
+            333,
+            667,
+            667
+          ],
+          "desc": "A sphere of rusty scrap, bolts and bent metal shreds.",
+          "color_palette": [
+            "#9C5A2E",
+            "#57331A"
+          ]
+        },
+        {
+          "type": "obj",
+          "bbox": [
+            333,
+            667,
+            667,
+            1000
+          ],
+          "desc": "A sphere packed with sharp raw wooden splinters and shards.",
+          "color_palette": [
+            "#C9A227",
+            "#8B5A2B"
+          ]
+        },
+        {
+          "type": "obj",
+          "bbox": [
+            667,
+            0,
+            1000,
+            333
+          ],
+          "desc": "A sphere of pale cyan mist, airy and translucent.",
+          "color_palette": [
+            "#9FE8F0",
+            "#3FA8C4"
+          ]
+        },
+        {
+          "type": "obj",
+          "bbox": [
+            667,
+            333,
+            1000,
+            667
+          ],
+          "desc": "A sphere of pale violet mist, airy and translucent.",
+          "color_palette": [
+            "#C9A8F0",
+            "#7C5AC4"
+          ]
+        },
+        {
+          "type": "obj",
+          "bbox": [
+            667,
+            667,
+            1000,
+            1000
+          ],
+          "desc": "A sphere of hot white vapor with soft swirls.",
+          "color_palette": [
+            "#F5F7F8",
+            "#B8C2C9"
+          ]
+        }
+      ]
+    }
+  },
+  "cut": [
+    {
+      "name": "mat-water",
+      "out": "icons/mat-water.png",
+      "kind": "swatch",
+      "cutPx": 128,
+      "bbox": [
+        0,
+        0,
+        333,
+        333
+      ]
+    },
+    {
+      "name": "mat-oil",
+      "out": "icons/mat-oil.png",
+      "kind": "swatch",
+      "cutPx": 128,
+      "bbox": [
+        0,
+        333,
+        333,
+        667
+      ]
+    },
+    {
+      "name": "mat-lava",
+      "out": "icons/mat-lava.png",
+      "kind": "swatch",
+      "cutPx": 128,
+      "bbox": [
+        0,
+        667,
+        333,
+        1000
+      ]
+    },
+    {
+      "name": "mat-gravel",
+      "out": "icons/mat-gravel.png",
+      "kind": "swatch",
+      "cutPx": 128,
+      "bbox": [
+        333,
+        0,
+        667,
+        333
+      ]
+    },
+    {
+      "name": "mat-junk",
+      "out": "icons/mat-junk.png",
+      "kind": "swatch",
+      "cutPx": 128,
+      "bbox": [
+        333,
+        333,
+        667,
+        667
+      ]
+    },
+    {
+      "name": "mat-splinter",
+      "out": "icons/mat-splinter.png",
+      "kind": "swatch",
+      "cutPx": 128,
+      "bbox": [
+        333,
+        667,
+        667,
+        1000
+      ]
+    },
+    {
+      "name": "mat-oxygen",
+      "out": "icons/mat-oxygen.png",
+      "kind": "swatch",
+      "cutPx": 128,
+      "bbox": [
+        667,
+        0,
+        1000,
+        333
+      ]
+    },
+    {
+      "name": "mat-methane",
+      "out": "icons/mat-methane.png",
+      "kind": "swatch",
+      "cutPx": 128,
+      "bbox": [
+        667,
+        333,
+        1000,
+        667
+      ]
+    },
+    {
+      "name": "mat-steam",
+      "out": "icons/mat-steam.png",
+      "kind": "swatch",
+      "cutPx": 128,
+      "bbox": [
+        667,
+        667,
+        1000,
+        1000
+      ]
+    }
+  ]
+}

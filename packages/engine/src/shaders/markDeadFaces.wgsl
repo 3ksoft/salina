@@ -1,0 +1,61 @@
+const DEAD_FACE_EDGE_MASK: u32 = 131071u;
+const DEAD_FACE_MAX_PROBES: u32 = 128u;
+
+fn deadFaceEdgeKey(aRaw: u32, bRaw: u32) -> u32 {
+    let a = min(aRaw, bRaw);
+    let b = max(aRaw, bRaw);
+    return a * 16384u + b + 1u;
+}
+
+fn deadFaceHash(key: u32) -> u32 {
+    var x = key;
+    x ^= x >> 16u;
+    x *= 0x7feb352du;
+    x ^= x >> 15u;
+    x *= 0x846ca68bu;
+    x ^= x >> 16u;
+    return x;
+}
+
+fn faceEdgeBroken(a: u32, b: u32) -> bool {
+    let key = deadFaceEdgeKey(a, b);
+    let start = deadFaceHash(key) & DEAD_FACE_EDGE_MASK;
+    for (var probe = 0u; probe < DEAD_FACE_MAX_PROBES; probe++) {
+        let slot = (start + probe) & DEAD_FACE_EDGE_MASK;
+        let found = atomicLoad(&mesh_topology.edges[slot].key);
+        if (found == 0u) { return false; }
+        if (found != key) { continue; }
+        let constraintRef = atomicLoad(&mesh_topology.edges[slot].constraintIdx);
+        if (constraintRef == 0u) { return false; }
+        let raw = constraints[constraintRef - 1u];
+        return get_constraint_tag(raw) == ConstraintTag_DistanceConstraint
+            && unpack_constraint_as_distance_constraint(raw).broken;
+    }
+    return false;
+}
+
+@compute @workgroup_size(64)
+fn markDeadFaces(@builtin(global_invocation_id) id: vec3<u32>) {
+    let faceIdx = id.x;
+    if (faceIdx >= arrayLength(&mesh_faces)) { return; }
+    if (atomicLoad(&mesh_topology.faceAlive[faceIdx]) == 0u) { return; }
+    var face = unpack_mesh_face(mesh_faces[faceIdx]);
+    if (!face.alive) {
+        atomicStore(&mesh_topology.faceAlive[faceIdx], 0u);
+        return;
+    }
+
+    var brokenEdges = 0u;
+    brokenEdges += select(0u, 1u, faceEdgeBroken(face.idxA, face.idxB));
+    brokenEdges += select(0u, 1u, faceEdgeBroken(face.idxB, face.idxC));
+    brokenEdges += select(0u, 1u, faceEdgeBroken(face.idxC, face.idxA));
+    // Area constraint opisuje sztywność pola, nie istnienie powierzchni. Może
+    // pęknąć wcześniej niż szkielet distance; usunięcie wtedy face wygryzało
+    // duże połacie poprawnej geometrii. Face umiera dopiero po utracie większości
+    // swojej topologicznej ramy.
+    if (brokenEdges < 2u) { return; }
+
+    face.alive = false;
+    mesh_faces[faceIdx] = pack_mesh_face(face);
+    atomicStore(&mesh_topology.faceAlive[faceIdx], 0u);
+}

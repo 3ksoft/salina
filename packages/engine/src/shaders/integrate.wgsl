@@ -1,0 +1,84 @@
+// Lokalna kopia emitera audio (jak solveMeshCollisions) — helper NIE może
+// żyć we wspólnym include, bo większość pipeline'ów nie ma bindingu audioSignals.
+fn emit_audio_impact(pos: vec2<f32>, energy: f32, material: u32, group_id: u32) {
+    if (audioSignals.enabled == 0u || energy <= 0.0) { return; }
+    let slot = atomicAdd(&audioSignals.cursor, 1u);
+    if (slot >= AUDIO_SIGNALS_IMPACTS_LEN) { return; }
+    var impact: AudioImpact;
+    impact.pos = pos;
+    impact.energy = max(energy, 0.0); // RAW m*v^2 — normalizacja (1-exp(-E/E0)) na CPU
+    impact.material = material;
+    impact.groupId = group_id;
+    audioSignals.impacts[slot] = pack_audio_impact(impact);
+}
+
+@compute @workgroup_size(64)
+fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
+    let state = unpack_words_to_simulation_state(state_raw);
+    let i = id.x; if (i >= XPBD_ACCUMULATORS_FORCES_LEN) { return; }
+    var pi = unpack_particle(particles[i]);
+    let thermalDelta = f32(bitcast<i32>(atomicExchange(&xpbd_acc.thermal[i], 0u))) / MPM_FP_SCALE;
+    pi.temp += thermalDelta;
+    let w = invMassOfParticle(pi);
+    if (w <= 0.0) {
+        particles[i] = pack_particle(pi);
+        particles_snap[i] = pack_particle(pi);
+        atomicStore(&xpbd_acc.forces[i].x, 0u);
+        atomicStore(&xpbd_acc.forces[i].y, 0u);
+        return;
+    }
+    // Fixed-point atomics: applyZonesXpbd zapisuje bitcast<u32>(i32(force*SCALE)). Odczyt MUSI być
+    // bitcast<i32> (nie f32(u32) — to konwersja wartości bez znaku, psuła ujemne siły np. grawitację).
+    var fx = f32(bitcast<i32>(atomicExchange(&xpbd_acc.forces[i].x, 0u))) / MPM_FP_SCALE;
+    var fy = f32(bitcast<i32>(atomicExchange(&xpbd_acc.forces[i].y, 0u))) / MPM_FP_SCALE;
+
+    var ax = fx * w;
+    var ay = fy * w;
+    // Cap acceleration instead of force to maintain mass-independent gravity
+    // let max_a = 500.0;
+    // ax = clamp(ax, -max_a, max_a);
+    // ay = clamp(ay, -max_a, max_a);
+
+    let temp = pi.pos;
+    // Velocity damping helps prevent energy explosions in XPBD
+    let vel = (pi.pos - pi.prevPos) * simulation.params.globalDamping;
+    pi.pos += vel + vec2<f32>(ax, ay) * simulation.params.dt * simulation.params.dt;
+    pi.prevPos = temp;
+
+    // Faza 2: prosta granica świata:
+    // clamp pozycji + inelastyczne zerowanie prędkości normalnej + tarcie Coulomba
+    // (mu = sqrt(p.friction · rock.friction), support = |vn| + g·dt) przez korektę prevPos.
+    let margin = pi.radius;
+    let lo = vec2<f32>(state.worldBounds.x + margin, state.worldBounds.y + margin);
+    let hi = vec2<f32>(state.worldBounds.z - margin, state.worldBounds.w - margin);
+    let clamped = clamp(pi.pos, lo, hi);
+    if (clamped.x != pi.pos.x || clamped.y != pi.pos.y) {
+        // Audio: uderzenie w granicę świata (podłoga/ściany). Prędkość normalna PRZED
+        // clampem; próg i skala energii jak w solveMeshCollisions.
+        let vin = pi.pos - pi.prevPos;
+        var wallSpeed = 0.0;
+        if (clamped.x != pi.pos.x) { wallSpeed = max(wallSpeed, abs(vin.x)); }
+        if (clamped.y != pi.pos.y) { wallSpeed = max(wallSpeed, abs(vin.y)); }
+        let wallImpact = wallSpeed / max(simulation.params.dt, 1e-5);
+        if (wallImpact > 4.0) { // próg anty-plumkowy: jitter osadzonego stosu ~1.5–3 wu/s, realne hity ≥10
+            emit_audio_impact(clamped, pi.mass * wallImpact * wallImpact, pi.material, pi.objectId);
+        }
+        let wall_mu = sqrt(max(pi.friction * simulation.xpbd_materials[SolidType_rock].friction, 0.0));
+        var v = clamped - pi.prevPos; // prędkość implicit po clampie
+        if (clamped.x != pi.pos.x) {
+            let support = abs(v.x) + 9.81 * simulation.params.dt;
+            v.x = 0.0;
+            v.y = sign(v.y) * max(0.0, abs(v.y) - wall_mu * support);
+        }
+        if (clamped.y != pi.pos.y) {
+            let support = abs(v.y) + 9.81 * simulation.params.dt;
+            v.y = 0.0;
+            v.x = sign(v.x) * max(0.0, abs(v.x) - wall_mu * support);
+        }
+        pi.pos = clamped;
+        pi.prevPos = clamped - v;
+    } else {
+        pi.pos = clamped;
+    }
+    particles[i] = pack_particle(pi);
+}

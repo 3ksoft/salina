@@ -1,0 +1,181 @@
+{
+  "id": "swatches-solid",
+  "width": 960,
+  "height": 640,
+  "prompt": {
+    "high_level_description": "A sprite sheet of glossy material spheres.",
+    "style_description": {
+      "aesthetics": "glossy game inventory material orbs, tactile, readable at small size",
+      "lighting": "soft studio key light from upper left, subtle rim light",
+      "medium": "digital painting",
+      "art_style": "stylized hand painted 3D material spheres, game asset sheet",
+      "color_palette": [
+        "#0B0E14",
+        "#FFFFFF"
+      ]
+    },
+    "compositional_deconstruction": {
+      "background": "Solid very dark navy, flat, subtle paper grain.",
+      "elements": [
+        {
+          "type": "obj",
+          "bbox": [
+            0,
+            0,
+            500,
+            333
+          ],
+          "desc": "A glossy sphere of warm brown wood with visible grain rings.",
+          "color_palette": [
+            "#8B5A2B",
+            "#5C3A1E"
+          ]
+        },
+        {
+          "type": "obj",
+          "bbox": [
+            0,
+            333,
+            500,
+            667
+          ],
+          "desc": "A glossy sphere of dark grey chipped stone with sharp facets.",
+          "color_palette": [
+            "#4A4E57",
+            "#23262C"
+          ]
+        },
+        {
+          "type": "obj",
+          "bbox": [
+            0,
+            667,
+            500,
+            1000
+          ],
+          "desc": "A transparent glass sphere with light refraction and thin cracks.",
+          "color_palette": [
+            "#D7E8F5",
+            "#8FB7CF"
+          ]
+        },
+        {
+          "type": "obj",
+          "bbox": [
+            500,
+            0,
+            1000,
+            333
+          ],
+          "desc": "A brushed steel sphere with a cold specular streak.",
+          "color_palette": [
+            "#A9B2BD",
+            "#5E6773"
+          ]
+        },
+        {
+          "type": "obj",
+          "bbox": [
+            500,
+            333,
+            1000,
+            667
+          ],
+          "desc": "A matte black rubber sphere with a single soft highlight.",
+          "color_palette": [
+            "#1E2126",
+            "#3A3F47"
+          ]
+        },
+        {
+          "type": "obj",
+          "bbox": [
+            500,
+            667,
+            1000,
+            1000
+          ],
+          "desc": "A white styrofoam sphere made of tiny pressed foam beads.",
+          "color_palette": [
+            "#F2F4F5",
+            "#C9CFD4"
+          ]
+        }
+      ]
+    }
+  },
+  "cut": [
+    {
+      "name": "mat-wood",
+      "out": "icons/mat-wood.png",
+      "kind": "swatch",
+      "cutPx": 128,
+      "bbox": [
+        0,
+        0,
+        500,
+        333
+      ]
+    },
+    {
+      "name": "mat-rock",
+      "out": "icons/mat-rock.png",
+      "kind": "swatch",
+      "cutPx": 128,
+      "bbox": [
+        0,
+        333,
+        500,
+        667
+      ]
+    },
+    {
+      "name": "mat-glass",
+      "out": "icons/mat-glass.png",
+      "kind": "swatch",
+      "cutPx": 128,
+      "bbox": [
+        0,
+        667,
+        500,
+        1000
+      ]
+    },
+    {
+      "name": "mat-metal",
+      "out": "icons/mat-metal.png",
+      "kind": "swatch",
+      "cutPx": 128,
+      "bbox": [
+        500,
+        0,
+        1000,
+        333
+      ]
+    },
+    {
+      "name": "mat-rubber",
+      "out": "icons/mat-rubber.png",
+      "kind": "swatch",
+      "cutPx": 128,
+      "bbox": [
+        500,
+        333,
+        1000,
+        667
+      ]
+    },
+    {
+      "name": "mat-styrofoam",
+      "out": "icons/mat-styrofoam.png",
+      "kind": "swatch",
+      "cutPx": 128,
+      "bbox": [
+        500,
+        667,
+        1000,
+        1000
+      ]
+    }
+  ]
+}

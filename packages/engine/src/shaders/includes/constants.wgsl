@@ -1,0 +1,4 @@
+const MPM_FP_SCALE: f32 = 1048576.0;
+const MPM_GRID_FP_SCALE: f32 = 262144.0;
+const GRID_CELL_SIZE: u32 = 64u;
+const NO_IDX: u32 = 0xFFFFFFFFu;

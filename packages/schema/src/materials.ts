@@ -1,0 +1,431 @@
+import { binary, scope } from "@schema-pop/schema";
+
+export const $materials = scope({
+  ...binary.import(),
+
+  MaterialPhase: "'fluid' | 'solid' | 'gas'",
+  SolidType: "'rock' | 'metal' | 'wood' | 'plastic' | 'glass'| 'ice'| 'rubber'| 'styrofoam'| 'jello'",
+  FluidType: "'gravel' | 'junk' | 'splinter'| 'oil' | 'lava' | 'water'",
+  GasType: " 'methane'| 'co' | 'steam' | 'oxygen' | 'nitrogen'",
+  MpmType: "GasType | FluidType",
+
+  XpbdMaterial: {
+    density: "f32 = 1",
+    complianceScale: "f32 = 0.5",
+    breakScale: "f32 = 0.5",
+    compressionBreakScale: "f32 = 3",
+    areaBreakScale: "f32 = 2",
+    damageRate: "f32 = 8",
+    damageRecoveryRate: "f32 = 0.5",
+    fracturePropagationRate: "f32 = 4",
+    friction: "f32 = 0.5",
+    conductivity: "f32 = 0.5",
+    specificHeat: "f32 = 1",
+    yieldThreshold: "f32 = 0.5",
+    plasticityRate: "f32 = 0.5",
+    damagePropagation: "f32 = 0.5",
+  },
+
+  MpmMaterial: {
+    phase: "MaterialPhase",
+    blend: "f32 = 0.9",
+    bulkModulus: "f32 = 1000",
+    gamma: "f32 = 8",
+    negativePressureScale: "f32 = 0.4",
+    pressureMultMax: "f32 = 8",
+    density: "f32 = 1",
+    conductivity: "f32 = 1.5",
+    specificHeat: "f32 = 0.5",
+    viscosity: "f32 = 0",
+    latentHeat: "f32 = 0",
+    shearModulus: "f32 = 0",
+    yieldStrength: "f32 = 0",
+    plasticFlow: "f32 = 0",
+    friction: "f32 = 0",
+    gasExpansion: "f32 = 0",
+  },
+});
+
+export const materials = $materials.export();
+
+export const DEFAULT_SOLID_MATERIALS: Record<
+  typeof materials.SolidType.infer,
+  typeof materials.XpbdMaterial.infer
+> = {
+  // ── PASS FIZYCZNY 2026-07-18 ──────────────────────────────────────────────────
+  // complianceScale ∝ 1/E (moduł Younga), rock (granit, E≈50 GPa) = 1.0 jako referencja.
+  // Skrajnie miękkie (rubber/jello/styrofoam: realne cs 7000–10⁷) skompresowane do
+  // grywalnych wartości z ZACHOWANIEM fizycznej kolejności sztywności:
+  //   metal(0.25) < glass(0.7) < rock(1.0) < ice(5) < wood(6) < plastic(20)
+  //   < styrofoam(30) < rubber(120) < jello(250).
+  // Widoczny zwis (hang test, strain ∝ density·cs): metal 0.036% ≈ glass 0.032%
+  // < rock 0.05% < ice/wood ~0.09% < plastic 0.44% < rubber 2.4% < jello 4.6%;
+  // styrofoam 0.028% (podatny, ale tak lekki, że wisi sztywno — a wgniata się pod ciężarem).
+  // breakScale = realny strain niszczący / 1%: mnoży panelowe "Break strain (%)"
+  // (default 1% = MESH_CONSTRAINT_DEFAULT_BREAK) do fizycznego progu pęknięcia.
+  rock: {
+    density: 2.7,
+    complianceScale: 1.0,  // E≈50 GPa (granit) — referencja skali
+    breakScale: 0.5,       // kruchy: pęka ~0.5% strain
+    compressionBreakScale: 3.0,
+    areaBreakScale: 2.0,
+    damageRate: 8.0,
+    damageRecoveryRate: 0.7,
+    fracturePropagationRate: 4.0,
+    friction: 0.8,
+    conductivity: 1.5,
+    specificHeat: 0.8,
+    yieldThreshold: 0.8,
+    plasticityRate: 0.0,
+    damagePropagation: 0.5,
+  },
+  metal: {
+    density: 7.8,
+    complianceScale: 0.25, // E≈200 GPa (stal) — najsztywniejszy
+    breakScale: 8.0,       // ciągliwy: yield wcześnie (yieldThreshold 0.2), zerwanie ~8%
+    compressionBreakScale: 2.5,
+    areaBreakScale: 2.0,
+    damageRate: 3.0,
+    damageRecoveryRate: 1.5,
+    fracturePropagationRate: 1.0,
+    friction: 0.4,
+    conductivity: 50.0, // Bardzo wysokie przewodnictwo
+    specificHeat: 0.45,
+    // Onset plastyczności = eff_break(80%)·yieldThreshold → ~8% strain: blacha wgniata się
+    // przy mocnych impaktach na długo przed zerwaniem (crush przy połowie tego progu).
+    yieldThreshold: 0.1,
+    plasticityRate: 0.3,
+    damagePropagation: 0.1,
+  },
+  wood: {
+    density: 0.8,
+    complianceScale: 6.0,  // E≈8 GPa (miks wzdłuż/w poprzek włókien)
+    breakScale: 1.5,       // łamie się ~1.5%
+    compressionBreakScale: 2.0,
+    areaBreakScale: 1.6,
+    damageRate: 7.0,
+    damageRecoveryRate: 0.4,
+    fracturePropagationRate: 5.0,
+    friction: 0.6,
+    conductivity: 0.15, // Niski transfer ciepła
+    specificHeat: 1.7,
+    yieldThreshold: 0.5,
+    plasticityRate: 0.05,
+    damagePropagation: 0.4,
+  },
+  plastic: {
+    density: 1.2,
+    complianceScale: 20.0, // E≈2 GPa (twarde tworzywo) — wyraźnie sprężysty
+    breakScale: 10.0,      // ciągliwy: rwie się ~10%
+    compressionBreakScale: 2.0,
+    areaBreakScale: 1.8,
+    damageRate: 4.0,
+    damageRecoveryRate: 1.0,
+    fracturePropagationRate: 2.0,
+    friction: 0.5,
+    conductivity: 0.2,
+    specificHeat: 1.3,
+    // Onset plastyczności = eff_break(100%)·yieldThreshold → ~10% strain (0.4 dawało 40% —
+    // wyglądało czysto sprężyście). Tworzywo trwale się wygina zanim (rzadko) pęknie.
+    yieldThreshold: 0.1,
+    plasticityRate: 0.3,
+    damagePropagation: 0.2,
+  },
+  glass: {
+    density: 2.5,
+    complianceScale: 0.7,  // E≈70 GPa — sztywniejszy od skały, ale MIĘKSZY od stali
+    breakScale: 0.3,       // najkruchszy: ~0.3% strain
+    compressionBreakScale: 4.0,
+    areaBreakScale: 1.2,
+    damageRate: 35.0,
+    damageRecoveryRate: 0.0,
+    fracturePropagationRate: 30.0,
+    friction: 0.3,
+    conductivity: 0.8,
+    specificHeat: 0.84,
+    yieldThreshold: 0.95,
+    plasticityRate: 0.0,
+    damagePropagation: 1.0, // Pęknięcie natychmiast się rozchodzi
+  },
+  ice: {
+    density: 0.92,
+    complianceScale: 5.0,  // E≈9 GPa
+    breakScale: 0.4,       // kruchy: ~0.4%
+    compressionBreakScale: 3.0,
+    areaBreakScale: 1.3,
+    damageRate: 18.0,
+    damageRecoveryRate: 0.05,
+    fracturePropagationRate: 16.0,
+    friction: 0.02, // Bardzo śliskie
+    conductivity: 2.2,
+    specificHeat: 2.1,
+    yieldThreshold: 0.9,
+    plasticityRate: 0.0,
+    damagePropagation: 0.8,
+  },
+  rubber: {
+    density: 1.1,
+    complianceScale: 120.0, // realnie E≈5 MPa → cs 10000; skompresowane do grywalnego
+    breakScale: 50.0,       // rozciąga się ~50% zanim pęknie
+    compressionBreakScale: 1.5,
+    areaBreakScale: 2.5,
+    damageRate: 1.5,
+    damageRecoveryRate: 3.0,
+    fracturePropagationRate: 0.5,
+    friction: 0.9,
+    conductivity: 0.15,
+    specificHeat: 1.9,
+    yieldThreshold: 0.95,
+    plasticityRate: 0.0, // Brak deformacji trwałej
+    damagePropagation: 0.0,
+  },
+  styrofoam: {
+    density: 0.05, // Niezwykle lekkie
+    complianceScale: 30.0, // realnie E≈7 MPa; tak lekki, że wisi sztywno — ale wgniata się pod ciężarem
+    breakScale: 3.0,       // kruszy się ~3% (compressionBreakScale<1 → łatwiej przy ściskaniu)
+    compressionBreakScale: 0.8,
+    areaBreakScale: 1.2,
+    damageRate: 12.0,
+    damageRecoveryRate: 0.2,
+    fracturePropagationRate: 8.0,
+    friction: 0.6,
+    conductivity: 0.03, // Izolator termiczny
+    specificHeat: 1.3,
+    yieldThreshold: 0.1,
+    plasticityRate: 0.1,
+    damagePropagation: 0.3,
+  },
+  jello: {
+    density: 1.0,           // Głównie woda
+    complianceScale: 250.0, // najmiększy (realnie kPa); ~2× miększy od rubber
+    breakScale: 25.0,       // rozrywalna galareta: ~25%, ale przy znikomym naprężeniu
+    compressionBreakScale: 2.0,
+    areaBreakScale: 1.5,
+    damageRate: 4.0,
+    damageRecoveryRate: 2.0,
+    fracturePropagationRate: 1.0,
+    friction: 0.5,
+    conductivity: 0.5,
+    specificHeat: 4.0,
+    yieldThreshold: 0.95,
+    plasticityRate: 0,
+    damagePropagation: 0,
+  },
+};
+
+export const DEFAULT_FLUID_MATERIALS: Record<
+  typeof materials.FluidType.infer,
+  typeof materials.MpmMaterial.infer
+> = {
+  gravel: {
+    // Pokruszona skała (granulat)
+    phase: "solid",
+    blend: 0.85,
+    bulkModulus: 1800,
+    gamma: 8,
+    negativePressureScale: 0,
+    pressureMultMax: 8,
+    density: 2.7,            // Fizyczna gęstość granitu/kwarcu
+    conductivity: 1.5,
+    specificHeat: 0.8,
+    viscosity: 0.0,          // Ciało sypkie nie ma lepkości płynnej
+    latentHeat: 0.0,
+    gasExpansion: 0,
+    shearModulus: 20,
+    yieldStrength: 2,
+    plasticFlow: 0.9,
+    friction: 0.35,
+  },
+  junk: {
+    // Zniszczone metale / twarde śmieci
+    phase: "solid",
+    blend: 0.7,
+    bulkModulus: 2000,
+    gamma: 8,
+    negativePressureScale: 0.3,
+    pressureMultMax: 10,
+    density: 5.0,            // Średnia gęstość złomu stalowo-aluminiowego
+    conductivity: 15.0,
+    specificHeat: 0.5,
+    viscosity: 0.0,
+    latentHeat: 0.0,
+    gasExpansion: 0,
+    shearModulus: 700,
+    yieldStrength: 70,
+    plasticFlow: 0.45,
+    friction: 0.7,
+  },
+  splinter: {
+    // Drzazgi i odpadki drewniane
+    phase: "solid",
+    blend: 0.7,
+    bulkModulus: 800,
+    gamma: 4,
+    negativePressureScale: 0.1,
+    pressureMultMax: 5,
+    density: 0.8,            // Drewno unosi się na wodzie (gęstość < 1.0)
+    conductivity: 0.15,
+    specificHeat: 1.8,
+    viscosity: 0.0,
+    latentHeat: 0.0,
+    gasExpansion: 0,
+    shearModulus: 180,
+    yieldStrength: 20,
+    plasticFlow: 0.65,
+    friction: 0.65,
+  },
+  oil: {
+    phase: "fluid",
+    blend: 0.9,           // Ogólna płynność (APIC). Gęstość ścinania steruje osobno `viscosity`.
+    bulkModulus: 700,
+    gamma: 6,
+    negativePressureScale: 0.05,
+    pressureMultMax: 4,
+    density: 0.9,            // Lżejszy od wody, unosi się na powierzchni
+    conductivity: 0.15,
+    specificHeat: 2.0,
+    viscosity: 1.5,          // Średnio-wysoka lepkość (oleista ciecz)
+    latentHeat: 0.0,
+    gasExpansion: 0,
+    shearModulus: 0,
+    yieldStrength: 0,
+    plasticFlow: 0,
+    friction: 0.08,
+  },
+  lava: {
+    // Płynna skała o wysokiej lepkości
+    phase: "fluid",
+    blend: 0.8,           // Najgęstsza z fluidów — najniższy blend (dalej w skali niż dawna lava)
+    bulkModulus: 1500,
+    gamma: 7,
+    negativePressureScale: 0.2,
+    pressureMultMax: 8,
+    density: 2.7,            // Stopiona ciężka skała
+    conductivity: 1.5,
+    specificHeat: 4.0,
+    viscosity: 120.0,         // Bardzo wysoka lepkość (gęsty przepływ)
+    latentHeat: 1.5,         // Ciepło utajone krzepnięcia (powolne stygnięcie)
+    gasExpansion: 0,
+    shearModulus: 0,
+    yieldStrength: 0,
+    plasticFlow: 0.3,
+    friction: 0.55,
+  },
+  water: {
+    phase: "fluid",
+    blend: 0.98,          // Kalibracja: blend 0.999 marginalne (JDev~0.22, flipuje). 0.98 = zapas (JDev~0.11), wciąż płynne.
+    bulkModulus: 1500,     // bulk>650 niestabilny przy wysokim blend; 650 = max stabilny stiffness (nieściśliwość wody).
+    gamma: 7,
+    negativePressureScale: 0.005,  // Density-based J trzyma wodę razem; negP tylko kapuje ekspansję brzegu przy rozlewaniu (małe = mało kohezji).
+    pressureMultMax: 5,
+    density: 1.0,            // Punkt odniesienia dla gęstości płynów
+    conductivity: 0.6,
+    specificHeat: 4.184,
+    viscosity: 0,          // Niska lepkość (szybki przepływ)
+    latentHeat: 334,         // kJ/kg, ciepło topnienia/krzepnięcia wody
+    gasExpansion: 0,
+    shearModulus: 600,       // aktywowane proporcjonalnie do solidFraction
+    yieldStrength: 120,
+    plasticFlow: 0,
+    friction: 0,            // Jedyny płyn całkowicie bez tarcia — woda ślizga się swobodnie po ściankach/obstacle i meshu XPBD.
+  },
+};
+
+export const DEFAULT_GAS_MATERIALS: Record<
+  typeof materials.GasType.infer,
+  typeof materials.MpmMaterial.infer
+> = {
+  methane: {
+    phase: "gas",
+    gasExpansion: 0.4,
+    blend: 0.85,          // Kalibracja gazów: blend 0.85 najstabilniejszy
+    bulkModulus: 60,      // Lekki gaz — wyższy stiffness by nie rozdmuchiwał się przy damp 0.995
+    gamma: 1.3,
+    negativePressureScale: 5.0,
+    pressureMultMax: 2,
+    density: 0.55,           // Wyraźnie lżejszy od powietrza (szybko unosi się w górę)
+    conductivity: 0.03,
+    specificHeat: 2.22,
+    viscosity: 0.01,         // Bardzo niska oporność ruchu
+    latentHeat: 0.0,
+    shearModulus: 0,
+    yieldStrength: 0,
+    plasticFlow: 0,
+    friction: 0,
+  },
+  co: {
+    // Tlenek węgla (czad) / dym
+    phase: "gas",
+    gasExpansion: 1,
+    blend: 0.85,
+    bulkModulus: 30,
+    gamma: 1.4,
+    negativePressureScale: 0.0,
+    pressureMultMax: 2,
+    density: 0.97,           // Minimalnie lżejszy od powietrza tła
+    conductivity: 0.025,
+    specificHeat: 1.04,
+    viscosity: 0.01,
+    latentHeat: 0.0,
+    shearModulus: 0,
+    yieldStrength: 0,
+    plasticFlow: 0,
+    friction: 0,
+  },
+  steam: {
+    // Para wodna
+    phase: "gas",
+    gasExpansion: 1,
+    blend: 0.85,
+    bulkModulus: 40,      // Lekki gaz — nieco wyższy stiffness dla marginesu przy damp 0.995
+    gamma: 1.33,
+    negativePressureScale: 0.0,
+    pressureMultMax: 2,
+    density: 0.62,           // Gorąca, lekka para wodna
+    conductivity: 0.02,
+    specificHeat: 2.03,
+    viscosity: 0.01,
+    latentHeat: 2.26,        // Wysokie ciepło kondensacji z powrotem do wody
+    shearModulus: 0,
+    yieldStrength: 0,
+    plasticFlow: 0,
+    friction: 0,
+  },
+  oxygen: {
+    phase: "gas",
+    gasExpansion: 1,
+    blend: 0.85,
+    bulkModulus: 30,
+    gamma: 1.4,
+    negativePressureScale: 0.0,
+    pressureMultMax: 2,
+    density: 1.11,           // Cięższy od azotu, opada na dno komór
+    conductivity: 0.026,
+    specificHeat: 0.92,
+    viscosity: 0.01,
+    latentHeat: 0.0,
+    shearModulus: 0,
+    yieldStrength: 0,
+    plasticFlow: 0,
+    friction: 0,
+  },
+  nitrogen: {
+    // Gaz neutralny (tło/powietrze)
+    phase: "gas",
+    gasExpansion: 1,
+    blend: 0.85,
+    bulkModulus: 30,
+    gamma: 1.4,
+    negativePressureScale: 0.0,
+    pressureMultMax: 2,
+    density: 1.0,            // Referencyjna gęstość gazu tła
+    conductivity: 0.025,
+    specificHeat: 1.04,
+    viscosity: 0.01,
+    latentHeat: 0.0,
+    shearModulus: 0,
+    yieldStrength: 0,
+    plasticFlow: 0,
+    friction: 0,
+  },
+};

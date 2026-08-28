@@ -1,0 +1,1228 @@
+import type { ExtractionContext, PopSchemaSettingsPartial } from "@schema-pop/schema";
+import {
+	ArkMeta,
+	EnumPlan,
+	Field,
+	FieldPlan,
+	LayoutPlan,
+	PopSchema,
+	PopSchemaSettings,
+	PopSchemaSettingsDefaults,
+	PopType,
+	StructPlan,
+	TypeLayout,
+	TypePlan,
+	UnionPlan,
+	VariantPlan,
+} from "@schema-pop/schema";
+import { type } from "arktype";
+interface TagContext {
+	name: string;
+	enumName: string;
+}
+
+/**
+ * Result of `SchemaAnalyzer.analyze()`. `plan` is the layout plan exporters
+ * consume; `warnings` surfaces non-fatal diagnostics (lossy degradations,
+ * skipped types) that were previously only reachable via `getWarnings()`.
+ * `errors` is reserved for non-fatal errors — today hard errors still throw,
+ * so on a successful return it is empty.
+ */
+export interface AnalyzeResult {
+	plan: LayoutPlan;
+	warnings: string[];
+	errors: string[];
+}
+
+export class SchemaAnalyzer {
+	private schema!: PopSchema;
+	private scopeNames!: string[];
+	private config!: PopSchemaSettings;
+	private resolvedPlans = new Map<string, TypePlan>();
+	private visiting = new Set<string>();
+	private errors: string[] = [];
+	private warnings: string[] = [];
+	private synthEnumsByHash = new Map<string, EnumPlan>();
+	private synthEnumNames = new Set<string>();
+
+	public analyze(
+		schema: PopSchema | ExtractionContext,
+		settings?: PopSchemaSettingsPartial,
+	): AnalyzeResult {
+		// Reset all per-run state so a reused analyzer instance can't leak
+		// caches / errors / synthesized-enum names across calls.
+		this.resolvedPlans = new Map();
+		this.visiting = new Set();
+		this.errors = [];
+		this.warnings = [];
+		this.synthEnumsByHash = new Map();
+		this.synthEnumNames = new Set();
+
+		const mergedSettings = { ...PopSchemaSettingsDefaults, ...settings };
+		this.config = settings ? PopSchemaSettings.assert(mergedSettings) : PopSchemaSettingsDefaults;
+		// Accept either a bare PopSchema or a full ExtractionContext (the
+		// blessed input — `analyze(fromModule(mod), settings)`). When given a
+		// context, its extraction-phase diagnostics are merged into the result
+		// so callers get one warnings/errors channel instead of two.
+		const ctx = Object.hasOwn(schema, "schema")
+			? (schema as ExtractionContext)
+			: null;
+		this.schema = ctx ? ctx.schema : (schema as PopSchema);
+		this.scopeNames = Object.keys(this.schema.types);
+		const names = this.scopeNames.filter(
+			(n) => !this.getBuiltinPrimitive(n) && n !== "Binary" && n !== "Describe",
+		);
+
+		for (const name of names) {
+			this.getPlan(name);
+		}
+
+		this.alignSubsetEnums();
+
+		const sorted: TypePlan[] = [];
+		const visited = new Set<string>();
+
+		const visit = (name: string) => {
+			if (visited.has(name)) return;
+			visited.add(name);
+			const plan = this.resolvedPlans.get(name);
+			if (plan) {
+				const deps = new Set<string>();
+				const addDeps = (field: Field) => {
+					if (field.kind === "reference") deps.add(field.name);
+					else if (field.kind === "array") addDeps(field.item);
+					else if (field.kind === "optional") addDeps(field.inner);
+					else if (field.kind === "map") addDeps(field.value);
+				};
+				if (plan.kind === "struct") plan.fields.forEach((f) => addDeps(f.type));
+				else if (plan.kind === "union")
+					plan.variants.forEach((v) => addDeps(v.type));
+				else if (plan.kind === "alias") addDeps(plan.type);
+				for (const dep of deps) visit(dep);
+				sorted.push(plan);
+			}
+		};
+
+		for (const name of names) visit(name);
+
+		for (const synth of this.synthEnumsByHash.values()) {
+			if (!visited.has(synth.name)) {
+				sorted.unshift(synth);
+				visited.add(synth.name);
+			}
+		}
+
+		if (this.errors.length > 0) {
+			throw new Error(
+				`Schema analysis failed with ${this.errors.length} errors:\n` +
+				this.errors.map((e) => `  - ${e}`).join("\n"),
+			);
+		}
+
+		const plan = LayoutPlan.assert({
+			...mergedSettings,
+			types: sorted,
+		});
+		return {
+			plan,
+			warnings: [...(ctx?.warnings ?? []), ...this.warnings],
+			errors: [...(ctx?.errors ?? []), ...this.errors],
+		};
+	}
+
+	private error(msg: string) {
+		this.errors.push(msg);
+	}
+
+	private warning(msg: string) {
+		this.warnings.push(msg);
+	}
+
+	private toPascal(s: string): string {
+		return s
+			.replace(/(^|[_\s-])(\w)/g, (_, __, c) => c.toUpperCase())
+			.replace(/[^a-zA-Z0-9]/g, "");
+	}
+
+	private synthesizeEnum(values: string[], hint: string): string {
+		const sorted = [...values].sort();
+		const hash = sorted.join("|");
+		const cached = this.synthEnumsByHash.get(hash);
+		if (cached) return cached.name;
+
+		let name = this.toPascal(hint);
+		if (!name) name = "AnonEnum";
+		let unique = name;
+		let n = 1;
+		while (
+			this.synthEnumNames.has(unique) ||
+			this.scopeNames.includes(unique)
+		) {
+			unique = `${name}${++n}`;
+		}
+
+		const size = values.length <= 256 ? 1 : values.length <= 65536 ? 2 : 4;
+		const underlyingType: "u8" | "u16" | "i32" =
+			size === 1 ? "u8" : size === 2 ? "u16" : "i32";
+		const plan: EnumPlan = {
+			kind: "enum",
+			name: unique,
+			size,
+			align: size,
+			paddedSize: size,
+			variants: values.sort((a, b) => {
+				if (a === 'none') return -1;
+				if (b === 'none') return 1;
+				return 0;
+			}).map((v, i) => ({ name: v, value: i, description: "" })),
+			underlyingType,
+			synthetic: true,
+		};
+		this.synthEnumsByHash.set(hash, plan);
+		this.synthEnumNames.add(unique);
+		this.resolvedPlans.set(unique, plan);
+		return unique;
+	}
+
+	// Subset-enum value alignment. When a declared enum's members are all a
+	// strict subset of another declared enum's members (by name), the same
+	// literal must carry the same numeric value in both — a symbol has one
+	// identity. This is the `MpmType: "GasType | FluidType"` case: arktype
+	// flattens the union into 11 alphabetically-numbered literals, so `steam`
+	// would be 4 in GasType but 9 in MpmType. Here each subset enum inherits
+	// its members' values from the LARGEST superset enum, so GasType_steam ==
+	// MpmType_steam everywhere. Both text (tsCodec) and binary (wgsl) exporters
+	// read variant.value straight from the plan, so this one fix keeps ts↔wgsl
+	// consistent. Synthetic tag enums (union discriminators) are left alone so
+	// union dispatch tags stay stable.
+	private alignSubsetEnums() {
+		const named = [...this.resolvedPlans.values()].filter(
+			(p): p is EnumPlan => p.kind === "enum" && !p.synthetic,
+		);
+		for (const sub of named) {
+			const subNames = new Set(sub.variants.map((v) => v.name));
+			// Pick the largest OTHER enum that strictly contains all of sub's
+			// names (transitively the top of any subset chain). Deterministic:
+			// break ties on variant count then name.
+			let best: EnumPlan | null = null;
+			for (const sup of named) {
+				if (sup === sub || sup.variants.length <= sub.variants.length) continue;
+				const supNames = new Set(sup.variants.map((v) => v.name));
+				if (![...subNames].every((n) => supNames.has(n))) continue;
+				if (
+					!best ||
+					sup.variants.length > best.variants.length ||
+					(sup.variants.length === best.variants.length &&
+						sup.name < best.name)
+				) {
+					best = sup;
+				}
+			}
+			if (!best) continue;
+			const valueByName = new Map(best.variants.map((v) => [v.name, v.value]));
+			for (const v of sub.variants) {
+				const aligned = valueByName.get(v.name);
+				if (aligned != null) v.value = aligned;
+			}
+			// Widen the byte size if aligned values now exceed the subset's own
+			// span (its size was computed from member count, not value range).
+			const maxVal = sub.variants.reduce((m, v) => Math.max(m, v.value), 0);
+			const size = maxVal <= 255 ? 1 : maxVal <= 65535 ? 2 : 4;
+			if (size > sub.size) {
+				sub.size = size;
+				sub.align = size;
+				sub.paddedSize = size;
+				sub.underlyingType = size === 1 ? "u8" : size === 2 ? "u16" : "i32";
+			}
+		}
+	}
+
+	public getErrors() {
+		return this.errors;
+	}
+
+	public getWarnings() {
+		return this.warnings;
+	}
+
+	private assertField(field: unknown): Field {
+		const valid = Field.and(ArkMeta)(field);
+		if (valid instanceof type.errors) {
+			for (const e of Object.values(valid.entries)) {
+				this.error(e.message);
+			}
+			return { kind: "unit" };
+		}
+		return valid;
+	}
+
+	private getBuiltinPrimitive(oName: string): Field | undefined {
+		const name =
+			oName === "number"
+				? "f64"
+				: oName === "bigint"
+					? "i64"
+					: oName === "boolean"
+						? "bool"
+						: oName;
+		if (name === "bool")
+			return {
+				kind: "primitive",
+				name: "bool",
+				size: 1,
+				align: 1,
+				paddedSize: 1,
+				// Only pack booleans into bitfields under autoPack; otherwise emit a
+				// full byte (the `autoPack` pass at the bottom still bit-packs when on).
+				bitSize: this.config.autoPack ? 1 : 8,
+				unsigned: true,
+				popKind: this.config.autoPack ? "bitwise" : "binary",
+			};
+		const match = name.match(/^([ui])(\d+)$/);
+		if (match) {
+			const bits = parseInt(match[2]!, 10);
+			if (bits < 8) {
+				return {
+					kind: "primitive",
+					name,
+					size: 1,
+					align: 1,
+					paddedSize: 1,
+					bitSize: bits,
+					unsigned: name.startsWith("u"),
+					isFloat: false,
+					popKind: "bitwise",
+				};
+			}
+			if ([8, 16, 32, 64, 128].includes(bits)) {
+				const bytes = bits / 8;
+				return {
+					kind: "primitive",
+					name,
+					size: bytes,
+					align: bytes,
+					paddedSize: bytes,
+					bitSize: bits,
+					unsigned: name.startsWith("u"),
+					isFloat: false,
+					popKind: "binary",
+				};
+			}
+		}
+		const fMatch = name.match(/^f(32|64)$/);
+		if (fMatch) {
+			const bytes = parseInt(fMatch[1]!, 10) / 8;
+			return {
+				kind: "primitive",
+				name,
+				size: bytes,
+				align: bytes,
+				paddedSize: bytes,
+				bitSize: bytes * 8,
+				unsigned: false,
+				isFloat: true,
+				popKind: "binary",
+			};
+		}
+		return undefined;
+	}
+
+	private getPlan(name: string): TypePlan {
+		if (this.resolvedPlans.has(name)) return this.resolvedPlans.get(name)!;
+
+		if (this.visiting.has(name)) {
+			if (this.config.mode === "rich") {
+				return {
+					kind: "alias",
+					name,
+					size: 0,
+					align: 1,
+					paddedSize: 0,
+					type: {
+						kind: "reference",
+						name,
+						indirection: "inline",
+						isForward: true,
+					},
+				};
+			}
+			this.error(`Cyclic dependency detected for ${name}`);
+			return {
+				kind: "alias",
+				name,
+				size: 0,
+				align: 1,
+				paddedSize: 0,
+				type: { kind: "unit" },
+			};
+		}
+		this.visiting.add(name);
+
+		const rawEntry = this.schema.types[name];
+		if (!rawEntry) {
+			this.error(`Cannot resolve type ${name}`);
+			return {
+				kind: "alias",
+				name,
+				size: 0,
+				align: 1,
+				paddedSize: 0,
+				type: { kind: "unit" },
+			};
+		}
+		if (typeof rawEntry === "string") {
+			this.warning(
+				`Type ${name} is a string literal, expected a type definition.`,
+			);
+			return {
+				kind: "alias",
+				name,
+				size: 0,
+				align: 0,
+				paddedSize: 0,
+				type: { kind: "unit" },
+			};
+		}
+
+		const plan = this.analyzeTopLevel(name, rawEntry);
+
+		this.resolvedPlans.set(name, plan);
+		this.visiting.delete(name);
+		return plan;
+	}
+
+	private getLayout(field: Field): typeof TypeLayout.inferIn {
+		const layout = this.getLayoutInternal(field);
+		if (this.config.layout === "zero-padding") {
+			return { name: "", size: layout.size, align: 1, paddedSize: layout.size };
+		}
+		return layout;
+	}
+
+	private getDbusLayout(field: Field): typeof TypeLayout.inferIn {
+		const name = "";
+		if (field.kind === "primitive") {
+			let size = field.size;
+			let align = field.align;
+
+			if (field.name === "bool" || field.name === "boolean") {
+				size = 4;
+				align = 4;
+			} else if (field.bitSize === 64) {
+				align = 8;
+			} else if (field.bitSize === 32 || field.name === "string") {
+				align = 4;
+			} else if (field.bitSize === 16) {
+				align = 2;
+			}
+
+			const paddedSize = Math.ceil(size / align) * align;
+			return { name, size, align, paddedSize };
+		}
+
+		if (field.kind === "string") {
+			const size = 4 + (field.maxLength || field.exactLength || 0) + 1;
+			return { name, size, align: 4, paddedSize: Math.ceil(size / 4) * 4 };
+		}
+
+		if (field.kind === "array") {
+			const itemLayout = this.getDbusLayout(field.item);
+			const headerSize = 4;
+			const align = Math.max(4, itemLayout.align);
+			const bodySize =
+				(field.maxLength || field.exactLength || 0) * itemLayout.paddedSize;
+			const size = headerSize + bodySize;
+			return { name, size, align, paddedSize: Math.ceil(size / align) * align };
+		}
+
+		if (field.kind === "reference") {
+			const plan = this.getPlan(field.name);
+			return {
+				name,
+				size: plan.size,
+				align: plan.align,
+				paddedSize: plan.paddedSize,
+			};
+		}
+
+		if (field.kind === "inlineStruct") {
+			return {
+				name,
+				size: field.size,
+				align: field.align,
+				paddedSize: field.paddedSize,
+			};
+		}
+
+		return { name, size: 0, align: 1, paddedSize: 0 };
+	}
+
+	private getLayoutInternal(field: Field): typeof TypeLayout.inferIn {
+		const name = "";
+		if (this.config.layout === "dbus") {
+			return this.getDbusLayout(field);
+		}
+		if (field.kind === "unit") return { name, size: 0, align: 1, paddedSize: 0 };
+
+		if (field.kind === "primitive") {
+			if ("size" in field && "align" in field) {
+				let align = field.align;
+				if (this.config.wordSize === "32" && field.size >= 8) {
+					align = Math.min(align, 4);
+				}
+				const paddedSize = Math.ceil(field.size / align) * align;
+				return {
+					name,
+					size: field.size,
+					align,
+					paddedSize,
+				};
+			}
+			this.error(`Field ${JSON.stringify(field)} is missing layout metadata.`);
+			return { name, size: 0, align: 1, paddedSize: 0 };
+		}
+
+		if (field.kind === "reference") {
+			const plan = this.getPlan(field.name);
+			return {
+				name,
+				size: plan.size,
+				align: plan.align,
+				paddedSize: plan.paddedSize ?? plan.size,
+			};
+		}
+
+		if (field.kind === "array") {
+			const isFixed = field.exactLength !== undefined;
+			const max = isFixed
+				? field.exactLength!
+				: field.maxLength || field.exactLength || 0;
+			const itemLayout = this.getLayoutInternal(field.item);
+
+			let align = isFixed ? itemLayout.align : Math.max(4, itemLayout.align);
+			let stride = itemLayout.paddedSize;
+
+			const isVector =
+				isFixed && field.item.kind === "primitive" && max >= 2 && max <= 4;
+
+			if (this.config.layout === "std140" || this.config.layout === "std430") {
+				if (isVector) {
+					align = max === 2 ? 2 * itemLayout.size : 4 * itemLayout.size;
+					stride = itemLayout.size;
+				} else if (this.config.layout === "std140") {
+					align = Math.max(align, 16);
+					stride = Math.ceil(stride / 16) * 16;
+				}
+			}
+
+			const baseSize =
+				(isFixed && isVector ? 0 : isFixed ? 0 : 4) + max * stride;
+			const paddedSize = Math.ceil(baseSize / align) * align;
+
+			return { name, size: baseSize, align, paddedSize };
+		}
+
+		if (field.kind === "string") {
+			const size = 4 + (field.maxLength || field.exactLength || 0);
+			const align = 4;
+			return { name, size, align, paddedSize: Math.ceil(size / align) * align };
+		}
+
+		if (field.kind === "optional") {
+			const inner = this.getLayout(field.inner);
+			const align = inner.align;
+			const tagSize = 1;
+			const paddingBeforeData = (align - (tagSize % align)) % align;
+			const totalSize = tagSize + paddingBeforeData + inner.size;
+			const paddedSize = Math.ceil(totalSize / align) * align;
+
+			return { name, size: totalSize, align, paddedSize };
+		}
+
+		if (field.kind === "inlineStruct") {
+			return {
+				name,
+				size: field.size,
+				align: field.align,
+				paddedSize: field.paddedSize ?? field.size,
+			};
+		}
+
+		return { name, size: 0, align: 1, paddedSize: 0 };
+	}
+
+	private analyzeTopLevel(name: string, typeDef: PopType): TypePlan {
+		const description = typeDef.description ?? "";
+		const obsolete = typeDef.obsolete;
+		const obsoleteReason = typeDef.obsoleteReason;
+		const renamedFrom = (typeDef as ArkMeta).renamedFrom;
+
+		if (typeDef.type === "union" || typeDef.type === "enum") {
+			const plan = this.analyzeUnion(name, typeDef);
+			plan.description = description;
+			if (obsolete) {
+				plan.obsolete = true;
+				if (obsoleteReason) plan.obsoleteReason = obsoleteReason;
+			}
+			if (renamedFrom) plan.renamedFrom = renamedFrom;
+			return plan;
+		}
+
+		if (typeDef.type === "object") {
+			const fieldValues = Object.values(typeDef.fields || {});
+			const hasWgslMetadata = fieldValues.some(
+				(field) => (field as ArkMeta).wgsl !== undefined,
+			);
+			if (hasWgslMetadata) {
+				return this.analyzeGpuBindingLayout(name, typeDef);
+			}
+
+			const plan = this.analyzeStruct(name, typeDef);
+			plan.description = description;
+			if (obsolete) {
+				plan.obsolete = true;
+				if (obsoleteReason) plan.obsoleteReason = obsoleteReason;
+			}
+			if (renamedFrom) plan.renamedFrom = renamedFrom;
+			return plan;
+		}
+
+		const field = this.resolveFieldType(typeDef, name);
+		const layout = this.getLayout(field);
+		return {
+			kind: "alias",
+			...layout,
+			name,
+			type: field,
+			...(description ? { description } : {}),
+			...(renamedFrom ? { renamedFrom } : {}),
+		};
+	}
+
+	private analyzeStruct(
+		name: string,
+		typeDef: PopType & { type: "object" },
+	): StructPlan {
+		const fields = this.analyzeFields(typeDef.fields || {}, name);
+		let structSize = 0;
+		let structAlign = 1;
+
+		if (fields.length > 0) {
+			const last = fields[fields.length - 1]!;
+			structSize = last.offset + last.size + last.paddingAfter;
+			structAlign = fields.reduce(
+				(max, f) => Math.max(max, this.getLayout(f.type).align),
+				1,
+			);
+		} else {
+			structSize = 1;
+			structAlign = 1;
+		}
+
+		if (this.config.layout === "std140") {
+			structAlign = Math.max(structAlign, 16);
+		}
+
+		const paddedSize = Math.ceil(structSize / structAlign) * structAlign;
+		return {
+			kind: "struct",
+			name,
+			size: paddedSize,
+			align: structAlign,
+			paddedSize,
+			fields,
+		};
+	}
+
+	private analyzeGpuBindingLayout(
+		name: string,
+		typeDef: PopType & { type: "object" },
+	): any {
+		const bindings: any[] = [];
+		const shaders: any[] = [];
+		const overrides: any[] = [];
+		const builtins: any[] = [];
+
+		const parseShaderBindings = (fieldName: string, bindingSpec: string) =>
+			bindingSpec
+				.split(";")
+				.filter(Boolean)
+				.flatMap((segment) => {
+					const [groupRaw, bindingsRaw] = segment.split(":");
+					const group = Number(groupRaw);
+					if (!Number.isInteger(group) || !bindingsRaw) {
+						throw new Error(
+							`Invalid Shader binding segment '${segment}' in ${name}.${fieldName}`,
+						);
+					}
+					return bindingsRaw
+						.split(",")
+						.filter(Boolean)
+						.map((bindingRaw) => {
+							const binding = Number(bindingRaw);
+							if (!Number.isInteger(binding)) {
+								throw new Error(
+									`Invalid Shader binding '${bindingRaw}' in ${name}.${fieldName}`,
+								);
+							}
+							return { group, binding };
+						});
+				});
+
+		const getBufferTypeInfo = (ft: PopType) => {
+			let dataTypeName = "unknown";
+			let isArray = false;
+
+			if (ft.type === "array") {
+				isArray = true;
+				const item = ft.item as PopType;
+				if (item?.type === "link") dataTypeName = item.target;
+				else if (item?.binaryType) dataTypeName = item.binaryType;
+				else if (item?.type) dataTypeName = item.type;
+			} else if (ft.type === "link") {
+				dataTypeName = ft.target;
+			} else if (ft.binaryType) {
+				dataTypeName = ft.binaryType;
+			} else if (ft.type) {
+				dataTypeName = ft.type;
+			}
+
+			return {
+				dataTypeName,
+				isArray,
+				...(ft.exactLength !== undefined
+					? { exactLength: ft.exactLength }
+					: {}),
+				...(ft.maxLength !== undefined
+					? { maxLength: ft.maxLength }
+					: {}),
+			};
+		};
+
+		for (const [fieldName, fieldType] of Object.entries(typeDef.fields || {})) {
+			const ft = fieldType as PopType;
+			const wgsl = (ft as ArkMeta).wgsl;
+
+			if (!wgsl) {
+				this.warning(
+					`Skipping ${name}.${fieldName}: GPU layout fields must define wgsl metadata.`,
+				);
+				continue;
+			}
+
+			switch (wgsl.wgslKind) {
+				case "shader":
+					shaders.push({
+						...wgsl,
+						name: fieldName,
+						bindings: parseShaderBindings(fieldName, wgsl.shaderBindings),
+					});
+					break;
+
+				case "buffer":
+					bindings.push({
+						...wgsl,
+						name: fieldName,
+						...getBufferTypeInfo(ft),
+					});
+					break;
+
+				case "texture":
+				case "storage-texture":
+				case "external-texture":
+				case "sampler":
+					bindings.push({
+						...wgsl,
+						name: fieldName,
+					});
+					break;
+
+				case "override":
+					overrides.push({
+						...wgsl,
+						fieldName,
+						...(ft.default !== undefined
+							? { defaultValue: ft.default }
+							: {}),
+					});
+					break;
+
+				case "builtin":
+					builtins.push({
+						...wgsl,
+						fieldName,
+					});
+					break;
+			}
+		}
+
+		const bindingBySlot = new Map<string, any>();
+		for (const binding of bindings) {
+			const key = `${binding.gpuGroup}:${binding.gpuBinding}`;
+			const previous = bindingBySlot.get(key);
+			if (previous) {
+				throw new Error(
+					`Duplicate binding ${key} in ${name}: ${previous.name} and ${binding.name}`,
+				);
+			}
+			bindingBySlot.set(key, binding);
+		}
+
+		for (const shader of shaders) {
+			for (const binding of shader.bindings) {
+				if (!bindingBySlot.has(`${binding.group}:${binding.binding}`)) {
+					throw new Error(
+						`Shader ${name}.${shader.name} references undeclared binding ${binding.group}:${binding.binding}`,
+					);
+				}
+			}
+		}
+
+		return {
+			kind: "gpu-binding-layout",
+			name,
+			size: 0,
+			align: 1,
+			paddedSize: 0,
+			bindings,
+			shaders,
+			overrides,
+			builtins,
+		};
+	}
+
+	private analyzeFields(
+		fieldsDict: Record<string, PopType>,
+		parentName?: string,
+		tagCtx?: TagContext,
+	): FieldPlan[] {
+		const entries = Object.entries(fieldsDict || {});
+		const propsWithMeta = entries.map(([key, fieldType], i) => {
+			const hint = parentName ? `${parentName}_${key}` : key;
+
+			let type: Field;
+			if (tagCtx && key === tagCtx.name) {
+				type = this.assertField({
+					kind: "reference",
+					name: tagCtx.enumName,
+					indirection: "inline",
+					isForward: false,
+				});
+			} else {
+				type = this.resolveFieldType(fieldType, undefined, hint, tagCtx);
+			}
+
+			const hasDefault = fieldType.default !== undefined;
+			if (fieldType.required === false && !hasDefault) {
+				type = { kind: "optional", inner: type };
+			}
+			const layout = this.getLayout(type);
+			return {
+				key,
+				originalIndex: i,
+				type,
+				align: layout.align,
+				size: layout.size,
+				paddedSize: layout.paddedSize,
+				defaultValue: hasDefault ? fieldType.default : undefined,
+				hasDefault,
+				renamedFrom: (fieldType as ArkMeta).renamedFrom,
+				fieldType,
+			};
+		});
+
+		if (this.config.autoPack) {
+			propsWithMeta.forEach((meta) => {
+				const t = meta.type;
+				if (t.kind === "primitive") {
+					if (t.name === "bool" || t.name === "boolean") {
+						meta.type = {
+							...t,
+							popKind: "bitwise",
+							bitSize: 1,
+						};
+					} else if (t.unsigned && t.bitSize !== undefined && t.bitSize <= 16) {
+						meta.type = {
+							...t,
+							popKind: "bitwise",
+						};
+					} else if (t.unsigned && t.size !== undefined && t.size <= 2) {
+						meta.type = {
+							...t,
+							popKind: "bitwise",
+							bitSize: t.size * 8,
+						};
+					}
+				}
+			});
+		}
+
+		if (this.config.autoSort) {
+			propsWithMeta.sort(
+				(a, b) => b.align - a.align || a.originalIndex - b.originalIndex,
+			);
+		}
+
+		const fields: FieldPlan[] = [];
+		let currentOffset = 0;
+		let currentBitOffset = 0;
+
+		for (const meta of propsWithMeta) {
+			const type = meta.type;
+			const isBitwise =
+				type.kind === "primitive" &&
+				type.bitSize !== undefined &&
+				(type.bitSize < 8 || (this.config.autoPack && type.bitSize < 32));
+
+			if (isBitwise && type.bitSize) {
+				const bitSize = isBitwise ? type.bitSize : meta.size * 8;
+				const maxBits = this.config.autoPack ? 32 : 8;
+				const wordSize = (this.config.autoPack && type.bitSize >= 8) ? 4 : (type.bitSize < 8 ? 1 : 4);
+				if (currentBitOffset + bitSize > maxBits) {
+					currentOffset += wordSize;
+					currentBitOffset = 0;
+				}
+				fields.push({
+					name: meta.key,
+					type: meta.type,
+					offset: currentOffset,
+					bitOffset: currentBitOffset,
+					bitSize: bitSize,
+					size: wordSize,
+					paddingAfter: 0,
+					...(meta.renamedFrom ? { renamedFrom: meta.renamedFrom } : {}),
+					...(meta.hasDefault ? { defaultValue: meta.defaultValue } : {}),
+				});
+				currentBitOffset += bitSize;
+			} else {
+				if (currentBitOffset > 0) {
+					currentOffset += (this.config.autoPack ? 4 : 1);
+					currentBitOffset = 0;
+				}
+				const paddingBefore =
+					(meta.align - (currentOffset % meta.align)) % meta.align;
+				currentOffset += paddingBefore;
+
+				fields.push({
+					name: meta.key,
+					type: meta.type,
+					offset: currentOffset,
+					bitOffset: 0,
+					bitSize: meta.size * 8,
+					size: meta.size,
+					paddingAfter: 0,
+					...(meta.renamedFrom ? { renamedFrom: meta.renamedFrom } : {}),
+					...(meta.hasDefault ? { defaultValue: meta.defaultValue } : {}),
+				});
+				currentOffset += meta.size;
+			}
+		}
+		if (currentBitOffset > 0) {
+			currentOffset += (this.config.autoPack ? 4 : 1);
+		}
+
+		const structAlign = fields.reduce(
+			(max, f) => Math.max(max, this.getLayout(f.type).align),
+			1,
+		);
+		const finalAlign =
+			(this.config.layout === "std140") ? Math.max(structAlign, 16) : structAlign;
+
+		for (let i = 0; i < fields.length; i++) {
+			const f = fields[i]!;
+			const fieldLayout = this.getLayout(f.type);
+			let nextOffset = Math.ceil(currentOffset / finalAlign) * finalAlign;
+			if (f.size === 0 && f.bitSize === 0) continue;
+			if (f.bitSize > 0 && f.bitSize < 8) {
+				let j = i + 1;
+				while (j < fields.length && fields[j]!.offset === f.offset) j++;
+				nextOffset =
+					j < fields.length
+						? fields[j]!.offset
+						: Math.ceil(currentOffset / finalAlign) * finalAlign;
+				f.paddingAfter = j === i + 1 ? nextOffset - (f.offset + 1) : 0;
+			} else {
+				nextOffset = i < fields.length - 1 ? fields[i + 1]!.offset : nextOffset;
+				f.paddingAfter = nextOffset - (f.offset + fieldLayout.size);
+			}
+		}
+
+		return fields;
+	}
+
+	private analyzeUnion(
+		name: string,
+		typeDef: PopType & { type: "union" | "enum" },
+	): UnionPlan | EnumPlan {
+		if (typeDef.type === "enum") {
+			const variants = (typeDef.options || []).map((opt: any, i: number) => {
+				if (typeof opt === "string")
+					return { name: opt, value: i, description: "" };
+				return {
+					name: opt.label,
+					value: typeof opt.value === "number" ? opt.value : i,
+					description: "",
+				};
+			});
+			const size =
+				variants.length <= 256 ? 1 : variants.length <= 65536 ? 2 : 4;
+			const underlyingType = size === 1 ? "u8" : size === 2 ? "u16" : "i32";
+			return {
+				kind: "enum",
+				name,
+				size,
+				align: size,
+				paddedSize: size,
+				variants,
+				underlyingType,
+			};
+		}
+
+		const disc = (typeDef as any).discriminant || "kind";
+		const variants: VariantPlan[] = (typeDef.variants || []).map(
+			(branch: any, i: number) => {
+				let vName = branch.label;
+				if (!vName) {
+					if (branch.type === "link") vName = branch.target;
+					else if (branch.type === "object" && branch.typeString)
+						vName = branch.typeString;
+					else vName = `Variant${i + 1}`;
+				}
+				// Binary tagged unions name each variant by its discriminant value
+				// (`kind: "'release'"` → `Release`), not the variant's type name.
+				// GPU (std430) layouts keep the type name (custom WebGPU union handling).
+				// The raw value is also kept on the variant (`discriminantValue`) so
+				// text codecs can emit the original literal (`release`) — the binary
+				// layout strips the kind field to a unit, which would otherwise lose it.
+				let discriminantValue: string | undefined;
+				if (this.config.layout !== "std430" && branch.type === "link") {
+					const targetDef: any = this.schema.types[branch.target];
+					const kindField: any = targetDef?.fields?.[disc];
+					if (kindField?.type === "symbol" && kindField.value != null) {
+						discriminantValue = String(kindField.value);
+						vName = this.toPascal(discriminantValue);
+					}
+				}
+				vName = vName.replace(/[^a-zA-Z0-9_]/g, "");
+				return {
+					name: vName,
+					type: this.resolveFieldType(branch, undefined, `${name}_${vName}`),
+					...(discriminantValue != null ? { discriminantValue } : {}),
+					...(branch.renamedFrom ? { renamedFrom: branch.renamedFrom } : {}),
+				} as VariantPlan;
+			},
+		);
+
+		variants.sort((a, b) => a.name.localeCompare(b.name));
+
+		const tagEnumName = this.synthesizeEnum(
+			variants.map((v) => v.name),
+			`${name}Tag`,
+		);
+		const tagEnum = this.resolvedPlans.get(tagEnumName) as EnumPlan;
+		const tagSize = tagEnum.size;
+		const tagType: "u8" | "u16" | "u32" =
+			tagEnum.underlyingType === "i32"
+				? "u32"
+				: (tagEnum.underlyingType as "u8" | "u16");
+
+		// Attach the correct tag value from the tagEnum to each variant
+		const tagByVariantName = new Map(
+			tagEnum.variants.map((v) => [v.name, v.value] as const),
+		);
+		for (const v of variants) {
+			(v as any).tag = tagByVariantName.get(v.name) ?? 0;
+		}
+
+		const payloadAlign = variants.reduce(
+			(max, v) =>
+				Math.max(
+					max,
+					v.type.kind !== "unit" ? this.getLayout(v.type).align : 1,
+				),
+			1,
+		);
+		const payloadSize = variants.reduce(
+			(max, v) =>
+				Math.max(
+					max,
+					v.type.kind !== "unit" ? this.getLayout(v.type).paddedSize : 0,
+				),
+			0,
+		);
+
+		const payloadOffset = Math.ceil(tagSize / payloadAlign) * payloadAlign;
+		const unionAlign = Math.max(payloadAlign, tagSize);
+		const totalSize = payloadOffset + payloadSize;
+		const paddedSize = Math.ceil(totalSize / unionAlign) * unionAlign;
+
+		return {
+			kind: "union",
+			name,
+			size: paddedSize,
+			align: unionAlign,
+			paddedSize,
+			tagOffset: 0,
+			tagSize,
+			tagType,
+			variants,
+			discriminant: (typeDef as any).discriminant || "kind",
+		};
+	}
+
+	private resolveFieldType(
+		type: PopType,
+		currentTypeName?: string,
+		pathHint?: string,
+		tagCtx?: TagContext,
+	): Field {
+		if (type.type === "symbol") {
+			// A single-literal discriminant (`kind: "'foo'"`) carries no payload in a
+			// binary tagged union — the union's tag enum already encodes which
+			// variant it is. Strip it to a zero-size unit so it occupies no space and
+			// is skipped by the exporters/codec. GPU (std430) layouts keep it as a
+			// self-describing single-value enum field (custom WebGPU union handling).
+			if (this.config.layout === "std430") {
+				const val = String(type.value);
+				const synthName = this.synthesizeEnum([val], pathHint || "Constant");
+				return this.assertField({
+					kind: "reference",
+					name: synthName,
+					indirection: "inline",
+					isForward: false,
+				});
+			}
+			return this.assertField({ kind: "unit" });
+		}
+
+		if (type.type === "link") {
+			const builtin = this.getBuiltinPrimitive(type.target);
+			if (builtin) return builtin;
+			return this.assertField({
+				kind: "reference",
+				name: type.target,
+				indirection: "inline",
+				isForward: false,
+			});
+		}
+
+		if (type.popKind === "binary" || type.popKind === "bitwise") {
+			const size = type.size || 0;
+			const align = type.align || 1;
+			const bitSize = type.popKind === "bitwise" ? size : size * 8;
+			const paddedSize =
+				Math.ceil((type.popKind === "bitwise" ? 1 : size) / align) * align;
+			return this.assertField({
+				...type,
+				kind: "primitive",
+				name: type.binaryType || type.type,
+				size: type.popKind === "bitwise" ? 1 : size,
+				align: type.popKind === "bitwise" ? 1 : align,
+				paddedSize: type.popKind === "bitwise" ? 1 : paddedSize,
+				bitSize,
+				popKind: type.popKind,
+			});
+		}
+
+		if (type.type === "string") {
+			const nField: Record<string, any> = {
+				kind: "string",
+			};
+			if (type.exactLength) nField.exactLength = type.exactLength;
+			if (type.maxLength) nField.maxLength = type.maxLength;
+			return this.assertField(nField);
+		}
+
+		if (type.type === "array") {
+			const nField = {
+				kind: "array",
+				item: this.resolveFieldType(
+					type.item,
+					undefined,
+					pathHint ? `${pathHint}Item` : undefined,
+				),
+			} as any;
+			if (type.exactLength) nField.exactLength = type.exactLength;
+			if (type.maxLength) nField.maxLength = type.maxLength;
+			return this.assertField(nField);
+		}
+
+		if (type.type === "object") {
+			if (!type.fields || Object.keys(type.fields).length === 0) {
+				if (type.additionalProperties) {
+					return this.assertField({
+						kind: "map",
+						keyKind: "string",
+						value: { kind: "any" },
+					});
+				}
+				return this.assertField({ kind: "unit" });
+			}
+
+			const fields = this.analyzeFields(
+				type.fields || {},
+				currentTypeName,
+				tagCtx,
+			);
+			let structSize = 0;
+			let structAlign = 1;
+			if (fields.length > 0) {
+				const last = fields[fields.length - 1]!;
+				structSize = last.offset + last.size + last.paddingAfter;
+				structAlign = fields.reduce(
+					(max, f) => Math.max(max, this.getLayout(f.type).align),
+					1,
+				);
+			} else {
+				structSize = 1;
+				structAlign = 1;
+			}
+			if (this.config.layout === "std140")
+				structAlign = Math.max(structAlign, 16);
+
+			const paddedSize = Math.ceil(structSize / structAlign) * structAlign;
+
+			return this.assertField({
+				kind: "inlineStruct",
+				fields,
+				size: paddedSize,
+				align: structAlign,
+				paddedSize,
+			});
+		}
+
+		if (type.type === "enum") {
+			const values = (type.options || []).map((o: any) =>
+				typeof o === "string" ? o : o.value.toString(),
+			);
+			const synthName = this.synthesizeEnum(values, pathHint || "AnonEnum");
+			return this.assertField({
+				kind: "reference",
+				name: synthName,
+				indirection: "inline",
+				isForward: false,
+			});
+		}
+
+		if (type.type === "union") {
+			return this.assertField({ kind: "any" });
+		}
+
+		if (type.type === "any") {
+			return this.assertField({ kind: "any" });
+		}
+
+		const builtin = this.getBuiltinPrimitive(type.type);
+		if (builtin) {
+			return { ...builtin, ...type };
+		}
+
+		return this.assertField({
+			kind: "primitive",
+			name: "unknown",
+			size: 0,
+			align: 1,
+			paddedSize: 0,
+		});
+	}
+}

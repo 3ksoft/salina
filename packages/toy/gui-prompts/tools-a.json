@@ -1,0 +1,201 @@
+{
+  "id": "tools-a",
+  "width": 1024,
+  "height": 512,
+  "prompt": {
+    "high_level_description": "A sprite sheet of hand drawn game interface icons.",
+    "style_description": {
+      "aesthetics": "playful hand drawn game UI, uniform thick stroke, generous padding, highly readable at small sizes",
+      "lighting": "flat, no shading",
+      "medium": "digital illustration",
+      "art_style": "hand drawn monoline icon set, white line art on dark background",
+      "color_palette": [
+        "#FFFFFF",
+        "#0B0E14"
+      ]
+    },
+    "compositional_deconstruction": {
+      "background": "Solid very dark navy, flat, subtle paper grain.",
+      "elements": [
+        {
+          "type": "obj",
+          "bbox": [
+            0,
+            0,
+            500,
+            250
+          ],
+          "desc": "An open hand with spread fingers, palm forward, thick white outline."
+        },
+        {
+          "type": "obj",
+          "bbox": [
+            0,
+            250,
+            500,
+            500
+          ],
+          "desc": "A bold plus sign inside a circle, thick white outline."
+        },
+        {
+          "type": "obj",
+          "bbox": [
+            0,
+            500,
+            500,
+            750
+          ],
+          "desc": "A water tap with a single falling drop, thick white outline."
+        },
+        {
+          "type": "obj",
+          "bbox": [
+            0,
+            750,
+            500,
+            1000
+          ],
+          "desc": "A flame with two licks, thick white outline."
+        },
+        {
+          "type": "obj",
+          "bbox": [
+            500,
+            0,
+            1000,
+            250
+          ],
+          "desc": "A six-armed snowflake, thick white outline."
+        },
+        {
+          "type": "obj",
+          "bbox": [
+            500,
+            250,
+            1000,
+            500
+          ],
+          "desc": "A round bomb with a short lit sparking fuse, thick white outline."
+        },
+        {
+          "type": "obj",
+          "bbox": [
+            500,
+            500,
+            1000,
+            750
+          ],
+          "desc": "A funnel with three droplets falling into it, thick white outline."
+        },
+        {
+          "type": "obj",
+          "bbox": [
+            500,
+            750,
+            1000,
+            1000
+          ],
+          "desc": "A circular arrow forming almost a full circle, thick white outline."
+        }
+      ]
+    }
+  },
+  "cut": [
+    {
+      "name": "grab",
+      "out": "icons/grab.png",
+      "kind": "line",
+      "cutPx": 128,
+      "bbox": [
+        0,
+        0,
+        500,
+        250
+      ]
+    },
+    {
+      "name": "spawn",
+      "out": "icons/spawn.png",
+      "kind": "line",
+      "cutPx": 128,
+      "bbox": [
+        0,
+        250,
+        500,
+        500
+      ]
+    },
+    {
+      "name": "pour",
+      "out": "icons/pour.png",
+      "kind": "line",
+      "cutPx": 128,
+      "bbox": [
+        0,
+        500,
+        500,
+        750
+      ]
+    },
+    {
+      "name": "heat",
+      "out": "icons/heat.png",
+      "kind": "line",
+      "cutPx": 128,
+      "bbox": [
+        0,
+        750,
+        500,
+        1000
+      ]
+    },
+    {
+      "name": "cool",
+      "out": "icons/cool.png",
+      "kind": "line",
+      "cutPx": 128,
+      "bbox": [
+        500,
+        0,
+        1000,
+        250
+      ]
+    },
+    {
+      "name": "bomb",
+      "out": "icons/bomb.png",
+      "kind": "line",
+      "cutPx": 128,
+      "bbox": [
+        500,
+        250,
+        1000,
+        500
+      ]
+    },
+    {
+      "name": "absorb",
+      "out": "icons/absorb.png",
+      "kind": "line",
+      "cutPx": 128,
+      "bbox": [
+        500,
+        500,
+        1000,
+        750
+      ]
+    },
+    {
+      "name": "reset",
+      "out": "icons/reset.png",
+      "kind": "line",
+      "cutPx": 128,
+      "bbox": [
+        500,
+        750,
+        1000,
+        1000
+      ]
+    }
+  ]
+}

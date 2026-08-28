@@ -1,0 +1,36 @@
+{
+  "high_level_description": "A clean graphic design layout presenting a set of minimalist UI vector icons and color swatches for a mobile app, organized on a dark grid.",
+  "style_description": {
+    "aesthetics": "minimalist, flat design, precise vector lines, high contrast, clean workspace",
+    "lighting": "even, diffuse, flat presentation graphics",
+    "medium": "graphic_design",
+    "art_style": "flat vector design, clean white lines, subtle colored accents, flat black background",
+    "color_palette": ["#121824", "#FFFFFF", "#2E3B4E", "#4E5D78", "#FFD166"]
+  },
+  "compositional_deconstruction": {
+    "background": "A solid black background.",
+    "elements": [
+      {
+        "type": "text",
+        "bbox": [50, 200, 100, 800],
+        "text": "SANDBLASTER TOY UI ICONS",
+        "desc": "Clean, bold, white sans-serif title text centered at the top."
+      },
+      {
+        "type": "obj",
+        "bbox": [150, 100, 450, 900],
+        "desc": "A row of 6 clean toolbar icons: Grab (a simple open hand outline), Spawn (a plus sign inside a circle), Gravity (a compass face with a downward arrow), Heat (a single stylized flame outline), Pour (a modern water faucet with a falling drop), and Bomb (a circular cartoon bomb with a sparkling fuse). All icons are drawn with a consistent white outline."
+      },
+      {
+        "type": "obj",
+        "bbox": [500, 150, 650, 850],
+        "desc": "A row of 5 shape selection icons: a circle, a square, a diamond, a wavy rope line, and a balloon shape with a tiny knot at the bottom, all rendered as sleek white vector outlines."
+      },
+      {
+        "type": "obj",
+        "bbox": [700, 100, 900, 900],
+        "desc": "A grid of 12 circular material swatches. Each circle represents a material with subtle stylized patterns inside: dark grey rock, brown wood-grain, semi-transparent glossy glass, wobbly orange jelly, ice crystal pattern, shiny silver metal, and wavy blue water."
+      }
+    ]
+  }
+}

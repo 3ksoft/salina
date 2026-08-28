@@ -1,0 +1,49 @@
+# dependencies (bun install)
+prototype
+node_modules
+inatory
+cloned
+assets/ideogram
+
+# output
+out
+dist
+artifacts/
+*.tgz
+
+# code coverage
+coverage
+*.lcov
+
+# raporty błędów z toy (POST /api/error-report)
+packages/toy/error-reports/
+
+# logs
+logs
+_.log
+report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
+
+# dotenv environment variable files
+.env
+.env.development.local
+.env.test.local 
+.env.production.local
+.env.local
+
+# caches
+.eslintcache
+.cache
+.codegraph/
+*.tsbuildinfo
+
+# IntelliJ based IDEs
+.idea
+
+# Finder (MacOS) folder config
+.DS_Store
+.pod
+auto-imports.d.ts
+components.d.ts
+data
+assets/
+src/test/results

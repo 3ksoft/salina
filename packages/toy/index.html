@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="pl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <title>Salina Toy</title>
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-tap-highlight-color: transparent;
+      }
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #0b0e14;
+        color: #dde3ee;
+        font-family: system-ui, sans-serif;
+        overscroll-behavior: none;
+      }
+      #app {
+        /* Pełny ekran: GUI to 4 rogowe pigułki (koncept concepts/), nie stały pasek. */
+        position: fixed;
+        inset: 0;
+      }
+      #app canvas {
+        touch-action: none;
+      }
+      /* === CornerMenu: 4 rogi === */
+      .corner-menu {
+        position: fixed;
+        display: flex;
+        gap: 8px;
+        z-index: 10;
+      }
+      .cm-left { left: calc(10px + env(safe-area-inset-left)); flex-direction: row; }
+      .cm-right { right: calc(10px + env(safe-area-inset-right)); flex-direction: row-reverse; }
+      .cm-bottom { bottom: calc(10px + env(safe-area-inset-bottom)); align-items: flex-end; }
+      .cm-top { top: calc(10px + env(safe-area-inset-top)); align-items: flex-start; }
+      .cm-pill,
+      .cm-btn {
+        width: 52px;
+        height: 52px;
+        border: 2px solid rgba(53, 195, 221, 0.25);
+        border-radius: 14px;
+        background: rgba(20, 26, 38, 0.85);
+        backdrop-filter: blur(6px);
+        cursor: pointer;
+        padding: 0;
+        flex: none;
+      }
+      .cm-pill.open { border-color: #35c3dd; }
+      .cm-pill img,
+      .cm-btn img {
+        display: block;
+        width: 26px;
+        height: 26px;
+        margin: 0 auto;
+        pointer-events: none;
+      }
+      .cm-swatch { border-radius: 50%; overflow: hidden; }
+      .cm-swatch img { width: 40px; height: 40px; }
+      .cm-btn.disabled { opacity: 0.3; }
+      .cm-hidden { display: none; }
+      /* Orientacja pionowa (dolne rogi): panel kolumną nad pillem, warianty poziomo. */
+      .corner-menu.cm-vertical { flex-direction: column-reverse; }
+      .cm-vertical.cm-left { align-items: flex-start; }
+      .cm-vertical.cm-right { align-items: flex-end; }
+      .cm-vertical .cm-row { flex-direction: column-reverse; }
+      .cm-vertical .cm-panel { max-width: none; max-height: calc(100vh - 150px); overflow-y: auto; overflow-x: visible; }
+      .cm-vertical.cm-left .cm-col { flex-direction: row-reverse; }
+      .cm-vertical.cm-right .cm-col { flex-direction: row; }
+      /* Panel bez własnej ramki/paddingu — przyciski w jednej linii z pillem. */
+      .cm-panel {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        max-width: calc(100vw - 90px);
+        overflow-x: auto;
+        scrollbar-width: none; /* swipe przewija, pasek zbędny */
+      }
+      .cm-panel::-webkit-scrollbar { display: none; }
+      .cm-bottom .cm-panel { flex-direction: column-reverse; }
+      .cm-row { display: flex; gap: 8px; }
+      .cm-bottom .cm-row { align-items: flex-end; }
+      .cm-top .cm-row { align-items: flex-start; }
+      .cm-right .cm-row { flex-direction: row-reverse; }
+      .cm-col { display: flex; flex-direction: column; gap: 8px; }
+      .cm-top .cm-col { flex-direction: column-reverse; }
+
+      #hud {
+        /* Dół, POD rozwijanymi menu (z-index niżej) — nie gryzie się z materiałami. */
+        position: fixed;
+        bottom: calc(14px + env(safe-area-inset-bottom));
+        left: 50%;
+        color:red;
+        transform: translateX(-50%);
+        font-size: 15px;
+        opacity: 1;
+        z-index: 5;
+        text-align: right;
+        pointer-events: none;
+        white-space: pre-line;
+      }
+      #error {
+        position: fixed;
+        inset: 12% 6% auto 6%;
+        padding: 16px;
+        border-radius: 12px;
+        background: #3a1420;
+        color: #ffb3c0;
+        font-size: 14px;
+        display: none;
+        z-index: 20;
+      }
+      #error pre {
+        -webkit-user-select: text;
+        user-select: text;
+      }
+      #loader {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        background: #0b0e14;
+        z-index: 15;
+      }
+      #loader .bar {
+        width: min(70vw, 280px);
+        height: 6px;
+        border-radius: 3px;
+        background: #1c2436;
+        overflow: hidden;
+      }
+      #loader .bar > div {
+        height: 100%;
+        width: 0%;
+        border-radius: 3px;
+        background: #35c3dd;
+        transition: width 0.15s;
+      }
+      #loader .label {
+        font-size: 12px;
+        opacity: 0.65;
+        font-variant-numeric: tabular-nums;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="cm-materials" class="corner-holder"></div>
+    <div id="cm-shapes" class="corner-holder"></div>
+    <div id="cm-tools" class="corner-holder"></div>
+    <div id="cm-system" class="corner-holder"></div>
+    <div id="hud"></div>
+    <div id="error"></div>
+    <div id="loader">
+      <div style="font-size: 28px">🧂</div>
+      <div class="bar"><div id="loader-fill"></div></div>
+      <div class="label" id="loader-label">starting…</div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

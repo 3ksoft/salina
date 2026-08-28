@@ -1,0 +1,136 @@
+// Metadane pól SimulationParams do panelu strojenia (F1) w sandboxie.
+//
+// ŹRÓDŁO PRAWDY dla ZBIORU pól = `SimulationParamsDefaults` w packages/schema/src/schema.ts
+// (dokładnie te pola serializuje codec). Dzięki temu KAŻDY nowy param dodany do schematu
+// pojawia się w panelu automatycznie — nie trzeba go dopisywać tutaj.
+//
+// Ten plik dokłada tylko cienki OVERLAY czysto-UI (kategoria, min/max/step, editor:"bool"),
+// której goły schemat ("f32"/"u32") nie niesie. Pole bez wpisu w overlayu i tak się renderuje
+// (kategoria "Other", typ zgadnięty z nazwy) — brak wpisu = brak polotu UI, nie znikające pole.
+
+import { SimulationParamsDefaults } from "../../../schema/src/schema";
+
+export interface FieldMeta {
+  /** Nazwa pola == klucz w SimulationParams. */
+  name: string;
+  /** Grupa w UI. */
+  category?: string;
+  /** Typ schematu (f32/u32/...) — steruje wyborem kontrolki w SchemaField. */
+  type: string;
+  /** Override kontrolki (np. u32 wystawione jako "bool" → checkbox). */
+  editor?: string;
+  description?: string;
+  min?: number;
+  max?: number;
+  step?: number;
+  default?: unknown;
+}
+
+/** Wpis overlayu: wszystko poza `name` (name bierzemy z klucza schematu). */
+type Hint = Omit<FieldMeta, "name">;
+
+const f32 = (category: string, extra: Partial<Hint> = {}): Hint => ({
+  category,
+  type: "f32",
+  ...extra,
+});
+const u32 = (category: string, extra: Partial<Hint> = {}): Hint => ({
+  category,
+  type: "u32",
+  ...extra,
+});
+const bool = (category: string): Hint => ({ category, type: "u32", editor: "bool" });
+
+// Pola wewnętrzne / plumbing — nie pokazujemy ich w panelu strojenia.
+const HIDDEN = new Set(["worldBounds", "isPaused", "phase"]);
+
+// Overlay UI-hintów. Klucz == nazwa pola w SimulationParams.
+const HINTS: Record<string, Hint> = {
+  // Solver
+  substeps: u32("Solver", { min: 1, max: 32, step: 1 }),
+  constraintIterations: u32("Solver", { min: 1, max: 32, step: 1 }),
+  collisionIterations: u32("Solver", { min: 1, max: 32, step: 1 }),
+  dt: f32("Solver", { min: 0.001, max: 0.05, step: 0.001 }),
+  globalDamping: f32("Solver", { min: 0, max: 1, step: 0.01 }),
+
+  // MPM
+  mpmDamping: f32("MPM", { min: 0, max: 1, step: 0.01 }),
+  mpmGasDamping: f32("MPM", { min: 0, max: 1, step: 0.01 }),
+  mpmDrag: f32("MPM", { min: 0, max: 5, step: 0.01 }),
+  mpmFluidDiffusion: f32("MPM", {
+    min: 0,
+    max: 2,
+    step: 0.01,
+    description: "Density-gradient particle shifting for fluids; redistributes samples without adding velocity",
+  }),
+  jMin: f32("MPM Volume", {
+    min: 0.01,
+    max: 1,
+    step: 0.01,
+    description: "Minimum relative volume J; lower values allow stronger compression",
+  }),
+  jMax: f32("MPM Volume", {
+    min: 1,
+    max: 5,
+    step: 0.01,
+    description: "Maximum relative volume J; limits expansion",
+  }),
+  jRelaxationRate: f32("MPM Volume", {
+    min: 0,
+    max: 20,
+    step: 0.1,
+    description: "Gas volume recovery, granular compaction and fluid density-anchor rate (J pulled down to measured grid density when over-packed)",
+  }),
+
+  // MPM ↔ XPBD coupling (twardość reakcji cząstka MPM ↔ krawędź mesh XPBD)
+  mpmXpbdStiffness: f32("MPM ↔ XPBD", {
+    min: 0,
+    max: 500,
+    step: 1,
+    description: "Contact response per unit penetration",
+  }),
+  mpmXpbdMaxForce: f32("MPM ↔ XPBD", {
+    min: 0,
+    max: 2000,
+    step: 10,
+    description: "Safety cap for force transferred from one MPM contact to XPBD",
+  }),
+  mpmXpbdGasResponse: f32("MPM ↔ XPBD", {
+    min: 0,
+    max: 5,
+    step: 0.05,
+    description: "Penetration recovery scale for gas contacts",
+  }),
+  mpmXpbdFluidResponse: f32("MPM ↔ XPBD", {
+    min: 0,
+    max: 5,
+    step: 0.05,
+    description: "Penetration recovery scale for liquid contacts",
+  }),
+  mpmXpbdSolidResponse: f32("MPM ↔ XPBD", {
+    min: 0,
+    max: 5,
+    step: 0.05,
+    description: "Penetration recovery scale for solid and frozen MPM contacts",
+  }),
+
+  // Toggles
+  enableReactions: bool("Toggles"),
+  enableDistanceConstraints: bool("Toggles"),
+  enableBendingConstraints: bool("Toggles"),
+  enableAreaConstraints: bool("Toggles"),
+  enableAnchorConstraints: bool("Toggles"),
+};
+
+// Zgadywanie typu dla pól spoza overlayu: enable* → checkbox, reszta → liczba.
+const inferHint = (name: string): Hint =>
+  name.startsWith("enable")
+    ? { category: "Other", type: "u32", editor: "bool" }
+    : { category: "Other", type: "f32" };
+
+// Zbiór + kolejność pól bierzemy ze schematu (klucze defaultów). Overlay dokłada polot UI.
+export const SimulationParamsMeta: { fields: FieldMeta[] } = {
+  fields: Object.keys(SimulationParamsDefaults)
+    .filter((name) => !HIDDEN.has(name))
+    .map((name) => ({ name, ...(HINTS[name] ?? inferHint(name)) })),
+};

@@ -1,0 +1,227 @@
+@compute @workgroup_size(64)
+fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
+    let state = unpack_words_to_simulation_state(state_raw);
+    // Bound po `arrayLength` — empty sloty w buforze są
+    // zerami, czyli tag=0. Bez tag-checka poniżej każdy
+    // unused slot ściągałby particle 0 do origin (efekt: pionowy spike z meshu).
+    let orderIdx = id.x;
+    if (orderIdx >= state.constraintCount) { return; }
+    let i = constraint_order[state.constraintOffset + orderIdx];
+    if (i >= arrayLength(&constraints)) { return; }
+    let c = constraints[i];
+    let tag = get_constraint_tag(c);
+
+    if (tag == ConstraintTag_BendingConstraint) {
+        // BendingConstraint
+        if (simulation.params.enableBendingConstraints == 0u) { return; }
+        var bc = unpack_constraint_as_bending_constraint(c);
+        if (bc.broken || bc.color != state.phase) { return; }
+
+        let ia = bc.idxA; let ib = bc.idxB; let ic = bc.idxC;
+        // Unpack RAZ per wątek — invMass/materiały liczone z lokalnych kopii.
+        var pA = unpack_particle(particles[ia]);
+        var pB = unpack_particle(particles[ib]);
+        var pC = unpack_particle(particles[ic]);
+        let wA = invMassOfParticle(pA); let wB = invMassOfParticle(pB); let wC = invMassOfParticle(pC);
+        let mA = materialOfParticle(pA); let mB = materialOfParticle(pB); let mC = materialOfParticle(pC);
+        let matScales = (materialScalesVec(mA) + materialScalesVec(mB) + materialScalesVec(mC)) / 3.0;
+        let alpha = bc.compliance * matScales.x / (simulation.params.dt * simulation.params.dt);
+        let dx0 = pA.pos.x - pB.pos.x;
+        let dy0 = pA.pos.y - pB.pos.y;
+        let dx1 = pC.pos.x - pB.pos.x;
+        let dy1 = pC.pos.y - pB.pos.y;
+        let len0Sq = dx0*dx0 + dy0*dy0;
+        let len1Sq = dx1*dx1 + dy1*dy1;
+        if (len0Sq < 1e-12 || len1Sq < 1e-12) { return; }
+
+        let angle = atan2(dx0*dy1 - dy0*dx1, dx0*dx1 + dy0*dy1);
+        var diff = angle - bc.restValue;
+        let PI = 3.14159265359;
+        while (diff > PI) { diff -= 2.0 * PI; }
+        while (diff < -PI) { diff += 2.0 * PI; }
+
+        let g_ix = dy0 / len0Sq; let g_iy = -dx0 / len0Sq;
+        let g_kx = -dy1 / len1Sq; let g_ky = dx1 / len1Sq;
+        let g_jx = -g_ix - g_kx; let g_jy = -g_iy - g_ky;
+        let sumGradW = wA*(g_ix*g_ix + g_iy*g_iy) + wC*(g_kx*g_kx + g_ky*g_ky) + wB*(g_jx*g_jx + g_jy*g_jy);
+        if (sumGradW < 1e-12) { return; }
+
+        // XPBD: Δλ = (−C − α̃λ)/(Σw|∇C|² + α̃); λ akumulowany przez iteracje substepu
+        // (reset w countConstraintRefs). Bez −α̃λ sztywność rosła z liczbą iteracji.
+        let dLambda = (-diff - alpha * bc.lambda) / (sumGradW + alpha);
+        bc.lambda += dLambda;
+        pA.pos.x += wA * dLambda * g_ix; pA.pos.y += wA * dLambda * g_iy;
+        pC.pos.x += wC * dLambda * g_kx; pC.pos.y += wC * dLambda * g_ky;
+        pB.pos.x += wB * dLambda * g_jx; pB.pos.y += wB * dLambda * g_jy;
+        particles[ia] = pack_particle(pA);
+        particles[ib] = pack_particle(pB);
+        particles[ic] = pack_particle(pC);
+
+        let effBreakThreshold = bc.breakThreshold * matScales.y;
+        if (effBreakThreshold > 0.0) {
+            let fracture = (fractureScalesVec(mA) + fractureScalesVec(mB) + fractureScalesVec(mC)) / 3.0;
+            let wetSum = f32(pA.wetness) + f32(pB.wetness) + f32(pC.wetness);
+            let wet = wetSum / (3.0 * 255.0);
+            let eff_thresh = effBreakThreshold * (1.0 - wet * 0.7);
+            var orig = bc.originalRest;
+            if (orig == 0.0) { orig = bc.restValue; }
+            var total_diff = angle - orig;
+            while (total_diff > PI) { total_diff -= 2.0 * PI; }
+            while (total_diff < -PI) { total_diff += 2.0 * PI; }
+            let overload = max(abs(total_diff) / max(eff_thresh, 1e-6) - 1.0, 0.0);
+            bc.damage = clamp(bc.damage + overload * fracture.z * fractureStepDt()
+                              - select(fracture.w * fractureStepDt(), 0.0, overload > 0.0), 0.0, 1.0);
+            if (bc.damage >= 1.0) {
+                bc.broken = true;
+            } else if (abs(diff) > eff_thresh * matScales.z) {
+                bc.restValue += diff * matScales.w * simulation.params.dt;
+            }
+        }
+        constraints[i] = pack_constraint_from_bending_constraint(bc);
+
+    } else if (tag == ConstraintTag_AreaConstraint) {
+        // AreaConstraint
+        if (simulation.params.enableAreaConstraints == 0u) { return; }
+        var ac = unpack_constraint_as_area_constraint(c);
+        if (ac.broken || ac.color != state.phase) { return; }
+
+        let ia = ac.idxA; let ib = ac.idxB; let ic = ac.idxC;
+        var pA = unpack_particle(particles[ia]);
+        var pB = unpack_particle(particles[ib]);
+        var pC = unpack_particle(particles[ic]);
+        let wA = invMassOfParticle(pA); let wB = invMassOfParticle(pB); let wC = invMassOfParticle(pC);
+        let mA = materialOfParticle(pA); let mB = materialOfParticle(pB); let mC = materialOfParticle(pC);
+        let matScales = (materialScalesVec(mA) + materialScalesVec(mB) + materialScalesVec(mC)) / 3.0;
+        let alpha = ac.compliance * matScales.x / (simulation.params.dt * simulation.params.dt);
+        let currentArea = 0.5 * ((pB.pos.x-pA.pos.x)*(pC.pos.y-pA.pos.y) - (pB.pos.y-pA.pos.y)*(pC.pos.x-pA.pos.x));
+        let C_val = currentArea - ac.restValue;
+        let gradA = vec2<f32>(0.5*(pB.pos.y-pC.pos.y), 0.5*(pC.pos.x-pB.pos.x));
+        let gradB = vec2<f32>(0.5*(pC.pos.y-pA.pos.y), 0.5*(pA.pos.x-pC.pos.x));
+        let gradC = vec2<f32>(0.5*(pA.pos.y-pB.pos.y), 0.5*(pB.pos.x-pA.pos.x));
+        let sumGradW = wA*dot(gradA,gradA) + wB*dot(gradB,gradB) + wC*dot(gradC,gradC);
+        if (sumGradW < 1e-12) { return; }
+
+        // XPBD: pełna forma z akumulacją λ (patrz komentarz w gałęzi bending).
+        let dLambda = (-C_val - alpha * ac.lambda) / (sumGradW + alpha);
+        ac.lambda += dLambda;
+        pA.pos += wA * dLambda * gradA;
+        pB.pos += wB * dLambda * gradB;
+        pC.pos += wC * dLambda * gradC;
+        particles[ia] = pack_particle(pA);
+        particles[ib] = pack_particle(pB);
+        particles[ic] = pack_particle(pC);
+
+        let effBreakThreshold = ac.breakThreshold * matScales.y;
+        if (effBreakThreshold > 0.0) {
+            let fracture = (fractureScalesVec(mA) + fractureScalesVec(mB) + fractureScalesVec(mC)) / 3.0;
+            let wet = (f32(pA.wetness) + f32(pB.wetness) + f32(pC.wetness)) / (3.0 * 255.0);
+            let eff_thresh = effBreakThreshold * fracture.y * (1.0 - wet * 0.7);
+            var orig = ac.originalRest;
+            if (orig == 0.0) { orig = ac.restValue; }
+            let inv_orig = 1.0 / max(abs(orig), 1e-6);
+            let overload = max(abs(currentArea - orig) * inv_orig / max(eff_thresh, 1e-6) - 1.0, 0.0);
+            let neighborDamage = max(f32(pA.damage), max(f32(pB.damage), f32(pC.damage))) / 255.0;
+            let propagated = neighborDamage * getConstraintPropagationRate(ia, ib, ic);
+            ac.damage = clamp(ac.damage + (overload * fracture.z + propagated) * fractureStepDt()
+                              - select(fracture.w * fractureStepDt(), 0.0, overload > 0.0 || propagated > 0.0), 0.0, 1.0);
+            if (ac.damage >= 1.0) {
+                ac.broken = true;
+            } else if (abs(C_val) * inv_orig > eff_thresh * matScales.z) {
+                ac.restValue += C_val * matScales.w * simulation.params.dt;
+            }
+        }
+        constraints[i] = pack_constraint_from_area_constraint(ac);
+
+    } else if (tag == ConstraintTag_DistanceConstraint) {
+        // DistanceConstraint
+        if (simulation.params.enableDistanceConstraints == 0u) { return; }
+        var dc = unpack_constraint_as_distance_constraint(c);
+        if (dc.broken || dc.color != state.phase) { return; }
+
+        let ia = dc.idxA; let ib = dc.idxB;
+        var pA = unpack_particle(particles[ia]);
+        var pB = unpack_particle(particles[ib]);
+        let wA = invMassOfParticle(pA); let wB = invMassOfParticle(pB);
+        let mA = materialOfParticle(pA); let mB = materialOfParticle(pB);
+        let matScales = (materialScalesVec(mA) + materialScalesVec(mB)) * 0.5;
+        let alpha = dc.compliance * matScales.x / (simulation.params.dt * simulation.params.dt);
+        let d = pA.pos - pB.pos;
+        let dist = length(d);
+        if (dist < 1e-6) { return; }
+        let n = d / dist;
+        let C_val = dist - dc.restValue;
+        let wSum = wA + wB;
+        if (wSum + alpha <= 0.0) { return; }
+
+        // XPBD: pełna forma z akumulacją λ (patrz komentarz w gałęzi bending).
+        let dLambda = (-C_val - alpha * dc.lambda) / (wSum + alpha);
+        dc.lambda += dLambda;
+        pA.pos += n * (dLambda * wA);
+        pB.pos -= n * (dLambda * wB);
+        particles[ia] = pack_particle(pA);
+        particles[ib] = pack_particle(pB);
+
+        let effBreakThreshold = dc.breakThreshold * matScales.y;
+        if (effBreakThreshold > 0.0) {
+            let fracture = (fractureScalesVec(mA) + fractureScalesVec(mB)) * 0.5;
+            let wet = (f32(pA.wetness) + f32(pB.wetness)) / (2.0 * 255.0);
+            let dmgProp = 0.5 * (mA.damagePropagation + mB.damagePropagation);
+            let dmg = (f32(pA.damage) + f32(pB.damage)) / (2.0 * 255.0);
+            let eff_thresh = effBreakThreshold * (1.0 - wet * 0.7) * (1.0 - dmg * 0.9 * dmgProp);
+            var orig = dc.originalRest;
+            if (orig <= 1e-6) { orig = dc.restValue; }
+            let inv_orig = 1.0 / orig;
+            let stretchStrain = max((dist - orig) * inv_orig, 0.0);
+            let compressionStrain = max((orig - dist) * inv_orig, 0.0);
+            let stretchUtilization = stretchStrain / max(eff_thresh, 1e-6);
+            let compressionUtilization = compressionStrain / max(eff_thresh * max(fracture.x, 1e-3), 1e-6);
+            let overload = max(max(stretchUtilization, compressionUtilization) - 1.0, 0.0);
+            dc.damage = clamp(dc.damage + overload * fracture.z * fractureStepDt()
+                              - select(fracture.w * fractureStepDt(), 0.0, overload > 0.0), 0.0, 1.0);
+            if (dc.damage >= 1.0) {
+                dc.broken = true;
+                constraints[i] = pack_constraint_from_distance_constraint(dc);
+                pA.damage = 255u;
+                pB.damage = 255u;
+                particles[ia] = pack_particle(pA);
+                particles[ib] = pack_particle(pB);
+                return;
+            }
+            if (C_val > 0.0) {
+                if (C_val * inv_orig > eff_thresh * matScales.z) {
+                    dc.restValue += C_val * matScales.w * simulation.params.dt;
+                }
+            } else {
+                let crush_threshold = eff_thresh * matScales.z * 0.5;
+                if (abs(C_val) * inv_orig > crush_threshold) {
+                    dc.restValue += C_val * matScales.w * simulation.params.dt;
+                }
+            }
+        }
+        constraints[i] = pack_constraint_from_distance_constraint(dc);
+
+    } else if (tag == ConstraintTag_AnchorConstraint) {
+        // AnchorConstraint
+        if (simulation.params.enableAnchorConstraints == 0u) { return; }
+        var ac = unpack_constraint_as_anchor_constraint(c);
+        if (ac.broken || ac.color != state.phase) { return; }
+
+        let ia = ac.idxA;
+        var pA = unpack_particle(particles[ia]);
+        let wA = invMassOfParticle(pA);
+        let matScales = materialScalesVec(materialOfParticle(pA));
+        let alpha = ac.compliance * matScales.x / (simulation.params.dt * simulation.params.dt);
+        let d = pA.pos - ac.pos;
+        let dist = length(d);
+        if (dist < 1e-6) { return; }
+        let n = d / dist;
+        let C_val = dist;
+        if (wA + alpha <= 0.0) { return; }
+        // XPBD: pełna forma z akumulacją λ (patrz komentarz w gałęzi bending).
+        let dLambda = (-C_val - alpha * ac.lambda) / (wA + alpha);
+        ac.lambda += dLambda;
+        pA.pos += n * dLambda * wA;
+        particles[ia] = pack_particle(pA);
+        constraints[i] = pack_constraint_from_anchor_constraint(ac);
+    }
+}

@@ -1,0 +1,2009 @@
+import * as S from "../util";
+import {
+  ENGINE,
+  DEFAULT_SOLID_MATERIALS,
+  DEFAULT_FLUID_MATERIALS,
+  DEFAULT_GAS_MATERIALS,
+} from "../util";
+
+const QUERY_PIPELINES = new Set<keyof S.PhysicsPipelines>([
+  "processQueriesMpm",
+  "processQueriesXpbd",
+]);
+
+import { RadixSort } from "../util/RadixSort";
+
+export interface PhysicsInitOptions {
+  enableQueries?: boolean;
+  enableAudioSignals?: boolean;
+}
+
+export interface PhysicsAudioImpact {
+  pos: [number, number];
+  energy: number;
+  material: number;
+  groupId: number;
+}
+
+export interface P2gWorkgroupStats {
+  total: number;
+  shared: number;
+  fallback: number;
+}
+
+type AudioReadbackSlot = { buffer: GPUBuffer; pending: boolean };
+
+const createDefaultSimulation = (): S.Simulation => {
+  const emptyArray = (length: number): (typeof S.none)[] => Array(length).fill({ kind: "none" });
+
+  // Musi odpowiadać indeksom wygenerowanego MpmType (unia jest sortowana przez schema-pop).
+  // Object.values({ ...gases, ...fluids }) grupował materiały według źródłowych obiektów,
+  // przez co prawie każdy typ poza `co` i `water` czytał parametry innego materiału.
+  const mpmMaterials: S.MpmMaterial[] = [
+    DEFAULT_GAS_MATERIALS.co,
+    DEFAULT_FLUID_MATERIALS.gravel,
+    DEFAULT_FLUID_MATERIALS.junk,
+    DEFAULT_FLUID_MATERIALS.lava,
+    DEFAULT_GAS_MATERIALS.methane,
+    DEFAULT_GAS_MATERIALS.nitrogen,
+    DEFAULT_FLUID_MATERIALS.oil,
+    DEFAULT_GAS_MATERIALS.oxygen,
+    DEFAULT_FLUID_MATERIALS.splinter,
+    DEFAULT_GAS_MATERIALS.steam,
+    DEFAULT_FLUID_MATERIALS.water,
+  ];
+
+  // Analogicznie do MPM: shader indeksuje xpbd_materials[particle.material] wartością enuma
+  // SolidType (schema-pop sortuje ALFABETYCZNIE), a Object.values(DEFAULT_SOLID_MATERIALS) dawał
+  // kolejność DEKLARACJI → jello(enum 2) czytał parametry wood(decl 2) = sztywny "klocek", 7/9
+  // materiałów myliło się (tylko rubber/styrofoam trafiały przypadkiem). Jawna lista alfabetyczna.
+  const xpbdMaterials: S.XpbdMaterial[] = [
+    DEFAULT_SOLID_MATERIALS.glass,
+    DEFAULT_SOLID_MATERIALS.ice,
+    DEFAULT_SOLID_MATERIALS.jello,
+    DEFAULT_SOLID_MATERIALS.metal,
+    DEFAULT_SOLID_MATERIALS.plastic,
+    DEFAULT_SOLID_MATERIALS.rock,
+    DEFAULT_SOLID_MATERIALS.rubber,
+    DEFAULT_SOLID_MATERIALS.styrofoam,
+    DEFAULT_SOLID_MATERIALS.wood,
+  ];
+
+  return S.Simulation.assert({
+    absorbers: emptyArray(16),
+    heaters: emptyArray(16),
+    forces: emptyArray(16),
+    params: S.SimulationParamsDefaults,
+    materials: mpmMaterials,
+    xpbd_materials: xpbdMaterials,
+    xpbd_particles: 0,
+  });
+};
+
+export class Physics {
+  private device!: GPUDevice;
+
+  // Struktura symulacji opisywana przez schemę
+  public simulation = createDefaultSimulation();
+  public ready = false;
+
+  // Zasoby buforów GPU wygenerowane przez Buffers.ts
+  public buffers!: S.GpuResources;
+
+  // Bufory stanu i Bind Groupy dla kolorowania grafu XPBD
+  private simulationStateBuffers: GPUBuffer[] = [];
+  private group0States: GPUBindGroup[] = [];
+
+  private endpointLayouts = {} as Record<keyof S.PhysicsPipelines, GPUPipelineLayout>;
+  private endpointGroupLayouts = {} as Record<keyof S.PhysicsPipelines, GPUBindGroupLayout[]>;
+  private endpointBindGroups = {} as Record<keyof S.PhysicsPipelines, GPUBindGroup[]>;
+
+  // Skompilowane potoki obliczeniowe (używamy teraz wygenerowanego typu)
+  private pipelines!: S.PhysicsPipelines;
+
+  // Lekkie tablice stanu na CPU
+  public particles: S.Particle[] = [];
+  public particleCount = 0;
+
+  public constraints: S.Constraint[] = [];
+  public constraintCount = 0;
+  public meshFaces: S.MeshFace[] = [];
+  public meshFaceCount = 0;
+  private meshTopologyDirty = true;
+  private hasBreakableMeshConstraints = false;
+  private faceComponentPhase = 0;
+  private splitAllocatorReadbackPending = false;
+
+  public mpmParticleCount = 0;
+  private mpmWriteCursor = 0;
+  public meshTriangleCount = 0;
+  public zoneCount = 0;
+  // Licznik wykonanych kroków symulacji (nie inkrementuje gdy pauza). Do schedulingu
+  // (SchedulerSystem: enable/disable-on-frame) i wyświetlania w panelu.
+  public frameCount = 0;
+  private nextObjectId = 1;
+
+  public lastTelemetry: S.TelemetryResult | null = null;
+
+  // Resolver pojedynczego query w locie (lupa/inspekcja). onQueriesProcessed rozwiązuje
+  // go wynikiem mpm_result/xpbd_result. Tylko jedno query naraz (chroni isQuerying/activeQueriesCount).
+  private queryResolve: ((r: S.Query | null) => void) | null = null;
+
+  // Kolorowanie grafu więzów
+  private particleColors = Array.from({ length: ENGINE.MAX_PARTICLES }, () => new Set<number>());
+  private colorCounts = new Int32Array(ENGINE.MAX_COLORS);
+  private constraintColorOffsets = new Uint32Array(ENGINE.MAX_COLORS);
+  private constraintColorCounts = new Uint32Array(ENGINE.MAX_COLORS);
+  public maxColor = 0;
+
+  public isQuerying = false;
+  public queriesEnabled = true;
+  public audioSignalsEnabled = false;
+  public onAudioImpacts?: (impacts: PhysicsAudioImpact[]) => void;
+  /** E₀ normalizacji energii impactów (1−exp(−ΣE/E₀)): suma m·v² dająca ~0.63 głośności.
+   * Kalibracja (z bramką prędkości 4.0, 2026-07-21): kamień d≈6 z pół planszy ≈0.4,
+   * metal saturuje ~1.0, styropian ~0.06. Host może nadpisać (toy: tuning.ts). */
+  public audioEnergyReference = 8000;
+  /** Podłoga głośności (po normalizacji): ciche sygnały spoczynkowego jitteru odpadają.
+   * Kalibracja: szum stosu desek ≤0.03, najcichszy realny impact (styropian) ~0.04. */
+  public audioMinEnergy = 0.02;
+  private audioReadbackSlots: AudioReadbackSlot[] = [];
+  private audioReadbackEpoch = 0;
+  private audioGroupCooldown = new Map<number, number>();
+  private xpbdConversionInProgress = false;
+  private orphanScanPending = false;
+  private physicsPaused = false;
+  private orphanScanEpoch = 0;
+
+  // Parametry symulacji (referencja do wewnętrznych parametrów simulation)
+  public params!: S.SimulationParams;
+  public radixSort!: RadixSort;
+  private constraintRadixSort!: RadixSort;
+  private mpmRadixSort!: RadixSort;
+  public collectSpatialStats = false;
+  /** Diagnostyczny przełącznik A/B. Counting jest właściwą ścieżką dla małej domeny gridu XPBD. */
+  public xpbdGridStrategy: "counting" | "radix" = "counting";
+
+  // === REAKTYWNE BUFORY ROBOCZE CPU ( scratchpady ) ===
+  private simulationCpuBuffer = new ArrayBuffer(S.SIZEOF_Simulation);
+  private simulationDataView = new DataView(this.simulationCpuBuffer);
+  private simulationDirty = true;
+
+  private stateCpuBuffer = new ArrayBuffer(S.SIZEOF_SimulationState);
+  private stateDataView = new DataView(this.stateCpuBuffer);
+
+  private queriesCpuBuffer = new ArrayBuffer(S.SIZEOF_Query * 4);
+  private queriesDataView = new DataView(this.queriesCpuBuffer);
+  private activeQueriesCount = 0;
+  public queriesStagingBuffer!: GPUBuffer;
+
+  public constructor() {
+    this.params = this.simulation.params;
+  }
+
+  async init(
+    device: GPUDevice,
+    shaderCode?: Record<string, string>,
+    onProgress?: (done: number, total: number, endpoint: string) => void,
+    options: PhysicsInitOptions = {},
+  ) {
+    this.device = device;
+    this.queriesEnabled = options.enableQueries !== false;
+    this.audioSignalsEnabled = options.enableAudioSignals === true;
+    console.log("[PHYS] init: buffers");
+    this.initBuffers();
+    console.log("[PHYS] init: coloringBuffers");
+    this.initColoringBuffers();
+    console.log("[PHYS] init: endpoint bind groups");
+    this.initStaticBindGroups();
+    console.log("[PHYS] init: pipelines (compiling shaders)");
+    await this.initPipelines(shaderCode, onProgress);
+    if (shaderCode?.radixSort) {
+      this.radixSort = new RadixSort(this.device, S.ENGINE.MAX_PARTICLES);
+      await this.radixSort.init(shaderCode.radixSort);
+      this.constraintRadixSort = new RadixSort(this.device, S.ENGINE.MAX_CONSTRAINTS);
+      await this.constraintRadixSort.init(shaderCode.radixSort);
+      this.mpmRadixSort = new RadixSort(this.device, S.ENGINE.MPM_MAX_PARTICLES);
+      await this.mpmRadixSort.init(shaderCode.radixSort);
+    }
+    console.log("[PHYS] init: pipelines DONE");
+
+    this.ready = true;
+  }
+
+  private initBuffers() {
+    // Tworzenie zunifikowanych buforów WebGPU
+    this.buffers = S.createGpuBuffers(this.device);
+    S.serializeSimulation(this.simulation, this.simulationDataView, 0);
+
+    // 3. Przesłanie danych do GPU za pomocą kolejki
+    this.device.queue.writeBuffer(this.buffers.simulationBuffer, 0, this.simulationCpuBuffer);
+
+    this.queriesStagingBuffer = this.device.createBuffer({
+      label: "queries_staging",
+      size: 4 * S.SIZEOF_Query,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    this.audioReadbackSlots = Array.from({ length: 2 }, (_, i) => ({
+      buffer: this.device.createBuffer({
+        label: `audio_signals_staging_${i}`,
+        size: S.SIZEOF_AudioSignals,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      }),
+      pending: false,
+    }));
+    this.writeInitialAudioSignals();
+  }
+
+  private writeInitialAudioSignals() {
+    const raw = new ArrayBuffer(S.SIZEOF_AudioSignals);
+    S.serializeAudioSignals(
+      {
+        impacts: Array.from({ length: 32 }, () => ({
+          pos: [0, 0],
+          energy: 0,
+          material: 0,
+          groupId: 0,
+        })),
+        enabled: this.audioSignalsEnabled ? 1 : 0,
+        cursor: 0,
+      },
+      new DataView(raw),
+      0,
+    );
+    this.device.queue.writeBuffer(this.buffers.audioSignalsBuffer, 0, raw);
+    this.audioReadbackEpoch++;
+    this.audioGroupCooldown.clear();
+  }
+
+  private initStaticBindGroups() {
+    const dev = this.device;
+    const entries = Object.keys(S.PHYSICS_PIPELINE_BINDINGS) as (keyof S.PhysicsPipelines)[];
+    for (const entry of entries) {
+      if (!this.queriesEnabled && QUERY_PIPELINES.has(entry)) continue;
+      const selected = S.PHYSICS_PIPELINE_BINDINGS[entry];
+      const maxGroup = Math.max(...selected.map(([group]) => group));
+      const layouts: GPUBindGroupLayout[] = [];
+      const bindGroups: GPUBindGroup[] = [];
+      for (let group = 0; group <= maxGroup; group++) {
+        const bindings = selected.filter(([g]) => g === group).map(([, binding]) => binding);
+        const groupEntries =
+          S.PHYSICS_BINDINGS[`group${group}` as keyof typeof S.PHYSICS_BINDINGS] ?? [];
+        const layout = dev.createBindGroupLayout({
+          label: `${String(entry)}_bgl${group}`,
+          entries: groupEntries.filter((item) =>
+            bindings.some((binding) => binding === item.binding),
+          ),
+        });
+        layouts.push(layout);
+        bindGroups.push(
+          dev.createBindGroup({
+            label: `${String(entry)}_bg${group}`,
+            layout,
+            entries: bindings.map((binding) => ({
+              binding,
+              resource: {
+                buffer: this.bindingBuffer(group, binding, this.simulationStateBuffers[0]),
+              },
+            })),
+          }),
+        );
+      }
+      this.endpointLayouts[entry] = dev.createPipelineLayout({
+        label: `${String(entry)}_layout`,
+        bindGroupLayouts: layouts,
+      });
+      this.endpointGroupLayouts[entry] = layouts;
+      this.endpointBindGroups[entry] = bindGroups;
+    }
+
+    const solveLayout = this.endpointGroupLayouts.solveConstraints[0];
+    const solveBindings = S.PHYSICS_PIPELINE_BINDINGS.solveConstraints.filter(
+      ([group]) => group === 0,
+    );
+    this.group0States = this.simulationStateBuffers.map((stateBuffer, color) =>
+      dev.createBindGroup({
+        label: `solveConstraints_bg0_color${color}`,
+        layout: solveLayout,
+        entries: solveBindings.map(([, binding]) => ({
+          binding,
+          resource: { buffer: this.bindingBuffer(0, binding, stateBuffer) },
+        })),
+      }),
+    );
+  }
+
+  private bindingBuffer(group: number, binding: number, stateBuffer: GPUBuffer): GPUBuffer {
+    const buffers: Record<string, GPUBuffer> = {
+      "0:0": this.buffers.simulationBuffer,
+      "0:1": stateBuffer,
+      "0:2": this.buffers.spatialsBuffer,
+      "1:0": this.buffers.particlesBuffer,
+      "1:1": this.buffers.particlesSnapBuffer,
+      "1:2": this.buffers.constraintsBuffer,
+      "1:3": this.buffers.xpbdAccBuffer,
+      "1:4": this.buffers.meshFacesBuffer,
+      "1:5": this.buffers.meshTopologyBuffer,
+      "1:6": this.buffers.structuralDegreeBuffer,
+      "1:7": this.buffers.structuralDegreeSnapshotBuffer,
+      "1:8": this.buffers.xpbdAllocBuffer,
+      "1:9": this.buffers.constraintOrderBuffer,
+      "2:0": this.buffers.mpmParticlesBuffer,
+      "2:1": this.buffers.mpmGridBuffer,
+      "3:0": this.buffers.spatialSortBuffer,
+      "3:1": this.buffers.queriesBuffer,
+      "3:2": this.buffers.spawnRequestBuffer,
+      "3:3": this.buffers.audioSignalsBuffer,
+    };
+    const buffer = buffers[`${group}:${binding}`];
+    if (!buffer) throw new Error(`Missing GPU buffer for binding ${group}:${binding}`);
+    return buffer;
+  }
+
+  private initColoringBuffers() {
+    const dev = this.device;
+    const size = S.SIZEOF_SimulationState;
+
+    for (let i = 0; i < ENGINE.MAX_COLORS; i++) {
+      const buf = dev.createBuffer({
+        label: `simulation_state_color_${i}`,
+        size,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      });
+      this.simulationStateBuffers.push(buf);
+    }
+  }
+
+  private async initPipelines(
+    shaderCode?: Record<string, string>,
+    onProgress?: (done: number, total: number, endpoint: string) => void,
+  ) {
+    // Sekwencyjnie, endpoint po endpoincie (moduł → walidacja → pipeline), z callbackiem
+    // postępu dla loadera UI. Celowo bez równoległości: mobile drivery (Adreno/Safari)
+    // dławią się przy wielu kompilacjach naraz, a sekwencyjnie od razu widać, KTÓRY
+    // pipeline nie przechodzi (Safari rzuca gołe "could not compile" bez nazwy).
+    const endpoints = (
+      Object.keys(S.PHYSICS_PIPELINE_BIND_GROUPS) as (keyof S.PhysicsPipelines)[]
+    ).filter((entry) => this.queriesEnabled || !QUERY_PIPELINES.has(entry));
+    const pipelines = {} as S.PhysicsPipelines;
+    for (let i = 0; i < endpoints.length; i++) {
+      const entryPoint = endpoints[i];
+      onProgress?.(i, endpoints.length, entryPoint);
+      const code = shaderCode?.[entryPoint];
+      if (!code) throw new Error(`Shader code not provided for endpoint: ${entryPoint}`);
+      const module = this.device.createShaderModule({ label: `physics_${entryPoint}`, code });
+      const compilation = await module.getCompilationInfo();
+      const errors = compilation.messages.filter((message) => message.type === "error");
+      if (errors.length > 0) {
+        const details = errors
+          .map((message) => `${message.lineNum}:${message.linePos} ${message.message}`)
+          .join("\n");
+        console.error(`[PHYS] WGSL ${entryPoint} failed:\n${details}`);
+        throw new Error(`Physics WGSL ${entryPoint} failed:\n${details}`);
+      }
+      try {
+        pipelines[entryPoint] = await this.device.createComputePipelineAsync({
+          label: `pipeline_${entryPoint}`,
+          layout: this.endpointLayouts[entryPoint],
+          compute: { module, entryPoint },
+        });
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        console.error(`[PHYS] pipeline ${entryPoint} failed: ${msg}`);
+        throw new Error(`GPU pipeline ${entryPoint} failed: ${msg}`);
+      }
+    }
+    onProgress?.(endpoints.length, endpoints.length, "done");
+    this.pipelines = pipelines;
+  }
+
+  private assignColor(a: number, b: number, c = -1): number {
+    if (b < 0 && c < 0) return 0;
+    let color = 0;
+    const setA = this.particleColors[a];
+    const setB = b >= 0 ? this.particleColors[b] : undefined;
+    const setC = c >= 0 ? this.particleColors[c] : undefined;
+    while (setA?.has(color) || setB?.has(color) || setC?.has(color)) color++;
+    if (color >= ENGINE.MAX_COLORS) {
+      throw new Error(`Constraint coloring exceeded MAX_COLORS=${ENGINE.MAX_COLORS}.`);
+    }
+    setA?.add(color);
+    setB?.add(color);
+    setC?.add(color);
+    this.colorCounts[color]++;
+    while (this.maxColor < ENGINE.MAX_COLORS - 1 && this.colorCounts[this.maxColor + 1] > 0)
+      this.maxColor++;
+    return color;
+  }
+
+  public removeConstraintColor(idx: number) {
+    const c = this.constraints[idx];
+    if (c.kind == "none") return;
+    if (!c || c.idxA < 0) return;
+    const color = c.color;
+    this.particleColors[c.idxA]?.delete(color);
+    if (
+      c.kind === "distance_constraint" ||
+      c.kind === "bending_constraint" ||
+      c.kind === "area_constraint"
+    ) {
+      if (c.idxB >= 0) this.particleColors[c.idxB]?.delete(color);
+    }
+    if (c.kind === "bending_constraint" || c.kind === "area_constraint") {
+      if (c.idxC >= 0) this.particleColors[c.idxC]?.delete(color);
+    }
+    this.colorCounts[color]--;
+    while (this.maxColor > 0 && this.colorCounts[this.maxColor] === 0) this.maxColor--;
+  }
+
+  /** Aktualizuje cel kotwicy (anchor constraint) — grab palcem/myszą. Pisze pojedynczy slot. */
+  public setAnchorPos(idx: number, pos: [number, number]) {
+    if (!this.ready) return;
+    const c = this.constraints[idx];
+    if (!c || c.kind !== "anchor_constraint") return;
+    c.pos = [pos[0], pos[1]];
+    const staging = new ArrayBuffer(S.SIZEOF_Constraint);
+    S.serializeConstraint(c, new DataView(staging), 0);
+    this.device.queue.writeBuffer(
+      this.buffers.constraintsBuffer,
+      idx * S.SIZEOF_Constraint,
+      staging,
+    );
+  }
+
+  /** DEBUG/testy: łamie constraint (broken=true, CPU+GPU) — deterministyczne wyzwalanie
+   * toru fracture/vertex-split bez polegania na dynamice sceny (fracture-check.ts). */
+  public debugBreakConstraint(idx: number) {
+    if (!this.ready) return;
+    const c = this.constraints[idx];
+    if (!c || c.kind === "none" || !("broken" in c)) return;
+    c.broken = true;
+    const staging = new ArrayBuffer(S.SIZEOF_Constraint);
+    S.serializeConstraint(c, new DataView(staging), 0);
+    this.device.queue.writeBuffer(
+      this.buffers.constraintsBuffer,
+      idx * S.SIZEOF_Constraint,
+      staging,
+    );
+  }
+
+  /** Zwalnia slot constraintu (kind=none): kolor, CPU, GPU i indeks kolorów.
+   * Slot NIE jest kompaktowany ani reużywany — wystarcza dla krótkotrwałych anchorów
+   * (grab), których przybywa wolno względem MAX_CONSTRAINTS; reset() czyści wszystko. */
+  public removeConstraint(idx: number) {
+    if (!this.ready) return;
+    const c = this.constraints[idx];
+    if (!c || c.kind === "none") return;
+    this.removeConstraintColor(idx);
+    const none = { kind: "none" } as S.Constraint;
+    this.constraints[idx] = none;
+    const staging = new ArrayBuffer(S.SIZEOF_Constraint);
+    S.serializeConstraint(none, new DataView(staging), 0);
+    this.device.queue.writeBuffer(
+      this.buffers.constraintsBuffer,
+      idx * S.SIZEOF_Constraint,
+      staging,
+    );
+    this.uploadConstraintColorOrder();
+    this.simulationDirty = true;
+  }
+
+  /** Buduje zwarty indeks constraintów per graph color. Solver dispatchuje tylko
+   * odpowiedni fragment tej tablicy zamiast skanować cały bufor dla każdego koloru. */
+  private uploadConstraintColorOrder() {
+    const buckets = Array.from({ length: ENGINE.MAX_COLORS }, () => [] as number[]);
+    for (let i = 0; i < this.constraints.length; i++) {
+      const constraint = this.constraints[i];
+      if (!constraint || constraint.kind === "none") continue;
+      const color = constraint.color;
+      if (color >= 0 && color < ENGINE.MAX_COLORS) buckets[color]!.push(i);
+    }
+
+    const order = new Uint32Array(this.constraintCount);
+    let cursor = 0;
+    for (let color = 0; color < ENGINE.MAX_COLORS; color++) {
+      const bucket = buckets[color]!;
+      this.constraintColorOffsets[color] = cursor;
+      this.constraintColorCounts[color] = bucket.length;
+      order.set(bucket, cursor);
+      cursor += bucket.length;
+    }
+    if (order.length > 0) {
+      this.device.queue.writeBuffer(this.buffers.constraintOrderBuffer, 0, order);
+    }
+  }
+
+  // === GŁÓWNA PĘTLA DISPATCHY OBLICZENIOWYCH ===
+
+  /**
+   * Oznacza że `simulation` (strefy, materiały, params) zostało zmienione na CPU
+   * i wymaga ponownej serializacji + uploadu do GPU przy najbliższym `step()`.
+   * Konsumenci (np. ZoneSystem w sandboxie) mutują `physics.simulation.*` bezpośrednio,
+   * po czym wołają tę metodę.
+   */
+  public markSimulationDirty() {
+    this.simulationDirty = true;
+  }
+
+  public async waitForGpu(): Promise<void> {
+    await this.device.queue.onSubmittedWorkDone();
+  }
+
+  public step(dt: number, isPaused: boolean) {
+    if (!this.ready) return;
+
+    if (isPaused !== this.physicsPaused) {
+      this.physicsPaused = isPaused;
+      // Unieważnia automatyczny readback rozpoczęty przed wciśnięciem pauzy.
+      // Sam mapAsync może się dokończyć, ale nie wolno mu już mutować topologii.
+      this.orphanScanEpoch++;
+    }
+    if (this.xpbdConversionInProgress) return;
+
+    const dev = this.device;
+    const stepSubsteps = Math.max(1, this.params.substeps);
+    const stepSubDt = dt / stepSubsteps;
+
+    if (!isPaused && this.simulation.params.dt !== stepSubDt) {
+      this.simulation.params.dt = stepSubDt;
+      this.simulationDirty = true;
+    }
+
+    if (this.simulationDirty) {
+      S.serializeSimulation(this.simulation, this.simulationDataView, 0);
+      dev.queue.writeBuffer(this.buffers.simulationBuffer, 0, this.simulationCpuBuffer);
+      this.simulationDirty = false;
+    }
+
+    if (this.queriesEnabled && this.activeQueriesCount > 0) {
+      // writeBuffer(buffer, bufferOffset, data, dataOffset, size): 4. arg to OFFSET w źródle,
+      // 5. to rozmiar. Query zapisujemy od bajtu 0 CPU-bufora, więc dataOffset=0, size=liczba slotów.
+      dev.queue.writeBuffer(
+        this.buffers.queriesBuffer,
+        0,
+        this.queriesCpuBuffer,
+        0,
+        this.activeQueriesCount * S.SIZEOF_Query,
+      );
+    }
+
+    const enc = dev.createCommandEncoder();
+    let vertexSplitScheduled = false;
+    if (this.collectSpatialStats) {
+      enc.clearBuffer(
+        this.buffers.spatialSortBuffer,
+        S.SIZEOF_SpatialSortWorkspace - 3 * Uint32Array.BYTES_PER_ELEMENT,
+        3 * Uint32Array.BYTES_PER_ELEMENT,
+      );
+    }
+
+    if (this.meshTopologyDirty && !this.disableFractureMachinery) {
+      enc.clearBuffer(this.buffers.meshTopologyBuffer);
+      this.runCompute(enc, "buildMeshTopology");
+      this.runCompute(enc, "attachMeshTopologyConstraints");
+      this.runCompute(enc, "updateMeshBoundaries");
+      this.faceComponentPhase = 0;
+      this.meshTopologyDirty = false;
+    }
+
+    if (!isPaused) {
+      this.frameCount++;
+      const substeps = stepSubsteps;
+      const subDt = stepSubDt;
+
+      this.uploadStatesAndParams(subDt, subDt);
+
+      for (let s = 0; s < substeps; s++) {
+        // MPM↔XPBD collision skanuje spatial constraint_grid. Odbudowujemy ją co
+        // substep, bo constrainty XPBD mogły przesunąć się w poprzednim przebiegu.
+        this.runCompute(enc, "clearConstraintGrid");
+        this.runCompute(enc, "buildConstraintGrid");
+        this.constraintRadixSort.encodeSortBindings(
+          enc,
+          {
+            buffer: this.buffers.spatialSortBuffer,
+            offset: 0,
+            size: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
+          },
+          {
+            buffer: this.buffers.spatialSortBuffer,
+            offset: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
+            size: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
+          },
+          this.constraintCount,
+        );
+        this.runCompute(enc, "finalizeConstraintGrid");
+        this.runCompute(enc, "buildMpmSortKeys");
+        this.mpmRadixSort.encodeSortBindings(
+          enc,
+          {
+            buffer: this.buffers.spatialSortBuffer,
+            offset: 0,
+            size: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
+          },
+          {
+            buffer: this.buffers.spatialSortBuffer,
+            offset: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
+            size: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
+          },
+          this.mpmParticleCount,
+        );
+        enc.clearBuffer(
+          this.buffers.spatialSortBuffer,
+          S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT * 2,
+          (S.ENGINE.MPM_GRID_SIZE + S.ENGINE.MPM_MAX_PARTICLES + 1) *
+            Uint32Array.BYTES_PER_ELEMENT,
+        );
+        this.runCompute(enc, "finalizeMpmSortRanges");
+        this.runCompute(enc, "compactMpmActiveCells");
+        enc.clearBuffer(this.buffers.mpmGridBuffer);
+
+        // xpbd_acc.forces MUSI być wyczyszczone PRZED solveMpmXpbdCollisions — inaczej reakcja
+        // MPM→XPBD (zapisywana w solveMpmXpbdCollisions) jest kasowana zanim integrate ją przeczyta,
+        // przez co XPBD wcinał się w MPM bez żadnego oporu. Teraz solveMpmXpbdCollisions i
+        // applyZonesXpbd akumulują do świeżego bufora, a integrate czyta ich sumę (i zeruje).
+        enc.clearBuffer(this.buffers.xpbdAccBuffer);
+
+        this.runCompute(enc, "mpmP2g");
+        this.runCompute(enc, "mpmGridSolve");
+        this.runCompute(enc, "mpmG2p");
+        this.runCompute(enc, "solveMpmXpbdCollisions");
+        this.runCompute(enc, "applyZonesMpm");
+
+        // applyZonesXpbd MUSI być PRZED integrate — akumuluje siły do xpbd_acc, które integrate
+        // czyta (i zeruje przez atomicExchange). Wcześniej było po integrate → siła zawsze
+        // czyszczona zanim integrate ją zobaczył (grawitacja/force zones nie działały).
+        this.runCompute(enc, "applyZonesXpbd");
+        // Wszystkie żywe więzy XPBD rozprowadzają ciepło do tego samego akumulatora co kontakt
+        // MPM↔XPBD. integrate stosuje sumę zmian temperatury jednocześnie, bez race condition.
+        this.runCompute(enc, "solveXpbdHeatConduction");
+        this.runCompute(enc, "integrate");
+
+        // Stopień wierzchołka (ile żywych więzów dotyka cząstki) → xpbd_acc.deltas, ZANIM solve
+        // zacznie. Pozwala solveConstraints wyciąć danglery (degree<=1). deltas jest wolne w fazie
+        // constraintów; kolizyjna pętla poniżej i tak czyści je u siebie przed swoim użyciem.
+        const forcesBytes = S.SIZEOF_AtomicVec2i * S.ENGINE.MAX_PARTICLES;
+        const deltasBytes = S.SIZEOF_AtomicVec2i * S.ENGINE.MAX_PARTICLES;
+        enc.clearBuffer(this.buffers.xpbdAccBuffer, forcesBytes, deltasBytes);
+        // countConstraintRefs MUSI zostać (reset λ per substep) — reszta to fracture.
+        if (!this.disableFractureMachinery) this.runCompute(enc, "clearStructuralDegree");
+        this.runCompute(enc, "countConstraintRefs");
+        if (!this.disableFractureMachinery) {
+          this.runCompute(enc, "snapshotStructuralDegree");
+          this.runCompute(enc, "peelDanglingMeshConstraints");
+        }
+
+        if (this.debugFlushBetweenColorDispatches > 0 && this.flushScratchBuffer === null) {
+          this.flushScratchBuffer = this.device.createBuffer({
+            label: "debug_flush_scratch",
+            // Tryb 2 kopiuje aktywne zakresy OBU buforów — scratch na większy z nich.
+            size: Math.max(S.ENGINE.MAX_CONSTRAINTS, S.ENGINE.MAX_PARTICLES) * S.SIZEOF_Constraint,
+            usage: GPUBufferUsage.COPY_DST,
+          });
+        }
+        for (let it = 0; it < this.params.constraintIterations; it++) {
+          for (let color = 0; color <= this.maxColor; color++) {
+            const count = this.constraintColorCounts[color]!;
+            if (count === 0) continue;
+            this.runComputeWithState(
+              enc,
+              "solveConstraints",
+              this.group0States[color],
+              // Dzielnik MUSI zgadzać się z @workgroup_size shadera (override: debug Adreno).
+              Math.ceil(count / (this.dispatchDivisorOverrides["solveConstraints"] ?? 64)),
+            );
+            if (this.debugFlushBetweenColorDispatches === 1) {
+              enc.copyBufferToBuffer(this.buffers.particlesBuffer, 0, this.flushScratchBuffer!, 0, 4);
+            } else if (this.debugFlushBetweenColorDispatches === 2) {
+              enc.copyBufferToBuffer(
+                this.buffers.particlesBuffer, 0, this.flushScratchBuffer!, 0,
+                Math.max(4, this.particleCount * S.SIZEOF_Particle),
+              );
+              enc.copyBufferToBuffer(
+                this.buffers.constraintsBuffer, 0, this.flushScratchBuffer!, 0,
+                Math.max(4, this.constraintCount * S.SIZEOF_Constraint),
+              );
+            }
+          }
+        }
+        if (this.hasBreakableMeshConstraints && !this.disableFractureMachinery) {
+          this.runCompute(enc, "markDeadFaces");
+          this.runCompute(enc, "updateMeshBoundaries");
+        }
+        for (let it = 0; it < this.params.collisionIterations; it++) {
+          enc.copyBufferToBuffer(
+            this.buffers.particlesBuffer,
+            0,
+            this.buffers.particlesSnapBuffer,
+            0,
+            S.ENGINE.MAX_PARTICLES * S.SIZEOF_Particle,
+          );
+
+          enc.clearBuffer(this.buffers.xpbdAccBuffer, forcesBytes, deltasBytes);
+          enc.clearBuffer(this.buffers.spatialsBuffer);
+
+          this.runCompute(enc, "buildGridSnap");
+          if (this.xpbdGridStrategy === "radix") {
+            this.radixSort.encodeSortBindings(
+              enc,
+              {
+                buffer: this.buffers.spatialSortBuffer,
+                offset: 0,
+                size: S.ENGINE.MAX_PARTICLES * Uint32Array.BYTES_PER_ELEMENT,
+              },
+              {
+                buffer: this.buffers.spatialSortBuffer,
+                offset: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
+                size: S.ENGINE.MAX_PARTICLES * Uint32Array.BYTES_PER_ELEMENT,
+              },
+              this.particleCount,
+            );
+            this.runCompute(enc, "finalizeGridSnapRadix");
+          } else {
+            this.runCompute(enc, "scanGridSnap");
+            this.runCompute(enc, "scatterGridSnap");
+          }
+          this.runCompute(enc, "solveMeshCollisions");
+          this.runCompute(enc, "applyMeshDeltas");
+        }
+      }
+
+      // Union-find komponentów ścian rozkładamy na klatki. Reset co 16 klatek
+      // pozwala komponentom się rozdzielić po kolejnym pęknięciu; pomiędzy resetami
+      // jedna para union/compress stopniowo doprowadza etykiety do stanu ustalonego.
+      if (this.hasBreakableMeshConstraints && this.meshFaceCount > 0 && !this.disableFractureMachinery) {
+        if (this.faceComponentPhase === 0) {
+          this.runCompute(enc, "initFaceComponents");
+        }
+        this.runCompute(enc, "unionFaceComponents");
+        this.runCompute(enc, "compressFaceComponents");
+        if (this.faceComponentPhase === 15) {
+          this.runCompute(enc, "initVertexSplit");
+          this.runCompute(enc, "findPrimaryFaceComponents");
+          this.runCompute(enc, "claimVertexSplits");
+          this.runCompute(enc, "planVertexSplit");
+          this.runCompute(enc, "rewriteSplitConstraints");
+          this.runCompute(enc, "applyVertexSplit");
+          this.meshTopologyDirty = true;
+          vertexSplitScheduled = true;
+        }
+        this.faceComponentPhase = (this.faceComponentPhase + 1) % 16;
+      }
+    }
+
+    if (this.queriesEnabled && this.activeQueriesCount > 0) {
+      this.runCompute(enc, "processQueriesMpm");
+      this.runCompute(enc, "processQueriesXpbd");
+      enc.copyBufferToBuffer(
+        this.buffers.queriesBuffer,
+        0,
+        this.queriesStagingBuffer,
+        0,
+        4 * S.SIZEOF_Query,
+      );
+      this.isQuerying = true;
+    }
+
+    let audioReadback: AudioReadbackSlot | undefined;
+    if (this.audioSignalsEnabled && !isPaused && this.frameCount % 3 === 0) {
+      audioReadback = this.audioReadbackSlots.find((slot) => !slot.pending);
+      if (audioReadback) {
+        audioReadback.pending = true;
+        enc.copyBufferToBuffer(
+          this.buffers.audioSignalsBuffer,
+          0,
+          audioReadback.buffer,
+          0,
+          S.SIZEOF_AudioSignals,
+        );
+        // AudioSignals jest auto-sortowane: cursor jest ostatnim u32. Copy jest przed clear,
+        // więc staging dostaje pełny batch, a kolejne klatki rezerwują sloty od zera.
+        enc.clearBuffer(this.buffers.audioSignalsBuffer, S.SIZEOF_AudioSignals - 4, 4);
+      }
+    }
+
+    dev.queue.submit([enc.finish()]);
+    if (audioReadback) void this.readAudioImpacts(audioReadback, this.audioReadbackEpoch);
+    if (vertexSplitScheduled) this.syncGpuAllocatedParticleCount();
+    if (!isPaused && this.meshFaceCount > 0 && this.frameCount % 15 === 0) {
+      this.scanAndConvertOrphanParticles();
+    }
+
+    if (this.queriesEnabled && this.activeQueriesCount > 0) {
+      const countToRead = this.activeQueriesCount;
+      this.activeQueriesCount = 0;
+      this.readQueriesResultsBack(countToRead);
+    }
+  }
+
+  private async readAudioImpacts(slot: AudioReadbackSlot, epoch: number) {
+    try {
+      await slot.buffer.mapAsync(GPUMapMode.READ);
+      const copy = slot.buffer.getMappedRange().slice(0);
+      slot.buffer.unmap();
+      if (epoch !== this.audioReadbackEpoch) return;
+      const snapshot = S.deserializeAudioSignals(new DataView(copy), 0);
+      const count = Math.min(snapshot.cursor >>> 0, 32);
+      if (count === 0) return;
+
+      // GPU emituje SUROWĄ energię kinetyczną kontaktu (m·v² per cząstka). Sumujemy wkłady
+      // per materiał:grupa — suma skaluje się z masą obiektu i szerokością strefy kontaktu
+      // (głaz głośniej niż kamyk, styropian ledwo słyszalny) — i normalizujemy percepcyjnie
+      // 1−exp(−E/E₀): miękkie nasycenie zamiast twardego clampu. E₀ = audioEnergyReference.
+      const merged = new Map<string, { sum: number; best: number; impact: PhysicsAudioImpact }>();
+      for (let i = 0; i < count; i++) {
+        const impact = snapshot.impacts[i];
+        if (!impact || impact.energy <= 0) continue;
+        const key = `${impact.material}:${impact.groupId}`;
+        const entry = merged.get(key);
+        if (!entry) {
+          merged.set(key, {
+            sum: impact.energy,
+            best: impact.energy,
+            impact: {
+              pos: [impact.pos[0], impact.pos[1]],
+              energy: 0,
+              material: impact.material,
+              groupId: impact.groupId,
+            },
+          });
+        } else {
+          entry.sum += impact.energy;
+          if (impact.energy > entry.best) {
+            entry.best = impact.energy;
+            entry.impact.pos = [impact.pos[0], impact.pos[1]];
+          }
+        }
+      }
+      const reference = Math.max(this.audioEnergyReference, 1e-3);
+      const impacts = [...merged.values()]
+        .map(({ sum, impact }) => {
+          impact.energy = 1 - Math.exp(-sum / reference);
+          return impact;
+        })
+        .sort((a, b) => b.energy - a.energy)
+        .filter((impact) => {
+          if (impact.energy < this.audioMinEnergy) return false;
+          const until = this.audioGroupCooldown.get(impact.groupId) ?? 0;
+          if (this.frameCount < until && impact.energy < 0.85) return false;
+          // Ciche impacty rzadziej — resztkowe piki osiadania nie mogą pykać co 0.15 s.
+          this.audioGroupCooldown.set(impact.groupId, this.frameCount + (impact.energy < 0.15 ? 36 : 9));
+          return true;
+        })
+        .slice(0, 4);
+      if (impacts.length > 0) this.onAudioImpacts?.(impacts);
+    } catch (error) {
+      console.warn("[PHYS] audio impact readback failed", error);
+      if (slot.buffer.mapState === "mapped") slot.buffer.unmap();
+    } finally {
+      slot.pending = false;
+    }
+  }
+
+  /** Opcjonalna diagnostyka ostatniego step(). Nie włącza liczników automatycznie,
+   * żeby normalna symulacja nie płaciła za dodatkowe atomiki. */
+  public async readP2gWorkgroupStats(): Promise<P2gWorkgroupStats> {
+    if (!this.ready || !this.collectSpatialStats) return { total: 0, shared: 0, fallback: 0 };
+    const byteLength = 3 * Uint32Array.BYTES_PER_ELEMENT;
+    const staging = this.device.createBuffer({
+      label: "p2g_workgroup_stats_readback",
+      size: byteLength,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    try {
+      const encoder = this.device.createCommandEncoder({ label: "p2g_workgroup_stats_copy" });
+      encoder.copyBufferToBuffer(
+        this.buffers.spatialSortBuffer,
+        S.SIZEOF_SpatialSortWorkspace - byteLength,
+        staging,
+        0,
+        byteLength,
+      );
+      this.device.queue.submit([encoder.finish()]);
+      await staging.mapAsync(GPUMapMode.READ);
+      const values = new Uint32Array(staging.getMappedRange());
+      return { total: values[0]!, shared: values[1]!, fallback: values[2]! };
+    } finally {
+      if (staging.mapState === "mapped") staging.unmap();
+      staging.destroy();
+    }
+  }
+
+  /** Liczba niepustych komórek bazowych po ostatnim sortowaniu MPM. */
+  public async readMpmActiveCellCount(): Promise<number> {
+    if (!this.ready) return 0;
+    const staging = this.device.createBuffer({
+      label: "mpm_active_cell_count_readback",
+      size: Uint32Array.BYTES_PER_ELEMENT,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    try {
+      const encoder = this.device.createCommandEncoder({ label: "mpm_active_cell_count_copy" });
+      encoder.copyBufferToBuffer(
+        this.buffers.spatialSortBuffer,
+        S.SIZEOF_SpatialSortWorkspace - 4 * Uint32Array.BYTES_PER_ELEMENT,
+        staging,
+        0,
+        Uint32Array.BYTES_PER_ELEMENT,
+      );
+      this.device.queue.submit([encoder.finish()]);
+      await staging.mapAsync(GPUMapMode.READ);
+      return new Uint32Array(staging.getMappedRange())[0]!;
+    } finally {
+      if (staging.mapState === "mapped") staging.unmap();
+      staging.destroy();
+    }
+  }
+
+  /** DEBUG/benchmark: uporządkowana lista niepustych komórek bazowych MPM. */
+  public async readMpmActiveCells(): Promise<number[]> {
+    if (!this.ready) return [];
+    const words = S.ENGINE.MPM_MAX_PARTICLES + 1;
+    const byteLength = words * Uint32Array.BYTES_PER_ELEMENT;
+    const trailingStatsBytes = 3 * Uint32Array.BYTES_PER_ELEMENT;
+    const staging = this.device.createBuffer({
+      label: "mpm_active_cells_readback",
+      size: byteLength,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    try {
+      const encoder = this.device.createCommandEncoder({ label: "mpm_active_cells_copy" });
+      encoder.copyBufferToBuffer(
+        this.buffers.spatialSortBuffer,
+        S.SIZEOF_SpatialSortWorkspace - trailingStatsBytes - byteLength,
+        staging,
+        0,
+        byteLength,
+      );
+      this.device.queue.submit([encoder.finish()]);
+      await staging.mapAsync(GPUMapMode.READ);
+      const values = new Uint32Array(staging.getMappedRange());
+      const count = Math.min(values[S.ENGINE.MPM_MAX_PARTICLES]!, S.ENGINE.MPM_MAX_PARTICLES);
+      return Array.from(values.subarray(0, count));
+    } finally {
+      if (staging.mapState === "mapped") staging.unmap();
+      staging.destroy();
+    }
+  }
+
+  private uploadStatesAndParams(subDt: number, dt: number) {
+    const dev = this.device;
+
+    // WAŻNE: integrate.wgsl clampuje pozycje do state.worldBounds — musi być zsynchronizowane
+    // z params.worldBounds. Wcześniej zostawało [0,0,0,0] (degeneracja) → wszystkie cząstki
+    // clampowane do [-radius,-radius]. Kopiujemy (nie mutujemy współdzielonego Defaults).
+    const wb = this.simulation.params.worldBounds;
+    const state: S.SimulationState = {
+      ...S.SimulationStateDefaults,
+      dt: subDt,
+      worldBounds: [wb[0], wb[1], wb[2], wb[3]] as [number, number, number, number],
+      domainOffset: [wb[0], wb[1]] as [number, number],
+      mpm_dx: S.ENGINE.MPM_DOMAIN / S.ENGINE.MPM_GRID_RES,
+      mpm_invDx: S.ENGINE.MPM_GRID_RES / S.ENGINE.MPM_DOMAIN,
+      mpmGridRes: S.ENGINE.MPM_GRID_RES,
+      mpmGridCellSize: S.ENGINE.MPM_DOMAIN / S.ENGINE.MPM_GRID_RES,
+      mpmParticleCount: this.mpmParticleCount,
+      collectSpatialStats: this.collectSpatialStats ? 1 : 0,
+    };
+
+    for (let color = 0; color <= this.maxColor; color++) {
+      state.phase = color;
+      state.constraintOffset = this.constraintColorOffsets[color]!;
+      state.constraintCount = this.constraintColorCounts[color]!;
+      S.serializeSimulationState(state, this.stateDataView, 0);
+      dev.queue.writeBuffer(this.simulationStateBuffers[color], 0, this.stateCpuBuffer);
+    }
+  }
+
+  private async readQueriesResultsBack(count: number) {
+    const staging = this.queriesStagingBuffer;
+    try {
+      await staging.mapAsync(GPUMapMode.READ);
+      const stagingView = new DataView(staging.getMappedRange());
+      const results: S.Query[] = [];
+
+      for (let i = 0; i < count; i++) {
+        results.push(S.deserializeQuery(stagingView, i * S.SIZEOF_Query));
+      }
+
+      staging.unmap();
+      this.isQuerying = false;
+      this.onQueriesProcessed(results);
+    } catch (err) {
+      console.error("Błąd odczytu staging buffer:", err);
+      staging.unmap();
+      this.isQuerying = false;
+    }
+  }
+
+  private onQueriesProcessed(results: S.Query[]) {
+    let payload: S.Query | null = null;
+    for (const res of results) {
+      if (res.kind === "telemetry_result") {
+        this.lastTelemetry = res;
+      } else if (res.kind === "mpm_result" || res.kind === "xpbd_result") {
+        payload = res;
+      }
+    }
+    // Rozwiąż oczekujące submitRadiusQuery/submitRaycastQuery wynikiem cząstkowym.
+    const resolve = this.queryResolve;
+    this.queryResolve = null;
+    if (resolve) resolve(payload);
+  }
+
+  // Wysyła RadiusQuery (kanoniczny tag 4) — zbiera cząstki w promieniu wokół `pos`.
+  // queryType "mpm" → MpmResult (liczności per materiał + próbka cząstek, do stężeń gazów),
+  // "xpbd" → XpbdResult (próbka cząstek XPBD z collision grid). Zwraca wynik po odczycie z GPU
+  // (kolejna klatka) albo null gdy inne query jest w locie. Tylko jedno naraz.
+  public submitRadiusQuery(
+    pos: [number, number],
+    radius: number,
+    queryType: "mpm" | "xpbd",
+  ): Promise<S.Query | null> {
+    if (!this.queriesEnabled || !this.ready || this.isQuerying || this.activeQueriesCount > 0) {
+      return Promise.resolve(null);
+    }
+    S.serializeQuery(
+      { kind: "radius_query", pos, radius, typesMask: 0xffffffff, queryType } as S.Query,
+      this.queriesDataView,
+      0,
+    );
+    this.activeQueriesCount = 1;
+    return new Promise((resolve) => {
+      this.queryResolve = resolve;
+    });
+  }
+
+  private runCompute(enc: GPUCommandEncoder, entry: string) {
+    this.runComputeWithState(enc, entry);
+  }
+
+  private runComputeWithState(
+    enc: GPUCommandEncoder,
+    entry: string,
+    bg0?: GPUBindGroup,
+    workgroupsOverride?: number,
+  ) {
+    const pipeline = this.pipelines[entry as keyof S.PhysicsPipelines];
+    if (!pipeline) return;
+
+    const pass = enc.beginComputePass({ label: `pass_${entry}` });
+    pass.setPipeline(pipeline);
+
+    const groups = this.endpointBindGroups[entry as keyof S.PhysicsPipelines];
+    for (let g = 0; g < groups.length; g++) {
+      pass.setBindGroup(g, g === 0 && bg0 ? bg0 : groups[g]);
+    }
+
+    if (workgroupsOverride !== undefined) {
+      pass.dispatchWorkgroups(Math.max(1, workgroupsOverride));
+    } else {
+      pass.dispatchWorkgroups(this.dispatchWorkgroupsFor(entry));
+    }
+    pass.end();
+  }
+
+  /** Eksperymentalne nadpisania workgroup size per endpoint (debug Adreno: mniejszy
+   * workgroup = mniejszy budżet rejestrów per SIMD). Host musi też podmienić
+   * @workgroup_size w kodzie shadera PRZED init. */
+  public dispatchDivisorOverrides: Record<string, number> = {};
+
+  /** DEBUG Adreno: wymusza flush pamięci między dispatchami kolorów solvera przez
+   * mikro-copy na particlesBuffer (transfer poza passem = bariera). Hipoteza: driver
+   * gubi koherencję storage między dispatchami gdy working set przekracza mały cache
+   * (~150 constraintów ≈ 8.4 KB) → kolejne kolory/iteracje czytają STARE pozycje →
+   * under-convergence (desktop strain 0.08 vs Adreno 1.13 na identycznej scenie). */
+  /** 0=off, 1=mikro-copy 4B particles (nie zadziałał na Adreno), 2=PEŁNE kopie aktywnych
+   * zakresów particles+constraints po każdym dispatchu koloru — λ akumuluje się w buforze
+   * CONSTRAINTÓW (per iteracja), więc stale-λ też musi dostać barierę transferową. */
+  /** DEBUG: wyłącza CAŁĄ maszynerię topologii/fracture (buildMeshTopology+attach z CAS,
+   * structural degree, peelDangling per substep, markDeadFaces/union/vertex-split).
+   * Solver więzów i kolizje działają normalnie. Bisekcja Adreno — CAS/atomiki topologii
+   * to osobny podejrzany, działający nawet przy breakThreshold=0. */
+  public disableFractureMachinery = false;
+
+  public debugFlushBetweenColorDispatches = 0;
+  private flushScratchBuffer: GPUBuffer | null = null;
+
+  private dispatchWorkgroupsFor(entry: string): number {
+    const wg = this.dispatchDivisorOverrides[entry] ?? 64;
+    const groups = (items: number) => Math.max(1, Math.ceil(items / wg));
+
+    switch (entry) {
+      case "countConstraintRefs":
+      case "solveConstraints":
+      case "solveXpbdHeatConduction":
+      case "solveMeshCollisions":
+      case "buildConstraintGrid":
+      case "finalizeConstraintGrid":
+        return groups(this.constraintCount);
+
+      case "buildMeshTopology":
+      case "markDeadFaces":
+      case "initFaceComponents":
+      case "compressFaceComponents":
+      case "findPrimaryFaceComponents":
+      case "claimVertexSplits":
+      case "planVertexSplit":
+      case "applyVertexSplit":
+        return groups(this.meshFaceCount);
+
+      case "attachMeshTopologyConstraints":
+        return groups(this.constraintCount);
+
+      case "updateMeshBoundaries":
+      case "unionFaceComponents":
+        return groups(Math.min(S.ENGINE.TOPOLOGY_EDGE_SLOTS, this.meshFaceCount * 3));
+
+      case "initVertexSplit":
+        return groups(S.ENGINE.TOPOLOGY_EDGE_SLOTS);
+
+      case "rewriteSplitConstraints":
+        return groups(this.constraintCount);
+
+      case "clearStructuralDegree":
+      case "snapshotStructuralDegree":
+        return groups(this.particleCount);
+
+      case "peelDanglingMeshConstraints":
+        return groups(this.constraintCount);
+
+      case "integrate":
+      case "applyZonesXpbd":
+      case "buildGridSnap":
+      case "scatterGridSnap":
+      case "finalizeGridSnapRadix":
+      case "clearMeshDeltas":
+      case "applyMeshDeltas":
+        return groups(this.particleCount);
+
+      case "solveMpmXpbdCollisions":
+      case "mpmErase":
+      case "buildMpmSortKeys":
+      case "finalizeMpmSortRanges":
+      case "mpmP2g":
+      case "mpmG2p":
+      case "applyZonesMpm":
+        return groups(this.mpmParticleCount);
+
+      case "mpmClearGrid":
+      case "mpmGridSolve":
+        return groups(S.ENGINE.MPM_GRID_SIZE);
+
+      case "clearGrid":
+      case "clearConstraintGrid":
+        return groups(S.ENGINE.COLLISION_GRID_SIZE);
+
+      case "processQueriesMpm":
+      case "processQueriesXpbd":
+      case "scanGridSnap":
+      case "compactMpmActiveCells":
+        return 1;
+
+      default:
+        return S.ENGINE.WORKGROUPS;
+    }
+  }
+
+  private syncXpbdAllocatorCounts() {
+    const raw = new ArrayBuffer(S.SIZEOF_XpbdAllocator);
+    S.serializeXpbdAllocator(
+      {
+        particleCount: this.particleCount,
+        constraintCount: this.constraintCount,
+        faceCount: this.meshFaceCount,
+      },
+      new DataView(raw),
+      0,
+    );
+    this.device.queue.writeBuffer(this.buffers.xpbdAllocBuffer, 0, raw);
+  }
+
+  public queryTelemetry() {
+    if (!this.queriesEnabled || this.isQuerying) return;
+
+    const view = new DataView(this.queriesCpuBuffer);
+    for (let i = 0; i < S.SIZEOF_Query * 4; i++) {
+      view.setUint8(i, 0);
+    }
+
+    // tag 6 = telemetry_result (kanoniczna numeracja unii Query, zgodna z shaderami query).
+    view.setUint8(0, 6);
+    S.serializeTelemetryResult(
+      {
+        mpmParticles: 0,
+        xpbdParticles: 0,
+        xpbdConstraints: 0,
+        totalKineticEnergy: 0,
+        averageTemperature: 0,
+        maxTemperature: 0,
+        kind: "telemetry_result",
+      },
+      view,
+      8,
+    );
+
+    this.activeQueriesCount = 1;
+  }
+
+  public spawnMeshObject(mesh: S.MeshObject) {
+    if (!this.ready) return;
+
+    const particleOffset = this.particleCount;
+    const activeParticles: S.Particle[] = [];
+    const belongsToMesh = (mesh.faces ?? []).some((face) => face.alive !== false);
+
+    for (let i = 0; i < mesh.particles.length; i++) {
+      const p = mesh.particles[i];
+      if (p.mass > 0.0) {
+        activeParticles.push(p);
+      }
+    }
+
+    if (activeParticles.length === 0) return;
+
+    if (this.particleCount + activeParticles.length > S.ENGINE.MAX_PARTICLES) {
+      console.warn("Cannot spawn MeshObject: particles limit exceeded.");
+      return;
+    }
+
+    // Respektujemy objectId nadany przez loader (wszystkie cząstki z tą samą niezerową
+    // wartością) — mapy CPU↔GPU indeksowane objectId (np. kolory 1:1 z excalidraw) muszą się
+    // zgadzać z tym, co loader zapisał. Fallback: własny licznik (spawny z kodu/testów bez id).
+    const provided = activeParticles[0]!.objectId;
+    const useProvided = provided > 0 && activeParticles.every((p) => p.objectId === provided);
+    const objectId = useProvided ? provided : this.nextObjectId++;
+    if (useProvided) this.nextObjectId = Math.max(this.nextObjectId, provided + 1);
+    for (const p of activeParticles) {
+      p.objectId = objectId;
+      p.collisionGroupId = objectId;
+      if (belongsToMesh) p.flags |= S.ENGINE.PARTICLE_FLAG_MESH;
+    }
+
+    const pStaging = new ArrayBuffer(activeParticles.length * S.SIZEOF_Particle);
+    const pView = new DataView(pStaging);
+    for (let i = 0; i < activeParticles.length; i++) {
+      S.serializeParticle(activeParticles[i], pView, i * S.SIZEOF_Particle);
+    }
+    this.device.queue.writeBuffer(
+      this.buffers.particlesBuffer,
+      this.particleCount * S.SIZEOF_Particle,
+      pStaging,
+    );
+
+    this.particles.push(...activeParticles);
+    this.particleCount += activeParticles.length;
+
+    const activeConstraints: S.Constraint[] = [];
+    for (let i = 0; i < mesh.constraints.length; i++) {
+      const c = mesh.constraints[i];
+      if (c.kind === "none" || c.broken) continue;
+
+      const remapped = { ...c } as any;
+      if (remapped.idxA !== undefined) remapped.idxA += particleOffset;
+      if (remapped.idxB !== undefined) remapped.idxB += particleOffset;
+      if (remapped.idxC !== undefined) remapped.idxC += particleOffset;
+
+      activeConstraints.push(remapped);
+    }
+
+    if (this.constraintCount + activeConstraints.length > S.ENGINE.MAX_CONSTRAINTS) {
+      console.warn("Cannot spawn MeshObject: constraints limit exceeded.");
+      return;
+    }
+
+    const activeFaces = (mesh.faces ?? []).map((face) => ({
+      ...face,
+      idxA: face.idxA + particleOffset,
+      idxB: face.idxB + particleOffset,
+      idxC: face.idxC + particleOffset,
+      objectId,
+      alive: face.alive !== false,
+    }));
+    if (this.meshFaceCount + activeFaces.length > S.ENGINE.MAX_CONSTRAINTS) {
+      console.warn("Cannot spawn MeshObject: face limit exceeded.");
+      return;
+    }
+
+    // Kolory przydzielamy PRZED serializacją — JEDEN bulk writeBuffer dla całego batcha.
+    // Stary wzorzec (bulk bez kolorów + N pojedynczych nadpisań tych samych slotów z kolorem)
+    // robił setki małych writeBuffer w jednej klatce: na Adreno powodował zacięcie przy
+    // spawnie i "rozklejone" meshe (sloty gubione/przestawiane przez driver mimo poprawnych
+    // liczników alloca) — desktop/iPhone maskowały problem.
+    for (const c of activeConstraints) {
+      if (c.kind === "none") continue;
+      if (c.kind === "distance_constraint") {
+        c.color = this.assignColor(c.idxA, c.idxB, -1);
+      } else if (c.kind === "bending_constraint" || c.kind === "area_constraint") {
+        c.color = this.assignColor(c.idxA, c.idxB, c.idxC);
+      } else if (c.kind === "anchor_constraint") {
+        c.color = this.assignColor(c.idxA, -1, -1);
+      }
+    }
+
+    const cStaging = new ArrayBuffer(activeConstraints.length * S.SIZEOF_Constraint);
+    const cView = new DataView(cStaging);
+    for (let i = 0; i < activeConstraints.length; i++) {
+      S.serializeConstraint(activeConstraints[i], cView, i * S.SIZEOF_Constraint);
+    }
+    this.device.queue.writeBuffer(
+      this.buffers.constraintsBuffer,
+      this.constraintCount * S.SIZEOF_Constraint,
+      cStaging,
+    );
+
+    this.constraints.push(...activeConstraints);
+    if (
+      activeFaces.length > 0 &&
+      activeConstraints.some(
+        (c) => c.kind === "distance_constraint" && !c.isRope && c.breakThreshold > 0,
+      )
+    ) {
+      this.hasBreakableMeshConstraints = true;
+    }
+
+    if (activeFaces.length > 0) {
+      const faceStaging = new ArrayBuffer(activeFaces.length * S.SIZEOF_MeshFace);
+      const faceView = new DataView(faceStaging);
+      activeFaces.forEach((face, i) => S.serializeMeshFace(face, faceView, i * S.SIZEOF_MeshFace));
+      this.device.queue.writeBuffer(
+        this.buffers.meshFacesBuffer,
+        this.meshFaceCount * S.SIZEOF_MeshFace,
+        faceStaging,
+      );
+    }
+    this.meshFaces.push(...activeFaces);
+    this.meshFaceCount += activeFaces.length;
+    if (activeFaces.length > 0) this.meshTopologyDirty = true;
+
+    this.constraintCount += activeConstraints.length;
+    this.uploadConstraintColorOrder();
+    this.simulation.xpbd_particles = this.particleCount;
+    this.simulationDirty = true;
+    this.syncXpbdAllocatorCounts();
+  }
+
+  public addConstraints(constraints: S.Constraint[]) {
+    if (!this.ready) return;
+
+    const activeConstraints = constraints.filter((c) => c.kind !== "none" && !c.broken);
+    if (activeConstraints.length === 0) return;
+
+    if (this.constraintCount + activeConstraints.length > S.ENGINE.MAX_CONSTRAINTS) {
+      console.warn("Cannot add constraints: constraints limit exceeded.");
+      return;
+    }
+
+    const cStaging = new ArrayBuffer(activeConstraints.length * S.SIZEOF_Constraint);
+    const cView = new DataView(cStaging);
+
+    for (let i = 0; i < activeConstraints.length; i++) {
+      const c = activeConstraints[i]!;
+      let color = 0;
+      if (c.kind === "distance_constraint") {
+        c.color = this.assignColor(c.idxA, c.idxB, -1);
+      } else if (c.kind === "bending_constraint" || c.kind === "area_constraint") {
+        c.color = this.assignColor(c.idxA, c.idxB, c.idxC);
+      } else if (c.kind === "anchor_constraint") {
+        c.color = this.assignColor(c.idxA, -1, -1);
+      }
+      S.serializeConstraint(c, cView, i * S.SIZEOF_Constraint);
+    }
+
+    this.device.queue.writeBuffer(
+      this.buffers.constraintsBuffer,
+      this.constraintCount * S.SIZEOF_Constraint,
+      cStaging,
+    );
+
+    this.constraints.push(...activeConstraints);
+    this.constraintCount += activeConstraints.length;
+    this.uploadConstraintColorOrder();
+    this.simulationDirty = true;
+    this.syncXpbdAllocatorCounts();
+  }
+
+  public setParticleCollisionGroupId(index: number, collisionGroupId: number) {
+    if (!this.ready) return;
+    const particle = this.particles[index];
+    if (!particle) return;
+
+    particle.collisionGroupId = collisionGroupId;
+    const staging = new ArrayBuffer(S.SIZEOF_Particle);
+    S.serializeParticle(particle, new DataView(staging), 0);
+    this.device.queue.writeBuffer(this.buffers.particlesBuffer, index * S.SIZEOF_Particle, staging);
+  }
+
+  public setParticleRopeEndpointAttached(index: number, attached: boolean) {
+    if (!this.ready) return;
+    const particle = this.particles[index];
+    if (!particle) return;
+
+    particle.topoIndex = [particle.topoIndex[0], attached ? 1 : 0];
+    const staging = new ArrayBuffer(S.SIZEOF_Particle);
+    S.serializeParticle(particle, new DataView(staging), 0);
+    this.device.queue.writeBuffer(this.buffers.particlesBuffer, index * S.SIZEOF_Particle, staging);
+  }
+
+  public mergeParticleCollisionGroups(fromGroupId: number, toGroupId: number) {
+    if (!this.ready || fromGroupId === toGroupId) return;
+
+    for (let i = 0; i < this.particles.length; i++) {
+      const particle = this.particles[i];
+      if (!particle || particle.collisionGroupId !== fromGroupId) continue;
+
+      particle.collisionGroupId = toGroupId;
+      const staging = new ArrayBuffer(S.SIZEOF_Particle);
+      S.serializeParticle(particle, new DataView(staging), 0);
+      this.device.queue.writeBuffer(this.buffers.particlesBuffer, i * S.SIZEOF_Particle, staging);
+    }
+  }
+
+  public spawnMpm(items: S.MpmParticle[]) {
+    if (!this.ready) return;
+
+    const activeMpm: S.MpmParticle[] = [];
+    for (const item of items) {
+      if (item.mass > 0.0) {
+        activeMpm.push(item);
+      }
+    }
+
+    if (activeMpm.length === 0) return;
+
+    const maxParticles = S.ENGINE.MPM_MAX_PARTICLES;
+    // Gdy batch jest większy od całego bufora, zachowujemy jego najnowszą część.
+    const batch =
+      activeMpm.length > maxParticles
+        ? activeMpm.slice(activeMpm.length - maxParticles)
+        : activeMpm;
+
+    const staging = new ArrayBuffer(batch.length * S.SIZEOF_MpmParticle);
+    const view = new DataView(staging);
+    for (let i = 0; i < batch.length; i++) {
+      S.serializeMpmParticle(batch[i], view, i * S.SIZEOF_MpmParticle);
+    }
+    const firstCount = Math.min(batch.length, maxParticles - this.mpmWriteCursor);
+    this.device.queue.writeBuffer(
+      this.buffers.mpmParticlesBuffer,
+      this.mpmWriteCursor * S.SIZEOF_MpmParticle,
+      staging,
+      0,
+      firstCount * S.SIZEOF_MpmParticle,
+    );
+    const wrappedCount = batch.length - firstCount;
+    if (wrappedCount > 0) {
+      this.device.queue.writeBuffer(
+        this.buffers.mpmParticlesBuffer,
+        0,
+        staging,
+        firstCount * S.SIZEOF_MpmParticle,
+        wrappedCount * S.SIZEOF_MpmParticle,
+      );
+    }
+
+    this.mpmWriteCursor = (this.mpmWriteCursor + batch.length) % maxParticles;
+    this.mpmParticleCount = Math.min(maxParticles, this.mpmParticleCount + batch.length);
+  }
+
+  private xpbdMaterialToMpm(material: S.SolidType): S.MpmType {
+    switch (material) {
+      case "ice":
+        return "water";
+      case "rock":
+      case "glass":
+        return "gravel";
+      case "wood":
+        return "splinter";
+      default:
+        return "junk";
+    }
+  }
+
+  private scanAndConvertOrphanParticles() {
+    if (this.physicsPaused || this.orphanScanPending || this.xpbdConversionInProgress) return;
+    const scanEpoch = this.orphanScanEpoch;
+    const scanStillCurrent = () => !this.physicsPaused && scanEpoch === this.orphanScanEpoch;
+    this.orphanScanPending = true;
+    void this.readXpbdAllocatorBack()
+      .then((alloc) => {
+        if (!scanStillCurrent()) return null;
+        // Opóźnione mirrory wyłącznie dla renderera/HUD-u i publicznej diagnostyki.
+        this.particleCount = Math.min(alloc.particleCount, S.ENGINE.MAX_PARTICLES);
+        this.constraintCount = Math.min(alloc.constraintCount, S.ENGINE.MAX_CONSTRAINTS);
+        this.meshFaceCount = Math.min(alloc.faceCount, S.ENGINE.MAX_CONSTRAINTS);
+        this.simulation.xpbd_particles = this.particleCount;
+        return this.readStructuralDegreesBack(this.particleCount);
+      })
+      .then((degrees) => {
+        if (degrees === null || !scanStillCurrent()) return;
+        const degraded: number[] = [];
+        for (let i = 0; i < degrees.length; i++) {
+          const value = degrees[i]!;
+          const isMesh = (value & 0x20000000) !== 0;
+          const supportsAliveFace = (value & 0x10000000) !== 0;
+          const protectedEndpoint = (value & 0xc0000000) !== 0;
+          // Po rewrite cross-braces degree 2 może być tylko resztką grafu, ale usuwamy
+          // ją wyłącznie wtedy, gdy particle nie wspiera żadnego żywego face. Dzięki
+          // temu cienki, nadal poprawny fragment powierzchni nie znika przez sam stopień.
+          if (isMesh && !supportsAliveFace && !protectedEndpoint && (value & 0xffff) <= 2) {
+            degraded.push(i);
+          }
+        }
+        if (degraded.length > 0 && !this.xpbdConversionInProgress && scanStillCurrent()) {
+          const indices = new Set(degraded);
+          void this.degradeXpbdWhere((_particle, index) => indices.has(index), scanStillCurrent);
+        }
+      })
+      .catch((error) => {
+        // Device loss/HMR może przerwać mapAsync. Nie zostawiamy odrzuconej obietnicy,
+        // która co 15 klatek zalewa konsolę i zasłania pierwotny błąd WebGPU.
+        console.error("[PHYS] orphan diagnostics failed:", error);
+      })
+      .finally(() => {
+        this.orphanScanPending = false;
+      });
+  }
+
+  /**
+   * Najprostszy wariant XPBD→MPM: snapshot GPU, 1 cząstka XPBD → 1 MPM, a następnie
+   * kompaktowanie pozostałego XPBD. Podczas readbacku step() jest wstrzymany, żeby snapshot
+   * pozycji/constraintów był spójny. Zwraca false, jeśli brak obiektu lub pojemności MPM.
+   */
+  public async degradeXpbdObjects(objectIds: Iterable<number>): Promise<boolean> {
+    const ids = new Set(Array.from(objectIds, (id) => id & 0xff).filter((id) => id > 0));
+    if (ids.size === 0) return false;
+    return this.degradeXpbdWhere((particle) => ids.has(particle.objectId));
+  }
+
+  public async degradeXpbdParticles(particleIndices: Iterable<number>): Promise<boolean> {
+    const indices = new Set(particleIndices);
+    if (indices.size === 0) return false;
+    return this.degradeXpbdWhere((_particle, index) => indices.has(index));
+  }
+
+  private async degradeXpbdWhere(
+    selected: (particle: S.Particle, index: number) => boolean,
+    shouldContinue: () => boolean = () => true,
+  ): Promise<boolean> {
+    if (!this.ready || this.xpbdConversionInProgress || !shouldContinue()) return false;
+
+    this.xpbdConversionInProgress = true;
+    try {
+      const alloc = await this.readXpbdAllocatorBack();
+      const [gpuParticles, gpuConstraints, gpuFaces, gpuFaceAlive] = await Promise.all([
+        this.readParticlesBack(alloc.particleCount),
+        this.readConstraintsBack(alloc.constraintCount),
+        this.readMeshFacesBack(alloc.faceCount),
+        this.readMeshFaceAliveBack(alloc.faceCount),
+      ]);
+      if (!shouldContinue()) return false;
+      const selectedIndices = new Set<number>();
+      const converted: S.Particle[] = [];
+      gpuParticles.forEach((particle, index) => {
+        if (particle.mass > 0 && selected(particle, index)) {
+          selectedIndices.add(index);
+          converted.push(particle);
+        }
+      });
+      if (converted.length === 0) return false;
+      if (this.mpmParticleCount + converted.length > S.ENGINE.MPM_MAX_PARTICLES) return false;
+
+      const dt = Math.max(this.params.dt, 1e-6);
+      const spawned: S.MpmParticle[] = converted.map((p) => ({
+        kind: "mpm_particle",
+        material: this.xpbdMaterialToMpm(p.material),
+        pos: [p.pos[0], p.pos[1]],
+        vel: [(p.pos[0] - p.prevPos[0]) / dt, (p.pos[1] - p.prevPos[1]) / dt],
+        C0: [0, 0],
+        C1: [0, 0],
+        F0: [1, 0],
+        F1: [0, 1],
+        mass: p.mass,
+        radius: p.radius,
+        temp: p.temp,
+        J: 1,
+        solidFraction: 1,
+      }));
+
+      const remap = new Int32Array(gpuParticles.length).fill(-1);
+      const particles: S.Particle[] = [];
+      for (let oldIdx = 0; oldIdx < gpuParticles.length; oldIdx++) {
+        const p = gpuParticles[oldIdx]!;
+        if (p.mass <= 0 || selectedIndices.has(oldIdx)) continue;
+        remap[oldIdx] = particles.length;
+        particles.push(p);
+      }
+
+      const constraints: S.Constraint[] = [];
+      for (let oldConstraintIdx = 0; oldConstraintIdx < gpuConstraints.length; oldConstraintIdx++) {
+        const source = gpuConstraints[oldConstraintIdx]!;
+        if (source.kind === "none") continue;
+        // Zerwany distance może być krawędzią szczeliny. Nie bierze udziału w
+        // solverze XPBD, ale nadal jest geometrią boundary dla kolizji z MPM.
+        const fractureBoundary =
+          source.kind === "distance_constraint" && source.broken && source.isBoundary;
+        if (source.broken && !fractureBoundary) continue;
+        const c = { ...source } as S.Constraint;
+        const anyC = c as any;
+        const a = remap[anyC.idxA] ?? -1;
+        const b = anyC.idxB === undefined ? -2 : (remap[anyC.idxB] ?? -1);
+        const d = anyC.idxC === undefined ? -2 : (remap[anyC.idxC] ?? -1);
+        if (a < 0 || b === -1 || d === -1) continue;
+        anyC.idxA = a;
+        if (b >= 0) anyC.idxB = b;
+        if (d >= 0) anyC.idxC = d;
+        constraints.push(c);
+      }
+
+      const meshFaces: S.MeshFace[] = [];
+      for (let faceIdx = 0; faceIdx < gpuFaces.length; faceIdx++) {
+        const source = gpuFaces[faceIdx]!;
+        if (!source.alive || gpuFaceAlive[faceIdx] === 0) continue;
+        const a = remap[source.idxA] ?? -1;
+        const b = remap[source.idxB] ?? -1;
+        const c = remap[source.idxC] ?? -1;
+        if (a < 0 || b < 0 || c < 0) continue;
+        meshFaces.push({ ...source, idxA: a, idxB: b, idxC: c });
+      }
+
+      this.particleColors.forEach((set) => set.clear());
+      this.colorCounts.fill(0);
+      this.maxColor = 0;
+      for (const c of constraints) {
+        if (c.kind === "distance_constraint") c.color = this.assignColor(c.idxA, c.idxB);
+        else if (c.kind === "area_constraint" || c.kind === "bending_constraint")
+          c.color = this.assignColor(c.idxA, c.idxB, c.idxC);
+        else if (c.kind === "anchor_constraint") c.color = this.assignColor(c.idxA, -1, -1);
+      }
+
+      // Ostatni punkt anulowania automatycznego skanu. Od tego miejsca nie ma już
+      // awaitów, więc pauza nie może wejść w połowie kompaktowania buforów.
+      if (!shouldContinue()) return false;
+
+      const enc = this.device.createCommandEncoder();
+      enc.clearBuffer(this.buffers.particlesBuffer);
+      enc.clearBuffer(this.buffers.constraintsBuffer);
+      enc.clearBuffer(this.buffers.meshFacesBuffer);
+      this.device.queue.submit([enc.finish()]);
+
+      if (particles.length > 0) {
+        const raw = new ArrayBuffer(particles.length * S.SIZEOF_Particle);
+        const view = new DataView(raw);
+        particles.forEach((p, i) => S.serializeParticle(p, view, i * S.SIZEOF_Particle));
+        this.device.queue.writeBuffer(this.buffers.particlesBuffer, 0, raw);
+      }
+      if (constraints.length > 0) {
+        const raw = new ArrayBuffer(constraints.length * S.SIZEOF_Constraint);
+        const view = new DataView(raw);
+        constraints.forEach((c, i) => S.serializeConstraint(c, view, i * S.SIZEOF_Constraint));
+        this.device.queue.writeBuffer(this.buffers.constraintsBuffer, 0, raw);
+      }
+      if (meshFaces.length > 0) {
+        const raw = new ArrayBuffer(meshFaces.length * S.SIZEOF_MeshFace);
+        const view = new DataView(raw);
+        meshFaces.forEach((face, i) => S.serializeMeshFace(face, view, i * S.SIZEOF_MeshFace));
+        this.device.queue.writeBuffer(this.buffers.meshFacesBuffer, 0, raw);
+      }
+
+      this.particles = particles;
+      this.particleCount = particles.length;
+      this.constraints = constraints;
+      this.constraintCount = constraints.length;
+      this.uploadConstraintColorOrder();
+      this.meshFaces = meshFaces;
+      this.meshFaceCount = meshFaces.length;
+      this.meshTopologyDirty = true;
+      this.hasBreakableMeshConstraints = constraints.some(
+        (c) => c.kind === "distance_constraint" && !c.isRope && c.breakThreshold > 0,
+      );
+      this.simulation.xpbd_particles = particles.length;
+      this.simulationDirty = true;
+      this.syncXpbdAllocatorCounts();
+      this.spawnMpm(spawned);
+      return true;
+    } finally {
+      this.xpbdConversionInProgress = false;
+    }
+  }
+
+  /** DEBUG: odczyt GPU simulation.forces[0] + params.dt/worldBounds (weryfikacja serializacji). */
+  public async debugSimForce0(): Promise<any> {
+    const staging = this.device.createBuffer({
+      size: S.SIZEOF_Simulation,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(this.buffers.simulationBuffer, 0, staging, 0, S.SIZEOF_Simulation);
+    this.device.queue.submit([enc.finish()]);
+    await staging.mapAsync(GPUMapMode.READ);
+    const sim = S.deserializeSimulation(new DataView(staging.getMappedRange().slice(0)), 0);
+    staging.unmap();
+    staging.destroy();
+    // Porównanie: co jest w CPU-buforze uploadu (this.simulationCpuBuffer) — źródle writeBuffer.
+    const cpuBuf = S.deserializeSimulation(new DataView(this.simulationCpuBuffer.slice(0)), 0);
+    return {
+      force0: sim.forces[0],
+      dt: sim.params.dt,
+      worldBounds: sim.params.worldBounds,
+      cpuBufForce0kind: (cpuBuf.forces[0] as any)?.kind,
+      cpuBufDt: cpuBuf.params.dt,
+      gpuBufBytes: S.SIZEOF_Simulation,
+    };
+  }
+
+  /** DEBUG: surowe słowa u32 particle[i] wprost z particlesBuffer (bez codec). */
+  public async debugRawParticle(i: number): Promise<number[]> {
+    const staging = this.device.createBuffer({
+      size: S.SIZEOF_Particle,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(
+      this.buffers.particlesBuffer,
+      i * S.SIZEOF_Particle,
+      staging,
+      0,
+      S.SIZEOF_Particle,
+    );
+    this.device.queue.submit([enc.finish()]);
+    await staging.mapAsync(GPUMapMode.READ);
+    const words = Array.from(new Uint32Array(staging.getMappedRange().slice(0)));
+    const f = new Float32Array(new Uint32Array(words).buffer);
+    staging.unmap();
+    staging.destroy();
+    return [f[0]!, f[1]!, f[6]!, ...words]; // pos.x, pos.y, mass jako f32, potem 12 słów u32
+  }
+
+  public async readParticlesBack(count = this.particleCount): Promise<S.Particle[]> {
+    if (count === 0) return [];
+    const staging = this.device.createBuffer({
+      label: "particles_staging_readback",
+      size: count * S.SIZEOF_Particle,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(this.buffers.particlesBuffer, 0, staging, 0, count * S.SIZEOF_Particle);
+    this.device.queue.submit([enc.finish()]);
+
+    await staging.mapAsync(GPUMapMode.READ);
+    const view = new DataView(staging.getMappedRange());
+    const list: S.Particle[] = [];
+    for (let i = 0; i < count; i++) {
+      list.push(S.deserializeParticle(view, i * S.SIZEOF_Particle));
+    }
+    staging.unmap();
+    staging.destroy();
+    return list;
+  }
+
+  /** DEBUG/diagnostyka: snapshot stopnia structural distance; bity 31=line/rope, 30=anchor. */
+  public async readStructuralDegreesBack(count = this.particleCount): Promise<Uint32Array> {
+    if (count === 0) return new Uint32Array();
+    const bytes = count * Uint32Array.BYTES_PER_ELEMENT;
+    const staging = this.device.createBuffer({
+      label: "structural_degree_staging",
+      size: bytes,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(this.buffers.structuralDegreeSnapshotBuffer, 0, staging, 0, bytes);
+    this.device.queue.submit([enc.finish()]);
+    await staging.mapAsync(GPUMapMode.READ);
+    const result = new Uint32Array(staging.getMappedRange().slice(0));
+    staging.unmap();
+    staging.destroy();
+    return result;
+  }
+
+  private async readMeshFaceAliveBack(count = this.meshFaceCount): Promise<Uint32Array> {
+    if (count === 0) return new Uint32Array();
+    const bytes = count * Uint32Array.BYTES_PER_ELEMENT;
+    const faceAliveOffset =
+      S.ENGINE.TOPOLOGY_EDGE_SLOTS * S.SIZEOF_MeshTopologyEdge +
+      S.ENGINE.TOPOLOGY_EDGE_SLOTS * Uint32Array.BYTES_PER_ELEMENT;
+    const staging = this.device.createBuffer({
+      label: "mesh_face_alive_staging",
+      size: bytes,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(this.buffers.meshTopologyBuffer, faceAliveOffset, staging, 0, bytes);
+    this.device.queue.submit([enc.finish()]);
+    await staging.mapAsync(GPUMapMode.READ);
+    const result = new Uint32Array(staging.getMappedRange().slice(0));
+    staging.unmap();
+    staging.destroy();
+    return result;
+  }
+
+  /** DEBUG/diagnostyka: aktualna etykieta komponentu spójności każdej ściany. */
+  public async readMeshFaceComponentsBack(count = this.meshFaceCount): Promise<Uint32Array> {
+    if (count === 0) return new Uint32Array();
+    const bytes = count * Uint32Array.BYTES_PER_ELEMENT;
+    const faceComponentOffset =
+      S.ENGINE.TOPOLOGY_EDGE_SLOTS * S.SIZEOF_MeshTopologyEdge +
+      S.ENGINE.TOPOLOGY_EDGE_SLOTS * Uint32Array.BYTES_PER_ELEMENT +
+      S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT;
+    const staging = this.device.createBuffer({
+      label: "mesh_face_components_staging",
+      size: bytes,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(this.buffers.meshTopologyBuffer, faceComponentOffset, staging, 0, bytes);
+    this.device.queue.submit([enc.finish()]);
+    await staging.mapAsync(GPUMapMode.READ);
+    const result = new Uint32Array(staging.getMappedRange().slice(0));
+    staging.unmap();
+    staging.destroy();
+    return result;
+  }
+
+  public async readXpbdAllocatorBack(): Promise<S.XpbdAllocator> {
+    const staging = this.device.createBuffer({
+      label: "xpbd_allocator_staging",
+      size: S.SIZEOF_XpbdAllocator,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(this.buffers.xpbdAllocBuffer, 0, staging, 0, S.SIZEOF_XpbdAllocator);
+    this.device.queue.submit([enc.finish()]);
+    await staging.mapAsync(GPUMapMode.READ);
+    const result = S.deserializeXpbdAllocator(new DataView(staging.getMappedRange()), 0);
+    staging.unmap();
+    staging.destroy();
+    return result;
+  }
+
+  private syncGpuAllocatedParticleCount() {
+    if (this.splitAllocatorReadbackPending) return;
+    this.splitAllocatorReadbackPending = true;
+    void this.readXpbdAllocatorBack()
+      .then((alloc) => {
+        this.particleCount = Math.min(alloc.particleCount, S.ENGINE.MAX_PARTICLES);
+        this.constraintCount = Math.min(alloc.constraintCount, S.ENGINE.MAX_CONSTRAINTS);
+        this.meshFaceCount = Math.min(alloc.faceCount, S.ENGINE.MAX_CONSTRAINTS);
+        this.simulation.xpbd_particles = this.particleCount;
+        this.simulationDirty = true;
+      })
+      .finally(() => {
+        this.splitAllocatorReadbackPending = false;
+      });
+  }
+
+  public async readMeshFacesBack(count = this.meshFaceCount): Promise<S.MeshFace[]> {
+    if (count === 0) return [];
+    const bytes = count * S.SIZEOF_MeshFace;
+    const staging = this.device.createBuffer({
+      label: "mesh_faces_staging",
+      size: bytes,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(this.buffers.meshFacesBuffer, 0, staging, 0, bytes);
+    this.device.queue.submit([enc.finish()]);
+    await staging.mapAsync(GPUMapMode.READ);
+    const view = new DataView(staging.getMappedRange());
+    const result: S.MeshFace[] = [];
+    for (let i = 0; i < count; i++) result.push(S.deserializeMeshFace(view, i * S.SIZEOF_MeshFace));
+    staging.unmap();
+    staging.destroy();
+    return result;
+  }
+
+  public async readConstraintsBack(count = this.constraintCount): Promise<S.Constraint[]> {
+    if (count === 0) return [];
+    const staging = this.device.createBuffer({
+      label: "constraints_staging_readback",
+      size: count * S.SIZEOF_Constraint,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(
+      this.buffers.constraintsBuffer,
+      0,
+      staging,
+      0,
+      count * S.SIZEOF_Constraint,
+    );
+    this.device.queue.submit([enc.finish()]);
+
+    await staging.mapAsync(GPUMapMode.READ);
+    const view = new DataView(staging.getMappedRange());
+    const list: S.Constraint[] = [];
+    for (let i = 0; i < count; i++) {
+      list.push(S.deserializeConstraint(view, i * S.SIZEOF_Constraint));
+    }
+    staging.unmap();
+    staging.destroy();
+    return list;
+  }
+
+  public async readMpmParticlesBack(): Promise<S.MpmParticle[]> {
+    if (this.mpmParticleCount === 0) return [];
+    const staging = this.device.createBuffer({
+      label: "mpm_staging_readback",
+      size: this.mpmParticleCount * S.SIZEOF_MpmParticle,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(
+      this.buffers.mpmParticlesBuffer,
+      0,
+      staging,
+      0,
+      this.mpmParticleCount * S.SIZEOF_MpmParticle,
+    );
+    this.device.queue.submit([enc.finish()]);
+
+    await staging.mapAsync(GPUMapMode.READ);
+    const view = new DataView(staging.getMappedRange());
+    const list: S.MpmParticle[] = [];
+    for (let i = 0; i < this.mpmParticleCount; i++) {
+      list.push(S.deserializeMpmParticle(view, i * S.SIZEOF_MpmParticle));
+    }
+    staging.unmap();
+    staging.destroy();
+    return list;
+  }
+
+  public reset() {
+    const none = { kind: "none" } as S.none;
+    this.lastTelemetry = null;
+    this.particleCount = 0;
+    this.constraintCount = 0;
+    this.meshFaceCount = 0;
+    this.meshTopologyDirty = true;
+    this.hasBreakableMeshConstraints = false;
+    this.faceComponentPhase = 0;
+    this.splitAllocatorReadbackPending = false;
+    this.physicsPaused = false;
+    this.orphanScanEpoch++;
+    this.meshTriangleCount = 0;
+    this.mpmParticleCount = 0;
+    this.mpmWriteCursor = 0;
+    this.zoneCount = 0;
+    this.frameCount = 0;
+    this.particles = [];
+    this.constraints = [];
+    this.meshFaces = [];
+    this.nextObjectId = 1;
+    this.writeInitialAudioSignals();
+    this.simulation.absorbers.fill(none);
+    this.simulation.heaters.fill(none);
+    this.simulation.forces.fill(none);
+    this.simulation.xpbd_particles = 0;
+    this.particleColors.forEach((set) => set.clear());
+    this.colorCounts.fill(0);
+    this.constraintColorOffsets.fill(0);
+    this.constraintColorCounts.fill(0);
+    this.maxColor = 0;
+
+    // Czyścimy bufory W MIEJSCU (nie rekreujemy) — inaczej zewnętrzne bind-groupy (renderer)
+    // trzymałyby referencje do starych, pustych buforów po reset → render czytałby zera.
+    const enc = this.device.createCommandEncoder();
+    enc.clearBuffer(this.buffers.particlesBuffer);
+    enc.clearBuffer(this.buffers.constraintsBuffer);
+    enc.clearBuffer(this.buffers.particlesSnapBuffer);
+    enc.clearBuffer(this.buffers.xpbdAccBuffer);
+    enc.clearBuffer(this.buffers.meshFacesBuffer);
+    enc.clearBuffer(this.buffers.meshTopologyBuffer);
+    enc.clearBuffer(this.buffers.structuralDegreeBuffer);
+    enc.clearBuffer(this.buffers.structuralDegreeSnapshotBuffer);
+    enc.clearBuffer(this.buffers.xpbdAllocBuffer);
+    enc.clearBuffer(this.buffers.constraintOrderBuffer);
+    enc.clearBuffer(this.buffers.spatialSortBuffer);
+    enc.clearBuffer(this.buffers.queriesBuffer);
+    enc.clearBuffer(this.buffers.spawnRequestBuffer);
+    enc.clearBuffer(this.buffers.mpmParticlesBuffer);
+    enc.clearBuffer(this.buffers.mpmGridBuffer);
+    enc.clearBuffer(this.buffers.spatialsBuffer);
+    this.device.queue.submit([enc.finish()]);
+    this.syncXpbdAllocatorCounts();
+    this.simulationDirty = true;
+  }
+}

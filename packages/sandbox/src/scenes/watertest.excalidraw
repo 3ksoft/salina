@@ -1,0 +1,404 @@
+{
+  "type": "excalidraw",
+  "version": 2,
+  "source": "http://localhost:3001",
+  "elements": [
+    {
+      "id": "NEazsmqIbasGpXBLrkIp-",
+      "type": "rectangle",
+      "x": -300,
+      "y": -260,
+      "width": 600,
+      "height": 520,
+      "angle": 0,
+      "strokeColor": "#2f9e44",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 1,
+      "strokeStyle": "solid",
+      "roughness": 0,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": null,
+      "index": "a0",
+      "roundness": null,
+      "seed": 745231339,
+      "version": 2,
+      "versionNonce": 1196400267,
+      "isDeleted": false,
+      "boundElements": null,
+      "updated": 1784384200894,
+      "link": null,
+      "locked": false,
+      "customData": {
+        "salina": {
+          "version": 1,
+          "kind": "gamearea",
+          "props": {}
+        }
+      }
+    },
+    {
+      "id": "fugCrwdaohH9GlOvBxmEY",
+      "type": "rectangle",
+      "x": -299.109375,
+      "y": -260,
+      "width": 600,
+      "height": 520,
+      "angle": 0,
+      "strokeColor": "#40c057",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 1,
+      "strokeStyle": "dashed",
+      "roughness": 0,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": null,
+      "index": "a1",
+      "roundness": null,
+      "seed": 563377221,
+      "version": 21,
+      "versionNonce": 1687351595,
+      "isDeleted": false,
+      "boundElements": [
+        {
+          "id": "AHD782kZR4EEcyEmHGS09",
+          "type": "text"
+        }
+      ],
+      "updated": 1784384529947,
+      "link": null,
+      "locked": true,
+      "customData": {
+        "salina": {
+          "version": 1,
+          "kind": "force",
+          "props": {
+            "accelerationX": 0,
+            "accelerationY": -9.81,
+            "field": "gravity",
+            "buoyancy": true,
+            "affectMpm": true,
+            "affectXpbd": true,
+            "enabled": true,
+            "enableOnFrame": -1,
+            "disableOnFrame": -1
+          }
+        }
+      }
+    },
+    {
+      "id": "_2VmgbhRuPPubvbM1ZVm-",
+      "type": "rectangle",
+      "x": -322.54175833211184,
+      "y": 245.04772709239546,
+      "width": 659.4921875,
+      "height": 42.2734375,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": null,
+      "index": "a6",
+      "roundness": {
+        "type": 3
+      },
+      "seed": 1292742085,
+      "version": 66,
+      "versionNonce": 1763104203,
+      "isDeleted": false,
+      "boundElements": [],
+      "updated": 1784384896844,
+      "link": null,
+      "locked": false,
+      "customData": {
+        "salina": {
+          "version": 1,
+          "kind": "obstacle",
+          "props": {
+            "material": "rock",
+            "temp": 20,
+            "heatExchange": false,
+            "enabled": true,
+            "enableOnFrame": -1,
+            "disableOnFrame": -1
+          }
+        }
+      }
+    },
+    {
+      "id": "watertest-pool",
+      "type": "rectangle",
+      "x": -222.20772160940635,
+      "y": 27.86665619105348,
+      "width": 216.30529620304543,
+      "height": 189.73597878716222,
+      "angle": 0,
+      "strokeColor": "#1971c2",
+      "backgroundColor": "#a5d8ff",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 0,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": null,
+      "index": "aP",
+      "roundness": null,
+      "seed": 235850288,
+      "version": 529,
+      "versionNonce": 131385040,
+      "isDeleted": false,
+      "boundElements": [],
+      "updated": 1784466251325,
+      "link": null,
+      "locked": false,
+      "customData": {
+        "salina": {
+          "version": 1,
+          "kind": "fluid",
+          "props": {
+            "material": "water",
+            "spacing": 0.3,
+            "particleSize": 0.15,
+            "jitter": 100,
+            "temp": 20
+          }
+        }
+      }
+    },
+    {
+      "id": "643Xk6sTLmB88Lt-_GBA9",
+      "type": "rectangle",
+      "x": -601.5859375,
+      "y": 33.92578125,
+      "width": 659.4921875,
+      "height": 42.2734375,
+      "angle": 1.5707963267948957,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": null,
+      "index": "aU",
+      "roundness": {
+        "type": 3
+      },
+      "seed": 558332523,
+      "version": 153,
+      "versionNonce": 1170973061,
+      "isDeleted": false,
+      "boundElements": [],
+      "updated": 1784460944171,
+      "link": null,
+      "locked": false,
+      "customData": {
+        "salina": {
+          "version": 1,
+          "kind": "obstacle",
+          "props": {
+            "material": "rock",
+            "temp": 20,
+            "heatExchange": false,
+            "enabled": true,
+            "enableOnFrame": -1,
+            "disableOnFrame": -1
+          }
+        }
+      }
+    },
+    {
+      "id": "KpEvf-vM8CJZ1lFLdo6KK",
+      "type": "rectangle",
+      "x": -50.60156250000003,
+      "y": 23.942340206596327,
+      "width": 659.4921875,
+      "height": 42.2734375,
+      "angle": 1.5707963267948957,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": null,
+      "index": "aW",
+      "roundness": {
+        "type": 3
+      },
+      "seed": 781894725,
+      "version": 214,
+      "versionNonce": 1494814768,
+      "isDeleted": false,
+      "boundElements": [],
+      "updated": 1784466197088,
+      "link": null,
+      "locked": false,
+      "customData": {
+        "salina": {
+          "version": 1,
+          "kind": "obstacle",
+          "props": {
+            "material": "rock",
+            "temp": 20,
+            "heatExchange": false,
+            "enabled": true,
+            "enableOnFrame": -1,
+            "disableOnFrame": -1
+          }
+        }
+      }
+    },
+    {
+      "id": "JFqmg1402X2HxjeLWyTxE",
+      "type": "rectangle",
+      "x": -222.89590782008702,
+      "y": 24.525279261219254,
+      "width": 219.0048732828809,
+      "height": 195.9453125,
+      "angle": 0,
+      "strokeColor": "#1971c2",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 0,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": null,
+      "index": "aX",
+      "roundness": null,
+      "seed": 1395221040,
+      "version": 576,
+      "versionNonce": 1429433552,
+      "isDeleted": false,
+      "boundElements": [],
+      "updated": 1784466251325,
+      "link": null,
+      "locked": false,
+      "customData": {
+        "salina": {
+          "version": 1,
+          "kind": "solid",
+          "props": {
+            "material": "metal",
+            "radius": 0.5,
+            "polyDensity": 1.5,
+            "stiffness": 100,
+            "breakThreshold": 0,
+            "fill": "outline",
+            "structuralConstraints": true,
+            "collidesWithMpm": true,
+            "shearConstraints": true,
+            "areaConstraints": true,
+            "bendingConstraints": true,
+            "isStatic": true,
+            "temp": 20
+          }
+        }
+      }
+    },
+    {
+      "id": "84akWv-qQHjTD7rJVCvGL",
+      "type": "rectangle",
+      "x": 37.46893969327485,
+      "y": 25.879232119780028,
+      "width": 216.30529620304543,
+      "height": 189.73597878716222,
+      "angle": 0,
+      "strokeColor": "#1971c2",
+      "backgroundColor": "#a5d8ff",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 0,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": null,
+      "index": "aY",
+      "roundness": null,
+      "seed": 1236531920,
+      "version": 549,
+      "versionNonce": 725980208,
+      "isDeleted": false,
+      "boundElements": [],
+      "updated": 1784466222335,
+      "link": null,
+      "locked": false,
+      "customData": {
+        "salina": {
+          "version": 1,
+          "kind": "fluid",
+          "props": {
+            "material": "water",
+            "spacing": 0.3,
+            "particleSize": 0.15,
+            "jitter": 100,
+            "temp": 20
+          }
+        }
+      }
+    },
+    {
+      "id": "QRZ31wJxWYCbIsKAZ9Uup",
+      "type": "rectangle",
+      "x": 22.18361959673291,
+      "y": -17.563486028323297,
+      "width": 11.423744360087994,
+      "height": 266.5508304276211,
+      "angle": 0,
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 0,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": null,
+      "index": "aZ",
+      "roundness": null,
+      "seed": 747089104,
+      "version": 75,
+      "versionNonce": 1051355696,
+      "isDeleted": false,
+      "boundElements": null,
+      "updated": 1784466228052,
+      "link": null,
+      "locked": false,
+      "customData": {
+        "salina": {
+          "version": 1,
+          "kind": "obstacle",
+          "props": {
+            "material": "rock",
+            "temp": 20,
+            "heatExchange": false,
+            "enabled": true,
+            "enableOnFrame": -1,
+            "disableOnFrame": -1
+          }
+        }
+      }
+    }
+  ],
+  "appState": {
+    "gridSize": 20,
+    "gridStep": 5,
+    "gridModeEnabled": false,
+    "viewBackgroundColor": "#ffffff"
+  },
+  "files": {}
+}

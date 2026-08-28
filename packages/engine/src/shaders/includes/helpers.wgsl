@@ -1,0 +1,140 @@
+fn atomicAddF32(addr: ptr<storage, atomic<u32>, read_write>, val: f32) {
+    var old_val = atomicLoad(addr);
+    loop {
+        let old_float = bitcast<f32>(old_val);
+        let new_float = old_float + val;
+        let new_uint  = bitcast<u32>(new_float);
+        let res = atomicCompareExchangeWeak(addr, old_val, new_uint);
+        if (res.exchanged) { break; }
+        old_val = res.old_value;
+    }
+}
+
+// Akumulatory XPBD przechowują signed fixed-point w atomic<u32>. Zwykłe atomicAdd
+// zawijało się po przekroczeniu i32 (wystarczało ~2048 kontaktów po 1000 K), zamieniając
+// dodatnie ciepło w wielomilionowe temperatury ujemne. CAS pozwala nasycić SUMĘ, a nie
+// tylko pojedynczy wkład.
+fn atomicAddFixedClamped(addr: ptr<storage, atomic<u32>, read_write>, val: f32, limit: f32) {
+    let max_fixed = i32(min(max(limit, 0.0) * MPM_FP_SCALE, 2147483520.0));
+    let delta_fixed = i32(clamp(round(val * MPM_FP_SCALE), -f32(max_fixed), f32(max_fixed)));
+    var old_bits = atomicLoad(addr);
+    loop {
+        let old_fixed = bitcast<i32>(old_bits);
+        let new_fixed = clamp(old_fixed + delta_fixed, -max_fixed, max_fixed);
+        let res = atomicCompareExchangeWeak(addr, old_bits, bitcast<u32>(new_fixed));
+        if (res.exchanged) { break; }
+        old_bits = res.old_value;
+    }
+}
+
+// Deterministyczna akumulacja heavy-phase P2G. Dodawanie integerów nie zależy od
+// kolejności workgroupów, w przeciwieństwie do emulowanego atomic-f32 przez CAS.
+fn atomicAddGridFixed(addr: ptr<storage, atomic<u32>, read_write>, val: f32) {
+    atomicAdd(addr, bitcast<u32>(i32(round(val * MPM_GRID_FP_SCALE))));
+}
+
+fn loadGridFixed(addr: ptr<storage, atomic<u32>, read_write>) -> f32 {
+    return f32(bitcast<i32>(atomicLoad(addr))) / MPM_GRID_FP_SCALE;
+}
+
+fn effectiveConductivity(a: f32, b: f32) -> f32 {
+    let ka = max(a, 0.0);
+    let kb = max(b, 0.0);
+    return select(0.0, 2.0 * ka * kb / (ka + kb), ka + kb > 1e-8);
+}
+
+fn getCellIDClamp(pos: vec2<f32>) -> vec2<u32> {
+    // cellSize musi być >= maksymalna odległość interakcji (radius * 2 = 1.0).
+    // Dla pionowych granic świata 102.4 ([-51.2, 51.2]) ustawiamy cellSize = 1.6,
+    // dzięki czemu siatka 64x64 pokrywa pionowo dokładnie cały obszar gry,
+    // eliminując ciasny 'clamping' na krawędziach.
+    let cellSize = 1.6; 
+    let gridW = 64u; 
+    let gridH = 64u;
+    
+    // Offset 51.2 centruje siatkę na punkcie (0.0, 0.0) układu współrzędnych świata
+    let x = clamp(u32(floor((pos.x + 51.2) / cellSize)), 0u, gridW - 1u);
+    let y = clamp(u32(floor((pos.y + 51.2) / cellSize)), 0u, gridH - 1u);
+    return vec2<u32>(x, y);
+}
+
+// Szybki, bezstanowy hasz całkowitoliczbowy dla GPU
+fn hash(x: u32) -> u32 {
+    var a = x;
+    a = (a ^ 61u) ^ (a >> 16u);
+    a = a + (a << 3u);
+    a = a ^ (a >> 4u);
+    a = a * 0x27d4eb2du;
+    a = a ^ (a >> 15u);
+    return a;
+}
+
+// Generuje losowy wektor 2D o długości z przedziału [-1.0, 1.0]
+fn rand_vec2(seed: u32) -> vec2<f32> {
+    let h1 = hash(seed);
+    let h2 = hash(h1);
+    let r1 = f32(h1 & 0xFFFFu) / 65535.0;
+    let r2 = f32(h2 & 0xFFFFu) / 65535.0;
+    return vec2<f32>(r1 * 2.0 - 1.0, r2 * 2.0 - 1.0);
+}
+
+fn applyForceField(pos: vec2<f32>, f: Force) -> vec2<f32> {
+    let state = unpack_words_to_simulation_state(state_raw);
+    let f_len = length(f.force);
+    if (f_len < 1e-5) { return vec2<f32>(0.0); }
+
+    // Bramka kształtu przez wspólny SDF — force respektuje box/circle/ellipse/rhombus + rotację.
+    if (!sdfInside(pos, f.pos, f.rotation, f.shape, f.size)) { return vec2<f32>(0.0); }
+
+    // Vortex: styczny wir wokół środka strefy. |force| = przyspieszenie styczne; znak
+    // accelerationX wybiera skrętność (>=0 → CCW, <0 → CW). Składowa dośrodkowa (0.3·mag)
+    // trzyma cząstki na orbicie zamiast wyrzucać spiralą na zewnątrz. Ramp r/(r+0.5)
+    // wygasza siłę przy osi (bez osobliwości kierunku w r=0).
+    if (f.field == ForceField_vortex) {
+        let delta = pos - f.pos;
+        let r = length(delta);
+        if (r < 1e-4) { return vec2<f32>(0.0); }
+        let radial = delta / r;
+        let spin = select(-1.0, 1.0, f.force.x >= 0.0);
+        let tangent = vec2<f32>(-radial.y, radial.x) * spin;
+        let ramp = r / (r + 0.5);
+        return (tangent - radial * 0.3) * (f_len * ramp * state.dt);
+    }
+
+    // Radial (odkurzacz/magnes): siła dośrodkowa ku środkowi strefy. |force| = przyspieszenie,
+    // znak accelerationX: >=0 ssie do środka, <0 odpycha. Falloff liniowy do krawędzi strefy
+    // (0.35 na brzegu — zasięg wciąż ciągnie), ramp przy osi jak w vortex (bez osobliwości).
+    if (f.field == ForceField_radial) {
+        let delta = f.pos - pos;
+        let r = length(delta);
+        if (r < 1e-4) { return vec2<f32>(0.0); }
+        let dir = delta / r;
+        let sgn = select(-1.0, 1.0, f.force.x >= 0.0);
+        let R = max(f.size.x, 1e-3);
+        let fade = clamp(1.0 - r / R, 0.0, 1.0);
+        let ramp = r / (r + 0.5);
+        return dir * (sgn * f_len * (0.35 + 0.65 * fade) * ramp * state.dt);
+    }
+
+    // Cone (fan): f.pos = apex wentylatora (start strzałki w edytorze), f.force = kierunek
+    // + siła nadmuchu, f.size.x = zasięg (loader koduje SDF circle(range) wokół apexu — bramka
+    // wyżej ucina poza zasięgiem). Strumień rozchodzi się promieniście od apexu (stożek):
+    // najmocniej na osi (cos² kąta), słabnie z odległością (podłoga 0.35 — koniec zasięgu
+    // wciąż dmucha). Cząstki z boku są rozpychane na zewnątrz, jak przy prawdziwym wentylatorze.
+    if (f.field == ForceField_cone) {
+        let dir = f.force / f_len;
+        let delta = pos - f.pos;
+        let d = length(delta);
+        if (d < 1e-4) { return dir * (f_len * state.dt); }
+        let rdir = delta / d;
+        let along = dot(rdir, dir);
+        if (along <= 0.0) { return vec2<f32>(0.0); }
+        let angular = along * along;
+        let fade = clamp(1.0 - d / max(f.size.x, 1e-3), 0.0, 1.0);
+        return rdir * (f_len * angular * (0.35 + 0.65 * fade) * state.dt);
+    }
+
+    // force/gravity: jednorodny wektor w strefie.
+    let dir = f.force / f_len;
+    return dir * (f_len * state.dt);
+}

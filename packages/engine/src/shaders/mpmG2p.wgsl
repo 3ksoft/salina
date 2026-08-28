@@ -1,0 +1,351 @@
+// Zwraca (temperature, solidFraction) po doprowadzeniu próbki do temperatury target.
+// Entalpia względem ciekłej fazy w punkcie zamarzania:
+// H = cp * (T - Tf) - L * solidFraction.
+fn apply_freezing_enthalpy(temp: f32, solid_fraction: f32, target_temp: f32, cp: f32, latent_heat: f32, freezing_point: f32) -> vec2<f32> {
+    let safe_cp = max(cp, 1e-6);
+    let safe_latent = max(latent_heat, 1e-6);
+    let current_h = safe_cp * (temp - freezing_point) - safe_latent * clamp(solid_fraction, 0.0, 1.0);
+    let heat_delta = safe_cp * (target_temp - temp);
+    let next_h = current_h + heat_delta;
+    if (next_h > 0.0) {
+        return vec2<f32>(freezing_point + next_h / safe_cp, 0.0);
+    }
+    if (next_h < -safe_latent) {
+        return vec2<f32>(freezing_point + (next_h + safe_latent) / safe_cp, 1.0);
+    }
+    return vec2<f32>(freezing_point, clamp(-next_h / safe_latent, 0.0, 1.0));
+}
+
+@compute @workgroup_size(64)
+fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
+    let state = unpack_words_to_simulation_state(state_raw);
+    let sorted_i = id.x; if (sorted_i >= arrayLength(&mpm_particles)) { return; }
+    if (atomicLoad(&spatial_sort.keys[sorted_i]) == 0xffffffffu) { return; }
+    let p = atomicLoad(&spatial_sort.values[sorted_i]);
+    var pt = unpack_mpm_particle(mpm_particles[p]); if (pt.mass <= 0.0) { return; }
+    let mat = simulation.materials[min(pt.material, SIMULATION_MATERIALS_LEN - 1u)];
+    let gridRes = i32(state.mpmGridRes);
+    let invDx = state.mpm_invDx;
+    let dx = state.mpm_dx;
+    let domain_offset = state.domainOffset;
+
+    let mpmRadius = pt.radius * sqrt(max(pt.J, 0.0));
+    let b_min_x = state.worldBounds.x + mpmRadius;
+    let b_max_x = state.worldBounds.z - mpmRadius;
+    let b_min_y = state.worldBounds.y + mpmRadius;
+    let b_max_y = state.worldBounds.w - mpmRadius;
+
+    pt.pos.x = clamp(pt.pos.x, b_min_x, b_max_x);
+    pt.pos.y = clamp(pt.pos.y, b_min_y, b_max_y);
+
+    let base_x = clamp(i32(floor((pt.pos.x - domain_offset.x) * invDx - 0.5)), 0i, gridRes - 3);
+    let base_y = clamp(i32(floor((pt.pos.y - domain_offset.y) * invDx - 0.5)), 0i, gridRes - 3);
+    let fx = (pt.pos.x - domain_offset.x) * invDx - f32(base_x);
+    let fy = (pt.pos.y - domain_offset.y) * invDx - f32(base_y);
+    let wx = array<f32, 3>(0.5 * (1.5 - fx) * (1.5 - fx), 0.75 - (fx - 1.0) * (fx - 1.0), 0.5 * (fx - 0.5) * (fx - 0.5));
+    let wy = array<f32, 3>(0.5 * (1.5 - fy) * (1.5 - fy), 0.75 - (fy - 1.0) * (fy - 1.0), 0.5 * (fy - 0.5) * (fy - 0.5));
+    let dwx = array<f32, 3>(fx - 1.5, -2.0 * (fx - 1.0), fx - 0.5);
+    let dwy = array<f32, 3>(fy - 1.5, -2.0 * (fy - 1.0), fy - 0.5);
+
+    let is_gas = mat.phase == MaterialPhase_gas;
+
+    var new_vx = 0.0; var new_vy = 0.0;
+    var new_temp = 0.0;
+    var max_neighbor_temp = 20.0;
+    var local_steam_mass = 0.0;
+    var local_oxygen_mass = 0.0;
+    var local_methane_mass = 0.0;
+    var local_heavy_mass = 0.0;
+    var local_heavy_gradient = vec2<f32>(0.0);
+    var c00 = 0.0; var c01 = 0.0; var c10 = 0.0; var c11 = 0.0;
+
+    for (var i = 0; i < 3; i++) {
+        for (var j = 0; j < 3; j++) {
+            let weight = wx[i] * wy[j];
+            let grid_idx = (base_y + j) * gridRes + (base_x + i);
+            
+            let m_heavy = loadGridFixed(&mpm_grid[grid_idx].mass);
+            let m_gas = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].gas_mass));
+            let m_total = m_heavy + m_gas;
+            local_heavy_mass += weight * m_heavy;
+            local_heavy_gradient += vec2<f32>(dwx[i] * wy[j], wx[i] * dwy[j]) * (m_heavy * invDx);
+            
+            let m_phase = select(m_heavy, m_gas, is_gas);
+            var gvx = 0.0;
+            var gvy = 0.0;
+            
+            if (is_gas) {
+                if (m_gas > 1e-6) {
+                    gvx = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].gas_velX)) / m_gas;
+                    gvy = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].gas_velY)) / m_gas;
+                } else if (m_heavy > 1e-6) {
+                    gvx = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].velX)) / m_heavy;
+                    gvy = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].velY)) / m_heavy;
+                }
+            } else {
+                if (m_heavy > 1e-6) {
+                    gvx = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].velX)) / m_heavy;
+                    gvy = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].velY)) / m_heavy;
+                } else if (m_gas > 1e-6) {
+                    gvx = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].gas_velX)) / m_gas;
+                    gvy = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].gas_velY)) / m_gas;
+                }
+            }
+
+            if (m_phase > 1e-6) {
+                new_vx += weight * gvx; new_vy += weight * gvy;
+                let w_inv_dx = weight * 4.0 * invDx;
+                c00 += w_inv_dx * gvx * (f32(i) - fx);
+                c01 += w_inv_dx * gvx * (f32(j) - fy);
+                c10 += w_inv_dx * gvy * (f32(i) - fx);
+                c11 += w_inv_dx * gvy * (f32(j) - fy);
+            }
+            
+            var cell_temp_val: f32 = 20.0;
+            if (m_total > 1e-6) {
+                let gtemp = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].temp_next));
+                new_temp += weight * gtemp;
+                cell_temp_val = gtemp;
+            }
+            max_neighbor_temp = max(max_neighbor_temp, cell_temp_val);
+
+            let steam_m = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].steam));
+            local_steam_mass += weight * steam_m;
+
+            let oxygen_m = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].oxygen));
+            local_oxygen_mass += weight * oxygen_m;
+
+            let methane_m = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].methane));
+            local_methane_mass += weight * methane_m;
+        }
+    }
+
+    let local_steam_density = local_steam_mass / (dx * dx);
+    // Szybki eksperyment: dokładnie ten sam kernel 3×3 co transfer MPM, bez użytkowego progu
+    // gęstości. Pozwala odseparować wpływ wcześniejszego progu 0.02 od zasięgu sąsiedztwa.
+    let local_oxygen_density = local_oxygen_mass / (dx * dx);
+    let local_methane_density = local_methane_mass / (dx * dx);
+
+    var blend = mat.blend;
+    pt.vel = vec2<f32>(new_vx, new_vy);
+
+    // Gaz i faza ciężka mają osobne kanały prędkości na gridzie, ale mogą zajmować
+    // te same nody. Traktujemy lokalną masę heavy jako miękką barierę: usuwamy
+    // gazowi wyłącznie składową prędkości skierowaną w stronę rosnącej koncentracji
+    // heavy. Nie wypychamy gazu, który już znalazł się wewnątrz, ani nie dodajemy
+    // odbicia. Smoothstep zapobiega migotaniu kontaktu na ogonie kernela 3x3.
+    if (is_gas) {
+        let heavy_gradient_length = length(local_heavy_gradient);
+        let heavy_occupancy = clamp(local_heavy_mass / max(dx * dx, 1e-6), 0.0, 1.0);
+        let blocking = smoothstep(0.1, 0.5, heavy_occupancy);
+        if (heavy_gradient_length > 1e-8 && blocking > 0.0) {
+            let into_heavy = local_heavy_gradient / heavy_gradient_length;
+            let inward_speed = dot(pt.vel, into_heavy);
+            if (inward_speed > 0.0) {
+                pt.vel -= into_heavy * (inward_speed * blocking);
+            }
+        }
+    }
+
+    let thermal_target = mix(pt.temp, new_temp, clamp(state.dt * mat.conductivity * 10.0, 0.0, 1.0));
+    if (pt.material == MpmType_water && mat.latentHeat > 0.0) {
+        let phase_state = apply_freezing_enthalpy(pt.temp, pt.solidFraction, thermal_target, mat.specificHeat, mat.latentHeat, 0.0);
+        pt.temp = phase_state.x;
+        pt.solidFraction = phase_state.y;
+    } else {
+        pt.temp = thermal_target;
+        pt.solidFraction = 0.0;
+    }
+
+    pt.C0 = vec2<f32>(c00 * blend, c01 * blend);
+    pt.C1 = vec2<f32>(c10 * blend, c11 * blend);
+
+    // Particle shifting dla cieczy: dyfuzja w dół gradientu gęstości zmienia wyłącznie
+    // pozycję próbek, nie ich prędkość. Clamp ogranicza przesunięcie do części komórki na sekundę.
+    if (mat.phase == MaterialPhase_fluid && pt.solidFraction < 0.999 && simulation.params.mpmFluidDiffusion > 0.0) {
+        let gradient_length = length(local_heavy_gradient);
+        if (gradient_length > 1e-8 && local_heavy_mass > 1e-8) {
+            let relative_gradient = clamp(gradient_length * dx / local_heavy_mass, 0.0, 1.0);
+            let shift = simulation.params.mpmFluidDiffusion * (1.0 - pt.solidFraction) * dx * state.dt * relative_gradient;
+            pt.pos -= (local_heavy_gradient / gradient_length) * shift;
+        }
+    }
+
+    let shear_fraction = select(pt.solidFraction, 1.0, mat.phase == MaterialPhase_solid);
+    if (mat.phase == MaterialPhase_solid || shear_fraction > 1e-4) {
+        // F <- (I + dt*C)F.
+        let a00 = 1.0 + clamp(state.dt * c00, -0.25, 0.25);
+        let a01 = clamp(state.dt * c01, -0.25, 0.25);
+        let a10 = clamp(state.dt * c10, -0.25, 0.25);
+        let a11 = 1.0 + clamp(state.dt * c11, -0.25, 0.25);
+        let nf00 = a00 * pt.F0.x + a01 * pt.F1.x;
+        let nf01 = a00 * pt.F0.y + a01 * pt.F1.y;
+        let nf10 = a10 * pt.F0.x + a11 * pt.F1.x;
+        let nf11 = a10 * pt.F0.y + a11 * pt.F1.y;
+
+        // Projekcja plastyczna części deviatoric; zachowuje det(F), bo kompresję
+        // prowadzi osobny skalar J. Po przekroczeniu yield nadmiar shear staje się flow.
+        let detF = nf00 * nf11 - nf01 * nf10;
+        let inv_sqrt_j = inverseSqrt(max(abs(detF), 1e-6));
+        let f00 = nf00 * inv_sqrt_j;
+        let f01 = nf01 * inv_sqrt_j;
+        let f10 = nf10 * inv_sqrt_j;
+        let f11 = nf11 * inv_sqrt_j;
+        let rx = f00 + f11;
+        let ry = f10 - f01;
+        let inv_r = inverseSqrt(max(rx * rx + ry * ry, 1e-8));
+        let rc = rx * inv_r;
+        let rs = ry * inv_r;
+        let e00 = f00 - rc;
+        let e01 = f01 + rs;
+        let e10 = f10 - rs;
+        let e11 = f11 - rc;
+        let strain_norm = sqrt(e00*e00 + e01*e01 + e10*e10 + e11*e11);
+        let effective_shear = mat.shearModulus * shear_fraction;
+        let effective_yield = mat.yieldStrength * shear_fraction;
+        let yield_strain = effective_yield / max(2.0 * effective_shear, 1e-6);
+        let projected_scale = select(1.0, yield_strain / max(strain_norm, 1e-6), strain_norm > yield_strain && yield_strain > 0.0);
+        let flow = clamp(mat.plasticFlow, 0.0, 1.0);
+        let scale = mix(1.0, projected_scale, flow);
+        // F jest izochoryczne; determinant/objętość przechowuje osobno pt.J.
+        pt.F0 = vec2<f32>(rc + e00 * scale, -rs + e01 * scale);
+        pt.F1 = vec2<f32>(rs + e10 * scale, rc + e11 * scale);
+    } else if (mat.phase == MaterialPhase_fluid) {
+        // Po stopieniu wygaszamy pamięć naprężeń lodu, aby ponownie płynna woda nie
+        // zamarzała później z odziedziczoną deformacją.
+        let reset = clamp(state.dt * 5.0, 0.0, 1.0);
+        pt.F0 = mix(pt.F0, vec2<f32>(1.0, 0.0), reset);
+        pt.F1 = mix(pt.F1, vec2<f32>(0.0, 1.0), reset);
+    }
+    pt.pos += pt.vel * state.dt;
+
+    // World bounds są tylko awaryjnym, bez-tarciowym clampem domeny. Materiałowy
+    // kontakt i tarcie zapewniają wyłącznie boundary XPBD.
+    {
+        if (pt.pos.x < b_min_x || pt.pos.x > b_max_x) {
+            pt.pos.x = clamp(pt.pos.x, b_min_x, b_max_x);
+            pt.vel.x = 0.0;
+        }
+        if (pt.pos.y < b_min_y || pt.pos.y > b_max_y) {
+            pt.pos.y = clamp(pt.pos.y, b_min_y, b_max_y);
+            pt.vel.y = 0.0;
+        }
+    }
+
+    let div = c00 + c11;
+    pt.J = clamp(pt.J * (1.0 + state.dt * div), simulation.params.jMin, simulation.params.jMax);
+    // Dla płynu J jest stanem kompresji używanym przez EOS. Nie wolno relaksować go
+    // bezpośrednio do 1, bo kasuje to ciśnienie zanim zdąży odzyskać objętość dynamicznie.
+    // Relaksacja pozostaje dla gazów oraz trwałej kompakcji materiałów granularnych.
+    let relaxation = clamp(state.dt * simulation.params.jRelaxationRate, 0.0, 1.0);
+    if (mat.phase == MaterialPhase_solid) {
+        let local_heavy_density = local_heavy_mass / (dx * dx);
+        if (local_heavy_density > mat.density) {
+            let compacted_target = clamp(mat.density / max(local_heavy_density, 1e-6), simulation.params.jMin, 1.0);
+            pt.J = mix(pt.J, compacted_target, relaxation);
+        }
+    } else if (mat.phase == MaterialPhase_gas) {
+        pt.J = mix(pt.J, 1.0, relaxation);
+    } else if (mat.phase == MaterialPhase_fluid) {
+        // Filtr komplementarny J: szybka dynamika z dywergencji (uderzenia/fale — wyżej),
+        // wolna korekta bezwzględna do gęstości zmierzonej na gridzie. Samo całkowanie div
+        // dryfuje przy jednostronnych BC (zapadka: dociskanie do granicy niewidzialne,
+        // odbicie widzialne → J przy granicy pompowane w górę → niedobór ciśnienia →
+        // kolumna przyścienna osiadała = "ciąg w dół" wzdłuż ścian, utrata objętości przy dnie).
+        //
+        // Pomiar przy granicy jest systematycznie ZANIŻONY (komórki w ścianie dostają masę
+        // tylko od strony płynu) — kompensujemy rampą pokrycia half-space z odległości od
+        // najbliższej granicy (boundary XPBD lub worldBounds): 0.5 na powierzchni → 1.0
+        // przy 1.5·dx. Korekta W DÓŁ działa zawsze (zaniżony pomiar czyni ją tym pewniejszą
+        // i to ona gasi zapadkę). Korekta W GÓRĘ tylko przy pełnym zaufaniu pomiaru (z dala
+        // od granic) — obustronność bez tego zamieniała bias pomiaru w pompowanie J przy
+        // ścianach (zjazd -1.2 u/s zamiast -0.11). Jednostronność w bulk nie prostuje szumu
+        // w pompę energii, bo tam działa też gałąź w górę. Przy powierzchni swobodnej pomiar
+        // zaniżony → target>1 → EOS z negativePressureScale≈0 daje ~0 = poprawny brzeg p=0.
+        let wb_dist = min(
+            min(pt.pos.x - state.worldBounds.x, state.worldBounds.z - pt.pos.x),
+            min(pt.pos.y - state.worldBounds.y, state.worldBounds.w - pt.pos.y),
+        );
+        // XPBD used to be invisible here. Its truncated transfer kernel was read as
+        // true expansion, so the upward J correction removed pressure and drove a
+        // persistent current down the wall. Query the same boundary hash as grid solve.
+        var xpbd_boundary_dist = 1000.0;
+        let particle_cell = getCellIDClamp(pt.pos);
+        for (var dy_c = -2; dy_c <= 2; dy_c++) {
+            for (var dx_c = -2; dx_c <= 2; dx_c++) {
+                let cell_x = i32(particle_cell.x) + dx_c;
+                let cell_y = i32(particle_cell.y) + dy_c;
+                if (cell_x < 0 || cell_x >= i32(GRID_CELL_SIZE) || cell_y < 0 || cell_y >= i32(GRID_CELL_SIZE)) { continue; }
+                let ncell = u32(cell_x) + u32(cell_y) * GRID_CELL_SIZE;
+                let range = atomicLoad(&spatials.constraint_grid[ncell]);
+                let start = select(range & 0xffffu, 0u, range == 0xffffffffu);
+                let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);
+                for (var item = start; item < start + count; item++) {
+                    let ci = spatials.constraint_next[item];
+                    let raw_constraint = constraints[ci];
+                    if (get_constraint_tag(raw_constraint) != ConstraintTag_DistanceConstraint) { continue; }
+                    let edge = unpack_constraint_as_distance_constraint(raw_constraint);
+                    if (!edge.isBoundary || !edge.collidesWithMpm) { continue; }
+                    let pa = unpack_particle(particles[u32(edge.idxA)]);
+                    let pb = unpack_particle(particles[u32(edge.idxB)]);
+                    let ab = pb.pos - pa.pos;
+                    let ab_len_sq = dot(ab, ab);
+                    if (ab_len_sq <= 1e-8) { continue; }
+                    let edge_t = clamp(dot(pt.pos - pa.pos, ab) / ab_len_sq, 0.0, 1.0);
+                    let edge_radius = max(mix(pa.radius, pb.radius, edge_t), 0.15);
+                    let surface_dist = abs(length(pt.pos - mix(pa.pos, pb.pos, edge_t)) - edge_radius);
+                    xpbd_boundary_dist = min(xpbd_boundary_dist, surface_dist);
+                }
+            }
+        }
+        let boundary_dist = max(min(wb_dist, xpbd_boundary_dist), 0.0);
+        // BEZ kompensacji pokrycia: zmierzone empirycznie (test 9.1, lustrzany P2G+gather
+        // w TS), że przy BC tylko-wewnątrz-bryły woda dociska do ściany i pomiar czyta
+        // 0.94-1.05× rest już od ~0.5·dx — deficyt kernela istnieje tylko w najbliższym
+        // paśmie, które i tak kryje gałąź gated-up. Kompensacja (÷0.87) nadkorygowała:
+        // sztuczne nadciśnienie przy ścianie → stały ciąg w górę wzdłuż ścian.
+        let packing = local_heavy_mass / (dx * dx * max(mat.density, 1e-6));
+        if (packing > 1e-4) {
+            let measured_target = clamp(1.0 / packing, simulation.params.jMin, simulation.params.jMax);
+            // The grid-density estimate jitters by a few percent even at rest. Feeding
+            // every sign change back into EOS rectifies that noise into a wall vortex.
+            // A symmetric dead band still catches the large J/density split responsible
+            // for bottom compaction, without continuously pumping equilibrium samples.
+            let density_anchor_slop = 0.04;
+            let anchor_error = abs(measured_target - pt.J);
+            let anchor_gain = smoothstep(density_anchor_slop, 0.3, anchor_error);
+            let anchor_relaxation = relaxation * anchor_gain;
+            if (measured_target < pt.J - density_anchor_slop) {
+                pt.J = mix(pt.J, measured_target, anchor_relaxation);
+            } else if (measured_target > pt.J + density_anchor_slop) {
+                let confidence = smoothstep(1.0 * dx, 2.0 * dx, boundary_dist);
+                pt.J = mix(pt.J, measured_target, anchor_relaxation * confidence);
+            }
+        }
+    }
+
+    if (simulation.params.enableReactions != 0u) {
+        let center_grid_idx = (base_y + 1) * gridRes + (base_x + 1);
+        handle_thermodynamics_and_reactions(
+            &pt,
+            local_oxygen_density,
+            local_methane_density,
+            local_steam_density,
+            max_neighbor_temp,
+            center_grid_idx
+        );
+    }
+
+    if (is_gas) {
+        let seed = bitcast<u32>(pt.pos.x) ^ bitcast<u32>(pt.pos.y) ^ p;
+        let jitter_dir = rand_vec2(seed);
+        // Ruchy termiczne ∝ sqrt(T_abs): 20°C → 1.0× bazy (jak dotychczas), zimny gaz
+        // uspokaja się (−200°C → ~0.5×, pomaga skraplaniu), gorący szaleje (1000°C → ~2×).
+        let t_abs = max(pt.temp + 273.15, 1.0);
+        let thermal = clamp(sqrt(t_abs / 293.15), 0.3, 2.5);
+        let jitter_strength = 2.5 * thermal;
+        pt.vel += jitter_dir * (jitter_strength * sqrt(state.dt));
+    }
+
+    mpm_particles[p] = pack_mpm_particle(pt);
+}

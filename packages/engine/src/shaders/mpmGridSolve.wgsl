@@ -1,0 +1,204 @@
+@compute @workgroup_size(64)
+fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
+    let state = unpack_words_to_simulation_state(state_raw);
+    let gridRes = 256i; let idx = i32(id.x); if (idx >= gridRes * gridRes) { return; }
+    let m_heavy = loadGridFixed(&mpm_grid[idx].mass);
+    let m_gas = bitcast<f32>(atomicLoad(&mpm_grid[idx].gas_mass));
+    let m_total = m_heavy + m_gas;
+    
+    if (m_total <= 1e-6) {
+        atomicStore(&mpm_grid[idx].velX, 0u);
+        atomicStore(&mpm_grid[idx].velY, 0u);
+        atomicStore(&mpm_grid[idx].gas_velX, 0u);
+        atomicStore(&mpm_grid[idx].gas_velY, 0u);
+        atomicStore(&mpm_grid[idx].temp, 0u);
+        atomicStore(&mpm_grid[idx].temp_next, 0u);
+        atomicStore(&mpm_grid[idx].heat_capacity, 0u);
+        return;
+    }
+
+    var vx_heavy = 0.0;
+    var vy_heavy = 0.0;
+    if (m_heavy > 1e-6) {
+        vx_heavy = loadGridFixed(&mpm_grid[idx].velX) / m_heavy;
+        vy_heavy = loadGridFixed(&mpm_grid[idx].velY) / m_heavy;
+        vx_heavy *= simulation.params.mpmDamping; vy_heavy *= simulation.params.mpmDamping;
+    }
+
+    var vx_gas = 0.0;
+    var vy_gas = 0.0;
+    if (m_gas > 1e-6) {
+        vx_gas = bitcast<f32>(atomicLoad(&mpm_grid[idx].gas_velX)) / m_gas;
+        vy_gas = bitcast<f32>(atomicLoad(&mpm_grid[idx].gas_velY)) / m_gas;
+        vx_gas *= simulation.params.mpmGasDamping; vy_gas *= simulation.params.mpmGasDamping;
+    }
+
+    if (m_heavy > 1e-6 && m_gas > 1e-6) {
+        let max_drag = 1.0;
+        let drag = min(simulation.params.mpmDrag * state.dt, max_drag);
+        let delta_v_x = (vx_heavy - vx_gas) * drag;
+        let delta_v_y = (vy_heavy - vy_gas) * drag;
+        
+        let max_transfer = 0.45;
+        let scale_heavy = clamp(m_gas / m_total, 0.0, max_transfer);
+        let scale_gas = clamp(m_heavy / m_total, 0.0, max_transfer);
+
+        vx_heavy -= delta_v_x * scale_heavy;
+        vy_heavy -= delta_v_y * scale_heavy;
+        vx_gas   += delta_v_x * scale_gas;
+        vy_gas   += delta_v_y * scale_gas;
+    }
+
+    let cx = idx % gridRes;
+    let cy = idx / gridRes;
+    // Dyfuzja zachowuje energię cieplną: T = Σ(m*c*T) / Σ(m*c). Wcześniej mianownikiem
+    // była sama masa, przez co mieszaniny gazów o różnym specificHeat widziały różne temperatury.
+    var thermal_energy = bitcast<f32>(atomicLoad(&mpm_grid[idx].temp));
+    var heat_capacity = bitcast<f32>(atomicLoad(&mpm_grid[idx].heat_capacity));
+    let neighbors = array<vec2<i32>, 4>(
+        vec2<i32>(-1, 0), vec2<i32>(1, 0), vec2<i32>(0, -1), vec2<i32>(0, 1)
+    );
+    for (var n_idx = 0; n_idx < 4; n_idx++) {
+        let nx = cx + neighbors[n_idx].x;
+        let ny = cy + neighbors[n_idx].y;
+        if (nx >= 0 && nx < gridRes && ny >= 0 && ny < gridRes) {
+            let n_grid_idx = ny * gridRes + nx;
+            let neighbor_capacity = bitcast<f32>(atomicLoad(&mpm_grid[n_grid_idx].heat_capacity));
+            if (neighbor_capacity > 1e-6) {
+                thermal_energy += bitcast<f32>(atomicLoad(&mpm_grid[n_grid_idx].temp)) * 0.1;
+                heat_capacity += neighbor_capacity * 0.1;
+            }
+        }
+    }
+    let grid_temperature = select(20.0, thermal_energy / heat_capacity, heat_capacity > 1e-6);
+    atomicStore(&mpm_grid[idx].temp_next, bitcast<u32>(grid_temperature));
+
+    let domain_offset = state.domainOffset;
+    let gx = f32(idx % gridRes) * state.mpm_dx + domain_offset.x;
+    let gy = f32(idx / gridRes) * state.mpm_dx + domain_offset.y;
+
+    // World bounds are only a cheap safety boundary. Physical contact and friction
+    // belong to XPBD boundary edges.
+    var minD = 1000.0;
+    var bestN = vec2<f32>(0.0, 1.0);
+    var boundary_vel = vec2<f32>(0.0);
+    var boundary_idx_a = 0u;
+    var boundary_idx_b = 0u;
+    var boundary_t = 0.0;
+    var boundary_is_xpbd = false;
+    let grid_pos = vec2<f32>(gx, gy);
+
+    let world_distances = vec4<f32>(
+        gx - state.worldBounds.x,
+        state.worldBounds.z - gx,
+        gy - state.worldBounds.y,
+        state.worldBounds.w - gy,
+    );
+    // The particle centre is clamped one physical particle radius before the wall,
+    // while the quadratic transfer has a 1.5-cell support. A two-cell contact skin
+    // lets the grid see that constraint before the emergency particle projection.
+    // It is expressed as a shifted SDF, not as a second axis-specific BC path.
+    let world_contact_skin = 2.0 * state.mpm_dx;
+    minD = world_distances.x - world_contact_skin;
+    bestN = vec2<f32>(1.0, 0.0);
+    if (world_distances.y - world_contact_skin < minD) { minD = world_distances.y - world_contact_skin; bestN = vec2<f32>(-1.0, 0.0); }
+    if (world_distances.z - world_contact_skin < minD) { minD = world_distances.z - world_contact_skin; bestN = vec2<f32>(0.0, 1.0); }
+    if (world_distances.w - world_contact_skin < minD) { minD = world_distances.w - world_contact_skin; bestN = vec2<f32>(0.0, -1.0); }
+
+    // Dynamic XPBD boundaries join the same query. The existing midpoint hash keeps
+    // this local; the generous 5x5 scan also covers long/coarse boundary segments.
+    let boundary_cell = getCellIDClamp(grid_pos);
+    for (var dy_c = -2; dy_c <= 2; dy_c++) {
+        for (var dx_c = -2; dx_c <= 2; dx_c++) {
+            let cell_x = i32(boundary_cell.x) + dx_c;
+            let cell_y = i32(boundary_cell.y) + dy_c;
+            if (cell_x < 0 || cell_x >= i32(GRID_CELL_SIZE) || cell_y < 0 || cell_y >= i32(GRID_CELL_SIZE)) { continue; }
+            let ncell = u32(cell_x) + u32(cell_y) * GRID_CELL_SIZE;
+            let range = atomicLoad(&spatials.constraint_grid[ncell]);
+            let start = select(range & 0xffffu, 0u, range == 0xffffffffu);
+            let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);
+            for (var item = start; item < start + count; item++) {
+                let ci = spatials.constraint_next[item];
+                let raw_constraint = constraints[ci];
+                if (get_constraint_tag(raw_constraint) != ConstraintTag_DistanceConstraint) { continue; }
+                let edge = unpack_constraint_as_distance_constraint(raw_constraint);
+                if (!edge.isBoundary || !edge.collidesWithMpm) { continue; }
+                let idx_a = u32(edge.idxA);
+                let idx_b = u32(edge.idxB);
+                let pa = unpack_particle(particles[idx_a]);
+                let pb = unpack_particle(particles[idx_b]);
+                let ab = pb.pos - pa.pos;
+                let ab_len_sq = dot(ab, ab);
+                if (ab_len_sq <= 1e-8) { continue; }
+                let edge_t = clamp(dot(grid_pos - pa.pos, ab) / ab_len_sq, 0.0, 1.0);
+                let closest = mix(pa.pos, pb.pos, edge_t);
+                let delta = grid_pos - closest;
+                let delta_len = length(delta);
+                let edge_radius = max(mix(pa.radius, pb.radius, edge_t), 0.15);
+                // Grid contact must cover the transfer support, not only the visible
+                // XPBD particle radius. One grid cell keeps the centre-side stencil
+                // constrained while CCD still handles a true one-step crossing.
+                let edge_dist = delta_len - edge_radius - state.mpm_dx;
+                if (edge_dist < minD) {
+                    minD = edge_dist;
+                    // Exactly on an edge there is no radial direction. Boundary rings
+                    // are oriented, so their left-hand normal supplies the legal side;
+                    // away from the centreline the radial normal keeps thin/open edges
+                    // two-sided as before.
+                    bestN = select(
+                        normalize(vec2<f32>(-ab.y, ab.x)),
+                        delta / max(delta_len, 1e-6),
+                        delta_len > 1e-6,
+                    );
+                    let inv_a = getInvMass(idx_a);
+                    let inv_b = getInvMass(idx_b);
+                    let vel_a = select((pa.pos - pa.prevPos) / max(state.dt, 1e-6), vec2<f32>(0.0), inv_a == 0.0);
+                    let vel_b = select((pb.pos - pb.prevPos) / max(state.dt, 1e-6), vec2<f32>(0.0), inv_b == 0.0);
+                    boundary_vel = mix(vel_a, vel_b, edge_t);
+                    boundary_idx_a = idx_a;
+                    boundary_idx_b = idx_b;
+                    boundary_t = edge_t;
+                    boundary_is_xpbd = true;
+                }
+            }
+        }
+    }
+
+    let heavy_before = vec2<f32>(vx_heavy, vy_heavy);
+    let gas_before = vec2<f32>(vx_gas, vy_gas);
+    if (minD <= 0.0) {
+        if (m_heavy > 1e-6) {
+            let relative = vec2<f32>(vx_heavy, vy_heavy) - boundary_vel;
+            let vn = dot(relative, bestN);
+            if (vn < 0.0) {
+                vx_heavy -= vn * bestN.x; vy_heavy -= vn * bestN.y;
+            }
+        }
+        if (m_gas > 1e-6) {
+            let relative = vec2<f32>(vx_gas, vy_gas) - boundary_vel;
+            let vn = dot(relative, bestN);
+            if (vn < 0.0) {
+                vx_gas -= vn * bestN.x; vy_gas -= vn * bestN.y;
+            }
+        }
+    }
+
+    // Equal-and-opposite momentum exchange for a dynamic XPBD owner. Multiple grid
+    // nodes may hit one edge, hence the existing saturating fixed-point accumulator.
+    if (boundary_is_xpbd && minD <= 0.0) {
+        let delta_momentum = (vec2<f32>(vx_heavy, vy_heavy) - heavy_before) * m_heavy
+            + (vec2<f32>(vx_gas, vy_gas) - gas_before) * m_gas;
+        let reaction_force = -delta_momentum / max(state.dt, 1e-6);
+        let force_a = reaction_force * (1.0 - boundary_t);
+        let force_b = reaction_force * boundary_t;
+        atomicAddFixedClamped(&xpbd_acc.forces[boundary_idx_a].x, force_a.x, 1e5);
+        atomicAddFixedClamped(&xpbd_acc.forces[boundary_idx_a].y, force_a.y, 1e5);
+        atomicAddFixedClamped(&xpbd_acc.forces[boundary_idx_b].x, force_b.x, 1e5);
+        atomicAddFixedClamped(&xpbd_acc.forces[boundary_idx_b].y, force_b.y, 1e5);
+    }
+
+    atomicStore(&mpm_grid[idx].velX, bitcast<u32>(vx_heavy * m_heavy));
+    atomicStore(&mpm_grid[idx].velY, bitcast<u32>(vy_heavy * m_heavy));
+    atomicStore(&mpm_grid[idx].gas_velX, bitcast<u32>(vx_gas * m_gas));
+    atomicStore(&mpm_grid[idx].gas_velY, bitcast<u32>(vy_gas * m_gas));
+}

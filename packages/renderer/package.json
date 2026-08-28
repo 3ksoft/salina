@@ -1,0 +1,14 @@
+{
+  "name": "@sandblaster/renderer",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "wgpu-matrix": "^3.4.2"
+  },
+  "devDependencies": {
+    "@webgpu/types": "^0.1.69"
+  },
+  "exports": {
+    "./*": "./src/*.ts"
+  }
+}
