@@ -122,7 +122,7 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
                 let raw_constraint = constraints[ci];
                 if (get_constraint_tag(raw_constraint) != ConstraintTag_DistanceConstraint) { continue; }
                 let edge = unpack_constraint_as_distance_constraint(raw_constraint);
-                if (!edge.isBoundary || !edge.collidesWithMpm) { continue; }
+                if (edge.isBoundary == 0u || edge.collidesWithMpm == 0u) { continue; }
                 let idx_a = u32(edge.idxA);
                 let idx_b = u32(edge.idxB);
                 let pa = unpack_particle(particles[idx_a]);

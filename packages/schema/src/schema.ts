@@ -1,4 +1,4 @@
-import { Shader, Binding, wgsl, scope } from "@schema-pop/schema";
+import { wgsl, scope } from "@schema-pop/schema";
 
 import { $materials } from "./materials";
 
@@ -31,14 +31,8 @@ export const ENGINE = {
 //   WORKGROUPS: 128,
 // };
 
-const util = scope({
-  Binding: Binding,
-  Shader: Shader,
-});
-
 export const $ = scope({
   ...wgsl.import(),
-  ...util.import(),
   ...$materials.export(),
 
   MpmGridNode: {
@@ -445,86 +439,6 @@ export const $ = scope({
     enabled: "u32",
     cursor: "au32",
     impacts: "AudioImpact[] == 32",
-  },
-
-  Physics: {
-    // Simulation is shared with the renderer and compute pipelines through storage-read.
-    simulation: `Binding<0, 0, 'storage-read', Simulation>`,
-    state: `Binding<0, 1, 'storage-write', SimulationState>`,
-    spatials: `Binding<0, 2, 'storage-write', Spatials>`,
-
-    particles: `Binding<1, 0, 'storage-write', Particle[] == ${ENGINE.MAX_PARTICLES} >`,
-    particles_snap: `Binding<1, 1, 'storage-write', Particle[] == ${ENGINE.MAX_PARTICLES}>`,
-    constraints: `Binding<1, 2, 'storage-write', Constraint[] == ${ENGINE.MAX_CONSTRAINTS}>`,
-    xpbd_acc: `Binding<1, 3, 'storage-write', XpbdAccumulators>`,
-    mesh_faces: `Binding<1, 4, 'storage-write', MeshFace[] == ${ENGINE.MAX_CONSTRAINTS}>`,
-    mesh_topology: `Binding<1, 5, 'storage-write', MeshTopology>`,
-    structural_degree: `Binding<1, 6, 'storage-write', StructuralDegrees>`,
-    structural_degree_snapshot: `Binding<1, 7, 'storage-write', u32[] == ${ENGINE.MAX_PARTICLES}>`,
-    xpbd_alloc: `Binding<1, 8, 'storage-write', XpbdAllocator>`,
-    constraint_order: `Binding<1, 9, 'storage-read', u32[] == ${ENGINE.MAX_CONSTRAINTS}>`,
-
-    mpm_particles: `Binding<2, 0, 'storage-write', MpmParticle[] == ${ENGINE.MPM_MAX_PARTICLES}>`,
-    mpm_grid: `Binding<2, 1, 'storage-write', MpmGridNode[] == ${ENGINE.MPM_GRID_SIZE}>`,
-
-    spatial_sort: `Binding<3, 0, 'storage-write', SpatialSortWorkspace>`,
-    queries: `Binding<3, 1, 'storage-write', Query[] == 4>`,
-    spawnRequest: `Binding<3, 2, 'storage-write', SpawnRequest>`,
-    audioSignals: `Binding<3, 3, 'storage-write', AudioSignals>`,
-
-    // 3:3 (audioSignals): kontakt z granicą świata (worldBounds = podłoga/ściany toya)
-    // rozwiązuje integrate — bez emisji stąd zrzut na dno byłby bezgłośny.
-    integrate: `Shader<string, 'integrate', '0:0,1,2;1:0,1,3;3:3', 64>`,
-    countConstraintRefs: `Shader<string, 'countConstraintRefs', '1:2,3,6', 64>`,
-    solveConstraints: `Shader<string, 'solveConstraints', '0:0,1,2;1:0,2,9', 64>`,
-    applyZonesXpbd: `Shader<string, 'applyZonesXpbd', '0:0,1,2;1:0,3', 64>`,
-    solveXpbdHeatConduction: `Shader<string, 'solveXpbdHeatConduction', '0:0,1,2;1:0,2,3', 64>`,
-
-    solveMpmXpbdCollisions: `Shader<string, 'solveMpmXpbdCollisions', '0:0,1,2;1:0,2,3;2:0', 64>`,
-
-    mpmErase: `Shader<string, 'mpmErase', '0:0,1,2;2:0', 64>`,
-    mpmClearGrid: `Shader<string, 'mpmClearGrid', '2:1', 64>`,
-    buildMpmSortKeys: `Shader<string, 'buildMpmSortKeys', '0:1;2:0;3:0', 64>`,
-    finalizeMpmSortRanges: `Shader<string, 'finalizeMpmSortRanges', '0:1;3:0', 64>`,
-    compactMpmActiveCells: `Shader<string, 'compactMpmActiveCells', '3:0', 256>`,
-    mpmP2g: `Shader<string, 'mpmP2g', '0:0,1,2;2:0,1;3:0', 64>`,
-    // Grid solve reads XPBD boundary edges and accumulates the equal-and-opposite
-    // contact impulse.  Keeping contact on the MPM grid makes C/J see the same
-    // boundary condition as particle velocity.
-    mpmGridSolve: `Shader<string, 'mpmGridSolve', '0:0,1,2;1:0,2,3;2:1', 64>`,
-    // G2P density anchoring uses the same XPBD boundary hash to avoid treating a
-    // truncated wall kernel as real fluid expansion.
-    mpmG2p: `Shader<string, 'mpmG2p', '0:0,1,2;1:0,2;2:0,1;3:0', 64>`,
-    applyZonesMpm: `Shader<string, 'applyZonesMpm', '0:0,1,2;2:0', 64>`,
-    processQueriesMpm: `Shader<string, 'processQueriesMpm', '2:0;3:1', 64>`,
-    processQueriesXpbd: `Shader<string, 'processQueriesXpbd', '0:0,1,2;1:0,2;3:1', 64>`,
-    clearGrid: `Shader<string, 'clearGrid', '0:2', 64>`,
-    buildGridSnap: `Shader<string, 'buildGridSnap', '0:0,1,2;1:1;3:0', 64>`,
-    scanGridSnap: `Shader<string, 'scanGridSnap', '0:2;3:0', 256>`,
-    scatterGridSnap: `Shader<string, 'scatterGridSnap', '0:2;3:0', 64>`,
-    finalizeGridSnapRadix: `Shader<string, 'finalizeGridSnapRadix', '0:2;1:8;3:0', 64>`,
-    solveMeshCollisions: `Shader<string, 'solveMeshCollisions', '0:0,1,2;1:0,1,2,3;3:3', 64>`,
-    clearMeshDeltas: `Shader<string, 'clearMeshDeltas', '1:0,3', 64>`,
-    applyMeshDeltas: `Shader<string, 'applyMeshDeltas', '1:0,3', 64>`,
-    clearConstraintGrid: `Shader<string, 'clearConstraintGrid', '0:2', 64>`,
-    buildConstraintGrid: `Shader<string, 'buildConstraintGrid', '0:0,1;1:0,2;3:0', 64>`,
-    finalizeConstraintGrid: `Shader<string, 'finalizeConstraintGrid', '0:2;1:8;3:0', 64>`,
-    buildMeshTopology: `Shader<string, 'buildMeshTopology', '1:4,5', 64>`,
-    attachMeshTopologyConstraints: `Shader<string, 'attachMeshTopologyConstraints', '1:2,5', 64>`,
-    updateMeshBoundaries: `Shader<string, 'updateMeshBoundaries', '1:2,5', 64>`,
-    markDeadFaces: `Shader<string, 'markDeadFaces', '1:2,4,5', 64>`,
-    initFaceComponents: `Shader<string, 'initFaceComponents', '1:5', 64>`,
-    unionFaceComponents: `Shader<string, 'unionFaceComponents', '1:2,5', 64>`,
-    compressFaceComponents: `Shader<string, 'compressFaceComponents', '1:5', 64>`,
-    initVertexSplit: `Shader<string, 'initVertexSplit', '1:5', 64>`,
-    findPrimaryFaceComponents: `Shader<string, 'findPrimaryFaceComponents', '1:4,5', 64>`,
-    claimVertexSplits: `Shader<string, 'claimVertexSplits', '1:0,4,5,8', 64>`,
-    planVertexSplit: `Shader<string, 'planVertexSplit', '1:4,5', 64>`,
-    rewriteSplitConstraints: `Shader<string, 'rewriteSplitConstraints', '1:2,4,5', 64>`,
-    applyVertexSplit: `Shader<string, 'applyVertexSplit', '1:4,5', 64>`,
-    clearStructuralDegree: `Shader<string, 'clearStructuralDegree', '1:6', 64>`,
-    snapshotStructuralDegree: `Shader<string, 'snapshotStructuralDegree', '1:0,5,6,7', 64>`,
-    peelDanglingMeshConstraints: `Shader<string, 'peelDanglingMeshConstraints', '1:2,5,6', 64>`,
   },
 });
 

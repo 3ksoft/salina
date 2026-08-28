@@ -16,7 +16,7 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     let c = constraints[i];
     if (get_constraint_tag(c) != ConstraintTag_DistanceConstraint) { return; }
     let flags = unpack_constraint_as_distance_constraint(c);
-    if (!flags.isBoundary) { return; }
+    if (flags.isBoundary == 0u) { return; }
 
     let idxA = flags.idxA;
     let idxB = flags.idxB;
@@ -65,7 +65,7 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                 // przyciągać i odpychać te same fragmenty, generując stałą „widmową” siłę.
                 // Pomijamy wyłącznie kontakt zewnętrzny końcowego segmentu/endpointu liny.
                 let sameGroup = pj.collisionGroupId == pA.collisionGroupId;
-                let ropeEndSegment = flags.isRope && (pA.topoIndex.y > 0.5 || pB.topoIndex.y > 0.5);
+                let ropeEndSegment = flags.isRope != 0u && (pA.topoIndex.y > 0.5 || pB.topoIndex.y > 0.5);
                 let ropeEndpointParticle = pj.topoIndex.y > 0.5;
                 if (!sameGroup && (ropeEndSegment || ropeEndpointParticle)) { continue; }
                 

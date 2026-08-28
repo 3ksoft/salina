@@ -125,13 +125,13 @@ fn processQueriesXpbd(@builtin(global_invocation_id) id: vec3<u32>) {
             if (c_tag != ConstraintTag_none) {
                 var broken = false;
                 if (c_tag == ConstraintTag_DistanceConstraint) {
-                    broken = unpack_constraint_as_distance_constraint(c).broken;
+                    broken = unpack_constraint_as_distance_constraint(c).broken != 0u;
                 } else if (c_tag == ConstraintTag_BendingConstraint) {
-                    broken = unpack_constraint_as_bending_constraint(c).broken;
+                    broken = unpack_constraint_as_bending_constraint(c).broken != 0u;
                 } else if (c_tag == ConstraintTag_AreaConstraint) {
-                    broken = unpack_constraint_as_area_constraint(c).broken;
+                    broken = unpack_constraint_as_area_constraint(c).broken != 0u;
                 } else if (c_tag == ConstraintTag_AnchorConstraint) {
-                    broken = unpack_constraint_as_anchor_constraint(c).broken;
+                    broken = unpack_constraint_as_anchor_constraint(c).broken != 0u;
                 }
                 if (!broken) {
                     active_constraints += 1u;

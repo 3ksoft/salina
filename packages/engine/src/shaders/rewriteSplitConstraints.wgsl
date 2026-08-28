@@ -91,12 +91,12 @@ fn rewriteSplitConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
     let tag = get_constraint_tag(raw);
     if (tag == ConstraintTag_DistanceConstraint) {
         var edge = unpack_constraint_as_distance_constraint(raw);
-        if (edge.isRope) { return; }
+        if (edge.isRope != 0u) { return; }
         let faceIdx = aliveFaceOnEdge(findRewriteEdge(edge.idxA, edge.idxB));
         if (faceIdx != 0xffffffffu) {
             edge.idxA = rewrittenFromFace(faceIdx, edge.idxA);
             edge.idxB = rewrittenFromFace(faceIdx, edge.idxB);
-        } else if (!edge.broken) {
+        } else if (edge.broken == 0u) {
             // Cross-brace nie jest krawędzią żadnego face. Zachowujemy go tylko,
             // jeśli oba końce nadal występują w tym samym komponencie.
             var component = atomicLoad(&mesh_topology.primaryComponent[edge.idxA]);
@@ -108,7 +108,7 @@ fn rewriteSplitConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
                 b = componentVertex(edge.idxB, component);
             }
             if (a == 0u || b == 0u) {
-                edge.broken = true;
+                edge.broken = 1u;
             } else {
                 edge.idxA = a - 1u;
                 edge.idxB = b - 1u;
@@ -126,7 +126,7 @@ fn rewriteSplitConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         constraints[constraintIdx] = pack_constraint_from_area_constraint(area);
     } else if (tag == ConstraintTag_BendingConstraint) {
         var bend = unpack_constraint_as_bending_constraint(raw);
-        if (bend.broken) { return; }
+        if (bend.broken != 0u) { return; }
         var component = atomicLoad(&mesh_topology.primaryComponent[bend.idxA]);
         var a = componentVertex(bend.idxA, component);
         var b = componentVertex(bend.idxB, component);
@@ -144,7 +144,7 @@ fn rewriteSplitConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
             c = componentVertex(bend.idxC, component);
         }
         if (a == 0u || b == 0u || c == 0u) {
-            bend.broken = true;
+            bend.broken = 1u;
         } else {
             bend.idxA = a - 1u;
             bend.idxB = b - 1u;

@@ -9,7 +9,7 @@ fn getInvMass(i: u32) -> f32 {
 // (podejrzany o miscompile na Adreno). ===
 
 fn invMassOfParticle(p: Particle) -> f32 {
-    if (p.isStatic) { return 0.0; }
+    if (p.isStatic != 0u) { return 0.0; }
     if (simulation.params.isPaused == 1u) { return 0.0; }
     if (p.mass <= 0.0) { return 0.0; }
     return 1.0 / p.mass;

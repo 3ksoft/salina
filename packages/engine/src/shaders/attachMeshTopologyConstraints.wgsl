@@ -24,7 +24,7 @@ fn attachMeshTopologyConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
     let raw = constraints[constraintIdx];
     if (get_constraint_tag(raw) != ConstraintTag_DistanceConstraint) { return; }
     let edge = unpack_constraint_as_distance_constraint(raw);
-    if (edge.isRope) { return; }
+    if (edge.isRope != 0u) { return; }
 
     let key = topologyEdgeKey(edge.idxA, edge.idxB);
     let start = topologyHash(key) & TOPOLOGY_EDGE_MASK;

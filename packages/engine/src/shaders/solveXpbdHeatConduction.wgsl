@@ -45,17 +45,17 @@ fn solveXpbdHeatConduction(@builtin(global_invocation_id) id: vec3<u32>) {
 
     if (tag == ConstraintTag_DistanceConstraint) {
         let dc = unpack_constraint_as_distance_constraint(c);
-        if (dc.broken) { return; }
+        if (dc.broken != 0u) { return; }
         conductXpbdHeat(dc.idxA, dc.idxB, state.dt);
     } else if (tag == ConstraintTag_AreaConstraint) {
         let ac = unpack_constraint_as_area_constraint(c);
-        if (ac.broken) { return; }
+        if (ac.broken != 0u) { return; }
         conductXpbdHeat(ac.idxA, ac.idxB, state.dt);
         conductXpbdHeat(ac.idxB, ac.idxC, state.dt);
         conductXpbdHeat(ac.idxC, ac.idxA, state.dt);
     } else if (tag == ConstraintTag_BendingConstraint) {
         let bc = unpack_constraint_as_bending_constraint(c);
-        if (bc.broken) { return; }
+        if (bc.broken != 0u) { return; }
         conductXpbdHeat(bc.idxA, bc.idxB, state.dt);
         conductXpbdHeat(bc.idxB, bc.idxC, state.dt);
         conductXpbdHeat(bc.idxC, bc.idxA, state.dt);

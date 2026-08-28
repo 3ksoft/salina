@@ -64,7 +64,7 @@ fn buildMeshTopology(@builtin(global_invocation_id) id: vec3<u32>) {
     let faceIdx = id.x;
     if (faceIdx >= MESH_DATA_FACES_LEN) { return; }
     let face = unpack_mesh_face(mesh_faces[faceIdx]);
-    if (!face.alive) { return; }
+    if (face.alive == 0u) { return; }
     atomicStore(&mesh_topology.faceAlive[faceIdx], 1u);
     atomicStore(&mesh_topology.particleInMesh[face.idxA], 1u);
     atomicStore(&mesh_topology.particleInMesh[face.idxB], 1u);

@@ -19,6 +19,6 @@ fn updateMeshBoundaries(@builtin(global_invocation_id) id: vec3<u32>) {
     // Krawędź z jednym face jest brzegiem zewnętrznym. Zerwana krawędź pomiędzy
     // dwoma zachowanymi faces jest brzegiem pęknięcia: solver XPBD ją pomija,
     // ale nadal chroni objętość przed MPM.
-    edge.isBoundary = (aliveA != aliveB) || (aliveA && aliveB && edge.broken);
+    edge.isBoundary = u32((aliveA != aliveB) || (aliveA && aliveB && edge.broken != 0u));
     constraints[constraintIdx] = pack_constraint_from_distance_constraint(edge);
 }

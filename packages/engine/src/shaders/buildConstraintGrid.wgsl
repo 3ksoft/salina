@@ -7,7 +7,7 @@ fn buildConstraintGrid(@builtin(global_invocation_id) id: vec3<u32>) {
     var key = 0xffffffffu;
     if (get_constraint_tag(c) == ConstraintTag_DistanceConstraint) {
         let flags = unpack_constraint_as_distance_constraint(c);
-        if (flags.isBoundary && flags.collidesWithMpm) {
+        if (flags.isBoundary != 0u && flags.collidesWithMpm != 0u) {
             let a = unpack_particle(particles[flags.idxA]).pos;
             let b = unpack_particle(particles[flags.idxB]).pos;
             let cellXY = getCellIDClamp((a + b) * 0.5);

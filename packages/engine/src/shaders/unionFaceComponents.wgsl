@@ -26,7 +26,7 @@ fn unionFaceComponents(@builtin(global_invocation_id) id: vec3<u32>) {
     if (constraintRef != 0u) {
         let raw = constraints[constraintRef - 1u];
         if (get_constraint_tag(raw) == ConstraintTag_DistanceConstraint &&
-            unpack_constraint_as_distance_constraint(raw).broken) { return; }
+            unpack_constraint_as_distance_constraint(raw).broken != 0u) { return; }
     }
 
     let rootA = componentRoot(faceA);

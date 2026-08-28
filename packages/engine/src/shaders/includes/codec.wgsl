@@ -26,6 +26,7 @@ fn unpack_xpbd_material(raw: array<u32, 14>) -> XpbdMaterial {
 
 fn pack_xpbd_material_to_words(unpacked: XpbdMaterial) -> array<u32, 14> {
 	var out: array<u32, 14>;
+	for (var w = 0u; w < 14u; w++) { out[w] = 0u; }
 	out[0u] = bitcast<u32>(unpacked.breakScale);
 	out[1u] = bitcast<u32>(unpacked.complianceScale);
 	out[2u] = bitcast<u32>(unpacked.conductivity);
@@ -74,6 +75,7 @@ fn unpack_mpm_material(raw: array<u32, 16>) -> MpmMaterial {
 
 fn pack_mpm_material_to_words(unpacked: MpmMaterial) -> array<u32, 16> {
 	var out: array<u32, 16>;
+	for (var w = 0u; w < 16u; w++) { out[w] = 0u; }
 	out[0u] = bitcast<u32>(unpacked.friction);
 	out[1u] = bitcast<u32>(unpacked.gasExpansion);
 	out[2u] = bitcast<u32>(unpacked.latentHeat);
@@ -89,7 +91,6 @@ fn pack_mpm_material_to_words(unpacked: MpmMaterial) -> array<u32, 16> {
 	out[12u] = bitcast<u32>(unpacked.bulkModulus);
 	out[13u] = bitcast<u32>(unpacked.gamma);
 	out[14u] = bitcast<u32>(unpacked.pressureMultMax);
-	out[15u] = 0u;
 	out[15u] = insertBits(out[15u], u32(unpacked.phase), 0u, 8u);
 	return out;
 }
@@ -109,8 +110,7 @@ fn unpack_none(raw: u32) -> none {
 }
 
 fn pack_none_to_words(unpacked: none) -> u32 {
-	var out: u32;
-	out = 0u;
+	var out: u32 = 0u;
 	out = insertBits(out, u32(unpacked.kind), 0u, 8u);
 	return out;
 }
@@ -132,12 +132,12 @@ fn unpack_sdf(raw: array<u32, 8>) -> Sdf {
 
 fn pack_sdf_to_words(unpacked: Sdf) -> array<u32, 8> {
 	var out: array<u32, 8>;
+	for (var w = 0u; w < 8u; w++) { out[w] = 0u; }
 	out[0u + 0u] = bitcast<u32>(unpacked.size.x);
 		out[0u + 1u] = bitcast<u32>(unpacked.size.y);
 		out[0u + 2u] = bitcast<u32>(unpacked.size.z);
 		out[0u + 3u] = bitcast<u32>(unpacked.size.w);
-			out[4u] = 0u;
-	out[4u] = insertBits(out[4u], u32(unpacked.shape), 0u, 8u);
+			out[4u] = insertBits(out[4u], u32(unpacked.shape), 0u, 8u);
 	return out;
 }
 
@@ -153,16 +153,16 @@ fn unpack_words_to_particle(raw: array<u32, 14>) -> Particle {
 	out.mass = bitcast<f32>(raw[6u]);
 	out.friction = bitcast<f32>(raw[7u]);
 	out.radius = bitcast<f32>(raw[8u]);
-	out.flags = bitcast<u32>(raw[9u]);
-	out.temp = bitcast<f32>(raw[10u]);
-	out.kind = ParticleKind(extractBits(raw[11u], 0u, 8u));
-	out.isStatic = extractBits(raw[11u], 8u, 8u) != 0u;
-	out.material = SolidType(extractBits(raw[11u], 16u, 8u));
-	out.objectId = u32(extractBits(raw[11u], 24u, 8u));
-	out.collisionGroupId = u32(extractBits(raw[12u], 0u, 8u));
-	out.wetness = u32(extractBits(raw[12u], 8u, 8u));
-	out.salinity = u32(extractBits(raw[12u], 16u, 8u));
-	out.damage = u32(extractBits(raw[12u], 24u, 8u));
+	out.isStatic = bitcast<u32>(raw[9u]);
+	out.flags = bitcast<u32>(raw[10u]);
+	out.temp = bitcast<f32>(raw[11u]);
+	out.kind = ParticleKind(extractBits(raw[12u], 0u, 8u));
+	out.material = SolidType(extractBits(raw[12u], 8u, 8u));
+	out.objectId = u32(extractBits(raw[12u], 16u, 8u));
+	out.collisionGroupId = u32(extractBits(raw[12u], 24u, 8u));
+	out.wetness = u32(extractBits(raw[13u], 0u, 8u));
+	out.salinity = u32(extractBits(raw[13u], 8u, 8u));
+	out.damage = u32(extractBits(raw[13u], 16u, 8u));
 	return out;
 }
 
@@ -172,6 +172,7 @@ fn unpack_particle(raw: array<u32, 14>) -> Particle {
 
 fn pack_particle_to_words(unpacked: Particle) -> array<u32, 14> {
 	var out: array<u32, 14>;
+	for (var w = 0u; w < 14u; w++) { out[w] = 0u; }
 	out[0u + 0u] = bitcast<u32>(unpacked.pos.x);
 		out[0u + 1u] = bitcast<u32>(unpacked.pos.y);
 			out[2u + 0u] = bitcast<u32>(unpacked.prevPos.x);
@@ -181,18 +182,16 @@ fn pack_particle_to_words(unpacked: Particle) -> array<u32, 14> {
 			out[6u] = bitcast<u32>(unpacked.mass);
 	out[7u] = bitcast<u32>(unpacked.friction);
 	out[8u] = bitcast<u32>(unpacked.radius);
-	out[9u] = bitcast<u32>(unpacked.flags);
-	out[10u] = bitcast<u32>(unpacked.temp);
-	out[11u] = 0u;
-	out[11u] = insertBits(out[11u], u32(unpacked.kind), 0u, 8u);
-	out[11u] = insertBits(out[11u], select(0u, 1u, unpacked.isStatic), 8u, 8u);
-	out[11u] = insertBits(out[11u], u32(unpacked.material), 16u, 8u);
-	out[11u] = insertBits(out[11u], u32(unpacked.objectId), 24u, 8u);
-	out[12u] = 0u;
-	out[12u] = insertBits(out[12u], u32(unpacked.collisionGroupId), 0u, 8u);
-	out[12u] = insertBits(out[12u], u32(unpacked.wetness), 8u, 8u);
-	out[12u] = insertBits(out[12u], u32(unpacked.salinity), 16u, 8u);
-	out[12u] = insertBits(out[12u], u32(unpacked.damage), 24u, 8u);
+	out[9u] = bitcast<u32>(unpacked.isStatic);
+	out[10u] = bitcast<u32>(unpacked.flags);
+	out[11u] = bitcast<u32>(unpacked.temp);
+	out[12u] = insertBits(out[12u], u32(unpacked.kind), 0u, 8u);
+	out[12u] = insertBits(out[12u], u32(unpacked.material), 8u, 8u);
+	out[12u] = insertBits(out[12u], u32(unpacked.objectId), 16u, 8u);
+	out[12u] = insertBits(out[12u], u32(unpacked.collisionGroupId), 24u, 8u);
+	out[13u] = insertBits(out[13u], u32(unpacked.wetness), 0u, 8u);
+	out[13u] = insertBits(out[13u], u32(unpacked.salinity), 8u, 8u);
+	out[13u] = insertBits(out[13u], u32(unpacked.damage), 16u, 8u);
 	return out;
 }
 
@@ -200,55 +199,54 @@ fn pack_particle(unpacked: Particle) -> array<u32, 14> {
 	return pack_particle_to_words(unpacked);
 }
 
-fn unpack_words_to_distance_constraint(raw: array<u32, 11>) -> DistanceConstraint {
+fn unpack_words_to_distance_constraint(raw: array<u32, 14>) -> DistanceConstraint {
 	var out: DistanceConstraint;
-	out.color = bitcast<u32>(raw[0u]);
-	out.idxA = bitcast<u32>(raw[1u]);
-	out.idxB = bitcast<u32>(raw[2u]);
-	out.breakThreshold = bitcast<f32>(raw[3u]);
-	out.damage = bitcast<f32>(raw[4u]);
-	out.lambda = bitcast<f32>(raw[5u]);
-	out.originalRest = bitcast<f32>(raw[6u]);
-	out.restValue = bitcast<f32>(raw[7u]);
-	out.compliance = bitcast<f32>(raw[8u]);
-	out.isBoundary = extractBits(raw[9u], 0u, 8u) != 0u;
-	out.collidesWithMpm = extractBits(raw[9u], 8u, 8u) != 0u;
-	out.isRope = extractBits(raw[9u], 16u, 8u) != 0u;
-	out.kind = DistanceConstraintKind(extractBits(raw[9u], 24u, 8u));
-	out.broken = extractBits(raw[10u], 0u, 8u) != 0u;
+	out.isBoundary = bitcast<u32>(raw[0u]);
+	out.collidesWithMpm = bitcast<u32>(raw[1u]);
+	out.isRope = bitcast<u32>(raw[2u]);
+	out.color = bitcast<u32>(raw[3u]);
+	out.idxA = bitcast<u32>(raw[4u]);
+	out.idxB = bitcast<u32>(raw[5u]);
+	out.breakThreshold = bitcast<f32>(raw[6u]);
+	out.damage = bitcast<f32>(raw[7u]);
+	out.lambda = bitcast<f32>(raw[8u]);
+	out.originalRest = bitcast<f32>(raw[9u]);
+	out.restValue = bitcast<f32>(raw[10u]);
+	out.compliance = bitcast<f32>(raw[11u]);
+	out.broken = bitcast<u32>(raw[12u]);
+	out.kind = DistanceConstraintKind(extractBits(raw[13u], 0u, 8u));
 	return out;
 }
 
-fn unpack_distance_constraint(raw: array<u32, 11>) -> DistanceConstraint {
+fn unpack_distance_constraint(raw: array<u32, 14>) -> DistanceConstraint {
 	return unpack_words_to_distance_constraint(raw);
 }
 
-fn pack_distance_constraint_to_words(unpacked: DistanceConstraint) -> array<u32, 11> {
-	var out: array<u32, 11>;
-	out[0u] = bitcast<u32>(unpacked.color);
-	out[1u] = bitcast<u32>(unpacked.idxA);
-	out[2u] = bitcast<u32>(unpacked.idxB);
-	out[3u] = bitcast<u32>(unpacked.breakThreshold);
-	out[4u] = bitcast<u32>(unpacked.damage);
-	out[5u] = bitcast<u32>(unpacked.lambda);
-	out[6u] = bitcast<u32>(unpacked.originalRest);
-	out[7u] = bitcast<u32>(unpacked.restValue);
-	out[8u] = bitcast<u32>(unpacked.compliance);
-	out[9u] = 0u;
-	out[9u] = insertBits(out[9u], select(0u, 1u, unpacked.isBoundary), 0u, 8u);
-	out[9u] = insertBits(out[9u], select(0u, 1u, unpacked.collidesWithMpm), 8u, 8u);
-	out[9u] = insertBits(out[9u], select(0u, 1u, unpacked.isRope), 16u, 8u);
-	out[9u] = insertBits(out[9u], u32(unpacked.kind), 24u, 8u);
-	out[10u] = 0u;
-	out[10u] = insertBits(out[10u], select(0u, 1u, unpacked.broken), 0u, 8u);
+fn pack_distance_constraint_to_words(unpacked: DistanceConstraint) -> array<u32, 14> {
+	var out: array<u32, 14>;
+	for (var w = 0u; w < 14u; w++) { out[w] = 0u; }
+	out[0u] = bitcast<u32>(unpacked.isBoundary);
+	out[1u] = bitcast<u32>(unpacked.collidesWithMpm);
+	out[2u] = bitcast<u32>(unpacked.isRope);
+	out[3u] = bitcast<u32>(unpacked.color);
+	out[4u] = bitcast<u32>(unpacked.idxA);
+	out[5u] = bitcast<u32>(unpacked.idxB);
+	out[6u] = bitcast<u32>(unpacked.breakThreshold);
+	out[7u] = bitcast<u32>(unpacked.damage);
+	out[8u] = bitcast<u32>(unpacked.lambda);
+	out[9u] = bitcast<u32>(unpacked.originalRest);
+	out[10u] = bitcast<u32>(unpacked.restValue);
+	out[11u] = bitcast<u32>(unpacked.compliance);
+	out[12u] = bitcast<u32>(unpacked.broken);
+	out[13u] = insertBits(out[13u], u32(unpacked.kind), 0u, 8u);
 	return out;
 }
 
-fn pack_distance_constraint(unpacked: DistanceConstraint) -> array<u32, 11> {
+fn pack_distance_constraint(unpacked: DistanceConstraint) -> array<u32, 14> {
 	return pack_distance_constraint_to_words(unpacked);
 }
 
-fn unpack_words_to_bending_constraint(raw: array<u32, 11>) -> BendingConstraint {
+fn unpack_words_to_bending_constraint(raw: array<u32, 12>) -> BendingConstraint {
 	var out: BendingConstraint;
 	out.color = bitcast<u32>(raw[0u]);
 	out.idxA = bitcast<u32>(raw[1u]);
@@ -260,17 +258,18 @@ fn unpack_words_to_bending_constraint(raw: array<u32, 11>) -> BendingConstraint 
 	out.originalRest = bitcast<f32>(raw[7u]);
 	out.restValue = bitcast<f32>(raw[8u]);
 	out.compliance = bitcast<f32>(raw[9u]);
-	out.kind = BendingConstraintKind(extractBits(raw[10u], 0u, 8u));
-	out.broken = extractBits(raw[10u], 8u, 8u) != 0u;
+	out.broken = bitcast<u32>(raw[10u]);
+	out.kind = BendingConstraintKind(extractBits(raw[11u], 0u, 8u));
 	return out;
 }
 
-fn unpack_bending_constraint(raw: array<u32, 11>) -> BendingConstraint {
+fn unpack_bending_constraint(raw: array<u32, 12>) -> BendingConstraint {
 	return unpack_words_to_bending_constraint(raw);
 }
 
-fn pack_bending_constraint_to_words(unpacked: BendingConstraint) -> array<u32, 11> {
-	var out: array<u32, 11>;
+fn pack_bending_constraint_to_words(unpacked: BendingConstraint) -> array<u32, 12> {
+	var out: array<u32, 12>;
+	for (var w = 0u; w < 12u; w++) { out[w] = 0u; }
 	out[0u] = bitcast<u32>(unpacked.color);
 	out[1u] = bitcast<u32>(unpacked.idxA);
 	out[2u] = bitcast<u32>(unpacked.idxB);
@@ -281,17 +280,16 @@ fn pack_bending_constraint_to_words(unpacked: BendingConstraint) -> array<u32, 1
 	out[7u] = bitcast<u32>(unpacked.originalRest);
 	out[8u] = bitcast<u32>(unpacked.restValue);
 	out[9u] = bitcast<u32>(unpacked.compliance);
-	out[10u] = 0u;
-	out[10u] = insertBits(out[10u], u32(unpacked.kind), 0u, 8u);
-	out[10u] = insertBits(out[10u], select(0u, 1u, unpacked.broken), 8u, 8u);
+	out[10u] = bitcast<u32>(unpacked.broken);
+	out[11u] = insertBits(out[11u], u32(unpacked.kind), 0u, 8u);
 	return out;
 }
 
-fn pack_bending_constraint(unpacked: BendingConstraint) -> array<u32, 11> {
+fn pack_bending_constraint(unpacked: BendingConstraint) -> array<u32, 12> {
 	return pack_bending_constraint_to_words(unpacked);
 }
 
-fn unpack_words_to_area_constraint(raw: array<u32, 11>) -> AreaConstraint {
+fn unpack_words_to_area_constraint(raw: array<u32, 12>) -> AreaConstraint {
 	var out: AreaConstraint;
 	out.color = bitcast<u32>(raw[0u]);
 	out.idxA = bitcast<u32>(raw[1u]);
@@ -303,17 +301,18 @@ fn unpack_words_to_area_constraint(raw: array<u32, 11>) -> AreaConstraint {
 	out.originalRest = bitcast<f32>(raw[7u]);
 	out.restValue = bitcast<f32>(raw[8u]);
 	out.compliance = bitcast<f32>(raw[9u]);
-	out.kind = AreaConstraintKind(extractBits(raw[10u], 0u, 8u));
-	out.broken = extractBits(raw[10u], 8u, 8u) != 0u;
+	out.broken = bitcast<u32>(raw[10u]);
+	out.kind = AreaConstraintKind(extractBits(raw[11u], 0u, 8u));
 	return out;
 }
 
-fn unpack_area_constraint(raw: array<u32, 11>) -> AreaConstraint {
+fn unpack_area_constraint(raw: array<u32, 12>) -> AreaConstraint {
 	return unpack_words_to_area_constraint(raw);
 }
 
-fn pack_area_constraint_to_words(unpacked: AreaConstraint) -> array<u32, 11> {
-	var out: array<u32, 11>;
+fn pack_area_constraint_to_words(unpacked: AreaConstraint) -> array<u32, 12> {
+	var out: array<u32, 12>;
+	for (var w = 0u; w < 12u; w++) { out[w] = 0u; }
 	out[0u] = bitcast<u32>(unpacked.color);
 	out[1u] = bitcast<u32>(unpacked.idxA);
 	out[2u] = bitcast<u32>(unpacked.idxB);
@@ -324,13 +323,12 @@ fn pack_area_constraint_to_words(unpacked: AreaConstraint) -> array<u32, 11> {
 	out[7u] = bitcast<u32>(unpacked.originalRest);
 	out[8u] = bitcast<u32>(unpacked.restValue);
 	out[9u] = bitcast<u32>(unpacked.compliance);
-	out[10u] = 0u;
-	out[10u] = insertBits(out[10u], u32(unpacked.kind), 0u, 8u);
-	out[10u] = insertBits(out[10u], select(0u, 1u, unpacked.broken), 8u, 8u);
+	out[10u] = bitcast<u32>(unpacked.broken);
+	out[11u] = insertBits(out[11u], u32(unpacked.kind), 0u, 8u);
 	return out;
 }
 
-fn pack_area_constraint(unpacked: AreaConstraint) -> array<u32, 11> {
+fn pack_area_constraint(unpacked: AreaConstraint) -> array<u32, 12> {
 	return pack_area_constraint_to_words(unpacked);
 }
 
@@ -341,8 +339,8 @@ fn unpack_words_to_anchor_constraint(raw: array<u32, 8>) -> AnchorConstraint {
 	out.idxA = bitcast<u32>(raw[3u]);
 	out.lambda = bitcast<f32>(raw[4u]);
 	out.compliance = bitcast<f32>(raw[5u]);
-	out.kind = AnchorConstraintKind(extractBits(raw[6u], 0u, 8u));
-	out.broken = extractBits(raw[6u], 8u, 8u) != 0u;
+	out.broken = bitcast<u32>(raw[6u]);
+	out.kind = AnchorConstraintKind(extractBits(raw[7u], 0u, 8u));
 	return out;
 }
 
@@ -352,15 +350,15 @@ fn unpack_anchor_constraint(raw: array<u32, 8>) -> AnchorConstraint {
 
 fn pack_anchor_constraint_to_words(unpacked: AnchorConstraint) -> array<u32, 8> {
 	var out: array<u32, 8>;
+	for (var w = 0u; w < 8u; w++) { out[w] = 0u; }
 	out[0u + 0u] = bitcast<u32>(unpacked.pos.x);
 		out[0u + 1u] = bitcast<u32>(unpacked.pos.y);
 			out[2u] = bitcast<u32>(unpacked.color);
 	out[3u] = bitcast<u32>(unpacked.idxA);
 	out[4u] = bitcast<u32>(unpacked.lambda);
 	out[5u] = bitcast<u32>(unpacked.compliance);
-	out[6u] = 0u;
-	out[6u] = insertBits(out[6u], u32(unpacked.kind), 0u, 8u);
-	out[6u] = insertBits(out[6u], select(0u, 1u, unpacked.broken), 8u, 8u);
+	out[6u] = bitcast<u32>(unpacked.broken);
+	out[7u] = insertBits(out[7u], u32(unpacked.kind), 0u, 8u);
 	return out;
 }
 
@@ -368,11 +366,11 @@ fn pack_anchor_constraint(unpacked: AnchorConstraint) -> array<u32, 8> {
 	return pack_anchor_constraint_to_words(unpacked);
 }
 
-fn get_constraint_tag(val: array<u32, 14>) -> u32 {
+fn get_constraint_tag(val: array<u32, 16>) -> u32 {
 	return extractBits(val[0u], 0u, 8u);
 }
 
-fn unpack_constraint_as_anchor_constraint(val: array<u32, 14>) -> AnchorConstraint {
+fn unpack_constraint_as_anchor_constraint(val: array<u32, 16>) -> AnchorConstraint {
 	var tmp: array<u32, 8>;
 	for (var w = 0u; w < 8u; w++) {
 		tmp[w] = val[w + 2u];
@@ -380,8 +378,9 @@ fn unpack_constraint_as_anchor_constraint(val: array<u32, 14>) -> AnchorConstrai
 	return unpack_words_to_anchor_constraint(tmp);
 }
 
-fn pack_constraint_from_anchor_constraint(unpacked: AnchorConstraint) -> array<u32, 14> {
-	var out: array<u32, 14>;
+fn pack_constraint_from_anchor_constraint(unpacked: AnchorConstraint) -> array<u32, 16> {
+	var out: array<u32, 16>;
+	for (var w = 0u; w < 16u; w++) { out[w] = 0u; }
 	let tmp = pack_anchor_constraint_to_words(unpacked);
 	for (var w = 0u; w < 8u; w++) {
 		out[w + 2u] = tmp[w];
@@ -390,66 +389,70 @@ fn pack_constraint_from_anchor_constraint(unpacked: AnchorConstraint) -> array<u
 	return out;
 }
 
-fn unpack_constraint_as_area_constraint(val: array<u32, 14>) -> AreaConstraint {
-	var tmp: array<u32, 11>;
-	for (var w = 0u; w < 11u; w++) {
+fn unpack_constraint_as_area_constraint(val: array<u32, 16>) -> AreaConstraint {
+	var tmp: array<u32, 12>;
+	for (var w = 0u; w < 12u; w++) {
 		tmp[w] = val[w + 2u];
 	}
 	return unpack_words_to_area_constraint(tmp);
 }
 
-fn pack_constraint_from_area_constraint(unpacked: AreaConstraint) -> array<u32, 14> {
-	var out: array<u32, 14>;
+fn pack_constraint_from_area_constraint(unpacked: AreaConstraint) -> array<u32, 16> {
+	var out: array<u32, 16>;
+	for (var w = 0u; w < 16u; w++) { out[w] = 0u; }
 	let tmp = pack_area_constraint_to_words(unpacked);
-	for (var w = 0u; w < 11u; w++) {
+	for (var w = 0u; w < 12u; w++) {
 		out[w + 2u] = tmp[w];
 	}
 	out[0u] = insertBits(out[0u], 2u, 0u, 8u);
 	return out;
 }
 
-fn unpack_constraint_as_bending_constraint(val: array<u32, 14>) -> BendingConstraint {
-	var tmp: array<u32, 11>;
-	for (var w = 0u; w < 11u; w++) {
+fn unpack_constraint_as_bending_constraint(val: array<u32, 16>) -> BendingConstraint {
+	var tmp: array<u32, 12>;
+	for (var w = 0u; w < 12u; w++) {
 		tmp[w] = val[w + 2u];
 	}
 	return unpack_words_to_bending_constraint(tmp);
 }
 
-fn pack_constraint_from_bending_constraint(unpacked: BendingConstraint) -> array<u32, 14> {
-	var out: array<u32, 14>;
+fn pack_constraint_from_bending_constraint(unpacked: BendingConstraint) -> array<u32, 16> {
+	var out: array<u32, 16>;
+	for (var w = 0u; w < 16u; w++) { out[w] = 0u; }
 	let tmp = pack_bending_constraint_to_words(unpacked);
-	for (var w = 0u; w < 11u; w++) {
+	for (var w = 0u; w < 12u; w++) {
 		out[w + 2u] = tmp[w];
 	}
 	out[0u] = insertBits(out[0u], 3u, 0u, 8u);
 	return out;
 }
 
-fn unpack_constraint_as_distance_constraint(val: array<u32, 14>) -> DistanceConstraint {
-	var tmp: array<u32, 11>;
-	for (var w = 0u; w < 11u; w++) {
+fn unpack_constraint_as_distance_constraint(val: array<u32, 16>) -> DistanceConstraint {
+	var tmp: array<u32, 14>;
+	for (var w = 0u; w < 14u; w++) {
 		tmp[w] = val[w + 2u];
 	}
 	return unpack_words_to_distance_constraint(tmp);
 }
 
-fn pack_constraint_from_distance_constraint(unpacked: DistanceConstraint) -> array<u32, 14> {
-	var out: array<u32, 14>;
+fn pack_constraint_from_distance_constraint(unpacked: DistanceConstraint) -> array<u32, 16> {
+	var out: array<u32, 16>;
+	for (var w = 0u; w < 16u; w++) { out[w] = 0u; }
 	let tmp = pack_distance_constraint_to_words(unpacked);
-	for (var w = 0u; w < 11u; w++) {
+	for (var w = 0u; w < 14u; w++) {
 		out[w + 2u] = tmp[w];
 	}
 	out[0u] = insertBits(out[0u], 4u, 0u, 8u);
 	return out;
 }
 
-fn unpack_constraint_as_none(val: array<u32, 14>) -> none {
+fn unpack_constraint_as_none(val: array<u32, 16>) -> none {
 	return unpack_words_to_none(val[0u + 2u]);
 }
 
-fn pack_constraint_from_none(unpacked: none) -> array<u32, 14> {
-	var out: array<u32, 14>;
+fn pack_constraint_from_none(unpacked: none) -> array<u32, 16> {
+	var out: array<u32, 16>;
+	for (var w = 0u; w < 16u; w++) { out[w] = 0u; }
 	out[0u + 2u] = pack_none_to_words(unpacked);
 	out[0u] = insertBits(out[0u], 0u, 0u, 8u);
 	return out;
@@ -461,9 +464,9 @@ fn unpack_words_to_absorber(raw: array<u32, 12>) -> Absorber {
 	out.pos = vec2<f32>(bitcast<f32>(raw[4u + 0u]), bitcast<f32>(raw[4u + 1u]));
 	out.rotation = bitcast<f32>(raw[6u]);
 	out.filterGas = bitcast<u32>(raw[7u]);
-	out.kind = AbsorberKind(extractBits(raw[8u], 0u, 8u));
-	out.enabled = extractBits(raw[8u], 8u, 8u) != 0u;
-	out.shape = SdfShape(extractBits(raw[8u], 16u, 8u));
+	out.enabled = bitcast<u32>(raw[8u]);
+	out.kind = AbsorberKind(extractBits(raw[9u], 0u, 8u));
+	out.shape = SdfShape(extractBits(raw[9u], 8u, 8u));
 	return out;
 }
 
@@ -473,6 +476,7 @@ fn unpack_absorber(raw: array<u32, 12>) -> Absorber {
 
 fn pack_absorber_to_words(unpacked: Absorber) -> array<u32, 12> {
 	var out: array<u32, 12>;
+	for (var w = 0u; w < 12u; w++) { out[w] = 0u; }
 	out[0u + 0u] = bitcast<u32>(unpacked.size.x);
 		out[0u + 1u] = bitcast<u32>(unpacked.size.y);
 		out[0u + 2u] = bitcast<u32>(unpacked.size.z);
@@ -481,10 +485,9 @@ fn pack_absorber_to_words(unpacked: Absorber) -> array<u32, 12> {
 		out[4u + 1u] = bitcast<u32>(unpacked.pos.y);
 			out[6u] = bitcast<u32>(unpacked.rotation);
 	out[7u] = bitcast<u32>(unpacked.filterGas);
-	out[8u] = 0u;
-	out[8u] = insertBits(out[8u], u32(unpacked.kind), 0u, 8u);
-	out[8u] = insertBits(out[8u], select(0u, 1u, unpacked.enabled), 8u, 8u);
-	out[8u] = insertBits(out[8u], u32(unpacked.shape), 16u, 8u);
+	out[8u] = bitcast<u32>(unpacked.enabled);
+	out[9u] = insertBits(out[9u], u32(unpacked.kind), 0u, 8u);
+	out[9u] = insertBits(out[9u], u32(unpacked.shape), 8u, 8u);
 	return out;
 }
 
@@ -492,59 +495,60 @@ fn pack_absorber(unpacked: Absorber) -> array<u32, 12> {
 	return pack_absorber_to_words(unpacked);
 }
 
-fn unpack_words_to_emitter(raw: array<u32, 6>) -> Emitter {
+fn unpack_words_to_emitter(raw: array<u32, 8>) -> Emitter {
 	var out: Emitter;
 	out.velocity = vec2<f32>(bitcast<f32>(raw[0u + 0u]), bitcast<f32>(raw[0u + 1u]));
 	out.rate = bitcast<f32>(raw[2u]);
 	out.radius = bitcast<f32>(raw[3u]);
 	out.temp = bitcast<f32>(raw[4u]);
-	out.material = MpmType(extractBits(raw[5u], 0u, 8u));
-	out.enabled = extractBits(raw[5u], 8u, 8u) != 0u;
+	out.enabled = bitcast<u32>(raw[5u]);
+	out.material = MpmType(extractBits(raw[6u], 0u, 8u));
 	return out;
 }
 
-fn unpack_emitter(raw: array<u32, 6>) -> Emitter {
+fn unpack_emitter(raw: array<u32, 8>) -> Emitter {
 	return unpack_words_to_emitter(raw);
 }
 
-fn pack_emitter_to_words(unpacked: Emitter) -> array<u32, 6> {
-	var out: array<u32, 6>;
+fn pack_emitter_to_words(unpacked: Emitter) -> array<u32, 8> {
+	var out: array<u32, 8>;
+	for (var w = 0u; w < 8u; w++) { out[w] = 0u; }
 	out[0u + 0u] = bitcast<u32>(unpacked.velocity.x);
 		out[0u + 1u] = bitcast<u32>(unpacked.velocity.y);
 			out[2u] = bitcast<u32>(unpacked.rate);
 	out[3u] = bitcast<u32>(unpacked.radius);
 	out[4u] = bitcast<u32>(unpacked.temp);
-	out[5u] = 0u;
-	out[5u] = insertBits(out[5u], u32(unpacked.material), 0u, 8u);
-	out[5u] = insertBits(out[5u], select(0u, 1u, unpacked.enabled), 8u, 8u);
+	out[5u] = bitcast<u32>(unpacked.enabled);
+	out[6u] = insertBits(out[6u], u32(unpacked.material), 0u, 8u);
 	return out;
 }
 
-fn pack_emitter(unpacked: Emitter) -> array<u32, 6> {
+fn pack_emitter(unpacked: Emitter) -> array<u32, 8> {
 	return pack_emitter_to_words(unpacked);
 }
 
-fn unpack_words_to_heater(raw: array<u32, 12>) -> Heater {
+fn unpack_words_to_heater(raw: array<u32, 16>) -> Heater {
 	var out: Heater;
 	out.size = vec4<f32>(bitcast<f32>(raw[0u + 0u]), bitcast<f32>(raw[0u + 1u]), bitcast<f32>(raw[0u + 2u]), bitcast<f32>(raw[0u + 3u]));
 	out.pos = vec2<f32>(bitcast<f32>(raw[4u + 0u]), bitcast<f32>(raw[4u + 1u]));
 	out.rotation = bitcast<f32>(raw[6u]);
 	out.targetTemp = bitcast<f32>(raw[7u]);
 	out.power = bitcast<f32>(raw[8u]);
-	out.kind = HeaterKind(extractBits(raw[9u], 0u, 8u));
-	out.affectMpm = extractBits(raw[9u], 8u, 8u) != 0u;
-	out.affectXpbd = extractBits(raw[9u], 16u, 8u) != 0u;
-	out.enabled = extractBits(raw[9u], 24u, 8u) != 0u;
-	out.shape = SdfShape(extractBits(raw[10u], 0u, 8u));
+	out.affectMpm = bitcast<u32>(raw[9u]);
+	out.affectXpbd = bitcast<u32>(raw[10u]);
+	out.enabled = bitcast<u32>(raw[11u]);
+	out.kind = HeaterKind(extractBits(raw[12u], 0u, 8u));
+	out.shape = SdfShape(extractBits(raw[12u], 8u, 8u));
 	return out;
 }
 
-fn unpack_heater(raw: array<u32, 12>) -> Heater {
+fn unpack_heater(raw: array<u32, 16>) -> Heater {
 	return unpack_words_to_heater(raw);
 }
 
-fn pack_heater_to_words(unpacked: Heater) -> array<u32, 12> {
-	var out: array<u32, 12>;
+fn pack_heater_to_words(unpacked: Heater) -> array<u32, 16> {
+	var out: array<u32, 16>;
+	for (var w = 0u; w < 16u; w++) { out[w] = 0u; }
 	out[0u + 0u] = bitcast<u32>(unpacked.size.x);
 		out[0u + 1u] = bitcast<u32>(unpacked.size.y);
 		out[0u + 2u] = bitcast<u32>(unpacked.size.z);
@@ -554,42 +558,41 @@ fn pack_heater_to_words(unpacked: Heater) -> array<u32, 12> {
 			out[6u] = bitcast<u32>(unpacked.rotation);
 	out[7u] = bitcast<u32>(unpacked.targetTemp);
 	out[8u] = bitcast<u32>(unpacked.power);
-	out[9u] = 0u;
-	out[9u] = insertBits(out[9u], u32(unpacked.kind), 0u, 8u);
-	out[9u] = insertBits(out[9u], select(0u, 1u, unpacked.affectMpm), 8u, 8u);
-	out[9u] = insertBits(out[9u], select(0u, 1u, unpacked.affectXpbd), 16u, 8u);
-	out[9u] = insertBits(out[9u], select(0u, 1u, unpacked.enabled), 24u, 8u);
-	out[10u] = 0u;
-	out[10u] = insertBits(out[10u], u32(unpacked.shape), 0u, 8u);
+	out[9u] = bitcast<u32>(unpacked.affectMpm);
+	out[10u] = bitcast<u32>(unpacked.affectXpbd);
+	out[11u] = bitcast<u32>(unpacked.enabled);
+	out[12u] = insertBits(out[12u], u32(unpacked.kind), 0u, 8u);
+	out[12u] = insertBits(out[12u], u32(unpacked.shape), 8u, 8u);
 	return out;
 }
 
-fn pack_heater(unpacked: Heater) -> array<u32, 12> {
+fn pack_heater(unpacked: Heater) -> array<u32, 16> {
 	return pack_heater_to_words(unpacked);
 }
 
-fn unpack_words_to_force(raw: array<u32, 12>) -> Force {
+fn unpack_words_to_force(raw: array<u32, 16>) -> Force {
 	var out: Force;
 	out.size = vec4<f32>(bitcast<f32>(raw[0u + 0u]), bitcast<f32>(raw[0u + 1u]), bitcast<f32>(raw[0u + 2u]), bitcast<f32>(raw[0u + 3u]));
 	out.pos = vec2<f32>(bitcast<f32>(raw[4u + 0u]), bitcast<f32>(raw[4u + 1u]));
 	out.force = vec2<f32>(bitcast<f32>(raw[6u + 0u]), bitcast<f32>(raw[6u + 1u]));
-	out.rotation = bitcast<f32>(raw[8u]);
-	out.kind = ForceKind(extractBits(raw[9u], 0u, 8u));
-	out.field = ForceField(extractBits(raw[9u], 8u, 8u));
-	out.affectMpm = extractBits(raw[9u], 16u, 8u) != 0u;
-	out.affectXpbd = extractBits(raw[9u], 24u, 8u) != 0u;
-	out.buoyancy = extractBits(raw[10u], 0u, 8u) != 0u;
-	out.enabled = extractBits(raw[10u], 8u, 8u) != 0u;
-	out.shape = SdfShape(extractBits(raw[10u], 16u, 8u));
+	out.affectMpm = bitcast<u32>(raw[8u]);
+	out.affectXpbd = bitcast<u32>(raw[9u]);
+	out.buoyancy = bitcast<u32>(raw[10u]);
+	out.rotation = bitcast<f32>(raw[11u]);
+	out.enabled = bitcast<u32>(raw[12u]);
+	out.kind = ForceKind(extractBits(raw[13u], 0u, 8u));
+	out.field = ForceField(extractBits(raw[13u], 8u, 8u));
+	out.shape = SdfShape(extractBits(raw[13u], 16u, 8u));
 	return out;
 }
 
-fn unpack_force(raw: array<u32, 12>) -> Force {
+fn unpack_force(raw: array<u32, 16>) -> Force {
 	return unpack_words_to_force(raw);
 }
 
-fn pack_force_to_words(unpacked: Force) -> array<u32, 12> {
-	var out: array<u32, 12>;
+fn pack_force_to_words(unpacked: Force) -> array<u32, 16> {
+	var out: array<u32, 16>;
+	for (var w = 0u; w < 16u; w++) { out[w] = 0u; }
 	out[0u + 0u] = bitcast<u32>(unpacked.size.x);
 		out[0u + 1u] = bitcast<u32>(unpacked.size.y);
 		out[0u + 2u] = bitcast<u32>(unpacked.size.z);
@@ -598,20 +601,18 @@ fn pack_force_to_words(unpacked: Force) -> array<u32, 12> {
 		out[4u + 1u] = bitcast<u32>(unpacked.pos.y);
 			out[6u + 0u] = bitcast<u32>(unpacked.force.x);
 		out[6u + 1u] = bitcast<u32>(unpacked.force.y);
-			out[8u] = bitcast<u32>(unpacked.rotation);
-	out[9u] = 0u;
-	out[9u] = insertBits(out[9u], u32(unpacked.kind), 0u, 8u);
-	out[9u] = insertBits(out[9u], u32(unpacked.field), 8u, 8u);
-	out[9u] = insertBits(out[9u], select(0u, 1u, unpacked.affectMpm), 16u, 8u);
-	out[9u] = insertBits(out[9u], select(0u, 1u, unpacked.affectXpbd), 24u, 8u);
-	out[10u] = 0u;
-	out[10u] = insertBits(out[10u], select(0u, 1u, unpacked.buoyancy), 0u, 8u);
-	out[10u] = insertBits(out[10u], select(0u, 1u, unpacked.enabled), 8u, 8u);
-	out[10u] = insertBits(out[10u], u32(unpacked.shape), 16u, 8u);
+			out[8u] = bitcast<u32>(unpacked.affectMpm);
+	out[9u] = bitcast<u32>(unpacked.affectXpbd);
+	out[10u] = bitcast<u32>(unpacked.buoyancy);
+	out[11u] = bitcast<u32>(unpacked.rotation);
+	out[12u] = bitcast<u32>(unpacked.enabled);
+	out[13u] = insertBits(out[13u], u32(unpacked.kind), 0u, 8u);
+	out[13u] = insertBits(out[13u], u32(unpacked.field), 8u, 8u);
+	out[13u] = insertBits(out[13u], u32(unpacked.shape), 16u, 8u);
 	return out;
 }
 
-fn pack_force(unpacked: Force) -> array<u32, 12> {
+fn pack_force(unpacked: Force) -> array<u32, 16> {
 	return pack_force_to_words(unpacked);
 }
 
@@ -621,7 +622,7 @@ fn unpack_words_to_mesh_face(raw: array<u32, 5>) -> MeshFace {
 	out.idxB = bitcast<u32>(raw[1u]);
 	out.idxC = bitcast<u32>(raw[2u]);
 	out.objectId = bitcast<u32>(raw[3u]);
-	out.alive = extractBits(raw[4u], 0u, 8u) != 0u;
+	out.alive = bitcast<u32>(raw[4u]);
 	return out;
 }
 
@@ -631,12 +632,12 @@ fn unpack_mesh_face(raw: array<u32, 5>) -> MeshFace {
 
 fn pack_mesh_face_to_words(unpacked: MeshFace) -> array<u32, 5> {
 	var out: array<u32, 5>;
+	for (var w = 0u; w < 5u; w++) { out[w] = 0u; }
 	out[0u] = bitcast<u32>(unpacked.idxA);
 	out[1u] = bitcast<u32>(unpacked.idxB);
 	out[2u] = bitcast<u32>(unpacked.idxC);
 	out[3u] = bitcast<u32>(unpacked.objectId);
-	out[4u] = 0u;
-	out[4u] = insertBits(out[4u], select(0u, 1u, unpacked.alive), 0u, 8u);
+	out[4u] = bitcast<u32>(unpacked.alive);
 	return out;
 }
 
@@ -644,7 +645,7 @@ fn pack_mesh_face(unpacked: MeshFace) -> array<u32, 5> {
 	return pack_mesh_face_to_words(unpacked);
 }
 
-fn unpack_words_to_mesh_object(raw: array<u32, 13312>) -> MeshObject {
+fn unpack_words_to_mesh_object(raw: array<u32, 14336>) -> MeshObject {
 	var out: MeshObject;
 	for (var i_0 = 0u; i_0 < 256u; i_0++) {
 		{
@@ -654,24 +655,25 @@ fn unpack_words_to_mesh_object(raw: array<u32, 13312>) -> MeshObject {
 	}
 	}
 	for (var i_0 = 0u; i_0 < 512u; i_0++) {
-		for (var j_1 = 0u; j_1 < 14u; j_1++) { out.constraints[i_0][j_1] = raw[3584u + (i_0 * 14u) + j_1]; }
+		for (var j_1 = 0u; j_1 < 16u; j_1++) { out.constraints[i_0][j_1] = raw[3584u + (i_0 * 16u) + j_1]; }
 	}
 	for (var i_0 = 0u; i_0 < 512u; i_0++) {
 		{
 		var tmp: array<u32, 5>;
-		for (var j_1 = 0u; j_1 < 5u; j_1++) { tmp[j_1] = raw[10752u + (i_0 * 5u) + j_1]; }
+		for (var j_1 = 0u; j_1 < 5u; j_1++) { tmp[j_1] = raw[11776u + (i_0 * 5u) + j_1]; }
 		out.faces[i_0] = unpack_words_to_mesh_face(tmp);
 	}
 	}
 	return out;
 }
 
-fn unpack_mesh_object(raw: array<u32, 13312>) -> MeshObject {
+fn unpack_mesh_object(raw: array<u32, 14336>) -> MeshObject {
 	return unpack_words_to_mesh_object(raw);
 }
 
-fn pack_mesh_object_to_words(unpacked: MeshObject) -> array<u32, 13312> {
-	var out: array<u32, 13312>;
+fn pack_mesh_object_to_words(unpacked: MeshObject) -> array<u32, 14336> {
+	var out: array<u32, 14336>;
+	for (var w = 0u; w < 14336u; w++) { out[w] = 0u; }
 	for (var i_0 = 0u; i_0 < 256u; i_0++) {
 			{
 		let tmp = pack_particle_to_words(unpacked.particles[i_0]);
@@ -679,26 +681,26 @@ fn pack_mesh_object_to_words(unpacked: MeshObject) -> array<u32, 13312> {
 	}
 		}
 	for (var i_0 = 0u; i_0 < 512u; i_0++) {
-			for (var j_1 = 0u; j_1 < 14u; j_1++) { out[3584u + (i_0 * 14u) + j_1] = unpacked.constraints[i_0][j_1]; }
+			for (var j_1 = 0u; j_1 < 16u; j_1++) { out[3584u + (i_0 * 16u) + j_1] = unpacked.constraints[i_0][j_1]; }
 		}
 	for (var i_0 = 0u; i_0 < 512u; i_0++) {
 			{
 		let tmp = pack_mesh_face_to_words(unpacked.faces[i_0]);
-		for (var j_1 = 0u; j_1 < 5u; j_1++) { out[10752u + (i_0 * 5u) + j_1] = tmp[j_1]; }
+		for (var j_1 = 0u; j_1 < 5u; j_1++) { out[11776u + (i_0 * 5u) + j_1] = tmp[j_1]; }
 	}
 		}
 	return out;
 }
 
-fn pack_mesh_object(unpacked: MeshObject) -> array<u32, 13312> {
+fn pack_mesh_object(unpacked: MeshObject) -> array<u32, 14336> {
 	return pack_mesh_object_to_words(unpacked);
 }
 
-fn get_game_object_tag(val: array<u32, 16>) -> u32 {
+fn get_game_object_tag(val: array<u32, 20>) -> u32 {
 	return extractBits(val[0u], 0u, 8u);
 }
 
-fn unpack_game_object_as_absorber(val: array<u32, 16>) -> Absorber {
+fn unpack_game_object_as_absorber(val: array<u32, 20>) -> Absorber {
 	var tmp: array<u32, 12>;
 	for (var w = 0u; w < 12u; w++) {
 		tmp[w] = val[w + 4u];
@@ -706,8 +708,9 @@ fn unpack_game_object_as_absorber(val: array<u32, 16>) -> Absorber {
 	return unpack_words_to_absorber(tmp);
 }
 
-fn pack_game_object_from_absorber(unpacked: Absorber) -> array<u32, 16> {
-	var out: array<u32, 16>;
+fn pack_game_object_from_absorber(unpacked: Absorber) -> array<u32, 20> {
+	var out: array<u32, 20>;
+	for (var w = 0u; w < 20u; w++) { out[w] = 0u; }
 	let tmp = pack_absorber_to_words(unpacked);
 	for (var w = 0u; w < 12u; w++) {
 		out[w + 4u] = tmp[w];
@@ -716,48 +719,51 @@ fn pack_game_object_from_absorber(unpacked: Absorber) -> array<u32, 16> {
 	return out;
 }
 
-fn unpack_game_object_as_force(val: array<u32, 16>) -> Force {
-	var tmp: array<u32, 12>;
-	for (var w = 0u; w < 12u; w++) {
+fn unpack_game_object_as_force(val: array<u32, 20>) -> Force {
+	var tmp: array<u32, 16>;
+	for (var w = 0u; w < 16u; w++) {
 		tmp[w] = val[w + 4u];
 	}
 	return unpack_words_to_force(tmp);
 }
 
-fn pack_game_object_from_force(unpacked: Force) -> array<u32, 16> {
-	var out: array<u32, 16>;
+fn pack_game_object_from_force(unpacked: Force) -> array<u32, 20> {
+	var out: array<u32, 20>;
+	for (var w = 0u; w < 20u; w++) { out[w] = 0u; }
 	let tmp = pack_force_to_words(unpacked);
-	for (var w = 0u; w < 12u; w++) {
+	for (var w = 0u; w < 16u; w++) {
 		out[w + 4u] = tmp[w];
 	}
 	out[0u] = insertBits(out[0u], 2u, 0u, 8u);
 	return out;
 }
 
-fn unpack_game_object_as_heater(val: array<u32, 16>) -> Heater {
-	var tmp: array<u32, 12>;
-	for (var w = 0u; w < 12u; w++) {
+fn unpack_game_object_as_heater(val: array<u32, 20>) -> Heater {
+	var tmp: array<u32, 16>;
+	for (var w = 0u; w < 16u; w++) {
 		tmp[w] = val[w + 4u];
 	}
 	return unpack_words_to_heater(tmp);
 }
 
-fn pack_game_object_from_heater(unpacked: Heater) -> array<u32, 16> {
-	var out: array<u32, 16>;
+fn pack_game_object_from_heater(unpacked: Heater) -> array<u32, 20> {
+	var out: array<u32, 20>;
+	for (var w = 0u; w < 20u; w++) { out[w] = 0u; }
 	let tmp = pack_heater_to_words(unpacked);
-	for (var w = 0u; w < 12u; w++) {
+	for (var w = 0u; w < 16u; w++) {
 		out[w + 4u] = tmp[w];
 	}
 	out[0u] = insertBits(out[0u], 3u, 0u, 8u);
 	return out;
 }
 
-fn unpack_game_object_as_none(val: array<u32, 16>) -> none {
+fn unpack_game_object_as_none(val: array<u32, 20>) -> none {
 	return unpack_words_to_none(val[0u + 4u]);
 }
 
-fn pack_game_object_from_none(unpacked: none) -> array<u32, 16> {
-	var out: array<u32, 16>;
+fn pack_game_object_from_none(unpacked: none) -> array<u32, 20> {
+	var out: array<u32, 20>;
+	for (var w = 0u; w < 20u; w++) { out[w] = 0u; }
 	out[0u + 4u] = pack_none_to_words(unpacked);
 	out[0u] = insertBits(out[0u], 0u, 0u, 8u);
 	return out;
@@ -787,6 +793,7 @@ fn unpack_mpm_particle(raw: array<u32, 18>) -> MpmParticle {
 
 fn pack_mpm_particle_to_words(unpacked: MpmParticle) -> array<u32, 18> {
 	var out: array<u32, 18>;
+	for (var w = 0u; w < 18u; w++) { out[w] = 0u; }
 	out[0u + 0u] = bitcast<u32>(unpacked.pos.x);
 		out[0u + 1u] = bitcast<u32>(unpacked.pos.y);
 			out[2u + 0u] = bitcast<u32>(unpacked.vel.x);
@@ -804,7 +811,6 @@ fn pack_mpm_particle_to_words(unpacked: MpmParticle) -> array<u32, 18> {
 	out[14u] = bitcast<u32>(unpacked.temp);
 	out[15u] = bitcast<u32>(unpacked.J);
 	out[16u] = bitcast<u32>(unpacked.solidFraction);
-	out[17u] = 0u;
 	out[17u] = insertBits(out[17u], u32(unpacked.kind), 0u, 8u);
 	out[17u] = insertBits(out[17u], u32(unpacked.material), 8u, 8u);
 	return out;
@@ -816,28 +822,28 @@ fn pack_mpm_particle(unpacked: MpmParticle) -> array<u32, 18> {
 
 fn unpack_words_to_simulation_params(raw: array<u32, 28>) -> SimulationParams {
 	var out: SimulationParams;
-	out.worldBounds = vec4<f32>(bitcast<f32>(raw[0u + 0u]), bitcast<f32>(raw[0u + 1u]), bitcast<f32>(raw[0u + 2u]), bitcast<f32>(raw[0u + 3u]));
-	out.substeps = bitcast<u32>(raw[4u]);
-	out.constraintIterations = bitcast<u32>(raw[5u]);
-	out.collisionIterations = bitcast<u32>(raw[6u]);
-	out.globalDamping = bitcast<f32>(raw[7u]);
-	out.mpmDamping = bitcast<f32>(raw[8u]);
-	out.mpmGasDamping = bitcast<f32>(raw[9u]);
-	out.mpmDrag = bitcast<f32>(raw[10u]);
-	out.mpmFluidDiffusion = bitcast<f32>(raw[11u]);
-	out.jMin = bitcast<f32>(raw[12u]);
-	out.jMax = bitcast<f32>(raw[13u]);
-	out.jRelaxationRate = bitcast<f32>(raw[14u]);
-	out.mpmXpbdStiffness = bitcast<f32>(raw[15u]);
-	out.mpmXpbdMaxForce = bitcast<f32>(raw[16u]);
-	out.mpmXpbdGasResponse = bitcast<f32>(raw[17u]);
-	out.mpmXpbdFluidResponse = bitcast<f32>(raw[18u]);
-	out.mpmXpbdSolidResponse = bitcast<f32>(raw[19u]);
-	out.enableReactions = bitcast<u32>(raw[20u]);
-	out.enableDistanceConstraints = bitcast<u32>(raw[21u]);
-	out.enableBendingConstraints = bitcast<u32>(raw[22u]);
-	out.enableAreaConstraints = bitcast<u32>(raw[23u]);
-	out.enableAnchorConstraints = bitcast<u32>(raw[24u]);
+	out.substeps = bitcast<u32>(raw[0u]);
+	out.constraintIterations = bitcast<u32>(raw[1u]);
+	out.collisionIterations = bitcast<u32>(raw[2u]);
+	out.globalDamping = bitcast<f32>(raw[3u]);
+	out.mpmDamping = bitcast<f32>(raw[4u]);
+	out.mpmGasDamping = bitcast<f32>(raw[5u]);
+	out.mpmDrag = bitcast<f32>(raw[6u]);
+	out.mpmFluidDiffusion = bitcast<f32>(raw[7u]);
+	out.jMin = bitcast<f32>(raw[8u]);
+	out.jMax = bitcast<f32>(raw[9u]);
+	out.jRelaxationRate = bitcast<f32>(raw[10u]);
+	out.mpmXpbdStiffness = bitcast<f32>(raw[11u]);
+	out.mpmXpbdMaxForce = bitcast<f32>(raw[12u]);
+	out.mpmXpbdGasResponse = bitcast<f32>(raw[13u]);
+	out.mpmXpbdFluidResponse = bitcast<f32>(raw[14u]);
+	out.mpmXpbdSolidResponse = bitcast<f32>(raw[15u]);
+	out.enableReactions = bitcast<u32>(raw[16u]);
+	out.enableDistanceConstraints = bitcast<u32>(raw[17u]);
+	out.enableBendingConstraints = bitcast<u32>(raw[18u]);
+	out.enableAreaConstraints = bitcast<u32>(raw[19u]);
+	out.enableAnchorConstraints = bitcast<u32>(raw[20u]);
+	out.worldBounds = vec4<f32>(bitcast<f32>(raw[21u + 0u]), bitcast<f32>(raw[21u + 1u]), bitcast<f32>(raw[21u + 2u]), bitcast<f32>(raw[21u + 3u]));
 	out.isPaused = bitcast<u32>(raw[25u]);
 	out.phase = bitcast<u32>(raw[26u]);
 	out.dt = bitcast<f32>(raw[27u]);
@@ -850,32 +856,33 @@ fn unpack_simulation_params(raw: array<u32, 28>) -> SimulationParams {
 
 fn pack_simulation_params_to_words(unpacked: SimulationParams) -> array<u32, 28> {
 	var out: array<u32, 28>;
-	out[0u + 0u] = bitcast<u32>(unpacked.worldBounds.x);
-		out[0u + 1u] = bitcast<u32>(unpacked.worldBounds.y);
-		out[0u + 2u] = bitcast<u32>(unpacked.worldBounds.z);
-		out[0u + 3u] = bitcast<u32>(unpacked.worldBounds.w);
-			out[4u] = bitcast<u32>(unpacked.substeps);
-	out[5u] = bitcast<u32>(unpacked.constraintIterations);
-	out[6u] = bitcast<u32>(unpacked.collisionIterations);
-	out[7u] = bitcast<u32>(unpacked.globalDamping);
-	out[8u] = bitcast<u32>(unpacked.mpmDamping);
-	out[9u] = bitcast<u32>(unpacked.mpmGasDamping);
-	out[10u] = bitcast<u32>(unpacked.mpmDrag);
-	out[11u] = bitcast<u32>(unpacked.mpmFluidDiffusion);
-	out[12u] = bitcast<u32>(unpacked.jMin);
-	out[13u] = bitcast<u32>(unpacked.jMax);
-	out[14u] = bitcast<u32>(unpacked.jRelaxationRate);
-	out[15u] = bitcast<u32>(unpacked.mpmXpbdStiffness);
-	out[16u] = bitcast<u32>(unpacked.mpmXpbdMaxForce);
-	out[17u] = bitcast<u32>(unpacked.mpmXpbdGasResponse);
-	out[18u] = bitcast<u32>(unpacked.mpmXpbdFluidResponse);
-	out[19u] = bitcast<u32>(unpacked.mpmXpbdSolidResponse);
-	out[20u] = bitcast<u32>(unpacked.enableReactions);
-	out[21u] = bitcast<u32>(unpacked.enableDistanceConstraints);
-	out[22u] = bitcast<u32>(unpacked.enableBendingConstraints);
-	out[23u] = bitcast<u32>(unpacked.enableAreaConstraints);
-	out[24u] = bitcast<u32>(unpacked.enableAnchorConstraints);
-	out[25u] = bitcast<u32>(unpacked.isPaused);
+	for (var w = 0u; w < 28u; w++) { out[w] = 0u; }
+	out[0u] = bitcast<u32>(unpacked.substeps);
+	out[1u] = bitcast<u32>(unpacked.constraintIterations);
+	out[2u] = bitcast<u32>(unpacked.collisionIterations);
+	out[3u] = bitcast<u32>(unpacked.globalDamping);
+	out[4u] = bitcast<u32>(unpacked.mpmDamping);
+	out[5u] = bitcast<u32>(unpacked.mpmGasDamping);
+	out[6u] = bitcast<u32>(unpacked.mpmDrag);
+	out[7u] = bitcast<u32>(unpacked.mpmFluidDiffusion);
+	out[8u] = bitcast<u32>(unpacked.jMin);
+	out[9u] = bitcast<u32>(unpacked.jMax);
+	out[10u] = bitcast<u32>(unpacked.jRelaxationRate);
+	out[11u] = bitcast<u32>(unpacked.mpmXpbdStiffness);
+	out[12u] = bitcast<u32>(unpacked.mpmXpbdMaxForce);
+	out[13u] = bitcast<u32>(unpacked.mpmXpbdGasResponse);
+	out[14u] = bitcast<u32>(unpacked.mpmXpbdFluidResponse);
+	out[15u] = bitcast<u32>(unpacked.mpmXpbdSolidResponse);
+	out[16u] = bitcast<u32>(unpacked.enableReactions);
+	out[17u] = bitcast<u32>(unpacked.enableDistanceConstraints);
+	out[18u] = bitcast<u32>(unpacked.enableBendingConstraints);
+	out[19u] = bitcast<u32>(unpacked.enableAreaConstraints);
+	out[20u] = bitcast<u32>(unpacked.enableAnchorConstraints);
+	out[21u + 0u] = bitcast<u32>(unpacked.worldBounds.x);
+		out[21u + 1u] = bitcast<u32>(unpacked.worldBounds.y);
+		out[21u + 2u] = bitcast<u32>(unpacked.worldBounds.z);
+		out[21u + 3u] = bitcast<u32>(unpacked.worldBounds.w);
+			out[25u] = bitcast<u32>(unpacked.isPaused);
 	out[26u] = bitcast<u32>(unpacked.phase);
 	out[27u] = bitcast<u32>(unpacked.dt);
 	return out;
@@ -911,6 +918,7 @@ fn unpack_simulation_state(raw: array<u32, 20>) -> SimulationState {
 
 fn pack_simulation_state_to_words(unpacked: SimulationState) -> array<u32, 20> {
 	var out: array<u32, 20>;
+	for (var w = 0u; w < 20u; w++) { out[w] = 0u; }
 	out[0u + 0u] = bitcast<u32>(unpacked.worldBounds.x);
 		out[0u + 1u] = bitcast<u32>(unpacked.worldBounds.y);
 		out[0u + 2u] = bitcast<u32>(unpacked.worldBounds.z);
@@ -938,76 +946,77 @@ fn pack_simulation_state(unpacked: SimulationState) -> array<u32, 20> {
 	return pack_simulation_state_to_words(unpacked);
 }
 
-fn unpack_words_to_simulation(raw: array<u32, 1100>) -> Simulation {
+fn unpack_words_to_simulation(raw: array<u32, 1292>) -> Simulation {
 	var out: Simulation;
 	for (var i_0 = 0u; i_0 < 16u; i_0++) {
-		for (var j_1 = 0u; j_1 < 16u; j_1++) { out.absorbers[i_0][j_1] = raw[0u + (i_0 * 16u) + j_1]; }
+		for (var j_1 = 0u; j_1 < 20u; j_1++) { out.absorbers[i_0][j_1] = raw[0u + (i_0 * 20u) + j_1]; }
 	}
 	for (var i_0 = 0u; i_0 < 16u; i_0++) {
-		for (var j_1 = 0u; j_1 < 16u; j_1++) { out.heaters[i_0][j_1] = raw[256u + (i_0 * 16u) + j_1]; }
+		for (var j_1 = 0u; j_1 < 20u; j_1++) { out.heaters[i_0][j_1] = raw[320u + (i_0 * 20u) + j_1]; }
 	}
 	for (var i_0 = 0u; i_0 < 16u; i_0++) {
-		for (var j_1 = 0u; j_1 < 16u; j_1++) { out.forces[i_0][j_1] = raw[512u + (i_0 * 16u) + j_1]; }
+		for (var j_1 = 0u; j_1 < 20u; j_1++) { out.forces[i_0][j_1] = raw[640u + (i_0 * 20u) + j_1]; }
 	}
 	{
 		var tmp: array<u32, 28>;
-		for (var j_0 = 0u; j_0 < 28u; j_0++) { tmp[j_0] = raw[768u + j_0]; }
+		for (var j_0 = 0u; j_0 < 28u; j_0++) { tmp[j_0] = raw[960u + j_0]; }
 		out.params = unpack_words_to_simulation_params(tmp);
 	}
 	for (var i_0 = 0u; i_0 < 11u; i_0++) {
 		{
 		var tmp: array<u32, 16>;
-		for (var j_1 = 0u; j_1 < 16u; j_1++) { tmp[j_1] = raw[796u + (i_0 * 16u) + j_1]; }
+		for (var j_1 = 0u; j_1 < 16u; j_1++) { tmp[j_1] = raw[988u + (i_0 * 16u) + j_1]; }
 		out.materials[i_0] = unpack_words_to_mpm_material(tmp);
 	}
 	}
 	for (var i_0 = 0u; i_0 < 9u; i_0++) {
 		{
 		var tmp: array<u32, 14>;
-		for (var j_1 = 0u; j_1 < 14u; j_1++) { tmp[j_1] = raw[972u + (i_0 * 14u) + j_1]; }
+		for (var j_1 = 0u; j_1 < 14u; j_1++) { tmp[j_1] = raw[1164u + (i_0 * 14u) + j_1]; }
 		out.xpbd_materials[i_0] = unpack_words_to_xpbd_material(tmp);
 	}
 	}
-	out.xpbd_particles = bitcast<u32>(raw[1098u]);
+	out.xpbd_particles = bitcast<u32>(raw[1290u]);
 	return out;
 }
 
-fn unpack_simulation(raw: array<u32, 1100>) -> Simulation {
+fn unpack_simulation(raw: array<u32, 1292>) -> Simulation {
 	return unpack_words_to_simulation(raw);
 }
 
-fn pack_simulation_to_words(unpacked: Simulation) -> array<u32, 1100> {
-	var out: array<u32, 1100>;
+fn pack_simulation_to_words(unpacked: Simulation) -> array<u32, 1292> {
+	var out: array<u32, 1292>;
+	for (var w = 0u; w < 1292u; w++) { out[w] = 0u; }
 	for (var i_0 = 0u; i_0 < 16u; i_0++) {
-			for (var j_1 = 0u; j_1 < 16u; j_1++) { out[0u + (i_0 * 16u) + j_1] = unpacked.absorbers[i_0][j_1]; }
+			for (var j_1 = 0u; j_1 < 20u; j_1++) { out[0u + (i_0 * 20u) + j_1] = unpacked.absorbers[i_0][j_1]; }
 		}
 	for (var i_0 = 0u; i_0 < 16u; i_0++) {
-			for (var j_1 = 0u; j_1 < 16u; j_1++) { out[256u + (i_0 * 16u) + j_1] = unpacked.heaters[i_0][j_1]; }
+			for (var j_1 = 0u; j_1 < 20u; j_1++) { out[320u + (i_0 * 20u) + j_1] = unpacked.heaters[i_0][j_1]; }
 		}
 	for (var i_0 = 0u; i_0 < 16u; i_0++) {
-			for (var j_1 = 0u; j_1 < 16u; j_1++) { out[512u + (i_0 * 16u) + j_1] = unpacked.forces[i_0][j_1]; }
+			for (var j_1 = 0u; j_1 < 20u; j_1++) { out[640u + (i_0 * 20u) + j_1] = unpacked.forces[i_0][j_1]; }
 		}
 	{
 		let tmp = pack_simulation_params_to_words(unpacked.params);
-		for (var j_0 = 0u; j_0 < 28u; j_0++) { out[768u + j_0] = tmp[j_0]; }
+		for (var j_0 = 0u; j_0 < 28u; j_0++) { out[960u + j_0] = tmp[j_0]; }
 	}
 	for (var i_0 = 0u; i_0 < 11u; i_0++) {
 			{
 		let tmp = pack_mpm_material_to_words(unpacked.materials[i_0]);
-		for (var j_1 = 0u; j_1 < 16u; j_1++) { out[796u + (i_0 * 16u) + j_1] = tmp[j_1]; }
+		for (var j_1 = 0u; j_1 < 16u; j_1++) { out[988u + (i_0 * 16u) + j_1] = tmp[j_1]; }
 	}
 		}
 	for (var i_0 = 0u; i_0 < 9u; i_0++) {
 			{
 		let tmp = pack_xpbd_material_to_words(unpacked.xpbd_materials[i_0]);
-		for (var j_1 = 0u; j_1 < 14u; j_1++) { out[972u + (i_0 * 14u) + j_1] = tmp[j_1]; }
+		for (var j_1 = 0u; j_1 < 14u; j_1++) { out[1164u + (i_0 * 14u) + j_1] = tmp[j_1]; }
 	}
 		}
-	out[1098u] = bitcast<u32>(unpacked.xpbd_particles);
+	out[1290u] = bitcast<u32>(unpacked.xpbd_particles);
 	return out;
 }
 
-fn pack_simulation(unpacked: Simulation) -> array<u32, 1100> {
+fn pack_simulation(unpacked: Simulation) -> array<u32, 1292> {
 	return pack_simulation_to_words(unpacked);
 }
 
@@ -1027,11 +1036,11 @@ fn unpack_radius_query(raw: array<u32, 6>) -> RadiusQuery {
 
 fn pack_radius_query_to_words(unpacked: RadiusQuery) -> array<u32, 6> {
 	var out: array<u32, 6>;
+	for (var w = 0u; w < 6u; w++) { out[w] = 0u; }
 	out[0u + 0u] = bitcast<u32>(unpacked.pos.x);
 		out[0u + 1u] = bitcast<u32>(unpacked.pos.y);
 			out[2u] = bitcast<u32>(unpacked.radius);
 	out[3u] = bitcast<u32>(unpacked.typesMask);
-	out[4u] = 0u;
 	out[4u] = insertBits(out[4u], u32(unpacked.kind), 0u, 8u);
 	out[4u] = insertBits(out[4u], u32(unpacked.queryType), 8u, 8u);
 	return out;
@@ -1060,13 +1069,13 @@ fn unpack_xpbd_result(raw: array<u32, 114>) -> XpbdResult {
 
 fn pack_xpbd_result_to_words(unpacked: XpbdResult) -> array<u32, 114> {
 	var out: array<u32, 114>;
+	for (var w = 0u; w < 114u; w++) { out[w] = 0u; }
 	for (var i_0 = 0u; i_0 < 8u; i_0++) {
 			{
 		let tmp = pack_particle_to_words(unpacked.xpbd[i_0]);
 		for (var j_1 = 0u; j_1 < 14u; j_1++) { out[0u + (i_0 * 14u) + j_1] = tmp[j_1]; }
 	}
 		}
-	out[112u] = 0u;
 	out[112u] = insertBits(out[112u], u32(unpacked.kind), 0u, 8u);
 	return out;
 }
@@ -1106,6 +1115,7 @@ fn unpack_mpm_result(raw: array<u32, 158>) -> MpmResult {
 
 fn pack_mpm_result_to_words(unpacked: MpmResult) -> array<u32, 158> {
 	var out: array<u32, 158>;
+	for (var w = 0u; w < 158u; w++) { out[w] = 0u; }
 	for (var i_0 = 0u; i_0 < 8u; i_0++) {
 			{
 		let tmp = pack_mpm_particle_to_words(unpacked.mpm[i_0]);
@@ -1124,7 +1134,6 @@ fn pack_mpm_result_to_words(unpacked: MpmResult) -> array<u32, 158> {
 	out[153u] = bitcast<u32>(unpacked.totalCount);
 	out[154u] = bitcast<u32>(unpacked.avgTemp);
 	out[155u] = bitcast<u32>(unpacked.maxTemp);
-	out[156u] = 0u;
 	out[156u] = insertBits(out[156u], u32(unpacked.kind), 0u, 8u);
 	return out;
 }
@@ -1151,13 +1160,13 @@ fn unpack_telemetry_result(raw: array<u32, 7>) -> TelemetryResult {
 
 fn pack_telemetry_result_to_words(unpacked: TelemetryResult) -> array<u32, 7> {
 	var out: array<u32, 7>;
+	for (var w = 0u; w < 7u; w++) { out[w] = 0u; }
 	out[0u] = bitcast<u32>(unpacked.mpmParticles);
 	out[1u] = bitcast<u32>(unpacked.xpbdParticles);
 	out[2u] = bitcast<u32>(unpacked.xpbdConstraints);
 	out[3u] = bitcast<u32>(unpacked.totalKineticEnergy);
 	out[4u] = bitcast<u32>(unpacked.averageTemperature);
 	out[5u] = bitcast<u32>(unpacked.maxTemperature);
-	out[6u] = 0u;
 	out[6u] = insertBits(out[6u], u32(unpacked.kind), 0u, 8u);
 	return out;
 }
@@ -1166,33 +1175,33 @@ fn pack_telemetry_result(unpacked: TelemetryResult) -> array<u32, 7> {
 	return pack_telemetry_result_to_words(unpacked);
 }
 
-fn unpack_words_to_spawn_mesh_object(raw: array<u32, 13314>) -> SpawnMeshObject {
+fn unpack_words_to_spawn_mesh_object(raw: array<u32, 14338>) -> SpawnMeshObject {
 	var out: SpawnMeshObject;
 	{
-		var tmp: array<u32, 13312>;
-		for (var j_0 = 0u; j_0 < 13312u; j_0++) { tmp[j_0] = raw[0u + j_0]; }
+		var tmp: array<u32, 14336>;
+		for (var j_0 = 0u; j_0 < 14336u; j_0++) { tmp[j_0] = raw[0u + j_0]; }
 		out.item = unpack_words_to_mesh_object(tmp);
 	}
-	out.kind = SpawnMeshObjectKind(extractBits(raw[13312u], 0u, 8u));
+	out.kind = SpawnMeshObjectKind(extractBits(raw[14336u], 0u, 8u));
 	return out;
 }
 
-fn unpack_spawn_mesh_object(raw: array<u32, 13314>) -> SpawnMeshObject {
+fn unpack_spawn_mesh_object(raw: array<u32, 14338>) -> SpawnMeshObject {
 	return unpack_words_to_spawn_mesh_object(raw);
 }
 
-fn pack_spawn_mesh_object_to_words(unpacked: SpawnMeshObject) -> array<u32, 13314> {
-	var out: array<u32, 13314>;
+fn pack_spawn_mesh_object_to_words(unpacked: SpawnMeshObject) -> array<u32, 14338> {
+	var out: array<u32, 14338>;
+	for (var w = 0u; w < 14338u; w++) { out[w] = 0u; }
 	{
 		let tmp = pack_mesh_object_to_words(unpacked.item);
-		for (var j_0 = 0u; j_0 < 13312u; j_0++) { out[0u + j_0] = tmp[j_0]; }
+		for (var j_0 = 0u; j_0 < 14336u; j_0++) { out[0u + j_0] = tmp[j_0]; }
 	}
-	out[13312u] = 0u;
-	out[13312u] = insertBits(out[13312u], u32(unpacked.kind), 0u, 8u);
+	out[14336u] = insertBits(out[14336u], u32(unpacked.kind), 0u, 8u);
 	return out;
 }
 
-fn pack_spawn_mesh_object(unpacked: SpawnMeshObject) -> array<u32, 13314> {
+fn pack_spawn_mesh_object(unpacked: SpawnMeshObject) -> array<u32, 14338> {
 	return pack_spawn_mesh_object_to_words(unpacked);
 }
 
@@ -1215,13 +1224,13 @@ fn unpack_spawn_mpm(raw: array<u32, 9218>) -> SpawnMpm {
 
 fn pack_spawn_mpm_to_words(unpacked: SpawnMpm) -> array<u32, 9218> {
 	var out: array<u32, 9218>;
+	for (var w = 0u; w < 9218u; w++) { out[w] = 0u; }
 	for (var i_0 = 0u; i_0 < 512u; i_0++) {
 			{
 		let tmp = pack_mpm_particle_to_words(unpacked.items[i_0]);
 		for (var j_1 = 0u; j_1 < 18u; j_1++) { out[0u + (i_0 * 18u) + j_1] = tmp[j_1]; }
 	}
 		}
-	out[9216u] = 0u;
 	out[9216u] = insertBits(out[9216u], u32(unpacked.kind), 0u, 8u);
 	return out;
 }
@@ -1230,40 +1239,42 @@ fn pack_spawn_mpm(unpacked: SpawnMpm) -> array<u32, 9218> {
 	return pack_spawn_mpm_to_words(unpacked);
 }
 
-fn get_spawn_request_tag(val: array<u32, 13316>) -> u32 {
+fn get_spawn_request_tag(val: array<u32, 14340>) -> u32 {
 	return extractBits(val[0u], 0u, 8u);
 }
 
-fn unpack_spawn_request_as_none(val: array<u32, 13316>) -> none {
+fn unpack_spawn_request_as_none(val: array<u32, 14340>) -> none {
 	return unpack_words_to_none(val[0u + 2u]);
 }
 
-fn pack_spawn_request_from_none(unpacked: none) -> array<u32, 13316> {
-	var out: array<u32, 13316>;
+fn pack_spawn_request_from_none(unpacked: none) -> array<u32, 14340> {
+	var out: array<u32, 14340>;
+	for (var w = 0u; w < 14340u; w++) { out[w] = 0u; }
 	out[0u + 2u] = pack_none_to_words(unpacked);
 	out[0u] = insertBits(out[0u], 0u, 0u, 8u);
 	return out;
 }
 
-fn unpack_spawn_request_as_spawn_mesh_object(val: array<u32, 13316>) -> SpawnMeshObject {
-	var tmp: array<u32, 13314>;
-	for (var w = 0u; w < 13314u; w++) {
+fn unpack_spawn_request_as_spawn_mesh_object(val: array<u32, 14340>) -> SpawnMeshObject {
+	var tmp: array<u32, 14338>;
+	for (var w = 0u; w < 14338u; w++) {
 		tmp[w] = val[w + 2u];
 	}
 	return unpack_words_to_spawn_mesh_object(tmp);
 }
 
-fn pack_spawn_request_from_spawn_mesh_object(unpacked: SpawnMeshObject) -> array<u32, 13316> {
-	var out: array<u32, 13316>;
+fn pack_spawn_request_from_spawn_mesh_object(unpacked: SpawnMeshObject) -> array<u32, 14340> {
+	var out: array<u32, 14340>;
+	for (var w = 0u; w < 14340u; w++) { out[w] = 0u; }
 	let tmp = pack_spawn_mesh_object_to_words(unpacked);
-	for (var w = 0u; w < 13314u; w++) {
+	for (var w = 0u; w < 14338u; w++) {
 		out[w + 2u] = tmp[w];
 	}
 	out[0u] = insertBits(out[0u], 1u, 0u, 8u);
 	return out;
 }
 
-fn unpack_spawn_request_as_spawn_mpm(val: array<u32, 13316>) -> SpawnMpm {
+fn unpack_spawn_request_as_spawn_mpm(val: array<u32, 14340>) -> SpawnMpm {
 	var tmp: array<u32, 9218>;
 	for (var w = 0u; w < 9218u; w++) {
 		tmp[w] = val[w + 2u];
@@ -1271,8 +1282,9 @@ fn unpack_spawn_request_as_spawn_mpm(val: array<u32, 13316>) -> SpawnMpm {
 	return unpack_words_to_spawn_mpm(tmp);
 }
 
-fn pack_spawn_request_from_spawn_mpm(unpacked: SpawnMpm) -> array<u32, 13316> {
-	var out: array<u32, 13316>;
+fn pack_spawn_request_from_spawn_mpm(unpacked: SpawnMpm) -> array<u32, 14340> {
+	var out: array<u32, 14340>;
+	for (var w = 0u; w < 14340u; w++) { out[w] = 0u; }
 	let tmp = pack_spawn_mpm_to_words(unpacked);
 	for (var w = 0u; w < 9218u; w++) {
 		out[w + 2u] = tmp[w];
@@ -1295,6 +1307,7 @@ fn unpack_query_as_mpm_result(val: array<u32, 160>) -> MpmResult {
 
 fn pack_query_from_mpm_result(unpacked: MpmResult) -> array<u32, 160> {
 	var out: array<u32, 160>;
+	for (var w = 0u; w < 160u; w++) { out[w] = 0u; }
 	let tmp = pack_mpm_result_to_words(unpacked);
 	for (var w = 0u; w < 158u; w++) {
 		out[w + 2u] = tmp[w];
@@ -1309,6 +1322,7 @@ fn unpack_query_as_none(val: array<u32, 160>) -> none {
 
 fn pack_query_from_none(unpacked: none) -> array<u32, 160> {
 	var out: array<u32, 160>;
+	for (var w = 0u; w < 160u; w++) { out[w] = 0u; }
 	out[0u + 2u] = pack_none_to_words(unpacked);
 	out[0u] = insertBits(out[0u], 0u, 0u, 8u);
 	return out;
@@ -1324,6 +1338,7 @@ fn unpack_query_as_radius_query(val: array<u32, 160>) -> RadiusQuery {
 
 fn pack_query_from_radius_query(unpacked: RadiusQuery) -> array<u32, 160> {
 	var out: array<u32, 160>;
+	for (var w = 0u; w < 160u; w++) { out[w] = 0u; }
 	let tmp = pack_radius_query_to_words(unpacked);
 	for (var w = 0u; w < 6u; w++) {
 		out[w + 2u] = tmp[w];
@@ -1342,6 +1357,7 @@ fn unpack_query_as_telemetry_result(val: array<u32, 160>) -> TelemetryResult {
 
 fn pack_query_from_telemetry_result(unpacked: TelemetryResult) -> array<u32, 160> {
 	var out: array<u32, 160>;
+	for (var w = 0u; w < 160u; w++) { out[w] = 0u; }
 	let tmp = pack_telemetry_result_to_words(unpacked);
 	for (var w = 0u; w < 7u; w++) {
 		out[w + 2u] = tmp[w];
@@ -1360,6 +1376,7 @@ fn unpack_query_as_xpbd_result(val: array<u32, 160>) -> XpbdResult {
 
 fn pack_query_from_xpbd_result(unpacked: XpbdResult) -> array<u32, 160> {
 	var out: array<u32, 160>;
+	for (var w = 0u; w < 160u; w++) { out[w] = 0u; }
 	let tmp = pack_xpbd_result_to_words(unpacked);
 	for (var w = 0u; w < 114u; w++) {
 		out[w + 2u] = tmp[w];
@@ -1383,6 +1400,7 @@ fn unpack_audio_impact(raw: array<u32, 6>) -> AudioImpact {
 
 fn pack_audio_impact_to_words(unpacked: AudioImpact) -> array<u32, 6> {
 	var out: array<u32, 6>;
+	for (var w = 0u; w < 6u; w++) { out[w] = 0u; }
 	out[0u + 0u] = bitcast<u32>(unpacked.pos.x);
 		out[0u + 1u] = bitcast<u32>(unpacked.pos.y);
 			out[2u] = bitcast<u32>(unpacked.energy);

@@ -15,7 +15,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         // BendingConstraint
         if (simulation.params.enableBendingConstraints == 0u) { return; }
         var bc = unpack_constraint_as_bending_constraint(c);
-        if (bc.broken || bc.color != state.phase) { return; }
+        if (bc.broken != 0u || bc.color != state.phase) { return; }
 
         let ia = bc.idxA; let ib = bc.idxB; let ic = bc.idxC;
         // Unpack RAZ per wątek — invMass/materiały liczone z lokalnych kopii.
@@ -72,7 +72,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
             bc.damage = clamp(bc.damage + overload * fracture.z * fractureStepDt()
                               - select(fracture.w * fractureStepDt(), 0.0, overload > 0.0), 0.0, 1.0);
             if (bc.damage >= 1.0) {
-                bc.broken = true;
+                bc.broken = 1u;
             } else if (abs(diff) > eff_thresh * matScales.z) {
                 bc.restValue += diff * matScales.w * simulation.params.dt;
             }
@@ -83,7 +83,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         // AreaConstraint
         if (simulation.params.enableAreaConstraints == 0u) { return; }
         var ac = unpack_constraint_as_area_constraint(c);
-        if (ac.broken || ac.color != state.phase) { return; }
+        if (ac.broken != 0u || ac.color != state.phase) { return; }
 
         let ia = ac.idxA; let ib = ac.idxB; let ic = ac.idxC;
         var pA = unpack_particle(particles[ia]);
@@ -125,7 +125,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
             ac.damage = clamp(ac.damage + (overload * fracture.z + propagated) * fractureStepDt()
                               - select(fracture.w * fractureStepDt(), 0.0, overload > 0.0 || propagated > 0.0), 0.0, 1.0);
             if (ac.damage >= 1.0) {
-                ac.broken = true;
+                ac.broken = 1u;
             } else if (abs(C_val) * inv_orig > eff_thresh * matScales.z) {
                 ac.restValue += C_val * matScales.w * simulation.params.dt;
             }
@@ -136,7 +136,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         // DistanceConstraint
         if (simulation.params.enableDistanceConstraints == 0u) { return; }
         var dc = unpack_constraint_as_distance_constraint(c);
-        if (dc.broken || dc.color != state.phase) { return; }
+        if (dc.broken != 0u || dc.color != state.phase) { return; }
 
         let ia = dc.idxA; let ib = dc.idxB;
         var pA = unpack_particle(particles[ia]);
@@ -179,7 +179,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
             dc.damage = clamp(dc.damage + overload * fracture.z * fractureStepDt()
                               - select(fracture.w * fractureStepDt(), 0.0, overload > 0.0), 0.0, 1.0);
             if (dc.damage >= 1.0) {
-                dc.broken = true;
+                dc.broken = 1u;
                 constraints[i] = pack_constraint_from_distance_constraint(dc);
                 pA.damage = 255u;
                 pB.damage = 255u;
@@ -204,7 +204,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         // AnchorConstraint
         if (simulation.params.enableAnchorConstraints == 0u) { return; }
         var ac = unpack_constraint_as_anchor_constraint(c);
-        if (ac.broken || ac.color != state.phase) { return; }
+        if (ac.broken != 0u || ac.color != state.phase) { return; }
 
         let ia = ac.idxA;
         var pA = unpack_particle(particles[ia]);

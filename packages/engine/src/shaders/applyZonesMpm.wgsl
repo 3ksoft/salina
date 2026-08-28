@@ -9,7 +9,7 @@ fn applyZonesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
     // 1. Absorbers
     for (var i = 0u; i < SIMULATION_ABSORBERS_LEN; i++) {
         let abs = unpack_game_object_as_absorber(simulation.absorbers[i]);
-        if (!abs.enabled) { continue; }
+        if (abs.enabled == 0u) { continue; }
         if (sdfInside(pt.pos, abs.pos, abs.rotation, abs.shape, abs.size)) {
             if (abs.filterGas == 0xFFFFFFFFu || abs.filterGas == pt.material) {
                 pt.mass = 0.0;
@@ -23,7 +23,7 @@ fn applyZonesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
     // 2. Heaters
     for (var i = 0u; i < SIMULATION_HEATERS_LEN; i++) {
         let heat = unpack_game_object_as_heater(simulation.heaters[i]);
-        if (!heat.enabled || !heat.affectMpm) { continue; }
+        if (heat.enabled == 0u || heat.affectMpm == 0u) { continue; }
         if (sdfInside(pt.pos, heat.pos, heat.rotation, heat.shape, heat.size)) {
             let alpha = clamp(state.dt * heat.power * 0.1, 0.0, 1.0);
             pt.temp = mix(pt.temp, heat.targetTemp, alpha);
@@ -33,7 +33,7 @@ fn applyZonesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
     // 3. Forces
     for (var i = 0u; i < SIMULATION_FORCES_LEN; i++) {
         let f = unpack_game_object_as_force(simulation.forces[i]);
-        if (!f.enabled || !f.affectMpm) { continue; }
+        if (f.enabled == 0u || f.affectMpm == 0u) { continue; }
         
         let mat = simulation.materials[min(pt.material, SIMULATION_MATERIALS_LEN - 1u)];
         let base_dv = applyForceField(pt.pos, f);
@@ -50,7 +50,7 @@ fn applyZonesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
         // clamp trzyma lavę/kriopłyny w sensownym zakresie (0.5×..1.3×).
         let fluid_scale = clamp(1.0 - 0.0015 * (pt.temp - 20.0), 0.5, 1.3);
         var force_scale = 1.0;
-        if (f.buoyancy) {
+        if (f.buoyancy != 0u) {
             if (is_gas) { force_scale = buoyancy_scale; }
             else if (is_fluid) { force_scale = fluid_scale; }
         }

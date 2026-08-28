@@ -29,7 +29,7 @@ fn faceEdgeBroken(a: u32, b: u32) -> bool {
         if (constraintRef == 0u) { return false; }
         let raw = constraints[constraintRef - 1u];
         return get_constraint_tag(raw) == ConstraintTag_DistanceConstraint
-            && unpack_constraint_as_distance_constraint(raw).broken;
+            && unpack_constraint_as_distance_constraint(raw).broken != 0u;
     }
     return false;
 }
@@ -40,7 +40,7 @@ fn markDeadFaces(@builtin(global_invocation_id) id: vec3<u32>) {
     if (faceIdx >= arrayLength(&mesh_faces)) { return; }
     if (atomicLoad(&mesh_topology.faceAlive[faceIdx]) == 0u) { return; }
     var face = unpack_mesh_face(mesh_faces[faceIdx]);
-    if (!face.alive) {
+    if (face.alive == 0u) {
         atomicStore(&mesh_topology.faceAlive[faceIdx], 0u);
         return;
     }
@@ -55,7 +55,7 @@ fn markDeadFaces(@builtin(global_invocation_id) id: vec3<u32>) {
     // swojej topologicznej ramy.
     if (brokenEdges < 2u) { return; }
 
-    face.alive = false;
+    face.alive = 0u;
     mesh_faces[faceIdx] = pack_mesh_face(face);
     atomicStore(&mesh_topology.faceAlive[faceIdx], 0u);
 }

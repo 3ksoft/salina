@@ -4,9 +4,17 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build:artifact": "bun run scripts/build-artifact.ts",
+    "check:shaders": "bun run scripts/validate-shaders.ts",
+    "check:abi": "bun run scripts/check-abi.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@sandblaster/core": "link:@sandblaster/core",
+    "@schema-pop/core": "link:@schema-pop/core",
+    "@schema-pop/exporter": "link:@schema-pop/exporter",
+    "@schema-pop/schema": "link:@schema-pop/schema",
+    "arktype": "2.2.3",
     "d3-delaunay": "^6.0.4",
     "earcut": "^2.2.4",
     "react": "^18.3.1",
@@ -22,7 +30,7 @@
     "@webgpu/types": "^0.1.72",
     "typescript": "^5.5.4",
     "vite": "^5.4.2",
-    "webgpu": "^0.4.0"
+    "webgpu": "^0.6.0"
   },
   "exports": {
     "./util": "./src/util/index.ts",

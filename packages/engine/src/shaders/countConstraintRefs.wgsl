@@ -15,12 +15,12 @@ fn countConstraintRefs(@builtin(global_invocation_id) id: vec3<u32>) {
     // pisze wyłącznie swój slot → bez wyścigów.
     if (tag == ConstraintTag_DistanceConstraint) {
         var dc = unpack_constraint_as_distance_constraint(c);
-        if (dc.broken) { return; }
+        if (dc.broken != 0u) { return; }
         dc.lambda = 0.0;
         constraints[i] = pack_constraint_from_distance_constraint(dc);
         // Dolne 16 bitów = stopień distance. Flagi pozwalają overlayowi odróżnić poprawny
         // endpoint liny/anchor od sieroty mesha bez uzależniania diagnostyki od loadera.
-        if (dc.isRope) {
+        if (dc.isRope != 0u) {
             atomicOr(&structural_degree.values[dc.idxA], 0x80000000u);
             atomicOr(&structural_degree.values[dc.idxB], 0x80000000u);
         }
@@ -30,7 +30,7 @@ fn countConstraintRefs(@builtin(global_invocation_id) id: vec3<u32>) {
         atomicAdd(&xpbd_acc.deltas[dc.idxB].x, 1u);
     } else if (tag == ConstraintTag_AreaConstraint) {
         var ac = unpack_constraint_as_area_constraint(c);
-        if (ac.broken) { return; }
+        if (ac.broken != 0u) { return; }
         ac.lambda = 0.0;
         constraints[i] = pack_constraint_from_area_constraint(ac);
         atomicAdd(&xpbd_acc.deltas[ac.idxA].x, 1u);
@@ -38,7 +38,7 @@ fn countConstraintRefs(@builtin(global_invocation_id) id: vec3<u32>) {
         atomicAdd(&xpbd_acc.deltas[ac.idxC].x, 1u);
     } else if (tag == ConstraintTag_BendingConstraint) {
         var bc = unpack_constraint_as_bending_constraint(c);
-        if (bc.broken) { return; }
+        if (bc.broken != 0u) { return; }
         bc.lambda = 0.0;
         constraints[i] = pack_constraint_from_bending_constraint(bc);
         atomicAdd(&xpbd_acc.deltas[bc.idxA].x, 1u);
@@ -46,7 +46,7 @@ fn countConstraintRefs(@builtin(global_invocation_id) id: vec3<u32>) {
         atomicAdd(&xpbd_acc.deltas[bc.idxC].x, 1u);
     } else if (tag == ConstraintTag_AnchorConstraint) {
         var anc = unpack_constraint_as_anchor_constraint(c);
-        if (anc.broken) { return; }
+        if (anc.broken != 0u) { return; }
         anc.lambda = 0.0;
         constraints[i] = pack_constraint_from_anchor_constraint(anc);
         atomicOr(&structural_degree.values[anc.idxA], 0x40000000u);
