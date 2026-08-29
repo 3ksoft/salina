@@ -509,15 +509,15 @@ fn vs_constraint(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u3
 	var is_boundary = false;
 	if (tag == ConstraintTag_DistanceConstraint) {
 		let dc = unpack_constraint_as_distance_constraint(c);
-		broken = dc.broken;
+		broken = dc.broken != 0u;
 		pA = unpack_particle(particles[dc.idxA]).pos;
 		pB = unpack_particle(particles[dc.idxB]).pos;
 		colorIdx = dc.color;
-		is_boundary = dc.isBoundary;
+		is_boundary = dc.isBoundary != 0u;
 		if (vi >= 2u) { out.alive = 0u; }
 	} else if (tag == ConstraintTag_AreaConstraint) {
 		let ac = unpack_constraint_as_area_constraint(c);
-		broken = ac.broken;
+		broken = ac.broken != 0u;
 		let edge = vi / 2u;
 		var ia = ac.idxA;
 		var ib = ac.idxB;
@@ -528,7 +528,7 @@ fn vs_constraint(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u3
 		colorIdx = ac.color;
 	} else if (tag == ConstraintTag_BendingConstraint) {
 		let bc = unpack_constraint_as_bending_constraint(c);
-		broken = bc.broken;
+		broken = bc.broken != 0u;
 		if (vi < 2u) {
 			pA = unpack_particle(particles[bc.idxA]).pos;
 			pB = unpack_particle(particles[bc.idxB]).pos;
@@ -593,7 +593,7 @@ fn vs_mesh_triangle(@builtin(vertex_index) vi: u32) -> MeshTriOut {
 	out.damage = 0.0;
 
 	let face = unpack_mesh_face(mesh_faces[faceIdx]);
-	if (!face.alive) { return out; }
+	if (face.alive == 0u) { return out; }
 
 	var pi: u32 = face.idxA;
 	if (vtxInTri == 1u) { pi = face.idxB; }
@@ -697,7 +697,7 @@ fn vs_force_zone(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u3
 		f.size,
 		f.shape,
 		vec4<f32>(0.35, 0.58, 1.0, 0.22),
-		get_game_object_tag(obj) == GameObjectTag_Force && f.enabled,
+		get_game_object_tag(obj) == GameObjectTag_Force && f.enabled != 0u,
 	);
 }
 
@@ -712,7 +712,7 @@ fn vs_heater_zone(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u
 		h.size,
 		h.shape,
 		vec4<f32>(1.0, 0.42, 0.12, 0.24),
-		get_game_object_tag(obj) == GameObjectTag_Heater && h.enabled,
+		get_game_object_tag(obj) == GameObjectTag_Heater && h.enabled != 0u,
 	);
 }
 
@@ -727,7 +727,7 @@ fn vs_absorber_zone(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii:
 		a.size,
 		a.shape,
 		vec4<f32>(0.20, 0.92, 0.65, 0.24),
-		get_game_object_tag(obj) == GameObjectTag_Absorber && a.enabled,
+		get_game_object_tag(obj) == GameObjectTag_Absorber && a.enabled != 0u,
 	);
 }
 
