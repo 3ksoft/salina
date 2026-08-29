@@ -1,0 +1,89 @@
+// Kształt renderera bez importów arktype — czyta to i build (definition.ts), i runtime
+// (Renderer.ts), tak jak physics.layout.ts po stronie fizyki.
+import { ENGINE } from "../../schema/src/engine";
+
+/**
+ * Format canvasu jest ZAPIECZONY w artefakcie, bo stan pipeline'u linkuje się na buildzie.
+ *
+ * To nie jest kompromis: `getPreferredCanvasFormat()` jest wyłącznie podpowiedzią
+ * wydajnościową, a `bgra8unorm` musi być wspierany przez każdy kontekst canvasu wg
+ * specyfikacji. Renderer konfiguruje kontekst tym formatem zamiast pytać o preferowany.
+ */
+export const CANVAS_FORMAT: GPUTextureFormat = "bgra8unorm";
+
+/** Pola gęstości płynów i gazów: half-res, HDR (akumulacja addytywna wychodzi poza 1.0). */
+export const SPLAT_FORMAT: GPUTextureFormat = "rgba16float";
+
+/**
+ * GPUTextureUsage.RENDER_ATTACHMENT jako liczba — stałe WebGPU nie istnieją w procesie
+ * budującym artefakt (bun bez Dawna), a deskryptor tekstury musi je nieść przez JSON.
+ */
+export const RENDER_ATTACHMENT_USAGE = 0x10;
+
+export interface RenderBufferSpec {
+  readonly type: string;
+  readonly count?: number;
+  readonly representation?: "native" | "packed";
+  /** Bufor uniformów zamiast read-only storage. */
+  readonly uniform?: true;
+  /** Bufor należy do renderera; reszta jest adoptowana z Physics.buffers. */
+  readonly own?: true;
+}
+
+/**
+ * Zasoby grupy 0. Kolejność jest tą samą, co w poprzednim ręcznym bind groupie — numery
+ * bindingów nadaje teraz linker, więc jest to już tylko kwestia czytelności.
+ */
+export const RENDER_BUFFERS = {
+  particles: { type: "Particle", count: ENGINE.MAX_PARTICLES, representation: "packed" },
+  renderParams: { type: "RenderParams", uniform: true, own: true },
+  simulation: { type: "Simulation" },
+  constraints: { type: "Constraint", count: ENGINE.MAX_CONSTRAINTS },
+  mpm_particles: {
+    type: "MpmParticle",
+    count: ENGINE.MPM_MAX_PARTICLES,
+    representation: "packed",
+  },
+  object_colors: { type: "vec4f", count: 256, own: true },
+  mesh_faces: { type: "MeshFace", count: ENGINE.MAX_CONSTRAINTS, representation: "packed" },
+  structural_degree_window: { type: "u32", count: ENGINE.MAX_PARTICLES },
+} as const satisfies Record<string, RenderBufferSpec>;
+
+export type RenderBufferName = keyof typeof RENDER_BUFFERS;
+
+/**
+ * Bufory adoptowane z fizyki: etykieta zasobu renderera → pole w `Physics.buffers`.
+ * Renderer i solver muszą patrzeć na TE SAME GPUBuffery, inaczej rysowałby poprzednią klatkę.
+ */
+export const ADOPTED_FROM_PHYSICS = {
+  particles: "particlesBuffer",
+  simulation: "simulationBuffer",
+  constraints: "constraintsBuffer",
+  mpm_particles: "mpmParticlesBuffer",
+  mesh_faces: "meshFacesBuffer",
+  structural_degree_window: "structuralDegreeSnapshotBuffer",
+} as const;
+
+/** Cele renderu pola gęstości: splat → blur → composite, osobno dla płynów i gazów. */
+export const FIELD_TEXTURES = ["fluidSplat", "gasSplat", "fluidBlur", "gasBlur"] as const;
+export type FieldTextureName = (typeof FIELD_TEXTURES)[number];
+
+export const RENDER_PROGRAM_NAMES = [
+  "particles",
+  "mpmParticles",
+  "constraints",
+  "meshTriangles",
+  "forceZones",
+  "heaterZones",
+  "absorberZones",
+  "mpmSplat",
+  "fluidBlur",
+  "gasBlur",
+  "fluidComposite",
+  "gasComposite",
+  "editor",
+] as const;
+export type RenderProgramName = (typeof RENDER_PROGRAM_NAMES)[number];
+
+export const EDITOR_VERTEX_FLOATS = 8;
+export const EDITOR_VERTEX_BYTES = EDITOR_VERTEX_FLOATS * 4;

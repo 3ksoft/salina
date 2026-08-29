@@ -1,6 +1,18 @@
 import { mat4 } from "wgpu-matrix";
 import type { Physics } from "../../../engine/src/physics/Physics";
-import { renderer as renderShaderCode } from "../shaders/renderer";
+import { Sandblaster, type AnyRenderHandle, type TextureResource } from "@sandblaster/core";
+import * as S from "../../../engine/src/util";
+import { renderArtifact } from "../render.artifact.generated";
+import {
+  ADOPTED_FROM_PHYSICS,
+  CANVAS_FORMAT,
+  EDITOR_VERTEX_BYTES,
+  EDITOR_VERTEX_FLOATS,
+  FIELD_TEXTURES,
+  RENDER_PROGRAM_NAMES,
+  type FieldTextureName,
+  type RenderProgramName,
+} from "../render.layout";
 import {
   RENDER_LAYER_ORDER,
   type Renderable,
@@ -11,8 +23,6 @@ import {
 
 export type { Renderable, RenderLayer, RenderSpace } from "./Renderable";
 
-const EDITOR_VERTEX_FLOATS = 8;
-const EDITOR_VERTEX_BYTES = EDITOR_VERTEX_FLOATS * 4;
 
 export const THEME_CLEAR_COLORS = {
   light: { r: 1, g: 1, b: 1, a: 1 }, // Kolor jasnego tła Excalidraw (#f5f5f4)
@@ -52,43 +62,19 @@ export class Renderer {
   private currentVp = new Float32Array(16);
   private viewportWidth = 0;
   private viewportHeight = 0;
-  private vpBuffer!: GPUBuffer;
-  private particlesPipeline!: GPURenderPipeline;
-  private mpmParticlesPipeline!: GPURenderPipeline;
-  // Płyny i gazy MPM: splat gęstości (MRT: fluid+gas) do half-res RGBA16F → tent-blur
-  // (gazy szerszy) → fullscreen composite (płyny: próg/kontur; gazy: miękka chmura pod
-  // płynami). Tekstury odtwarzane leniwie przy zmianie rozmiaru canvasa.
-  private mpmSplatPipeline!: GPURenderPipeline;
-  private fluidBlurPipeline!: GPURenderPipeline;
-  private gasBlurPipeline!: GPURenderPipeline;
-  private fluidCompositePipeline!: GPURenderPipeline;
-  private gasCompositePipeline!: GPURenderPipeline;
-  private fluidTexBGL!: GPUBindGroupLayout;
-  private fluidSplatSampleBindGroup!: GPUBindGroup; // sampluje splat fluid (dla blura)
-  private gasSplatSampleBindGroup!: GPUBindGroup; // sampluje splat gas (dla blura)
-  private fluidBlurSampleBindGroup!: GPUBindGroup; // sampluje blur fluid (dla composite)
-  private gasBlurSampleBindGroup!: GPUBindGroup; // sampluje blur gas (dla composite)
-  private fluidSampler!: GPUSampler;
-  private fluidSplatTexture: GPUTexture | null = null;
-  private fluidSplatView!: GPUTextureView;
-  private fluidBlurTexture: GPUTexture | null = null;
-  private fluidBlurView!: GPUTextureView;
-  private gasSplatTexture: GPUTexture | null = null;
-  private gasSplatView!: GPUTextureView;
-  private gasBlurTexture: GPUTexture | null = null;
-  private gasBlurView!: GPUTextureView;
-  private forceZonesPipeline!: GPURenderPipeline;
-  private heaterZonesPipeline!: GPURenderPipeline;
-  private absorberZonesPipeline!: GPURenderPipeline;
-  private constraintsPipeline!: GPURenderPipeline;
-  private meshTrianglesPipeline!: GPURenderPipeline;
-  private editorPipeline!: GPURenderPipeline;
+
+  // Silnik renderu zbudowany z artefaktu: pipeline'y, bind groupy i tekstury pola gęstości.
+  // Bufory sceny są ADOPTOWANE z Physics — renderer i solver muszą patrzeć na te same
+  // GPUBuffery, inaczej rysowalibyśmy poprzednią klatkę.
+  private engine!: Sandblaster<{}>;
+  private programs!: Record<RenderProgramName, AnyRenderHandle>;
+  private fields!: Record<FieldTextureName, TextureResource>;
+  private fieldViews!: Record<FieldTextureName, GPUTextureView>;
+
   private editorVertexBuffer!: GPUBuffer;
   private editorVertexCapacity = 0;
   private editorVertexCount = 0;
-  private bindGroup!: GPUBindGroup;
-  // Kolory obiektów XPBD 1:1 z excalidraw, indeksowane objectId (256 × vec4f). Alpha 0 = brak
-  // wpisu → shaderowy fallback neutralny. Wypełniane przez setObjectColors po loadzie sceny.
+  private renderParamsBuffer!: GPUBuffer;
   private objectColorsBuffer!: GPUBuffer;
   private physics!: Physics;
 
@@ -98,7 +84,10 @@ export class Renderer {
     this.context = canvas.getContext("webgpu");
     if (!this.context)
       throw new Error("Could not get wbgpu context. Does your browser support WebGPU?");
-    this.format = navigator.gpu.getPreferredCanvasFormat();
+    // Format bierzemy z artefaktu, nie z getPreferredCanvasFormat(): stan pipeline'u jest
+    // zlinkowany na buildzie, a preferowany format to wyłącznie podpowiedź wydajnościowa —
+    // bgra8unorm musi wspierać każdy kontekst canvasu wg specyfikacji.
+    this.format = CANVAS_FORMAT;
     this.context.configure({
       device,
       format: this.format,
@@ -109,238 +98,41 @@ export class Renderer {
   async init(physics: Physics) {
     this.physics = physics;
 
-    this.vpBuffer = this.device.createBuffer({
-      label: "renderer_vp",
-      size: 96,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    this.engine = Sandblaster.fromArtifact(renderArtifact, {
+      buffers: Object.fromEntries(
+        Object.entries(ADOPTED_FROM_PHYSICS).map(([label, field]) => [
+          label,
+          { buffer: physics.buffers[field] },
+        ]),
+      ),
     });
 
-    this.objectColorsBuffer = this.device.createBuffer({
-      label: "renderer_object_colors",
-      size: 256 * 16, // 256 obiektów × vec4<f32>; zainicjowane zerami (alpha 0 = fallback)
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-    });
-
-    // Prepend auto-generated structs and codec functions shared with physics shaders.
-    // — single source of truth for binary layout, shared with physics shader.
-    const mod = this.device.createShaderModule({
-      code: renderShaderCode,
-    });
-    const compilation = await mod.getCompilationInfo();
-    const shaderErrors = compilation.messages.filter((message) => message.type === "error");
-    if (shaderErrors.length > 0) {
-      const details = shaderErrors
-        .map((message) => `${message.lineNum}:${message.linePos} ${message.message}`)
+    const result = await this.engine.compile({ device: this.device });
+    const failed = result.programs.filter((program) => program.status === "failed");
+    if (failed.length > 0) {
+      const details = failed
+        .map((program) =>
+          `${program.label} [${program.phase}]:\n` +
+          (program.errors ?? [])
+            .map((error) => `  ${error.lineNum}:${error.linePos} ${error.message}`)
+            .join("\n"),
+        )
         .join("\n");
-      console.error("[RENDER] WGSL compilation failed:\n" + details);
-      throw new Error("Renderer WGSL compilation failed:\n" + details);
+      console.error("[RENDER] kompilacja nieudana:\n" + details);
+      throw new Error("Renderer compilation failed:\n" + details);
     }
-    const bgl = this.device.createBindGroupLayout({
-      entries: [
-        {
-          binding: 0,
-          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-          buffer: { type: "read-only-storage" },
-        },
-        {
-          binding: 1,
-          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-          buffer: { type: "uniform" },
-        },
-        {
-          // Simulation is shared with compute pipelines, so the renderer reads it as storage.
-          binding: 2,
-          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-          buffer: { type: "read-only-storage" },
-        },
-        {
-          binding: 3,
-          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-          buffer: { type: "read-only-storage" },
-        },
-        {
-          binding: 4,
-          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-          buffer: { type: "read-only-storage" },
-        },
-        {
-          binding: 5,
-          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-          buffer: { type: "read-only-storage" },
-        },
-        {
-          binding: 6,
-          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-          buffer: { type: "read-only-storage" },
-        },
-        {
-          binding: 7,
-          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
-          buffer: { type: "read-only-storage" },
-        },
-      ],
-    });
-    this.bindGroup = this.device.createBindGroup({
-      layout: bgl,
-      entries: [
-        { binding: 0, resource: { buffer: physics.buffers.particlesBuffer } },
-        { binding: 1, resource: { buffer: this.vpBuffer } },
-        { binding: 2, resource: { buffer: physics.buffers.simulationBuffer } },
-        { binding: 3, resource: { buffer: physics.buffers.constraintsBuffer } },
-        { binding: 4, resource: { buffer: physics.buffers.mpmParticlesBuffer } },
-        { binding: 5, resource: { buffer: this.objectColorsBuffer } },
-        { binding: 6, resource: { buffer: physics.buffers.meshFacesBuffer } },
-        {
-          binding: 7,
-          resource: {
-            buffer: physics.buffers.structuralDegreeSnapshotBuffer,
-          },
-        },
-      ],
-    });
 
-    const layout = this.device.createPipelineLayout({
-      bindGroupLayouts: [bgl],
-    });
-    const targets: GPUColorTargetState[] = [
-      {
-        format: this.format,
-        blend: {
-          color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" },
-          alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" },
-        },
-      },
-    ];
-    this.particlesPipeline = this.device.createRenderPipeline({
-      label: "pipeline_particles",
-      layout,
-      vertex: { module: mod, entryPoint: "vs_particle" },
-      fragment: { module: mod, entryPoint: "fs_particle", targets },
-      primitive: { topology: "triangle-list" },
-    });
-    this.forceZonesPipeline = this.device.createRenderPipeline({
-      label: "pipeline_force_zones",
-      layout,
-      vertex: { module: mod, entryPoint: "vs_force_zone" },
-      fragment: { module: mod, entryPoint: "fs_zone", targets },
-      primitive: { topology: "triangle-list" },
-    });
-    this.heaterZonesPipeline = this.device.createRenderPipeline({
-      label: "pipeline_heater_zones",
-      layout,
-      vertex: { module: mod, entryPoint: "vs_heater_zone" },
-      fragment: { module: mod, entryPoint: "fs_zone", targets },
-      primitive: { topology: "triangle-list" },
-    });
-    this.absorberZonesPipeline = this.device.createRenderPipeline({
-      label: "pipeline_absorber_zones",
-      layout,
-      vertex: { module: mod, entryPoint: "vs_absorber_zone" },
-      fragment: { module: mod, entryPoint: "fs_zone", targets },
-      primitive: { topology: "triangle-list" },
-    });
-    this.constraintsPipeline = this.device.createRenderPipeline({
-      label: "pipeline_constraints",
-      layout,
-      vertex: { module: mod, entryPoint: "vs_constraint" },
-      fragment: { module: mod, entryPoint: "fs_constraint", targets },
-      primitive: { topology: "line-list" },
-    });
-    this.mpmParticlesPipeline = this.device.createRenderPipeline({
-      label: "pipeline_mpm_particles",
-      layout,
-      vertex: { module: mod, entryPoint: "vs_mpm_particle" },
-      fragment: { module: mod, entryPoint: "fs_mpm_particle", targets },
-      primitive: { topology: "triangle-list" },
-    });
-    this.meshTrianglesPipeline = this.device.createRenderPipeline({
-      label: "pipeline_mesh_triangles",
-      layout,
-      vertex: { module: mod, entryPoint: "vs_mesh_triangle" },
-      fragment: { module: mod, entryPoint: "fs_mesh_triangle", targets },
-      primitive: { topology: "triangle-list" },
-    });
-    this.editorPipeline = this.device.createRenderPipeline({
-      label: "pipeline_editor_renderables",
-      layout,
-      vertex: {
-        module: mod,
-        entryPoint: "vs_editor",
-        buffers: [
-          {
-            arrayStride: EDITOR_VERTEX_BYTES,
-            attributes: [
-              { shaderLocation: 0, offset: 0, format: "float32x2" },
-              { shaderLocation: 1, offset: 8, format: "float32x4" },
-              { shaderLocation: 2, offset: 24, format: "float32" },
-            ],
-          },
-        ],
-      },
-      fragment: { module: mod, entryPoint: "fs_editor", targets },
-      primitive: { topology: "triangle-list" },
-    });
+    this.programs = Object.fromEntries(
+      RENDER_PROGRAM_NAMES.map((name) => [name, this.engine.renderProgram(name)]),
+    ) as Record<RenderProgramName, AnyRenderHandle>;
+    this.fields = Object.fromEntries(
+      FIELD_TEXTURES.map((name) => [name, this.engine.textureResource(name)]),
+    ) as Record<FieldTextureName, TextureResource>;
+    this.renderParamsBuffer = this.engine.resource("renderParams").gpu;
+    this.objectColorsBuffer = this.engine.resource("object_colors").gpu;
+
     this.ensureEditorVertexCapacity(1);
-
-    this.fluidSampler = this.device.createSampler({
-      label: "renderer_fluid_sampler",
-      magFilter: "linear",
-      minFilter: "linear",
-    });
-    this.fluidTexBGL = this.device.createBindGroupLayout({
-      entries: [
-        { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
-        { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "filtering" } },
-      ],
-    });
-    // Addytywna akumulacja ważonego koloru (rgb = kolor·w) i gęstości (a = Σw).
-    const splatTarget: GPUColorTargetState = {
-      format: "rgba16float",
-      blend: {
-        color: { srcFactor: "one", dstFactor: "one" },
-        alpha: { srcFactor: "one", dstFactor: "one" },
-      },
-    };
-    this.mpmSplatPipeline = this.device.createRenderPipeline({
-      label: "pipeline_mpm_splat",
-      layout,
-      vertex: { module: mod, entryPoint: "vs_mpm_splat" },
-      fragment: {
-        module: mod,
-        entryPoint: "fs_mpm_splat",
-        // MRT: target 0 = pole gęstości płynów, target 1 = gazów.
-        targets: [splatTarget, splatTarget],
-      },
-      primitive: { topology: "triangle-list" },
-    });
-    const fluidTexLayout = this.device.createPipelineLayout({
-      bindGroupLayouts: [bgl, this.fluidTexBGL],
-    });
-    const fullscreenPipeline = (label: string, entryPoint: string, t: GPUColorTargetState[]) =>
-      this.device.createRenderPipeline({
-        label,
-        layout: fluidTexLayout,
-        vertex: { module: mod, entryPoint: "vs_fullscreen" },
-        fragment: { module: mod, entryPoint, targets: t },
-        primitive: { topology: "triangle-list" },
-      });
-    this.fluidBlurPipeline = fullscreenPipeline("pipeline_fluid_blur", "fs_fluid_blur", [
-      { format: "rgba16float" },
-    ]);
-    this.gasBlurPipeline = fullscreenPipeline("pipeline_gas_blur", "fs_gas_blur", [
-      { format: "rgba16float" },
-    ]);
-    this.fluidCompositePipeline = fullscreenPipeline(
-      "pipeline_fluid_composite",
-      "fs_fluid_composite",
-      targets,
-    );
-    this.gasCompositePipeline = fullscreenPipeline(
-      "pipeline_gas_composite",
-      "fs_gas_composite",
-      targets,
-    );
-
+    this.ensureFluidTarget();
     this.updateCamera(this.cameraPos, this.cameraZoom);
   }
 
@@ -502,63 +294,49 @@ export class Renderer {
   }
 
   private writeRenderParams() {
-    const buf = new ArrayBuffer(96);
-    new Float32Array(buf, 0, 16).set(this.currentVp);
-    new Uint32Array(buf, 64, 1)[0] = this.overlayMode;
-    new Float32Array(buf, 68, 1)[0] = this.minOverlayVal;
-    new Float32Array(buf, 72, 1)[0] = this.maxOverlayVal;
-    const debugFlags =
-      (this.showConstraints ? 1 : 0) |
-      (this.showObjects ? 2 : 0) |
-      (this.showTriangles ? 4 : 0) |
-      (this.showStructuralDegree ? 8 : 0) |
-      (this.showBoundaries ? 16 : 0);
-    new Uint32Array(buf, 76, 1)[0] = debugFlags;
-    new Float32Array(buf, 80, 2).set([this.canvas.width, this.canvas.height]);
-    this.device.queue.writeBuffer(this.vpBuffer, 0, buf);
+    // Offsety z wygenerowanego codeca, nie liczone ręcznie: autoSort przestawia pola
+    // (viewport wylądował przed overlayMode) i ręczna wersja rozjechałaby się po cichu.
+    const buf = new ArrayBuffer(S.SIZEOF_RenderParams);
+    S.serializeRenderParams(
+      {
+        viewProj: [
+          [this.currentVp[0]!, this.currentVp[1]!, this.currentVp[2]!, this.currentVp[3]!],
+          [this.currentVp[4]!, this.currentVp[5]!, this.currentVp[6]!, this.currentVp[7]!],
+          [this.currentVp[8]!, this.currentVp[9]!, this.currentVp[10]!, this.currentVp[11]!],
+          [this.currentVp[12]!, this.currentVp[13]!, this.currentVp[14]!, this.currentVp[15]!],
+        ],
+        viewport: [this.canvas.width, this.canvas.height],
+        overlayMode: this.overlayMode,
+        minVal: this.minOverlayVal,
+        maxVal: this.maxOverlayVal,
+        debugFlags:
+          (this.showConstraints ? 1 : 0) |
+          (this.showObjects ? 2 : 0) |
+          (this.showTriangles ? 4 : 0) |
+          (this.showStructuralDegree ? 8 : 0) |
+          (this.showBoundaries ? 16 : 0),
+      } as S.RenderParams,
+      new DataView(buf),
+      0,
+    );
+    this.device.queue.writeBuffer(this.renderParamsBuffer, 0, buf);
   }
 
-  // Half-res targety splatu i blura płynów; odtwarzane gdy canvas zmieni rozmiar.
+  // Half-res cele splatu i blura; przetwarzane gdy canvas zmieni rozmiar. Artefakt tworzy
+  // je w rozmiarze 1×1 (rozdzielczość to fakt runtime'owy), więc pierwszy resize jest
+  // obowiązkowy — stąd wywołanie w init().
   private ensureFluidTarget() {
-    const w = Math.max(1, this.canvas.width >> 1);
-    const h = Math.max(1, this.canvas.height >> 1);
-    if (
-      this.fluidSplatTexture &&
-      this.fluidSplatTexture.width === w &&
-      this.fluidSplatTexture.height === h
-    )
-      return;
-    const make = (label: string) =>
-      this.device.createTexture({
-        label,
-        size: { width: w, height: h },
-        format: "rgba16float",
-        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-      });
-    this.fluidSplatTexture?.destroy();
-    this.fluidBlurTexture?.destroy();
-    this.gasSplatTexture?.destroy();
-    this.gasBlurTexture?.destroy();
-    this.fluidSplatTexture = make("renderer_fluid_splat");
-    this.fluidBlurTexture = make("renderer_fluid_blur");
-    this.gasSplatTexture = make("renderer_gas_splat");
-    this.gasBlurTexture = make("renderer_gas_blur");
-    this.fluidSplatView = this.fluidSplatTexture.createView();
-    this.fluidBlurView = this.fluidBlurTexture.createView();
-    this.gasSplatView = this.gasSplatTexture.createView();
-    this.gasBlurView = this.gasBlurTexture.createView();
-    const sampleGroup = (view: GPUTextureView) =>
-      this.device.createBindGroup({
-        layout: this.fluidTexBGL,
-        entries: [
-          { binding: 0, resource: view },
-          { binding: 1, resource: this.fluidSampler },
-        ],
-      });
-    this.fluidSplatSampleBindGroup = sampleGroup(this.fluidSplatView);
-    this.fluidBlurSampleBindGroup = sampleGroup(this.fluidBlurView);
-    this.gasSplatSampleBindGroup = sampleGroup(this.gasSplatView);
-    this.gasBlurSampleBindGroup = sampleGroup(this.gasBlurView);
+    const width = Math.max(1, this.canvas.width >> 1);
+    const height = Math.max(1, this.canvas.height >> 1);
+    const current = this.fields.fluidSplat.gpu;
+    if (this.fieldViews && current.width === width && current.height === height) return;
+    for (const name of FIELD_TEXTURES) this.fields[name].resize({ width, height });
+    // Bind groupy trzymały widoki starych tekstur — bez tego programy pełnoekranowe
+    // samplowałyby zniszczone zasoby.
+    this.engine.rebindResources();
+    this.fieldViews = Object.fromEntries(
+      FIELD_TEXTURES.map((name) => [name, this.fields[name].createView()]),
+    ) as Record<FieldTextureName, GPUTextureView>;
   }
 
   render() {
@@ -567,92 +345,96 @@ export class Renderer {
     if (this.viewportWidth !== this.canvas.width || this.viewportHeight !== this.canvas.height) {
       this.updateCamera(this.cameraPos, this.cameraZoom);
     }
-    const enc = this.device.createCommandEncoder();
     // Płyny MPM przez metaballs tylko w widoku domyślnym — overlaye pokazują surowe cząstki.
     const wantFluid = this.overlayMode === 0 && this.physics.mpmParticleCount > 0;
-    if (wantFluid) {
-      this.ensureFluidTarget();
-      const clearAttachment = (view: GPUTextureView): GPURenderPassColorAttachment => ({
-        view,
-        clearValue: { r: 0, g: 0, b: 0, a: 0 },
-        loadOp: "clear",
-        storeOp: "store",
-      });
-      const splatPass = enc.beginRenderPass({
-        colorAttachments: [
-          clearAttachment(this.fluidSplatView),
-          clearAttachment(this.gasSplatView),
-        ],
-      });
-      splatPass.setBindGroup(0, this.bindGroup);
-      splatPass.setPipeline(this.mpmSplatPipeline);
-      splatPass.draw(6, this.physics.mpmParticleCount, 0, 0);
-      splatPass.end();
-      const blur = (pipeline: GPURenderPipeline, src: GPUBindGroup, dst: GPUTextureView) => {
-        const blurPass = enc.beginRenderPass({
-          colorAttachments: [{ view: dst, loadOp: "clear", storeOp: "store" }],
-        });
-        blurPass.setBindGroup(0, this.bindGroup);
-        blurPass.setBindGroup(1, src);
-        blurPass.setPipeline(pipeline);
-        blurPass.draw(3, 1, 0, 0);
-        blurPass.end();
-      };
-      blur(this.fluidBlurPipeline, this.fluidSplatSampleBindGroup, this.fluidBlurView);
-      blur(this.gasBlurPipeline, this.gasSplatSampleBindGroup, this.gasBlurView);
-    }
+    if (wantFluid) this.ensureFluidTarget();
     const view = this.context.getCurrentTexture().createView();
     const clear = THEME_CLEAR_COLORS[this.theme] || THEME_CLEAR_COLORS.dark;
-    const pass = enc.beginRenderPass({
-      colorAttachments: [{ view, clearValue: clear, loadOp: "clear", storeOp: "store" }],
+
+    this.engine.submit((encoder) => {
+      if (wantFluid) {
+        const clearAttachment = (target: GPUTextureView): GPURenderPassColorAttachment => ({
+          view: target,
+          clearValue: { r: 0, g: 0, b: 0, a: 0 },
+          loadOp: "clear",
+          storeOp: "store",
+        });
+        encoder.render(
+          {
+            label: "mpm_splat",
+            colorAttachments: [
+              clearAttachment(this.fieldViews.fluidSplat),
+              clearAttachment(this.fieldViews.gasSplat),
+            ],
+          },
+          (pass) => {
+            pass.setPipeline(this.programs.mpmSplat);
+            pass.draw(6, this.physics.mpmParticleCount, 0, 0);
+          },
+        );
+        const blur = (program: AnyRenderHandle, target: GPUTextureView) => {
+          encoder.render(
+            { colorAttachments: [{ view: target, loadOp: "clear", storeOp: "store" }] },
+            (pass) => {
+              pass.setPipeline(program);
+              pass.draw(3, 1, 0, 0);
+            },
+          );
+        };
+        blur(this.programs.fluidBlur, this.fieldViews.fluidBlur);
+        blur(this.programs.gasBlur, this.fieldViews.gasBlur);
+      }
+
+      encoder.render(
+        {
+          label: "scene",
+          colorAttachments: [{ view, clearValue: clear, loadOp: "clear", storeOp: "store" }],
+        },
+        (pass) => {
+          if (this.showZones && this.physics.zoneCount > 0) {
+            pass.setPipeline(this.programs.forceZones);
+            pass.draw(6, 16, 0, 0);
+            pass.setPipeline(this.programs.heaterZones);
+            pass.draw(6, 16, 0, 0);
+            pass.setPipeline(this.programs.absorberZones);
+            pass.draw(6, 16, 0, 0);
+          }
+          // Composite gazów i płynów pod obiektami XPBD (mesh/constrainty/cząstki rysują
+          // się na wierzchu). Gaz pierwszy — chmura jest ZA taflą płynu.
+          if (wantFluid) {
+            pass.setPipeline(this.programs.gasComposite);
+            pass.draw(3, 1, 0, 0);
+            pass.setPipeline(this.programs.fluidComposite);
+            pass.draw(3, 1, 0, 0);
+          }
+          // Filled meshe pod constraintami i particlami. mesh_faces jest kanoniczną,
+          // przepisywaną na GPU topologią renderu; area constraints należą wyłącznie do
+          // solvera i nie sterują widocznością trójkątów.
+          if (this.showTriangles && this.physics.meshFaceCount > 0) {
+            pass.setPipeline(this.programs.meshTriangles);
+            pass.draw(this.physics.meshFaceCount * 3, 1, 0, 0);
+          }
+          if ((this.showConstraints || this.showBoundaries) && this.physics.constraintCount > 0) {
+            // 3 line-list segmenty na instancję: area pokazuje AB/BC/CA, bending AB/BC,
+            // distance wykorzystuje pierwszy segment, a resztę vertexów odrzuca shader.
+            pass.setPipeline(this.programs.constraints);
+            pass.draw(6, this.physics.constraintCount, 0, 0);
+          }
+          if (this.showParticles) {
+            pass.setPipeline(this.programs.particles);
+            pass.draw(6, this.physics.particleCount, 0, 0);
+          }
+          if (this.physics.mpmParticleCount > 0) {
+            pass.setPipeline(this.programs.mpmParticles);
+            pass.draw(6, this.physics.mpmParticleCount, 0, 0);
+          }
+          if (this.editorVertexCount > 0) {
+            pass.setPipeline(this.programs.editor);
+            pass.setVertexBuffer(0, this.editorVertexBuffer);
+            pass.draw(this.editorVertexCount);
+          }
+        },
+      );
     });
-    pass.setBindGroup(0, this.bindGroup);
-    if (this.showZones && this.physics.zoneCount > 0) {
-      pass.setPipeline(this.forceZonesPipeline);
-      pass.draw(6, 16, 0, 0);
-      pass.setPipeline(this.heaterZonesPipeline);
-      pass.draw(6, 16, 0, 0);
-      pass.setPipeline(this.absorberZonesPipeline);
-      pass.draw(6, 16, 0, 0);
-    }
-    // Composite gazów i płynów pod obiektami XPBD (mesh/constrainty/cząstki rysują się na
-    // wierzchu). Gaz pierwszy — chmura jest ZA taflą płynu.
-    if (wantFluid) {
-      pass.setPipeline(this.gasCompositePipeline);
-      pass.setBindGroup(1, this.gasBlurSampleBindGroup);
-      pass.draw(3, 1, 0, 0);
-      pass.setPipeline(this.fluidCompositePipeline);
-      pass.setBindGroup(1, this.fluidBlurSampleBindGroup);
-      pass.draw(3, 1, 0, 0);
-    }
-    // Filled meshe pod constraintami i particlami — łańcuchy/standalone particles
-    // renderują się na wierzchu wypełnienia.
-    // mesh_faces jest kanoniczną, przepisywaną na GPU topologią renderu. Area constraints
-    // należą wyłącznie do solvera i nie sterują już widocznością ani indeksami trójkątów.
-    if (this.showTriangles && this.physics.meshFaceCount > 0) {
-      pass.setPipeline(this.meshTrianglesPipeline);
-      pass.draw(this.physics.meshFaceCount * 3, 1, 0, 0);
-    }
-    if ((this.showConstraints || this.showBoundaries) && this.physics.constraintCount > 0) {
-      pass.setPipeline(this.constraintsPipeline);
-      // 3 line-list segments na instancję: area pokazuje AB/BC/CA, bending AB/BC,
-      // distance wykorzystuje pierwszy segment, a pozostałe vertexy odrzuca shader.
-      pass.draw(6, this.physics.constraintCount, 0, 0);
-    }
-    if (this.showParticles) {
-      pass.setPipeline(this.particlesPipeline);
-      pass.draw(6, this.physics.particleCount, 0, 0);
-    }
-    if (this.physics.mpmParticleCount > 0) {
-      pass.setPipeline(this.mpmParticlesPipeline);
-      pass.draw(6, this.physics.mpmParticleCount, 0, 0);
-    }
-    if (this.editorVertexCount > 0) {
-      pass.setPipeline(this.editorPipeline);
-      pass.setVertexBuffer(0, this.editorVertexBuffer);
-      pass.draw(this.editorVertexCount);
-    }
-    pass.end();
-    this.device.queue.submit([enc.finish()]);
   }
 }

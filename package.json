@@ -7,11 +7,11 @@
   ],
   "scripts": {
     "schema": "bun --filter @sandblaster/schema build",
-    "artifact": "bun --filter @sandblaster/engine build:artifact",
+    "artifact": "bun --filter @sandblaster/engine build:artifact && bun --filter @sandblaster/renderer build:artifact",
     "build": "bun run schema && bun run artifact",
-    "check": "bun --filter @sandblaster/engine check:abi && bun --filter @sandblaster/engine check:shaders",
+    "check": "bun --filter @sandblaster/engine check:abi && bun --filter @sandblaster/engine check:shaders && bun --filter @sandblaster/renderer check:shaders",
     "dev": "bun --filter @sandblaster/sandbox dev",
-    "typecheck": "bun --filter * typecheck"
+    "typecheck": "bun --filter '*' typecheck"
   },
   "devDependencies": {
     "@types/bun": "^1.3.9",

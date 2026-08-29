@@ -81,7 +81,7 @@ function entryBuiltin(
  * `unpack_typ`, `get_typ_tag`, `SIZEOF_Typ`), więc wystarczy szukać nazwy typu w
  * wersji PascalCase i snake_case. Nadmiar jest nieszkodliwy — braki łapie Dawn.
  */
-function referencedTypes(text: string, candidates: readonly string[]): string[] {
+export function referencedTypes(text: string, candidates: readonly string[]): string[] {
   return candidates.filter((name) => {
     const snake = name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
     const upper = snake.toUpperCase();

@@ -699,6 +699,18 @@ struct AudioImpact {
 
 const AUDIO_IMPACT_POS_LEN: u32 = 2u;
 
+struct RenderParams {
+	viewProj: array<vec4<f32>, 4>,
+	viewport: vec2<f32>,
+	overlayMode: u32,
+	minVal: f32,
+	maxVal: f32,
+	debugFlags: u32,
+};
+
+const RENDER_PARAMS_VIEWPROJ_LEN: u32 = 4u;
+const RENDER_PARAMS_VIEWPORT_LEN: u32 = 2u;
+
 struct AudioSignals {
 	impacts: array<array<u32, 6>, 32>,
 	enabled: u32,

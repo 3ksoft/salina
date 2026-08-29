@@ -1,15 +1,7 @@
 // Bufory trzymają SPAKOWANE słowa (typy z polami bool nie są host-shareable jako
 // struct w storage). Czytamy raw array<u32,N> i rozpakowujemy przez unpack_* (jak engine compute).
-@group(0) @binding(0) var<storage, read> particles: array<array<u32, 14>>;
-@group(0) @binding(1) var<uniform> renderParams: RenderParams;
-@group(0) @binding(2) var<storage, read> simulation: Simulation;
-@group(0) @binding(3) var<storage, read> constraints: array<Constraint>;
-@group(0) @binding(4) var<storage, read> mpm_particles: array<array<u32, 18>>;
 // Kolory obiektów XPBD 1:1 z excalidraw (background/stroke elementu), indeksowane objectId.
 // Alpha 0 = brak wpisu → neutralny fallback w vs_particle. Wypełnia Renderer.setObjectColors.
-@group(0) @binding(5) var<storage, read> object_colors: array<vec4<f32>>;
-@group(0) @binding(6) var<storage, read> mesh_faces: array<array<u32, 5>>;
-@group(0) @binding(7) var<storage, read> structural_degree_window: array<u32>;
 
 const OVERLAY_MODE_NONE: u32 = 0u;
 const OVERLAY_MODE_THERMAL: u32 = 1u;
@@ -23,31 +15,27 @@ const DEBUG_FLAGS_SHOW_BOUNDARIES: u32 = 16u;
 const MESH_TRI_BREAK_RATIO: f32 = 3.0;
 const AREA_CONSTRAINT_INVALID_IDX: u32 = 0xFFFFFFFFu;
 
+fn view_proj() -> mat4x4<f32> {
+	let m = renderParams.viewProj;
+	return mat4x4<f32>(m[0], m[1], m[2], m[3]);
+}
+
 // Kolory MPM switchują po WYGENEROWANYCH stałych MpmType_* (schema.wgsl, prependowany przed
 // tym plikiem). Wcześniej lokalne stałe (water=0, methane=1, …) były rozjechane z kanonicznym
 // enumem (co=0 … water=10) → materiały renderowały się CUDZYMI kolorami.
 
-struct RenderParams {
-	viewProj: mat4x4<f32>,
-	overlayMode: u32,
-	minVal: f32,
-	maxVal: f32,
-	debugFlags: u32,
-	viewport: vec2<f32>,
-};
 
 struct EditorVertexInput {
-	@location(0) position: vec2<f32>,
-	@location(1) color: vec4<f32>,
-	@location(2) space: f32,
+	position: vec2<f32>,
+	color: vec4<f32>,
+	space: f32,
 };
 
 struct EditorVertexOutput {
-	@builtin(position) pos: vec4<f32>,
-	@location(0) color: vec4<f32>,
+	pos: vec4<f32>,
+	color: vec4<f32>,
 };
 
-@vertex
 fn vs_editor(input: EditorVertexInput) -> EditorVertexOutput {
 	var out: EditorVertexOutput;
 	if (input.space > 0.5) {
@@ -58,14 +46,13 @@ fn vs_editor(input: EditorVertexInput) -> EditorVertexOutput {
 		);
 		out.pos = vec4<f32>(clip, 0.0, 1.0);
 	} else {
-		out.pos = renderParams.viewProj * vec4<f32>(input.position, 0.0, 1.0);
+		out.pos = view_proj() * vec4<f32>(input.position, 0.0, 1.0);
 	}
 	out.color = input.color;
 	return out;
 }
 
-@fragment
-fn fs_editor(input: EditorVertexOutput) -> @location(0) vec4<f32> {
+fn fs_editor(input: EditorVertexOutput) -> vec4<f32> {
 	return input.color;
 }
 
@@ -88,11 +75,11 @@ fn debug_color_from_index(i: u32) -> vec3<f32> {
 }
 
 struct VertexOutput {
-	@builtin(position) pos: vec4<f32>,
-	@location(0) uv: vec2<f32>,
-	@location(1) @interpolate(flat) material: u32,
-	@location(2) @interpolate(flat) alive: u32,
-	@location(3) color: vec4<f32>,
+	pos: vec4<f32>,
+	uv: vec2<f32>,
+	material: u32,
+	alive: u32,
+	color: vec4<f32>,
 };
 
 fn colormap_turbo(t_raw: f32) -> vec4<f32> {
@@ -144,8 +131,7 @@ fn get_overlay_color(base_color: vec4<f32>, value: f32, min_v: f32, max_v: f32, 
 	return base_color;
 }
 
-@vertex
-fn vs_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VertexOutput {
+fn vs_particle(vi: u32, ii: u32) -> VertexOutput {
 	let p = unpack_particle(particles[ii]);
 	let pos = p.pos;
 	let prevPos = p.prevPos;
@@ -165,7 +151,7 @@ fn vs_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
 	let world = pos + uv * r;
 
 	var out: VertexOutput;
-	out.pos = renderParams.viewProj * vec4<f32>(world, 0.0, 1.0);
+	out.pos = view_proj() * vec4<f32>(world, 0.0, 1.0);
 	out.uv = uv;
 	out.material = material;
 	// Cząstki z masą zawsze widoczne (mesh-triangles usunięto w reorg → mesh renderujemy jako cząstki).
@@ -246,8 +232,7 @@ fn material_color_mpm(m: u32, temp: f32) -> vec3<f32> {
 	}
 }
 
-@fragment
-fn fs_particle(in: VertexOutput) -> @location(0) vec4<f32> {
+fn fs_particle(in: VertexOutput) -> vec4<f32> {
 	if (in.alive == 0u) { discard; }
 	let d = length(in.uv) - 1.0;
 	if (d > 0.0) { discard; }
@@ -256,16 +241,15 @@ fn fs_particle(in: VertexOutput) -> @location(0) vec4<f32> {
 }
 
 struct MpmOut {
-	@builtin(position) pos: vec4<f32>,
-	@location(0) uv: vec2<f32>,
-	@location(1) @interpolate(flat) material: u32,
-	@location(2) @interpolate(flat) alive: u32,
-	@location(3) temp: f32,
-	@location(4) color: vec4<f32>,
+	pos: vec4<f32>,
+	uv: vec2<f32>,
+	material: u32,
+	alive: u32,
+	temp: f32,
+	color: vec4<f32>,
 };
 
-@vertex
-fn vs_mpm_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> MpmOut {
+fn vs_mpm_particle(vi: u32, ii: u32) -> MpmOut {
 	let mp = unpack_mpm_particle(mpm_particles[ii]);
 	let quad = array<vec2<f32>, 6>(
 		vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0),
@@ -275,7 +259,7 @@ fn vs_mpm_particle(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: 
 	let r = mp.radius * sqrt(max(mp.J, 0.0)) + 0.02;
 	let world = mp.pos + uv * r;
 	var out: MpmOut;
-	out.pos = renderParams.viewProj * vec4<f32>(world, 0.0, 1.0);
+	out.pos = view_proj() * vec4<f32>(world, 0.0, 1.0);
 	out.uv = uv;
 	out.material = mp.material;
 	out.alive = select(0u, 1u, mp.mass > 0.0);
@@ -341,19 +325,18 @@ const GAS_ALPHA_FULL_D: f32 = 1.4;
 const GAS_ALPHA_MAX: f32 = 0.5;
 
 struct MpmSplatOut {
-	@builtin(position) pos: vec4<f32>,
-	@location(0) uv: vec2<f32>,
-	@location(1) color: vec3<f32>,
-	@location(2) @interpolate(flat) is_gas: u32,
+	pos: vec4<f32>,
+	uv: vec2<f32>,
+	color: vec3<f32>,
+	is_gas: u32,
 };
 
 struct MpmSplatFrag {
-	@location(0) fluid: vec4<f32>,
-	@location(1) gas: vec4<f32>,
+	fluid: vec4<f32>,
+	gas: vec4<f32>,
 };
 
-@vertex
-fn vs_mpm_splat(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> MpmSplatOut {
+fn vs_mpm_splat(vi: u32, ii: u32) -> MpmSplatOut {
 	let mp = unpack_mpm_particle(mpm_particles[ii]);
 	let fluid = is_mpm_fluid(mp.material);
 	let gas = is_mpm_gas(mp.material);
@@ -375,7 +358,7 @@ fn vs_mpm_splat(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32
 	let scale = select(FLUID_KERNEL_SCALE, GAS_KERNEL_SCALE, gas);
 	let r = (mp.radius * sqrt(clamp(mp.J, 0.0, 4.0)) + 0.02) * scale;
 	let world = mp.pos + uv * r;
-	out.pos = renderParams.viewProj * vec4<f32>(world, 0.0, 1.0);
+	out.pos = view_proj() * vec4<f32>(world, 0.0, 1.0);
 	out.uv = uv;
 	var phase_color = material_color_mpm(mp.material, mp.temp);
 	if (mp.material == MpmType_water) {
@@ -386,7 +369,6 @@ fn vs_mpm_splat(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32
 	return out;
 }
 
-@fragment
 fn fs_mpm_splat(in: MpmSplatOut) -> MpmSplatFrag {
 	let r2 = dot(in.uv, in.uv);
 	if (r2 >= 1.0) { discard; }
@@ -401,16 +383,13 @@ fn fs_mpm_splat(in: MpmSplatOut) -> MpmSplatFrag {
 	return out;
 }
 
-@group(1) @binding(0) var fluid_tex: texture_2d<f32>;
-@group(1) @binding(1) var fluid_samp: sampler;
 
 struct FullscreenOut {
-	@builtin(position) pos: vec4<f32>,
-	@location(0) uv: vec2<f32>,
+	pos: vec4<f32>,
+	uv: vec2<f32>,
 };
 
-@vertex
-fn vs_fullscreen(@builtin(vertex_index) vi: u32) -> FullscreenOut {
+fn vs_fullscreen(vi: u32) -> FullscreenOut {
 	// Fullscreen triangle bez vertex buffera.
 	let p = array<vec2<f32>, 3>(vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
 	var out: FullscreenOut;
@@ -419,62 +398,7 @@ fn vs_fullscreen(@builtin(vertex_index) vi: u32) -> FullscreenOut {
 	return out;
 }
 
-// Tent-blur 3×3 pola gęstości (half-res) między splatem a composite: gęstość z cząstek jest
-// szumowa wokół progu (nierówne rozmieszczenie, J), co robi pinhole'e w tafli — a stroke
-// obrysowuje każdą mikrodziurę i ją uwypukla. Blur zamyka dziury i wygładza izolinię.
-fn tent_blur(uv: vec2<f32>, step_texels: f32) -> vec4<f32> {
-	let texel = step_texels / vec2<f32>(textureDimensions(fluid_tex));
-	var acc = vec4<f32>(0.0);
-	for (var dy = -1; dy <= 1; dy++) {
-		for (var dx = -1; dx <= 1; dx++) {
-			let w = f32((2 - abs(dx)) * (2 - abs(dy))); // tent: 4/2/1
-			acc += w * textureSample(fluid_tex, fluid_samp, uv + vec2<f32>(f32(dx), f32(dy)) * texel);
-		}
-	}
-	return acc / 16.0;
-}
-
-@fragment
-fn fs_fluid_blur(in: FullscreenOut) -> @location(0) vec4<f32> {
-	return tent_blur(in.uv, 1.0);
-}
-
-// Gazy: ten sam tent, ale rozstrzelony (krok 2 texele) — szersze wygładzenie tłumi
-// rozedrganie cząstek gazowych między klatkami.
-@fragment
-fn fs_gas_blur(in: FullscreenOut) -> @location(0) vec4<f32> {
-	return tent_blur(in.uv, 2.0);
-}
-
-@fragment
-fn fs_fluid_composite(in: FullscreenOut) -> @location(0) vec4<f32> {
-	let s = textureSample(fluid_tex, fluid_samp, in.uv);
-	let d = s.a;
-	// Odległość od izolinii w ~pikselach ekranu (fwidth → niezależne od zoomu i half-res).
-	let px = (d - FLUID_ISO_THRESHOLD) / max(fwidth(d), 1e-4);
-	let alpha = clamp(px + 0.5, 0.0, 1.0);
-	if (alpha <= 0.003) { discard; }
-	// Średni kolor zakumulowanych kernelów — płyny mieszają się na granicach.
-	let fill = s.rgb / max(d, 1e-4);
-	let stroke = 1.0 - smoothstep(FLUID_STROKE_PX * 0.6, FLUID_STROKE_PX, px);
-	let rgb = mix(fill, fill * 0.42, stroke);
-	return vec4<f32>(rgb, alpha);
-}
-
-// Miękka chmura gazu: bez progu i konturu, krycie rośnie z gęstością do GAS_ALPHA_MAX.
-// smoothstep od GAS_ALPHA_MIN_D odcina szumowy ogon pojedynczych rozedrganych cząstek.
-@fragment
-fn fs_gas_composite(in: FullscreenOut) -> @location(0) vec4<f32> {
-	let s = textureSample(fluid_tex, fluid_samp, in.uv);
-	let d = s.a;
-	let alpha = GAS_ALPHA_MAX * smoothstep(GAS_ALPHA_MIN_D, GAS_ALPHA_FULL_D, d);
-	if (alpha <= 0.003) { discard; }
-	let fill = s.rgb / max(d, 1e-4);
-	return vec4<f32>(fill, alpha);
-}
-
-@fragment
-fn fs_mpm_particle(in: MpmOut) -> @location(0) vec4<f32> {
+fn fs_mpm_particle(in: MpmOut) -> vec4<f32> {
 	if (in.alive == 0u) { discard; }
 	let d = length(in.uv) - 1.0;
 	if (d > 0.0) { discard; }
@@ -491,13 +415,12 @@ fn fs_mpm_particle(in: MpmOut) -> @location(0) vec4<f32> {
 }
 
 struct ConstraintLineOut {
-	@builtin(position) pos: vec4<f32>,
-	@location(0) @interpolate(flat) color: vec3<f32>,
-	@location(1) @interpolate(flat) alive: u32,
+	pos: vec4<f32>,
+	color: vec3<f32>,
+	alive: u32,
 };
 
-@vertex
-fn vs_constraint(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> ConstraintLineOut {
+fn vs_constraint(vi: u32, ii: u32) -> ConstraintLineOut {
 	let c = constraints[ii];
 	let tag = get_constraint_tag(c);
 	var out: ConstraintLineOut;
@@ -548,7 +471,7 @@ fn vs_constraint(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u3
 		out.alive = 0u;
 	}
 	let p = select(pA, pB, (vi & 1u) == 1u);
-	out.pos = renderParams.viewProj * vec4<f32>(p, 0.0, 1.0);
+	out.pos = view_proj() * vec4<f32>(p, 0.0, 1.0);
 	// Faktyczny kolor grafu używany przez solveConstraints. Constrainty o tym samym
 	// kolorze są rozwiązywane w jednym dispatchu, więc nie mogą współdzielić cząstki.
 	out.color = debug_color_from_index(colorIdx);
@@ -564,23 +487,21 @@ fn vs_constraint(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u3
 	return out;
 }
 
-@fragment
-fn fs_constraint(in: ConstraintLineOut) -> @location(0) vec4<f32> {
+fn fs_constraint(in: ConstraintLineOut) -> vec4<f32> {
 	if (in.alive == 0u) { discard; }
 	return vec4<f32>(in.color, 0.85);
 }
 
 struct MeshTriOut {
-	@builtin(position) pos: vec4<f32>,
-	@location(0) @interpolate(flat) material: u32,
-	@location(1) color: vec4<f32>,
-	@location(2) @interpolate(flat) alive: u32,
-	@location(3) bary: vec3<f32>,
-	@location(4) @interpolate(flat) damage: f32,
+	pos: vec4<f32>,
+	material: u32,
+	color: vec4<f32>,
+	alive: u32,
+	bary: vec3<f32>,
+	damage: f32,
 };
 
-@vertex
-fn vs_mesh_triangle(@builtin(vertex_index) vi: u32) -> MeshTriOut {
+fn vs_mesh_triangle(vi: u32) -> MeshTriOut {
 	// Render czyta dokładnie tę samą topologię, którą seam split przepisuje na GPU
 	// i updateMeshBoundaries wykorzystuje do kolizji. Constraint area nie jest geometrią.
 	let faceIdx = vi / 3u;
@@ -600,7 +521,7 @@ fn vs_mesh_triangle(@builtin(vertex_index) vi: u32) -> MeshTriOut {
 	else if (vtxInTri == 2u) { pi = face.idxC; }
 	let p = unpack_particle(particles[pi]);
 
-	out.pos = renderParams.viewProj * vec4<f32>(p.pos, 0.0, 1.0);
+	out.pos = view_proj() * vec4<f32>(p.pos, 0.0, 1.0);
 	out.material = p.material;
 	out.alive = 1u;
 	// Barycentryki do cieniowania krawędzi (1 na "swoim" wierzchołku, 0 na przeciwległej krawędzi).
@@ -631,8 +552,7 @@ fn vs_mesh_triangle(@builtin(vertex_index) vi: u32) -> MeshTriOut {
 	return out;
 }
 
-@fragment
-fn fs_mesh_triangle(in: MeshTriOut) -> @location(0) vec4<f32> {
+fn fs_mesh_triangle(in: MeshTriOut) -> vec4<f32> {
 	if (in.alive == 0u) { discard; }
 	// Cieniowanie krawędzi: delikatnie ciemniejszy rant każdego trójkąta → bryła ma czytelną
 	// wewnętrzną strukturę zamiast płaskiej plamy. fwidth = AA niezależne od zoomu.
@@ -647,12 +567,12 @@ fn fs_mesh_triangle(in: MeshTriOut) -> @location(0) vec4<f32> {
 }
 
 struct ZoneVertex {
-	@builtin(position) pos: vec4<f32>,
-	@location(0) localPos: vec2<f32>,
-	@location(1) @interpolate(flat) params: vec4<f32>,
-	@location(2) @interpolate(flat) shape: u32,
-	@location(3) @interpolate(flat) alive: u32,
-	@location(4) color: vec4<f32>,
+	pos: vec4<f32>,
+	localPos: vec2<f32>,
+	params: vec4<f32>,
+	shape: u32,
+	alive: u32,
+	color: vec4<f32>,
 };
 
 fn make_zone_vertex(
@@ -677,7 +597,7 @@ fn make_zone_vertex(
 	let s = sin(rotation);
 	let world = center + vec2<f32>(local.x * c - local.y * s, local.x * s + local.y * c);
 	var out: ZoneVertex;
-	out.pos = renderParams.viewProj * vec4<f32>(world, 0.0, 1.0);
+	out.pos = view_proj() * vec4<f32>(world, 0.0, 1.0);
 	out.localPos = local;
 	out.params = size;
 	out.shape = shape;
@@ -686,8 +606,7 @@ fn make_zone_vertex(
 	return out;
 }
 
-@vertex
-fn vs_force_zone(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> ZoneVertex {
+fn vs_force_zone(vi: u32, ii: u32) -> ZoneVertex {
 	let obj = simulation.forces[ii];
 	let f = unpack_game_object_as_force(obj);
 	return make_zone_vertex(
@@ -701,8 +620,7 @@ fn vs_force_zone(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u3
 	);
 }
 
-@vertex
-fn vs_heater_zone(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> ZoneVertex {
+fn vs_heater_zone(vi: u32, ii: u32) -> ZoneVertex {
 	let obj = simulation.heaters[ii];
 	let h = unpack_game_object_as_heater(obj);
 	return make_zone_vertex(
@@ -716,8 +634,7 @@ fn vs_heater_zone(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u
 	);
 }
 
-@vertex
-fn vs_absorber_zone(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> ZoneVertex {
+fn vs_absorber_zone(vi: u32, ii: u32) -> ZoneVertex {
 	let obj = simulation.absorbers[ii];
 	let a = unpack_game_object_as_absorber(obj);
 	return make_zone_vertex(
@@ -731,8 +648,7 @@ fn vs_absorber_zone(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii:
 	);
 }
 
-@fragment
-fn fs_zone(in: ZoneVertex) -> @location(0) vec4<f32> {
+fn fs_zone(in: ZoneVertex) -> vec4<f32> {
 	if (in.alive == 0u) { discard; }
 	var d: f32;
 	let s = in.params;

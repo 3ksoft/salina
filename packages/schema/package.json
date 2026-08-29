@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@ark/schema": "^0.56.0",
+    "@sandblaster/core": "link:@sandblaster/core",
     "@schema-pop/core": "link:@schema-pop/core",
     "@schema-pop/exporter": "link:@schema-pop/exporter",
     "@schema-pop/schema": "link:@schema-pop/schema",

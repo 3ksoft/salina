@@ -1413,3 +1413,42 @@ fn pack_audio_impact(unpacked: AudioImpact) -> array<u32, 6> {
 	return pack_audio_impact_to_words(unpacked);
 }
 
+fn unpack_words_to_render_params(raw: array<u32, 24>) -> RenderParams {
+	var out: RenderParams;
+	for (var i_0 = 0u; i_0 < 4u; i_0++) {
+		out.viewProj[i_0] = vec4<f32>(bitcast<f32>(raw[0u + (i_0 * 4u) + 0u]), bitcast<f32>(raw[0u + (i_0 * 4u) + 1u]), bitcast<f32>(raw[0u + (i_0 * 4u) + 2u]), bitcast<f32>(raw[0u + (i_0 * 4u) + 3u]));
+	}
+	out.viewport = vec2<f32>(bitcast<f32>(raw[16u + 0u]), bitcast<f32>(raw[16u + 1u]));
+	out.overlayMode = bitcast<u32>(raw[18u]);
+	out.minVal = bitcast<f32>(raw[19u]);
+	out.maxVal = bitcast<f32>(raw[20u]);
+	out.debugFlags = bitcast<u32>(raw[21u]);
+	return out;
+}
+
+fn unpack_render_params(raw: array<u32, 24>) -> RenderParams {
+	return unpack_words_to_render_params(raw);
+}
+
+fn pack_render_params_to_words(unpacked: RenderParams) -> array<u32, 24> {
+	var out: array<u32, 24>;
+	for (var w = 0u; w < 24u; w++) { out[w] = 0u; }
+	for (var i_0 = 0u; i_0 < 4u; i_0++) {
+			out[0u + (i_0 * 4u) + 0u] = bitcast<u32>(unpacked.viewProj[i_0].x);
+		out[0u + (i_0 * 4u) + 1u] = bitcast<u32>(unpacked.viewProj[i_0].y);
+		out[0u + (i_0 * 4u) + 2u] = bitcast<u32>(unpacked.viewProj[i_0].z);
+		out[0u + (i_0 * 4u) + 3u] = bitcast<u32>(unpacked.viewProj[i_0].w);
+				}
+	out[16u + 0u] = bitcast<u32>(unpacked.viewport.x);
+		out[16u + 1u] = bitcast<u32>(unpacked.viewport.y);
+			out[18u] = bitcast<u32>(unpacked.overlayMode);
+	out[19u] = bitcast<u32>(unpacked.minVal);
+	out[20u] = bitcast<u32>(unpacked.maxVal);
+	out[21u] = bitcast<u32>(unpacked.debugFlags);
+	return out;
+}
+
+fn pack_render_params(unpacked: RenderParams) -> array<u32, 24> {
+	return pack_render_params_to_words(unpacked);
+}
+

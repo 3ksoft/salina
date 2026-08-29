@@ -2,11 +2,13 @@ import { wgsl, scope } from "@schema-pop/schema";
 
 import { $materials } from "./materials";
 import { ENGINE } from "./engine";
+import { SHADER_IO } from "./shaderIo";
 
 export { ENGINE } from "./engine";
 
 export const $ = scope({
   ...wgsl.import(),
+  ...SHADER_IO,
   ...$materials.export(),
 
   MpmGridNode: {
@@ -407,6 +409,18 @@ export const $ = scope({
     energy: "f32",
     material: "u32",
     groupId: "u32",
+  },
+
+  // Uniform renderera. Był ręcznie pisanym structem w render.wgsl obok ręcznie
+  // liczonych offsetów po stronie CPU — czyli dokładnie ta para, która potrafi się
+  // rozjechać po cichu (autoSort przestawia pola).
+  RenderParams: {
+    viewProj: "mat4x4f",
+    viewport: "vec2f",
+    overlayMode: "u32",
+    minVal: "f32",
+    maxVal: "f32",
+    debugFlags: "u32",
   },
 
   AudioSignals: {

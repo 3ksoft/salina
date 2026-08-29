@@ -39,9 +39,15 @@
     "packages/renderer": {
       "name": "@sandblaster/renderer",
       "dependencies": {
+        "@sandblaster/core": "link:@sandblaster/core",
+        "@schema-pop/core": "link:@schema-pop/core",
+        "@schema-pop/exporter": "link:@schema-pop/exporter",
+        "@schema-pop/schema": "link:@schema-pop/schema",
+        "arktype": "2.2.3",
         "wgpu-matrix": "^3.4.2",
       },
       "devDependencies": {
+        "@types/node": "^26.4.0",
         "@webgpu/types": "^0.1.69",
       },
     },
@@ -103,6 +109,7 @@
       "version": "0.0.1",
       "dependencies": {
         "@ark/schema": "^0.56.0",
+        "@sandblaster/core": "link:@sandblaster/core",
         "@schema-pop/core": "link:@schema-pop/core",
         "@schema-pop/exporter": "link:@schema-pop/exporter",
         "@schema-pop/schema": "link:@schema-pop/schema",

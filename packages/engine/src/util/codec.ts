@@ -53,6 +53,7 @@ export const {
 	Spatials,
 	SpatialSortWorkspace,
 	AudioImpact,
+	RenderParams,
 	AudioSignals,
 } = $.export();
 
@@ -105,6 +106,7 @@ export type Query = typeof Query.infer;
 export type Spatials = typeof Spatials.infer;
 export type SpatialSortWorkspace = typeof SpatialSortWorkspace.infer;
 export type AudioImpact = typeof AudioImpact.infer;
+export type RenderParams = typeof RenderParams.infer;
 export type AudioSignals = typeof AudioSignals.infer;
 
 export type ConstraintTag = "AnchorConstraint" | "AreaConstraint" | "BendingConstraint" | "DistanceConstraint" | "none";
@@ -214,6 +216,9 @@ export const SPATIAL_SORT_WORKSPACE_MPMCELLRANGES_LEN = 65536;
 export const SPATIAL_SORT_WORKSPACE_MPMACTIVECELLS_LEN = 65536;
 export const SIZEOF_AudioImpact = 24;
 export const AUDIO_IMPACT_POS_LEN = 2;
+export const SIZEOF_RenderParams = 96;
+export const RENDER_PARAMS_VIEWPROJ_LEN = 4;
+export const RENDER_PARAMS_VIEWPORT_LEN = 2;
 export const SIZEOF_AudioSignals = 776;
 export const AUDIO_SIGNALS_IMPACTS_LEN = 32;
 
@@ -3730,6 +3735,80 @@ export function patchAudioImpact(path: (string | number)[], pathIdx: number, val
 			break;
 		case "groupId":
 			view.setUint32(offset + 16, val, true);
+			break;
+		default: break;
+	}
+}
+
+export function deserializeRenderParams(view: DataView, offset: number, outObj?: any): RenderParams {
+	if (!outObj) {
+		const _arr_viewProj = new Array(4);
+		for (let i = 0, _off_viewProj = offset; i < 4; i++, _off_viewProj += 16) {
+			_arr_viewProj[i] = [view.getFloat32(_off_viewProj, true), view.getFloat32(_off_viewProj + 4, true), view.getFloat32(_off_viewProj + 8, true), view.getFloat32(_off_viewProj + 12, true)];
+		}
+		const _arr_viewport = new Array(2);
+		for (let i = 0, _off_viewport = offset + 64; i < 2; i++, _off_viewport += 4) {
+			_arr_viewport[i] = view.getFloat32(_off_viewport, true);
+		}
+		return {
+			viewProj: _arr_viewProj,
+			viewport: _arr_viewport,
+			overlayMode: view.getUint32(offset + 72, true),
+			minVal: view.getFloat32(offset + 76, true),
+			maxVal: view.getFloat32(offset + 80, true),
+			debugFlags: view.getUint32(offset + 84, true),
+		} as any;
+	}
+	const _arr_viewProj = new Array(4);
+	for (let i = 0, _off_viewProj = offset; i < 4; i++, _off_viewProj += 16) {
+		_arr_viewProj[i] = [view.getFloat32(_off_viewProj, true), view.getFloat32(_off_viewProj + 4, true), view.getFloat32(_off_viewProj + 8, true), view.getFloat32(_off_viewProj + 12, true)];
+	}
+	const _arr_viewport = new Array(2);
+	for (let i = 0, _off_viewport = offset + 64; i < 2; i++, _off_viewport += 4) {
+		_arr_viewport[i] = view.getFloat32(_off_viewport, true);
+	}
+	outObj.viewProj = _arr_viewProj;
+	outObj.viewport = _arr_viewport;
+	outObj.overlayMode = view.getUint32(offset + 72, true);
+	outObj.minVal = view.getFloat32(offset + 76, true);
+	outObj.maxVal = view.getFloat32(offset + 80, true);
+	outObj.debugFlags = view.getUint32(offset + 84, true);
+	return outObj;
+}
+
+export function serializeRenderParams(val: RenderParams, view: DataView, offset: number): void {
+	{ for (let i = 0, __o = offset; i < 4; i++, __o += 16) { const __e = val.viewProj[i]!; { view.setFloat32(__o, __e[0]!, true); view.setFloat32(__o + 4, __e[1]!, true); view.setFloat32(__o + 8, __e[2]!, true); view.setFloat32(__o + 12, __e[3]!, true); } } }
+	{ view.setFloat32(offset + 64, val.viewport[0]!, true); view.setFloat32(offset + 68, val.viewport[1]!, true); }
+	view.setUint32(offset + 72, val.overlayMode, true);
+	view.setFloat32(offset + 76, val.minVal, true);
+	view.setFloat32(offset + 80, val.maxVal, true);
+	view.setUint32(offset + 84, val.debugFlags, true);
+}
+
+export function patchRenderParams(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
+	if (pathIdx >= path.length) {
+		serializeRenderParams(val, view, offset);
+		return;
+	}
+	const key = path[pathIdx];
+	switch(key) {
+		case "viewProj":
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset; i < 4; i++, __o += 16) { const __e = val[i]!; { view.setFloat32(__o, __e[0]!, true); view.setFloat32(__o + 4, __e[1]!, true); view.setFloat32(__o + 8, __e[2]!, true); view.setFloat32(__o + 12, __e[3]!, true); } } } return; } 
+			break;
+		case "viewport":
+			if (pathIdx + 1 >= path.length) { { view.setFloat32(offset + 64, val[0]!, true); view.setFloat32(offset + 68, val[1]!, true); } return; } { const idx = path[pathIdx + 1] as number; view.setFloat32(offset + 64 + (idx * 4), val, true); }
+			break;
+		case "overlayMode":
+			view.setUint32(offset + 72, val, true);
+			break;
+		case "minVal":
+			view.setFloat32(offset + 76, val, true);
+			break;
+		case "maxVal":
+			view.setFloat32(offset + 80, val, true);
+			break;
+		case "debugFlags":
+			view.setUint32(offset + 84, val, true);
 			break;
 		default: break;
 	}
