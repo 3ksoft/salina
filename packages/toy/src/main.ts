@@ -3,7 +3,6 @@
 // Bootstrap przez AppEngine z sandboxa (canvas + WebGPU + Physics + Renderer + systemy ECS);
 // zero Vue/Excalidraw — cały UI to kilka przycisków DOM.
 import { AppEngine } from "../../sandbox/src/core/AppEngine";
-import { shaderCodeMap } from "../../engine/src/shaders/shaderCodeMap";
 import { loadExcalidrawScene } from "../../sandbox/src/loader/excalidraw";
 import {
   clampToWorld,
@@ -171,18 +170,10 @@ const qnum = (key: string): number | null => {
 const RES_SCALE = Math.min(qnum("res") ?? 1, 2);
 // Bisekcja klas więzów w bezpośrednim builderze kostki (?noarea=1 / ?noshear=1):
 // wyłącza area/diagonale we WSZYSTKICH kostkach (spawner + scene=box).
-// ?wg=32|16: mniejszy workgroup solvera constraintów (debug Adreno — budżet rejestrów).
-// Podmiana MUSI być przed engine.init() (kompilacja) + dzielnik dispatchu po init.
-const WG_OVERRIDE = qnum("wg");
-const WG_ENDPOINTS = ["solveConstraints", "countConstraintRefs"] as const;
-if (WG_OVERRIDE) {
-  for (const ep of WG_ENDPOINTS) {
-    shaderCodeMap[ep] = shaderCodeMap[ep]!.replace(
-      "@workgroup_size(64)",
-      `@workgroup_size(${WG_OVERRIDE})`,
-    );
-  }
-}
+// ?wg=32|16 USUNIĘTE: WGSL nie żyje już jako edytowalny string w runtime — jest
+// zlinkowany w artefakcie (packages/engine/src/physics.artifact.generated.ts).
+// Żeby wrócić do tej bisekcji, zmień @workgroup_size w .wgsl i przebuduj artefakt
+// (`bun run artifact`); dzielnik dispatchu Sandblaster wylicza wtedy sam.
 
 const BOX_FLAGS = {
   areaConstraints: query.get("noarea") !== "1",
@@ -878,10 +869,6 @@ async function boot() {
   }
   loaderEl.style.display = "none";
   attachEngine(engine, (title, detail) => showErrorPanel(errorEl, title, detail));
-  if (WG_OVERRIDE) {
-    for (const ep of WG_ENDPOINTS) engine.physics.dispatchDivisorOverrides[ep] = WG_OVERRIDE;
-    record("wg-override", `workgroup_size=${WG_OVERRIDE} dla ${WG_ENDPOINTS.join(",")}`);
-  }
   if (query.get("nofracture") === "1") {
     engine.physics.disableFractureMachinery = true;
     record("nofracture", "maszyneria topologii/fracture wyłączona");

@@ -2628,63 +2628,63 @@ export function patchMpmParticle(path: (string | number)[], pathIdx: number, val
 export function deserializeSimulationParams(view: DataView, offset: number, outObj?: any): SimulationParams {
 	if (!outObj) {
 		const _arr_worldBounds = new Array(4);
-		for (let i = 0, _off_worldBounds = offset + 84; i < 4; i++, _off_worldBounds += 4) {
+		for (let i = 0, _off_worldBounds = offset; i < 4; i++, _off_worldBounds += 4) {
 			_arr_worldBounds[i] = view.getFloat32(_off_worldBounds, true);
 		}
 		return {
-			substeps: view.getUint32(offset, true),
-			constraintIterations: view.getUint32(offset + 4, true),
-			collisionIterations: view.getUint32(offset + 8, true),
-			globalDamping: view.getFloat32(offset + 12, true),
-			mpmDamping: view.getFloat32(offset + 16, true),
-			mpmGasDamping: view.getFloat32(offset + 20, true),
-			mpmDrag: view.getFloat32(offset + 24, true),
-			mpmFluidDiffusion: view.getFloat32(offset + 28, true),
-			jMin: view.getFloat32(offset + 32, true),
-			jMax: view.getFloat32(offset + 36, true),
-			jRelaxationRate: view.getFloat32(offset + 40, true),
-			mpmXpbdStiffness: view.getFloat32(offset + 44, true),
-			mpmXpbdMaxForce: view.getFloat32(offset + 48, true),
-			mpmXpbdGasResponse: view.getFloat32(offset + 52, true),
-			mpmXpbdFluidResponse: view.getFloat32(offset + 56, true),
-			mpmXpbdSolidResponse: view.getFloat32(offset + 60, true),
-			enableReactions: view.getUint32(offset + 64, true),
-			enableDistanceConstraints: view.getUint32(offset + 68, true),
-			enableBendingConstraints: view.getUint32(offset + 72, true),
-			enableAreaConstraints: view.getUint32(offset + 76, true),
-			enableAnchorConstraints: view.getUint32(offset + 80, true),
 			worldBounds: _arr_worldBounds,
+			substeps: view.getUint32(offset + 16, true),
+			constraintIterations: view.getUint32(offset + 20, true),
+			collisionIterations: view.getUint32(offset + 24, true),
+			globalDamping: view.getFloat32(offset + 28, true),
+			mpmDamping: view.getFloat32(offset + 32, true),
+			mpmGasDamping: view.getFloat32(offset + 36, true),
+			mpmDrag: view.getFloat32(offset + 40, true),
+			mpmFluidDiffusion: view.getFloat32(offset + 44, true),
+			jMin: view.getFloat32(offset + 48, true),
+			jMax: view.getFloat32(offset + 52, true),
+			jRelaxationRate: view.getFloat32(offset + 56, true),
+			mpmXpbdStiffness: view.getFloat32(offset + 60, true),
+			mpmXpbdMaxForce: view.getFloat32(offset + 64, true),
+			mpmXpbdGasResponse: view.getFloat32(offset + 68, true),
+			mpmXpbdFluidResponse: view.getFloat32(offset + 72, true),
+			mpmXpbdSolidResponse: view.getFloat32(offset + 76, true),
+			enableReactions: view.getUint32(offset + 80, true),
+			enableDistanceConstraints: view.getUint32(offset + 84, true),
+			enableBendingConstraints: view.getUint32(offset + 88, true),
+			enableAreaConstraints: view.getUint32(offset + 92, true),
+			enableAnchorConstraints: view.getUint32(offset + 96, true),
 			isPaused: view.getUint32(offset + 100, true),
 			phase: view.getUint32(offset + 104, true),
 			dt: view.getFloat32(offset + 108, true),
 		} as any;
 	}
 	const _arr_worldBounds = new Array(4);
-	for (let i = 0, _off_worldBounds = offset + 84; i < 4; i++, _off_worldBounds += 4) {
+	for (let i = 0, _off_worldBounds = offset; i < 4; i++, _off_worldBounds += 4) {
 		_arr_worldBounds[i] = view.getFloat32(_off_worldBounds, true);
 	}
-	outObj.substeps = view.getUint32(offset, true);
-	outObj.constraintIterations = view.getUint32(offset + 4, true);
-	outObj.collisionIterations = view.getUint32(offset + 8, true);
-	outObj.globalDamping = view.getFloat32(offset + 12, true);
-	outObj.mpmDamping = view.getFloat32(offset + 16, true);
-	outObj.mpmGasDamping = view.getFloat32(offset + 20, true);
-	outObj.mpmDrag = view.getFloat32(offset + 24, true);
-	outObj.mpmFluidDiffusion = view.getFloat32(offset + 28, true);
-	outObj.jMin = view.getFloat32(offset + 32, true);
-	outObj.jMax = view.getFloat32(offset + 36, true);
-	outObj.jRelaxationRate = view.getFloat32(offset + 40, true);
-	outObj.mpmXpbdStiffness = view.getFloat32(offset + 44, true);
-	outObj.mpmXpbdMaxForce = view.getFloat32(offset + 48, true);
-	outObj.mpmXpbdGasResponse = view.getFloat32(offset + 52, true);
-	outObj.mpmXpbdFluidResponse = view.getFloat32(offset + 56, true);
-	outObj.mpmXpbdSolidResponse = view.getFloat32(offset + 60, true);
-	outObj.enableReactions = view.getUint32(offset + 64, true);
-	outObj.enableDistanceConstraints = view.getUint32(offset + 68, true);
-	outObj.enableBendingConstraints = view.getUint32(offset + 72, true);
-	outObj.enableAreaConstraints = view.getUint32(offset + 76, true);
-	outObj.enableAnchorConstraints = view.getUint32(offset + 80, true);
 	outObj.worldBounds = _arr_worldBounds;
+	outObj.substeps = view.getUint32(offset + 16, true);
+	outObj.constraintIterations = view.getUint32(offset + 20, true);
+	outObj.collisionIterations = view.getUint32(offset + 24, true);
+	outObj.globalDamping = view.getFloat32(offset + 28, true);
+	outObj.mpmDamping = view.getFloat32(offset + 32, true);
+	outObj.mpmGasDamping = view.getFloat32(offset + 36, true);
+	outObj.mpmDrag = view.getFloat32(offset + 40, true);
+	outObj.mpmFluidDiffusion = view.getFloat32(offset + 44, true);
+	outObj.jMin = view.getFloat32(offset + 48, true);
+	outObj.jMax = view.getFloat32(offset + 52, true);
+	outObj.jRelaxationRate = view.getFloat32(offset + 56, true);
+	outObj.mpmXpbdStiffness = view.getFloat32(offset + 60, true);
+	outObj.mpmXpbdMaxForce = view.getFloat32(offset + 64, true);
+	outObj.mpmXpbdGasResponse = view.getFloat32(offset + 68, true);
+	outObj.mpmXpbdFluidResponse = view.getFloat32(offset + 72, true);
+	outObj.mpmXpbdSolidResponse = view.getFloat32(offset + 76, true);
+	outObj.enableReactions = view.getUint32(offset + 80, true);
+	outObj.enableDistanceConstraints = view.getUint32(offset + 84, true);
+	outObj.enableBendingConstraints = view.getUint32(offset + 88, true);
+	outObj.enableAreaConstraints = view.getUint32(offset + 92, true);
+	outObj.enableAnchorConstraints = view.getUint32(offset + 96, true);
 	outObj.isPaused = view.getUint32(offset + 100, true);
 	outObj.phase = view.getUint32(offset + 104, true);
 	outObj.dt = view.getFloat32(offset + 108, true);
@@ -2692,28 +2692,28 @@ export function deserializeSimulationParams(view: DataView, offset: number, outO
 }
 
 export function serializeSimulationParams(val: SimulationParams, view: DataView, offset: number): void {
-	view.setUint32(offset, val.substeps, true);
-	view.setUint32(offset + 4, val.constraintIterations, true);
-	view.setUint32(offset + 8, val.collisionIterations, true);
-	view.setFloat32(offset + 12, val.globalDamping, true);
-	view.setFloat32(offset + 16, val.mpmDamping, true);
-	view.setFloat32(offset + 20, val.mpmGasDamping, true);
-	view.setFloat32(offset + 24, val.mpmDrag, true);
-	view.setFloat32(offset + 28, val.mpmFluidDiffusion, true);
-	view.setFloat32(offset + 32, val.jMin, true);
-	view.setFloat32(offset + 36, val.jMax, true);
-	view.setFloat32(offset + 40, val.jRelaxationRate, true);
-	view.setFloat32(offset + 44, val.mpmXpbdStiffness, true);
-	view.setFloat32(offset + 48, val.mpmXpbdMaxForce, true);
-	view.setFloat32(offset + 52, val.mpmXpbdGasResponse, true);
-	view.setFloat32(offset + 56, val.mpmXpbdFluidResponse, true);
-	view.setFloat32(offset + 60, val.mpmXpbdSolidResponse, true);
-	view.setUint32(offset + 64, val.enableReactions, true);
-	view.setUint32(offset + 68, val.enableDistanceConstraints, true);
-	view.setUint32(offset + 72, val.enableBendingConstraints, true);
-	view.setUint32(offset + 76, val.enableAreaConstraints, true);
-	view.setUint32(offset + 80, val.enableAnchorConstraints, true);
-	{ view.setFloat32(offset + 84, val.worldBounds[0]!, true); view.setFloat32(offset + 88, val.worldBounds[1]!, true); view.setFloat32(offset + 92, val.worldBounds[2]!, true); view.setFloat32(offset + 96, val.worldBounds[3]!, true); }
+	{ view.setFloat32(offset, val.worldBounds[0]!, true); view.setFloat32(offset + 4, val.worldBounds[1]!, true); view.setFloat32(offset + 8, val.worldBounds[2]!, true); view.setFloat32(offset + 12, val.worldBounds[3]!, true); }
+	view.setUint32(offset + 16, val.substeps, true);
+	view.setUint32(offset + 20, val.constraintIterations, true);
+	view.setUint32(offset + 24, val.collisionIterations, true);
+	view.setFloat32(offset + 28, val.globalDamping, true);
+	view.setFloat32(offset + 32, val.mpmDamping, true);
+	view.setFloat32(offset + 36, val.mpmGasDamping, true);
+	view.setFloat32(offset + 40, val.mpmDrag, true);
+	view.setFloat32(offset + 44, val.mpmFluidDiffusion, true);
+	view.setFloat32(offset + 48, val.jMin, true);
+	view.setFloat32(offset + 52, val.jMax, true);
+	view.setFloat32(offset + 56, val.jRelaxationRate, true);
+	view.setFloat32(offset + 60, val.mpmXpbdStiffness, true);
+	view.setFloat32(offset + 64, val.mpmXpbdMaxForce, true);
+	view.setFloat32(offset + 68, val.mpmXpbdGasResponse, true);
+	view.setFloat32(offset + 72, val.mpmXpbdFluidResponse, true);
+	view.setFloat32(offset + 76, val.mpmXpbdSolidResponse, true);
+	view.setUint32(offset + 80, val.enableReactions, true);
+	view.setUint32(offset + 84, val.enableDistanceConstraints, true);
+	view.setUint32(offset + 88, val.enableBendingConstraints, true);
+	view.setUint32(offset + 92, val.enableAreaConstraints, true);
+	view.setUint32(offset + 96, val.enableAnchorConstraints, true);
 	view.setUint32(offset + 100, val.isPaused, true);
 	view.setUint32(offset + 104, val.phase, true);
 	view.setFloat32(offset + 108, val.dt, true);
@@ -2726,71 +2726,71 @@ export function patchSimulationParams(path: (string | number)[], pathIdx: number
 	}
 	const key = path[pathIdx];
 	switch(key) {
+		case "worldBounds":
+			if (pathIdx + 1 >= path.length) { { view.setFloat32(offset, val[0]!, true); view.setFloat32(offset + 4, val[1]!, true); view.setFloat32(offset + 8, val[2]!, true); view.setFloat32(offset + 12, val[3]!, true); } return; } { const idx = path[pathIdx + 1] as number; view.setFloat32(offset + 0 + (idx * 4), val, true); }
+			break;
 		case "substeps":
-			view.setUint32(offset + 0, val, true);
+			view.setUint32(offset + 16, val, true);
 			break;
 		case "constraintIterations":
-			view.setUint32(offset + 4, val, true);
+			view.setUint32(offset + 20, val, true);
 			break;
 		case "collisionIterations":
-			view.setUint32(offset + 8, val, true);
+			view.setUint32(offset + 24, val, true);
 			break;
 		case "globalDamping":
-			view.setFloat32(offset + 12, val, true);
-			break;
-		case "mpmDamping":
-			view.setFloat32(offset + 16, val, true);
-			break;
-		case "mpmGasDamping":
-			view.setFloat32(offset + 20, val, true);
-			break;
-		case "mpmDrag":
-			view.setFloat32(offset + 24, val, true);
-			break;
-		case "mpmFluidDiffusion":
 			view.setFloat32(offset + 28, val, true);
 			break;
-		case "jMin":
+		case "mpmDamping":
 			view.setFloat32(offset + 32, val, true);
 			break;
-		case "jMax":
+		case "mpmGasDamping":
 			view.setFloat32(offset + 36, val, true);
 			break;
-		case "jRelaxationRate":
+		case "mpmDrag":
 			view.setFloat32(offset + 40, val, true);
 			break;
-		case "mpmXpbdStiffness":
+		case "mpmFluidDiffusion":
 			view.setFloat32(offset + 44, val, true);
 			break;
-		case "mpmXpbdMaxForce":
+		case "jMin":
 			view.setFloat32(offset + 48, val, true);
 			break;
-		case "mpmXpbdGasResponse":
+		case "jMax":
 			view.setFloat32(offset + 52, val, true);
 			break;
-		case "mpmXpbdFluidResponse":
+		case "jRelaxationRate":
 			view.setFloat32(offset + 56, val, true);
 			break;
-		case "mpmXpbdSolidResponse":
+		case "mpmXpbdStiffness":
 			view.setFloat32(offset + 60, val, true);
 			break;
+		case "mpmXpbdMaxForce":
+			view.setFloat32(offset + 64, val, true);
+			break;
+		case "mpmXpbdGasResponse":
+			view.setFloat32(offset + 68, val, true);
+			break;
+		case "mpmXpbdFluidResponse":
+			view.setFloat32(offset + 72, val, true);
+			break;
+		case "mpmXpbdSolidResponse":
+			view.setFloat32(offset + 76, val, true);
+			break;
 		case "enableReactions":
-			view.setUint32(offset + 64, val, true);
-			break;
-		case "enableDistanceConstraints":
-			view.setUint32(offset + 68, val, true);
-			break;
-		case "enableBendingConstraints":
-			view.setUint32(offset + 72, val, true);
-			break;
-		case "enableAreaConstraints":
-			view.setUint32(offset + 76, val, true);
-			break;
-		case "enableAnchorConstraints":
 			view.setUint32(offset + 80, val, true);
 			break;
-		case "worldBounds":
-			if (pathIdx + 1 >= path.length) { { view.setFloat32(offset + 84, val[0]!, true); view.setFloat32(offset + 88, val[1]!, true); view.setFloat32(offset + 92, val[2]!, true); view.setFloat32(offset + 96, val[3]!, true); } return; } { const idx = path[pathIdx + 1] as number; view.setFloat32(offset + 84 + (idx * 4), val, true); }
+		case "enableDistanceConstraints":
+			view.setUint32(offset + 84, val, true);
+			break;
+		case "enableBendingConstraints":
+			view.setUint32(offset + 88, val, true);
+			break;
+		case "enableAreaConstraints":
+			view.setUint32(offset + 92, val, true);
+			break;
+		case "enableAnchorConstraints":
+			view.setUint32(offset + 96, val, true);
 			break;
 		case "isPaused":
 			view.setUint32(offset + 100, val, true);

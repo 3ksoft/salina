@@ -13,7 +13,16 @@
 // nie wymaga przenumerowania niczego ręcznie — to była najczęstsza przyczyna
 // desynchronizacji między `bindings.wgsl` a `buffers.ts`.
 import { Sandblaster, parseComputeShader, type AnyBufferResource } from "@sandblaster/core";
-import { $, ENGINE } from "../../schema/src/schema";
+import { $ } from "../../schema/src/schema";
+import {
+  PHYSICS_BUFFERS,
+  PHYSICS_PROGRAMS,
+  type PhysicsBufferName,
+  type PhysicsBufferSpec,
+  type PhysicsProgramName,
+} from "./physics.layout";
+
+export * from "./physics.layout";
 
 /** Nazwy include'ów utrzymywanych ręcznie (schema.wgsl i codec.wgsl generuje Sandblaster). */
 export const PHYSICS_INCLUDE_NAMES = [
@@ -25,112 +34,6 @@ export const PHYSICS_INCLUDE_NAMES = [
 ] as const;
 export type PhysicsIncludeName = (typeof PHYSICS_INCLUDE_NAMES)[number];
 
-/**
- * Bufory fizyki. `group` odpowiada podziałowi z oryginalnego schematu:
- *   0 — stan globalny symulacji, 1 — XPBD, 2 — MPM, 3 — usługi (sort/query/spawn/audio).
- *
- * `representation: "packed"` to bufory, które shadery czytają jako słowa `array<u32, N>`
- * i rozpakowują generowanym `unpack_*` — reszta jest widziana jako natywny struct.
- * To odwzorowanie stanu sprzed migracji, nie nowa decyzja.
- */
-export const PHYSICS_BUFFERS = {
-  simulation: { group: 0, type: "Simulation", access: "read-only-storage" },
-  state_raw: { group: 0, type: "SimulationState", representation: "packed" },
-  spatials: { group: 0, type: "Spatials" },
-
-  particles: { group: 1, type: "Particle", count: ENGINE.MAX_PARTICLES, representation: "packed" },
-  particles_snap: { group: 1, type: "Particle", count: ENGINE.MAX_PARTICLES, representation: "packed" },
-  constraints: { group: 1, type: "Constraint", count: ENGINE.MAX_CONSTRAINTS },
-  xpbd_acc: { group: 1, type: "XpbdAccumulators" },
-  mesh_faces: { group: 1, type: "MeshFace", count: ENGINE.MAX_CONSTRAINTS, representation: "packed" },
-  mesh_topology: { group: 1, type: "MeshTopology" },
-  structural_degree: { group: 1, type: "StructuralDegrees" },
-  structural_degree_snapshot: { group: 1, type: "u32", count: ENGINE.MAX_PARTICLES },
-  xpbd_alloc: { group: 1, type: "XpbdAllocator" },
-  constraint_order: {
-    group: 1,
-    type: "u32",
-    count: ENGINE.MAX_CONSTRAINTS,
-    access: "read-only-storage",
-  },
-
-  mpm_particles: {
-    group: 2,
-    type: "MpmParticle",
-    count: ENGINE.MPM_MAX_PARTICLES,
-    representation: "packed",
-  },
-  mpm_grid: { group: 2, type: "MpmGridNode", count: ENGINE.MPM_GRID_SIZE },
-
-  spatial_sort: { group: 3, type: "SpatialSortWorkspace" },
-  queries: { group: 3, type: "Query", count: 4 },
-  spawnRequest: { group: 3, type: "SpawnRequest" },
-  audioSignals: { group: 3, type: "AudioSignals" },
-} as const satisfies Record<string, PhysicsBufferSpec>;
-
-export interface PhysicsBufferSpec {
-  readonly group: number;
-  readonly type: string;
-  readonly count?: number;
-  readonly representation?: "native" | "packed";
-  readonly access?: "storage" | "read-only-storage";
-}
-
-export type PhysicsBufferName = keyof typeof PHYSICS_BUFFERS;
-
-/**
- * Program → bufory, których używa. Kolejność w obrębie grupy wyznacza numery bindingów,
- * więc trzymamy ją rosnąco wg grupy (tak jak czyta się to w shaderze).
- */
-export const PHYSICS_PROGRAMS = {
-  integrate: ["simulation", "state_raw", "spatials", "particles", "particles_snap", "xpbd_acc", "audioSignals"],
-  countConstraintRefs: ["constraints", "xpbd_acc", "structural_degree"],
-  solveConstraints: ["simulation", "state_raw", "spatials", "particles", "constraints", "constraint_order"],
-  applyZonesXpbd: ["simulation", "state_raw", "spatials", "particles", "xpbd_acc"],
-  solveXpbdHeatConduction: ["simulation", "state_raw", "spatials", "particles", "constraints", "xpbd_acc"],
-  solveMpmXpbdCollisions: ["simulation", "state_raw", "spatials", "particles", "constraints", "xpbd_acc", "mpm_particles"],
-  mpmErase: ["simulation", "state_raw", "spatials", "mpm_particles"],
-  mpmClearGrid: ["mpm_grid"],
-  buildMpmSortKeys: ["state_raw", "mpm_particles", "spatial_sort"],
-  finalizeMpmSortRanges: ["state_raw", "spatial_sort"],
-  compactMpmActiveCells: ["spatial_sort"],
-  mpmP2g: ["simulation", "state_raw", "spatials", "mpm_particles", "mpm_grid", "spatial_sort"],
-  mpmGridSolve: ["simulation", "state_raw", "spatials", "particles", "constraints", "xpbd_acc", "mpm_grid"],
-  mpmG2p: ["simulation", "state_raw", "spatials", "particles", "constraints", "mpm_particles", "mpm_grid", "spatial_sort"],
-  applyZonesMpm: ["simulation", "state_raw", "spatials", "mpm_particles"],
-  processQueriesMpm: ["mpm_particles", "queries"],
-  processQueriesXpbd: ["simulation", "state_raw", "spatials", "particles", "constraints", "queries"],
-  clearGrid: ["spatials"],
-  buildGridSnap: ["simulation", "state_raw", "spatials", "particles_snap", "spatial_sort"],
-  scanGridSnap: ["spatials", "spatial_sort"],
-  scatterGridSnap: ["spatials", "spatial_sort"],
-  finalizeGridSnapRadix: ["spatials", "xpbd_alloc", "spatial_sort"],
-  solveMeshCollisions: ["simulation", "state_raw", "spatials", "particles", "particles_snap", "constraints", "xpbd_acc", "audioSignals"],
-  clearMeshDeltas: ["particles", "xpbd_acc"],
-  applyMeshDeltas: ["particles", "xpbd_acc"],
-  clearConstraintGrid: ["spatials"],
-  buildConstraintGrid: ["simulation", "state_raw", "particles", "constraints", "spatial_sort"],
-  finalizeConstraintGrid: ["spatials", "xpbd_alloc", "spatial_sort"],
-  buildMeshTopology: ["mesh_faces", "mesh_topology"],
-  attachMeshTopologyConstraints: ["constraints", "mesh_topology"],
-  updateMeshBoundaries: ["constraints", "mesh_topology"],
-  markDeadFaces: ["constraints", "mesh_faces", "mesh_topology"],
-  initFaceComponents: ["mesh_topology"],
-  unionFaceComponents: ["constraints", "mesh_topology"],
-  compressFaceComponents: ["mesh_topology"],
-  initVertexSplit: ["mesh_topology"],
-  findPrimaryFaceComponents: ["mesh_faces", "mesh_topology"],
-  claimVertexSplits: ["particles", "mesh_faces", "mesh_topology", "xpbd_alloc"],
-  planVertexSplit: ["mesh_faces", "mesh_topology"],
-  rewriteSplitConstraints: ["constraints", "mesh_faces", "mesh_topology"],
-  applyVertexSplit: ["mesh_faces", "mesh_topology"],
-  clearStructuralDegree: ["structural_degree"],
-  snapshotStructuralDegree: ["particles", "mesh_topology", "structural_degree", "structural_degree_snapshot"],
-  peelDanglingMeshConstraints: ["constraints", "mesh_topology", "structural_degree"],
-} as const satisfies Record<string, readonly PhysicsBufferName[]>;
-
-export type PhysicsProgramName = keyof typeof PHYSICS_PROGRAMS;
-export const PHYSICS_PROGRAM_NAMES = Object.keys(PHYSICS_PROGRAMS) as PhysicsProgramName[];
 
 /**
  * Które ręczne include'y wchodzą do którego programu.

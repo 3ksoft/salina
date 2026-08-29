@@ -1,5 +1,4 @@
 import { Physics } from "../../../engine/src/physics/Physics";
-import { shaderCodeMap } from "../../../engine/src/shaders/shaderCodeMap";
 import * as S from "../../../engine/src/util";
 import { Renderer } from "../../../renderer/src/core/Renderer";
 import { collectConstraintMetrics, collectMpmMetrics, emptyConstraintMetrics, isRunStable, mergeMetrics, stopReasonForMetrics } from "./metrics";
@@ -313,7 +312,7 @@ export async function runBenchmarkSuite({
   if (!adapter) throw new Error("No WebGPU adapter");
   const device = await adapter.requestDevice();
   const physics = new Physics();
-  await physics.init(device, shaderCodeMap);
+  await physics.init(device);
   const renderer = new Renderer(device, canvas);
   await renderer.init(physics);
   renderer.theme = "dark";

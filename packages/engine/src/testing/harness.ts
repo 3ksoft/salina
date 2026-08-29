@@ -6,7 +6,6 @@
 // Bez zależności od starego test-app runnera.
 
 import { Physics } from "../physics/Physics";
-import { shaderCodeMap } from "../shaders/shaderCodeMap";
 import * as S from "../util";
 
 export interface TestOutcome {
@@ -103,7 +102,7 @@ export async function runTests(
   const out: TestOutcome[] = [];
   // JEDNA instancja Physics (shadery kompilowane raz); pełny reset stanu przed każdym testem.
   const p = new Physics();
-  await p.init(device, shaderCodeMap);
+  await p.init(device);
   for (let i = 0; i < toRun.length; i++) {
     const t = toRun[i]!;
     console.log("[TEST] >>> " + t.name);

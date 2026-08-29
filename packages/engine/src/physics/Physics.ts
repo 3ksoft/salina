@@ -6,12 +6,15 @@ import {
   DEFAULT_GAS_MATERIALS,
 } from "../util";
 
-const QUERY_PIPELINES = new Set<keyof S.PhysicsPipelines>([
+const QUERY_PIPELINES = new Set<PhysicsProgramName>([
   "processQueriesMpm",
   "processQueriesXpbd",
 ]);
 
 import { RadixSort } from "../util/RadixSort";
+import radixSortCode from "../shaders/radixSort.wgsl?raw";
+import { createPhysicsRuntime, type GpuResources, type PhysicsRuntime } from "../physics.runtime";
+import type { PhysicsProgramName } from "../physics.layout";
 
 export interface PhysicsInitOptions {
   enableQueries?: boolean;
@@ -87,19 +90,15 @@ export class Physics {
   public simulation = createDefaultSimulation();
   public ready = false;
 
-  // Zasoby buforów GPU wygenerowane przez Buffers.ts
-  public buffers!: S.GpuResources;
+  // Silnik zbudowany z artefaktu (bufory, bind groupy, pipeline'y) — patrz physics.runtime.ts
+  private runtime!: PhysicsRuntime;
+
+  // Surowe GPUBuffery pod starymi nazwami; czyta je też Renderer.
+  public buffers!: GpuResources;
 
   // Bufory stanu i Bind Groupy dla kolorowania grafu XPBD
   private simulationStateBuffers: GPUBuffer[] = [];
-  private group0States: GPUBindGroup[] = [];
 
-  private endpointLayouts = {} as Record<keyof S.PhysicsPipelines, GPUPipelineLayout>;
-  private endpointGroupLayouts = {} as Record<keyof S.PhysicsPipelines, GPUBindGroupLayout[]>;
-  private endpointBindGroups = {} as Record<keyof S.PhysicsPipelines, GPUBindGroup[]>;
-
-  // Skompilowane potoki obliczeniowe (używamy teraz wygenerowanego typu)
-  private pipelines!: S.PhysicsPipelines;
 
   // Lekkie tablice stanu na CPU
   public particles: S.Particle[] = [];
@@ -183,28 +182,34 @@ export class Physics {
 
   async init(
     device: GPUDevice,
-    shaderCode?: Record<string, string>,
     onProgress?: (done: number, total: number, endpoint: string) => void,
     options: PhysicsInitOptions = {},
   ) {
     this.device = device;
     this.queriesEnabled = options.enableQueries !== false;
     this.audioSignalsEnabled = options.enableAudioSignals === true;
-    console.log("[PHYS] init: buffers");
-    this.initBuffers();
     console.log("[PHYS] init: coloringBuffers");
     this.initColoringBuffers();
-    console.log("[PHYS] init: endpoint bind groups");
-    this.initStaticBindGroups();
-    console.log("[PHYS] init: pipelines (compiling shaders)");
-    await this.initPipelines(shaderCode, onProgress);
-    if (shaderCode?.radixSort) {
+    console.log("[PHYS] init: artifact runtime (compiling shaders)");
+    onProgress?.(0, 1, "physics");
+    // UWAGA mobile: artefakt kompiluje WSZYSTKIE programy, także processQueries*, które
+    // stara ścieżka pomijała przy enableQueries:false (na części Adreno zabijały proces
+    // GPU). Dispatchowane nadal nie są, ale pipeline powstaje. Jeśli to wróci, rozwiązaniem
+    // jest osobny artefakt bez query zamiast warunku w runtime.
+    this.runtime = await createPhysicsRuntime(device, {
+      stateBuffer: this.simulationStateBuffers[0]!,
+    });
+    this.buffers = this.runtime.buffers;
+    onProgress?.(1, 1, "done");
+    console.log("[PHYS] init: buffers");
+    this.initBuffers();
+    if (radixSortCode) {
       this.radixSort = new RadixSort(this.device, S.ENGINE.MAX_PARTICLES);
-      await this.radixSort.init(shaderCode.radixSort);
+      await this.radixSort.init(radixSortCode);
       this.constraintRadixSort = new RadixSort(this.device, S.ENGINE.MAX_CONSTRAINTS);
-      await this.constraintRadixSort.init(shaderCode.radixSort);
+      await this.constraintRadixSort.init(radixSortCode);
       this.mpmRadixSort = new RadixSort(this.device, S.ENGINE.MPM_MAX_PARTICLES);
-      await this.mpmRadixSort.init(shaderCode.radixSort);
+      await this.mpmRadixSort.init(radixSortCode);
     }
     console.log("[PHYS] init: pipelines DONE");
 
@@ -212,11 +217,7 @@ export class Physics {
   }
 
   private initBuffers() {
-    // Tworzenie zunifikowanych buforów WebGPU
-    this.buffers = S.createGpuBuffers(this.device);
     S.serializeSimulation(this.simulation, this.simulationDataView, 0);
-
-    // 3. Przesłanie danych do GPU za pomocą kolejki
     this.device.queue.writeBuffer(this.buffers.simulationBuffer, 0, this.simulationCpuBuffer);
 
     this.queriesStagingBuffer = this.device.createBuffer({
@@ -256,90 +257,6 @@ export class Physics {
     this.audioGroupCooldown.clear();
   }
 
-  private initStaticBindGroups() {
-    const dev = this.device;
-    const entries = Object.keys(S.PHYSICS_PIPELINE_BINDINGS) as (keyof S.PhysicsPipelines)[];
-    for (const entry of entries) {
-      if (!this.queriesEnabled && QUERY_PIPELINES.has(entry)) continue;
-      const selected = S.PHYSICS_PIPELINE_BINDINGS[entry];
-      const maxGroup = Math.max(...selected.map(([group]) => group));
-      const layouts: GPUBindGroupLayout[] = [];
-      const bindGroups: GPUBindGroup[] = [];
-      for (let group = 0; group <= maxGroup; group++) {
-        const bindings = selected.filter(([g]) => g === group).map(([, binding]) => binding);
-        const groupEntries =
-          S.PHYSICS_BINDINGS[`group${group}` as keyof typeof S.PHYSICS_BINDINGS] ?? [];
-        const layout = dev.createBindGroupLayout({
-          label: `${String(entry)}_bgl${group}`,
-          entries: groupEntries.filter((item) =>
-            bindings.some((binding) => binding === item.binding),
-          ),
-        });
-        layouts.push(layout);
-        bindGroups.push(
-          dev.createBindGroup({
-            label: `${String(entry)}_bg${group}`,
-            layout,
-            entries: bindings.map((binding) => ({
-              binding,
-              resource: {
-                buffer: this.bindingBuffer(group, binding, this.simulationStateBuffers[0]),
-              },
-            })),
-          }),
-        );
-      }
-      this.endpointLayouts[entry] = dev.createPipelineLayout({
-        label: `${String(entry)}_layout`,
-        bindGroupLayouts: layouts,
-      });
-      this.endpointGroupLayouts[entry] = layouts;
-      this.endpointBindGroups[entry] = bindGroups;
-    }
-
-    const solveLayout = this.endpointGroupLayouts.solveConstraints[0];
-    const solveBindings = S.PHYSICS_PIPELINE_BINDINGS.solveConstraints.filter(
-      ([group]) => group === 0,
-    );
-    this.group0States = this.simulationStateBuffers.map((stateBuffer, color) =>
-      dev.createBindGroup({
-        label: `solveConstraints_bg0_color${color}`,
-        layout: solveLayout,
-        entries: solveBindings.map(([, binding]) => ({
-          binding,
-          resource: { buffer: this.bindingBuffer(0, binding, stateBuffer) },
-        })),
-      }),
-    );
-  }
-
-  private bindingBuffer(group: number, binding: number, stateBuffer: GPUBuffer): GPUBuffer {
-    const buffers: Record<string, GPUBuffer> = {
-      "0:0": this.buffers.simulationBuffer,
-      "0:1": stateBuffer,
-      "0:2": this.buffers.spatialsBuffer,
-      "1:0": this.buffers.particlesBuffer,
-      "1:1": this.buffers.particlesSnapBuffer,
-      "1:2": this.buffers.constraintsBuffer,
-      "1:3": this.buffers.xpbdAccBuffer,
-      "1:4": this.buffers.meshFacesBuffer,
-      "1:5": this.buffers.meshTopologyBuffer,
-      "1:6": this.buffers.structuralDegreeBuffer,
-      "1:7": this.buffers.structuralDegreeSnapshotBuffer,
-      "1:8": this.buffers.xpbdAllocBuffer,
-      "1:9": this.buffers.constraintOrderBuffer,
-      "2:0": this.buffers.mpmParticlesBuffer,
-      "2:1": this.buffers.mpmGridBuffer,
-      "3:0": this.buffers.spatialSortBuffer,
-      "3:1": this.buffers.queriesBuffer,
-      "3:2": this.buffers.spawnRequestBuffer,
-      "3:3": this.buffers.audioSignalsBuffer,
-    };
-    const buffer = buffers[`${group}:${binding}`];
-    if (!buffer) throw new Error(`Missing GPU buffer for binding ${group}:${binding}`);
-    return buffer;
-  }
-
   private initColoringBuffers() {
     const dev = this.device;
     const size = S.SIZEOF_SimulationState;
@@ -352,49 +269,6 @@ export class Physics {
       });
       this.simulationStateBuffers.push(buf);
     }
-  }
-
-  private async initPipelines(
-    shaderCode?: Record<string, string>,
-    onProgress?: (done: number, total: number, endpoint: string) => void,
-  ) {
-    // Sekwencyjnie, endpoint po endpoincie (moduł → walidacja → pipeline), z callbackiem
-    // postępu dla loadera UI. Celowo bez równoległości: mobile drivery (Adreno/Safari)
-    // dławią się przy wielu kompilacjach naraz, a sekwencyjnie od razu widać, KTÓRY
-    // pipeline nie przechodzi (Safari rzuca gołe "could not compile" bez nazwy).
-    const endpoints = (
-      Object.keys(S.PHYSICS_PIPELINE_BIND_GROUPS) as (keyof S.PhysicsPipelines)[]
-    ).filter((entry) => this.queriesEnabled || !QUERY_PIPELINES.has(entry));
-    const pipelines = {} as S.PhysicsPipelines;
-    for (let i = 0; i < endpoints.length; i++) {
-      const entryPoint = endpoints[i];
-      onProgress?.(i, endpoints.length, entryPoint);
-      const code = shaderCode?.[entryPoint];
-      if (!code) throw new Error(`Shader code not provided for endpoint: ${entryPoint}`);
-      const module = this.device.createShaderModule({ label: `physics_${entryPoint}`, code });
-      const compilation = await module.getCompilationInfo();
-      const errors = compilation.messages.filter((message) => message.type === "error");
-      if (errors.length > 0) {
-        const details = errors
-          .map((message) => `${message.lineNum}:${message.linePos} ${message.message}`)
-          .join("\n");
-        console.error(`[PHYS] WGSL ${entryPoint} failed:\n${details}`);
-        throw new Error(`Physics WGSL ${entryPoint} failed:\n${details}`);
-      }
-      try {
-        pipelines[entryPoint] = await this.device.createComputePipelineAsync({
-          label: `pipeline_${entryPoint}`,
-          layout: this.endpointLayouts[entryPoint],
-          compute: { module, entryPoint },
-        });
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        console.error(`[PHYS] pipeline ${entryPoint} failed: ${msg}`);
-        throw new Error(`GPU pipeline ${entryPoint} failed: ${msg}`);
-      }
-    }
-    onProgress?.(endpoints.length, endpoints.length, "done");
-    this.pipelines = pipelines;
   }
 
   private assignColor(a: number, b: number, c = -1): number {
@@ -688,7 +562,7 @@ export class Physics {
             this.runComputeWithState(
               enc,
               "solveConstraints",
-              this.group0States[color],
+              this.simulationStateBuffers[color],
               // Dzielnik MUSI zgadzać się z @workgroup_size shadera (override: debug Adreno).
               Math.ceil(count / (this.dispatchDivisorOverrides["solveConstraints"] ?? 64)),
             );
@@ -1061,26 +935,31 @@ export class Physics {
   private runComputeWithState(
     enc: GPUCommandEncoder,
     entry: string,
-    bg0?: GPUBindGroup,
+    stateBuffer?: GPUBuffer,
     workgroupsOverride?: number,
   ) {
-    const pipeline = this.pipelines[entry as keyof S.PhysicsPipelines];
-    if (!pipeline) return;
+    const program = this.runtime.programs[entry as PhysicsProgramName];
+    if (!program) return;
 
-    const pass = enc.beginComputePass({ label: `pass_${entry}` });
-    pass.setPipeline(pipeline);
-
-    const groups = this.endpointBindGroups[entry as keyof S.PhysicsPipelines];
-    for (let g = 0; g < groups.length; g++) {
-      pass.setBindGroup(g, g === 0 && bg0 ? bg0 : groups[g]);
-    }
-
-    if (workgroupsOverride !== undefined) {
-      pass.dispatchWorkgroups(Math.max(1, workgroupsOverride));
-    } else {
-      pass.dispatchWorkgroups(this.dispatchWorkgroupsFor(entry));
-    }
-    pass.end();
+    const workgroups = Math.max(
+      1,
+      workgroupsOverride !== undefined ? workgroupsOverride : this.dispatchWorkgroupsFor(entry),
+    );
+    // Kodujemy do CUDZEGO enkodera: reszta kroku (copyBufferToBuffer, radix sort) nadal
+    // nagrywa się sama, a Sandblaster nie tworzy własnego command buffera ani nie submituje.
+    this.runtime.engine.encodeComputePass(
+      enc,
+      (pass) => {
+        // Solver więzów przełącza bufor stanu per kolor grafu — Sandblaster cachuje bind
+        // groupy po tożsamości bufora, więc cykl po kolorach nie alokuje nic nowego.
+        pass.run(
+          program,
+          { workgroups: [workgroups] },
+          stateBuffer ? { resources: { state_raw: stateBuffer } } : undefined,
+        );
+      },
+      { label: `pass_${entry}` },
+    );
   }
 
   /** Eksperymentalne nadpisania workgroup size per endpoint (debug Adreno: mniejszy

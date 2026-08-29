@@ -509,6 +509,7 @@ const MPM_PARTICLE_F0_LEN: u32 = 2u;
 const MPM_PARTICLE_F1_LEN: u32 = 2u;
 
 struct SimulationParams {
+	worldBounds: vec4<f32>,
 	substeps: u32,
 	constraintIterations: u32,
 	collisionIterations: u32,
@@ -530,7 +531,6 @@ struct SimulationParams {
 	enableBendingConstraints: u32,
 	enableAreaConstraints: u32,
 	enableAnchorConstraints: u32,
-	worldBounds: vec4<f32>,
 	isPaused: u32,
 	phase: u32,
 	dt: f32,

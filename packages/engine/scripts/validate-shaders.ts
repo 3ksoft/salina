@@ -2,8 +2,9 @@
 //
 // `link()` sprawdza layouty i skleja źródła, ale nie parsuje WGSL — dopiero prawdziwy
 // kompilator mówi, czy to się trzyma kupy. Bierzemy źródła z artefaktu, nie z
-// `engine.compile()`, bo compile alokuje przy okazji ~100 MB buforów GPU i wywraca
-// natywną stronę Dawna, a do sprawdzenia shadera bufory nie są potrzebne.
+// `engine.compile()`: compile woła `createComputePipelineAsync`, które w tym bindingu
+// Dawna (webgpu@0.6.0) segfaultuje proces — wariant synchroniczny działa. Pełny silnik
+// weryfikuje i tak `bun packages/sandbox/scripts/run-tests.ts` w chromium.
 //
 // Każdy program idzie w osobnym procesie: Dawn ubija proces po kilku nieudanych
 // `createShaderModule` (std::system_error z natywnej strony), więc jeden wspólny proces

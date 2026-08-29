@@ -1,5 +1,4 @@
 import { Physics } from "../../../engine/src/physics/Physics";
-import { shaderCodeMap } from "../../../engine/src/shaders/shaderCodeMap";
 import { Renderer } from "../../../renderer/src/core/Renderer";
 import { world } from "../ecs";
 import type { BaseSystem } from "../systems/BaseSystem";
@@ -82,7 +81,7 @@ export class AppEngine {
     this.physics = new Physics();
     const enableQueries = shouldEnableGpuQueries();
     console.log(`[AE] GPU query pipelines: ${enableQueries ? "enabled" : "disabled (mobile)"}`);
-    await this.physics.init(this.device, shaderCodeMap, this.onInitProgress, {
+    await this.physics.init(this.device, this.onInitProgress, {
       enableQueries,
       enableAudioSignals: this.enableAudioSignals,
     });
