@@ -149,7 +149,23 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         let dist = length(d);
         if (dist < 1e-6) { return; }
         let n = d / dist;
-        let C_val = dist - dc.restValue;
+        // Luz (minRatio/maxRatio): poza zakresem więz działa do bliższej granicy, wewnątrz nie
+        // koryguje i zeruje λ. Plastyczność/fracture niżej liczą się wtedy od aktywnej granicy.
+        var goal = dc.restValue;
+        if (dc.maxRatio > 0.0 || dc.minRatio > 0.0) {
+            let lo = select(-1.0, dc.restValue * dc.minRatio, dc.minRatio > 0.0);
+            let hi = select(1e30, dc.restValue * dc.maxRatio, dc.maxRatio > 0.0);
+            if (dist > hi) {
+                goal = hi;
+            } else if (dist < lo) {
+                goal = lo;
+            } else {
+                dc.lambda = 0.0;
+                constraints[i] = pack_constraint_from_distance_constraint(dc);
+                return;
+            }
+        }
+        let C_val = dist - goal;
         let wSum = wA + wB;
         if (wSum + alpha <= 0.0) { return; }
 
@@ -218,10 +234,83 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         let C_val = dist;
         if (wA + alpha <= 0.0) { return; }
         // XPBD: pełna forma z akumulacją λ (patrz komentarz w gałęzi bending).
-        let dLambda = (-C_val - alpha * ac.lambda) / (wA + alpha);
+        var dLambda = (-C_val - alpha * ac.lambda) / (wA + alpha);
+        // maxForce: limit impulsu na substep (λ ma jednostkę siła·dt²). 0 = bez limitu.
+        if (ac.maxForce > 0.0) {
+            let maxLambda = ac.maxForce * simulation.params.dt * simulation.params.dt;
+            let capped = clamp(ac.lambda + dLambda, -maxLambda, maxLambda);
+            dLambda = capped - ac.lambda;
+        }
         ac.lambda += dLambda;
         pA.pos += n * dLambda * wA;
         particles[ia] = pack_particle(pA);
         constraints[i] = pack_constraint_from_anchor_constraint(ac);
+
+    } else if (tag == ConstraintTag_AngleConstraint) {
+        // AngleConstraint — staw A→B(wierzchołek)→C, kąt tym samym atan2 co bending. Dwa
+        // niezależne więzy XPBD na wspólnych gradientach: LIMIT (jednostronny do bliższej
+        // granicy minAngle/maxAngle, podatność materiałowa) i MOTOR (napęd do restValue jako
+        // celu, własne motorCompliance, |λ| ≤ motorTorque·dt²). Staw się nie kruszy.
+        if (simulation.params.enableAngleConstraints == 0u) { return; }
+        var jc = unpack_constraint_as_angle_constraint(c);
+        if (jc.broken != 0u || jc.color != state.phase) { return; }
+
+        let ia = jc.idxA; let ib = jc.idxB; let ic = jc.idxC;
+        var pA = unpack_particle(particles[ia]);
+        var pB = unpack_particle(particles[ib]);
+        var pC = unpack_particle(particles[ic]);
+        let wA = invMassOfParticle(pA); let wB = invMassOfParticle(pB); let wC = invMassOfParticle(pC);
+        let mA = materialOfParticle(pA); let mB = materialOfParticle(pB); let mC = materialOfParticle(pC);
+        let matScales = (materialScalesVec(mA) + materialScalesVec(mB) + materialScalesVec(mC)) / 3.0;
+        let dt2 = simulation.params.dt * simulation.params.dt;
+        let dx0 = pA.pos.x - pB.pos.x;
+        let dy0 = pA.pos.y - pB.pos.y;
+        let dx1 = pC.pos.x - pB.pos.x;
+        let dy1 = pC.pos.y - pB.pos.y;
+        let len0Sq = dx0*dx0 + dy0*dy0;
+        let len1Sq = dx1*dx1 + dy1*dy1;
+        if (len0Sq < 1e-12 || len1Sq < 1e-12) { return; }
+
+        let angle = atan2(dx0*dy1 - dy0*dx1, dx0*dx1 + dy0*dy1);
+        var diff = angle - jc.restValue;
+        let PI = 3.14159265359;
+        while (diff > PI) { diff -= 2.0 * PI; }
+        while (diff < -PI) { diff += 2.0 * PI; }
+
+        let g_ix = dy0 / len0Sq; let g_iy = -dx0 / len0Sq;
+        let g_kx = -dy1 / len1Sq; let g_ky = dx1 / len1Sq;
+        let g_jx = -g_ix - g_kx; let g_jy = -g_iy - g_ky;
+        let sumGradW = wA*(g_ix*g_ix + g_iy*g_iy) + wC*(g_kx*g_kx + g_ky*g_ky) + wB*(g_jx*g_jx + g_jy*g_jy);
+        if (sumGradW < 1e-12) { return; }
+
+        var C_lim = 0.0;
+        if (diff > jc.maxAngle) { C_lim = diff - jc.maxAngle; }
+        else if (diff < jc.minAngle) { C_lim = diff - jc.minAngle; }
+        var dl = 0.0;
+        if (C_lim != 0.0) {
+            let alpha = jc.compliance * matScales.x / dt2;
+            let dLambda = (-C_lim - alpha * jc.lambda) / (sumGradW + alpha);
+            jc.lambda += dLambda;
+            dl += dLambda;
+        } else {
+            jc.lambda = 0.0;
+        }
+        if (jc.motorTorque > 0.0) {
+            let alphaM = jc.motorCompliance / dt2;
+            let want = (-diff - alphaM * jc.motorLambda) / (sumGradW + alphaM);
+            let maxLambda = jc.motorTorque * dt2;
+            let capped = clamp(jc.motorLambda + want, -maxLambda, maxLambda);
+            dl += capped - jc.motorLambda;
+            jc.motorLambda = capped;
+        }
+        if (dl != 0.0) {
+            pA.pos.x += wA * dl * g_ix; pA.pos.y += wA * dl * g_iy;
+            pC.pos.x += wC * dl * g_kx; pC.pos.y += wC * dl * g_ky;
+            pB.pos.x += wB * dl * g_jx; pB.pos.y += wB * dl * g_jy;
+            particles[ia] = pack_particle(pA);
+            particles[ib] = pack_particle(pB);
+            particles[ic] = pack_particle(pC);
+        }
+        constraints[i] = pack_constraint_from_angle_constraint(jc);
     }
 }

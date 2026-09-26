@@ -47,6 +47,7 @@ export const PHYSICS_BUFFERS = {
   queries: { group: 3, type: "Query", count: 4 },
   spawnRequest: { group: 3, type: "SpawnRequest" },
   audioSignals: { group: 3, type: "AudioSignals" },
+  sensors: { group: 3, type: "Sensor", count: ENGINE.MAX_SENSORS },
 } as const satisfies Record<string, PhysicsBufferSpec>;
 
 export interface PhysicsBufferSpec {
@@ -81,6 +82,7 @@ export const PHYSICS_PROGRAMS = {
   applyZonesMpm: ["simulation", "state_raw", "spatials", "mpm_particles"],
   processQueriesMpm: ["mpm_particles", "queries"],
   processQueriesXpbd: ["simulation", "state_raw", "spatials", "particles", "constraints", "queries"],
+  processSensors: ["simulation", "state_raw", "spatials", "particles", "constraints", "xpbd_alloc", "mpm_particles", "sensors"],
   clearGrid: ["spatials"],
   buildGridSnap: ["simulation", "state_raw", "spatials", "particles_snap", "spatial_sort"],
   scanGridSnap: ["spatials", "spatial_sort"],

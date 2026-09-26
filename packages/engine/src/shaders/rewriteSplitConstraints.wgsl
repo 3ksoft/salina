@@ -151,5 +151,33 @@ fn rewriteSplitConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
             bend.idxC = c - 1u;
         }
         constraints[constraintIdx] = pack_constraint_from_bending_constraint(bend);
+    } else if (tag == ConstraintTag_AngleConstraint) {
+        // Staw jak bending: trzy wierzchołki muszą trafić do jednego komponentu, inaczej pęka.
+        var joint = unpack_constraint_as_angle_constraint(raw);
+        if (joint.broken != 0u) { return; }
+        var component = atomicLoad(&mesh_topology.primaryComponent[joint.idxA]);
+        var a = componentVertex(joint.idxA, component);
+        var b = componentVertex(joint.idxB, component);
+        var c = componentVertex(joint.idxC, component);
+        if (a == 0u || b == 0u || c == 0u) {
+            component = atomicLoad(&mesh_topology.primaryComponent[joint.idxB]);
+            a = componentVertex(joint.idxA, component);
+            b = componentVertex(joint.idxB, component);
+            c = componentVertex(joint.idxC, component);
+        }
+        if (a == 0u || b == 0u || c == 0u) {
+            component = atomicLoad(&mesh_topology.primaryComponent[joint.idxC]);
+            a = componentVertex(joint.idxA, component);
+            b = componentVertex(joint.idxB, component);
+            c = componentVertex(joint.idxC, component);
+        }
+        if (a == 0u || b == 0u || c == 0u) {
+            joint.broken = 1u;
+        } else {
+            joint.idxA = a - 1u;
+            joint.idxB = b - 1u;
+            joint.idxC = c - 1u;
+        }
+        constraints[constraintIdx] = pack_constraint_from_angle_constraint(joint);
     }
 }

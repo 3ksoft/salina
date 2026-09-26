@@ -132,6 +132,8 @@ fn processQueriesXpbd(@builtin(global_invocation_id) id: vec3<u32>) {
                     broken = unpack_constraint_as_area_constraint(c).broken != 0u;
                 } else if (c_tag == ConstraintTag_AnchorConstraint) {
                     broken = unpack_constraint_as_anchor_constraint(c).broken != 0u;
+                } else if (c_tag == ConstraintTag_AngleConstraint) {
+                    broken = unpack_constraint_as_angle_constraint(c).broken != 0u;
                 }
                 if (!broken) {
                     active_constraints += 1u;
@@ -149,7 +151,7 @@ fn processQueriesXpbd(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         let combined_max_temp = max(mpm_max_temp, max_temp);
 
-        queries[q_idx][0u] = 6u;
+        queries[q_idx][0u] = insertBits(0u, QueryTag_TelemetryResult, 0u, 8u);
         queries[q_idx][1u] = 0u;
         queries[q_idx][2u] = mpm_particles_count;
         queries[q_idx][3u] = xpbd_count;

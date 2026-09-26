@@ -118,7 +118,7 @@ fn processQueriesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
             max_temp = 20.0;
         }
 
-        queries[q_idx][0u] = 6u;
+        queries[q_idx][0u] = insertBits(0u, QueryTag_TelemetryResult, 0u, 8u);
         queries[q_idx][1u] = 0u;
         queries[q_idx][2u] = mpm_count;
         queries[q_idx][3u] = 0u;

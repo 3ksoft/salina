@@ -40,6 +40,7 @@ export const BUFFER_FIELDS = {
   queries: "queriesBuffer",
   spawnRequest: "spawnRequestBuffer",
   audioSignals: "audioSignalsBuffer",
+  sensors: "sensorsBuffer",
 } as const satisfies Record<PhysicsBufferName, `${string}Buffer`>;
 
 export type GpuResources = Record<(typeof BUFFER_FIELDS)[PhysicsBufferName], GPUBuffer>;
@@ -67,12 +68,11 @@ export async function createPhysicsRuntime(
 ): Promise<PhysicsRuntime> {
   const engine = Sandblaster.fromArtifact(physicsArtifact, {
     buffers: {
-      // Każdy bufór poza `simulation` był w starym buffers.ts tworzony z COPY_SRC —
-      // fizyka kopiuje z nich ręcznie (readback zapytań, audio, statystyk, alokatora),
-      // a nie przez `readback()` Sandblastera.
+      // Bufory fizyki są kopiowane ręcznie (readback zapytań, audio, statystyk, alokatora
+      // i diagnostyki simulation), a nie przez `readback()` Sandblastera.
       ...Object.fromEntries(
         Object.keys(PHYSICS_BUFFERS)
-          .filter((name) => name !== "simulation" && name !== "state_raw")
+          .filter((name) => name !== "state_raw")
           .map((name) => [name, { usage: GPUBufferUsage.COPY_SRC }]),
       ),
       state_raw: { buffer: options.stateBuffer },

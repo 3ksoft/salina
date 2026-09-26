@@ -2,20 +2,36 @@
 import { assert, assertApprox, assertFinite, assertPos, type UnitTest, test } from "./harness";
 import * as S from "../util";
 import {
+  jointAngle,
+  mkAnchor,
+  mkAngle,
   mkArea,
   mkDistance,
   mkMpmParticle,
   mkParticle,
+  readSensorsOnce,
   setForce,
   setGlobalForce,
   setParams,
   spawnMesh,
   stepN,
   triArea,
+  wrapAngle,
 } from "./helpers";
 
 const distance2 = (a: readonly number[], b: readonly number[]): number =>
   Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+// Odczyt sensora zawężony do rodzaju — `assert` nie jest type guardem, a test ma mówić
+// wprost, gdy silnik odda inny rodzaj niż ten, który wysłano.
+const asRegion = (sensor: S.Sensor | undefined, what: string): S.RegionSensor => {
+  if (sensor?.kind !== "region_sensor") throw new Error(`${what}: oczekiwano region_sensor, było ${sensor?.kind}`);
+  return sensor;
+};
+const asBreak = (sensor: S.Sensor | undefined, what: string): S.BreakSensor => {
+  if (sensor?.kind !== "break_sensor") throw new Error(`${what}: oczekiwano break_sensor, było ${sensor?.kind}`);
+  return sensor;
+};
 
 export const ALL_TESTS: UnitTest[] = [
   test("0.0 radix sort porządkuje stabilnie klucze u32 między workgroupami", async (p, device) => {
@@ -109,6 +125,31 @@ export const ALL_TESTS: UnitTest[] = [
       p.simulation.forces.every((o) => o.kind === "none"),
       "simulation.forces powinny być wyczyszczone po reset",
     );
+  }),
+
+  test("0.5 odrzucony spawn nie zostawia częściowo dodanych cząstek", async (p) => {
+    p.constraintCount = S.ENGINE.MAX_CONSTRAINTS;
+    spawnMesh(
+      p,
+      [mkParticle([0, 0]), mkParticle([1, 0])],
+      [mkDistance(0, 1, 1)],
+    );
+    assert(p.particleCount === 0, `odrzucony spawn zmienił particleCount na ${p.particleCount}`);
+    assert(p.particles.length === 0, `odrzucony spawn zostawił ${p.particles.length} cząstek CPU`);
+  }),
+
+  test("0.6 allocator objectId zawija u8 bez aliasowania i odrzuca wartości spoza zakresu", async (p) => {
+    (p as unknown as { nextObjectId: number }).nextObjectId = 255;
+    spawnMesh(p, [mkParticle([0, 0])]);
+    spawnMesh(p, [mkParticle([2, 0])]);
+    assert(p.particles[0]?.objectId === 255, `pierwszy objectId powinien być 255, był ${p.particles[0]?.objectId}`);
+    assert(p.particles[1]?.objectId === 1, `objectId po zawinięciu powinien być 1, był ${p.particles[1]?.objectId}`);
+
+    const invalid = mkParticle([4, 0]);
+    invalid.objectId = 256;
+    invalid.collisionGroupId = 256;
+    spawnMesh(p, [invalid]);
+    assert(p.particleCount === 2, `spawn z objectId=256 zmienił particleCount na ${p.particleCount}`);
   }),
 
   // === Poziom 1 — pojedyncza cząstka w próżni ===
@@ -580,6 +621,29 @@ export const ALL_TESTS: UnitTest[] = [
     assertApprox(distance2(rb[1].pos, rb[2].pos), 2, 0.08, "kolor 1 distance");
   }),
 
+  test("3.9 graph coloring rozdziela anchor i distance współdzielące cząstkę", async (p) => {
+    const anchor: S.AnchorConstraint = {
+      kind: "anchor_constraint",
+      maxForce: 0,
+      idxA: 0,
+      pos: [0, 0],
+      color: 0,
+      broken: false,
+      compliance: 1e-6,
+      lambda: 0,
+    };
+    spawnMesh(
+      p,
+      [mkParticle([0, 0]), mkParticle([2, 0])],
+      [anchor, mkDistance(0, 1, 2)],
+    );
+    assert(p.maxColor >= 1, `anchor + distance powinny użyć 2 kolorów, maxColor=${p.maxColor}`);
+    assert(
+      p.constraints[0]?.color !== p.constraints[1]?.color,
+      `współdzielone constrainty dostały ten sam kolor ${p.constraints[0]?.color}`,
+    );
+  }),
+
   // === Poziom 4 — struktury (repro kolapsu meshu) ===
   test("4.1 area trójkąta na rest → trzyma pole i pozycje", async (p) => {
     setParams(p, { constraintIterations: 8 });
@@ -808,7 +872,7 @@ export const ALL_TESTS: UnitTest[] = [
 
   // === Poziom 6 — queries (lupa/inspekcja) ===
   // Broni czterech osobnych bugów rozjazdu, które zerowały cały tor query:
-  //  1. tagi unii Query w shaderach (radius=4/raycast=5/telemetry=6) vs kanoniczny codec,
+  //  1. tagi unii Query w shaderach vs kanoniczny codec,
   //  2. writeBuffer dataOffset (query nie trafiał na GPU),
   //  3. warunek mp.kind==0u (MpmParticleKind ma tylko 0 → zerował wszystko),
   //  4. MpmType_steam(4) vs MpmType_steam(9) w klasyfikacji materiału.
@@ -871,6 +935,25 @@ export const ALL_TESTS: UnitTest[] = [
     );
   }),
 
+  test("6.3 telemetry query używa kanonicznego tagu i łączy MPM z XPBD", async (p) => {
+    spawnMesh(p, [mkParticle([0, 0], { temp: 20 })]);
+    p.spawnMpm([mkMpmParticle([2, 0], { temp: 40 })]);
+    p.queryTelemetry();
+    p.step(1 / 60, true);
+    await p.waitForGpu();
+    for (let i = 0; i < 50 && p.lastTelemetry === null; i++) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+
+    const telemetry = p.lastTelemetry;
+    assert(telemetry !== null, "telemetry query nie zwróciło wyniku");
+    assertApprox(telemetry.mpmParticles, 1, 0, "liczba MPM w telemetrii");
+    assertApprox(telemetry.xpbdParticles, 1, 0, "liczba XPBD w telemetrii");
+    assertApprox(telemetry.xpbdConstraints, 0, 0, "liczba constraintów w telemetrii");
+    assertApprox(telemetry.averageTemperature, 30, 1e-3, "średnia temperatura telemetrii");
+    assertApprox(telemetry.maxTemperature, 40, 1e-3, "maksymalna temperatura telemetrii");
+  }),
+
   // === Poziom 9 — regresje objętości MPM ===
   // Regresja rozjazdu J vs faktyczna gęstość: jednostronne BC przy podłodze (vy=max(vy,0))
   // działa jak zapadka — połówki cyklu w dół są wymazywane z gridu, w górę przechodzą —
@@ -878,7 +961,9 @@ export const ALL_TESTS: UnitTest[] = [
   // EOS widział wtedy "ekspansję" → zero ciśnienia → trwała utrata objętości + hipergęsta
   // warstwa przy dnie. Broni fixa: kotwica gęstościowa dla płynów w mpmG2p (relaks J w dół
   // do mat.density/local_heavy_density, gdy pomiar > rest).
-  ...[4, 16].map((substeps) => test(`9.1 woda pod grawitacją: J śledzi gęstość, brak zbitej warstwy przy dnie (substeps=${substeps})`, async (p) => {
+  // WYŁĄCZONE (2026-09-26, prośba usera): 2× 20 s symulacji wody zarzyna maszynę.
+  // Przywrócić: `[] as number[]` → `[4, 16]`.
+  ...([] as number[]).map((substeps) => test(`9.1 woda pod grawitacją: J śledzi gęstość, brak zbitej warstwy przy dnie (substeps=${substeps})`, async (p) => {
     setParams(p, { worldBounds: [-10, -3, 10, 20], substeps });
     setForce(p, 0, {
       force: [0, -9.81],
@@ -1008,4 +1093,178 @@ export const ALL_TESTS: UnitTest[] = [
       `J zdesynchronizowany z gęstością w zbitym paśmie (avgJ - 1/pack = ${worstJGap.toFixed(2)})`,
     );
   })),
+
+  // === Poziom 10 — luz liny, limit kotwicy, staw (angle_constraint), sensory ===
+  // Wszystko przy globalDamping = 0 (setParams): brak inercji Verleta, więc każdy krok jest
+  // quasi-statyczną projekcją i asercje liczą się z ołówkiem, bez oscylacji.
+  test("10.1 lina: powyżej maxRatio ściąga do granicy, w luzie nie koryguje, poniżej minRatio odpycha", async (p) => {
+    setParams(p, { constraintIterations: 8 });
+    const r = { radius: 0.1 };
+    // Trzy pary daleko od siebie; rest = 1 w każdej.
+    spawnMesh(p, [mkParticle([0, 0], { ...r, isStatic: true }), mkParticle([0, -2.5], r)], [mkDistance(0, 1, 1, { maxRatio: 2 })]);
+    spawnMesh(p, [mkParticle([10, 0], { ...r, isStatic: true }), mkParticle([10, -1.5], r)], [mkDistance(0, 1, 1, { maxRatio: 2 })]);
+    spawnMesh(p, [mkParticle([20, 0], { ...r, isStatic: true }), mkParticle([20, -0.3], r)], [mkDistance(0, 1, 1, { minRatio: 0.5, maxRatio: 2 })]);
+    stepN(p, 60);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "10.1");
+    assertApprox(distance2(rb[0].pos, rb[1].pos), 2, 0.05, "za daleko → ściągnięte do maxRatio·rest");
+    assertApprox(distance2(rb[2].pos, rb[3].pos), 1.5, 1e-3, "w luzie → bez korekty");
+    assertApprox(distance2(rb[4].pos, rb[5].pos), 0.5, 0.05, "za blisko → odepchnięte do minRatio·rest");
+  }),
+
+  test("10.2 kotwica z maxForce ciągnie o ograniczony impuls na krok; bez limitu dociąga od razu", async (p) => {
+    setParams(p, { constraintIterations: 8 });
+    // λ na substep ≤ maxForce·dt² → przesunięcie na krok = 100·0.016²/m = 0.0256.
+    spawnMesh(
+      p,
+      [mkParticle([0, 0]), mkParticle([0, 50])],
+      [mkAnchor(0, [10, 0], { maxForce: 100 }), mkAnchor(1, [10, 50])],
+    );
+    stepN(p, 20);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "10.2");
+    assertApprox(rb[0].pos[0], 20 * 0.0256, 0.06, "ograniczona kotwica: 20 kroków po 0.0256");
+    assertApprox(rb[0].pos[1], 0, 1e-3, "ograniczona kotwica nie schodzi z osi");
+    assertApprox(rb[1].pos[0], 10, 0.05, "kotwica bez limitu dociąga do celu");
+  }),
+
+  test("10.3 staw z limitem ±0.1 rad trzyma ramię pod grawitacją; staw bez limitu opada", async (p) => {
+    setParams(p, { constraintIterations: 8 });
+    setGlobalForce(p, [0, -9.81]);
+    const r = { radius: 0.1 };
+    const rest = -Math.PI / 2; // A(0,1)→B(0,0)→C(1,0): kąt prosty
+    spawnMesh(
+      p,
+      [
+        mkParticle([0, 1], { ...r, isStatic: true }), mkParticle([0, 0], { ...r, isStatic: true }), mkParticle([1, 0], r),
+        mkParticle([10, 1], { ...r, isStatic: true }), mkParticle([10, 0], { ...r, isStatic: true }), mkParticle([11, 0], r),
+      ],
+      [
+        mkDistance(1, 2, 1), mkAngle(0, 1, 2, rest, { minAngle: -0.1, maxAngle: 0.1 }),
+        mkDistance(4, 5, 1), mkAngle(3, 4, 5, rest),
+      ],
+    );
+    stepN(p, 200);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "10.3");
+    const limited = wrapAngle(jointAngle(rb[0].pos, rb[1].pos, rb[2].pos) - rest);
+    assert(limited <= 0.02, `ramię z limitem poszło w górę: diff=${limited.toFixed(3)}`);
+    assert(limited >= -0.13, `limit -0.1 rad nie utrzymał ramienia: diff=${limited.toFixed(3)}`);
+    assert(rb[2].pos[1] < -0.05, `ramię z limitem w ogóle nie opadło: y=${rb[2].pos[1].toFixed(3)}`);
+    assert(rb[5].pos[1] < -0.3, `ramię bez limitu powinno opaść: y=${rb[5].pos[1].toFixed(3)}`);
+  }),
+
+  test("10.4 motor stawu dojeżdża do celu; bierny staw stoi", async (p) => {
+    setParams(p, { constraintIterations: 8 });
+    const r = { radius: 0.1 };
+    const target = -Math.PI / 2 + 0.6;
+    spawnMesh(
+      p,
+      [
+        mkParticle([0, 1], { ...r, isStatic: true }), mkParticle([0, 0], { ...r, isStatic: true }), mkParticle([1, 0], r),
+        mkParticle([10, 1], { ...r, isStatic: true }), mkParticle([10, 0], { ...r, isStatic: true }), mkParticle([11, 0], r),
+      ],
+      [
+        mkDistance(1, 2, 1), mkAngle(0, 1, 2, target, { motorTorque: 50 }),
+        mkDistance(4, 5, 1), mkAngle(3, 4, 5, target),
+      ],
+    );
+    stepN(p, 300);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "10.4");
+    const driven = wrapAngle(jointAngle(rb[0].pos, rb[1].pos, rb[2].pos) - target);
+    const passive = wrapAngle(jointAngle(rb[3].pos, rb[4].pos, rb[5].pos) - target);
+    assertApprox(driven, 0, 0.05, "motor: odchylenie od celu");
+    assertApprox(passive, -0.6, 0.01, "bierny staw bez limitu nie rusza ramienia");
+    assertApprox(distance2(rb[1].pos, rb[2].pos), 1, 0.02, "ramię trzyma długość podczas napędu");
+  }),
+
+  test("10.5 RegionSensor: ułamek cząstek w prostokącie, count i próg", async (p) => {
+    setParams(p);
+    const r = { radius: 0.1 };
+    spawnMesh(p, [mkParticle([0.5, 0.5], r), mkParticle([0.2, 0.8], r), mkParticle([5, 5], r), mkParticle([6, 6], r)]);
+    const box = { kind: "region_sensor", shape: "box", pos: [0.5, 0.5], size: [0.5, 0.5, 0, 0] };
+    p.setSensors([
+      S.Sensor.assert({ ...box, threshold: 0.5 }),
+      S.Sensor.assert({ ...box, threshold: 0.75 }),
+    ]);
+    const got = await readSensorsOnce(p);
+    const half = asRegion(got[0], "10.5 sensor 0");
+    const strict = asRegion(got[1], "10.5 sensor 1");
+    assertApprox(half.state, 0.5, 1e-6, "2 z 4 cząstek w pudełku");
+    assert(half.count === 2, `count powinien być 2, był ${half.count}`);
+    assert(half.triggered === true, "próg 0.5 przy 0.5 → triggered");
+    assert(strict.triggered === false, "próg 0.75 przy 0.5 → nie triggered");
+  }),
+
+  test("10.6 BreakSensor: ułamek zerwanych więzów obiektu i świata", async (p) => {
+    setParams(p);
+    const r = { radius: 0.1 };
+    spawnMesh(p, [mkParticle([0, 0], r), mkParticle([1, 0], r), mkParticle([2, 0], r)], [mkDistance(0, 1, 1), mkDistance(1, 2, 1)]);
+    const objectId = p.particles[0]!.objectId;
+    assert(objectId > 0, "spawn powinien nadać objectId");
+    p.setSensors([
+      S.Sensor.assert({ kind: "break_sensor", objectId, threshold: 0.5 }),
+      S.Sensor.assert({ kind: "break_sensor", objectId: 0, threshold: 0.75 }),
+    ]);
+    p.debugBreakConstraint(0);
+    const got = await readSensorsOnce(p);
+    const sensors = got.map((sensor, i) => asBreak(sensor, `10.6 sensor ${i}`));
+    for (const [i, sensor] of sensors.entries()) {
+      assertApprox(sensor.state, 0.5, 1e-6, `sensor ${i}: 1 z 2 więzów zerwany`);
+      assert(sensor.count === 1, `sensor ${i}: count powinien być 1, był ${sensor.count}`);
+    }
+    assert(sensors[0]!.triggered === true, "próg 0.5 → triggered");
+    assert(sensors[1]!.triggered === false, "próg 0.75 → nie triggered");
+  }),
+
+  test("10.7 RegionSensor.objectId zawęża populację do jednego obiektu", async (p) => {
+    setParams(p);
+    const r = { radius: 0.1 };
+    spawnMesh(p, [mkParticle([0.5, 0.5], r), mkParticle([0.5, 5], r)]); // 1 z 2 w pudełku
+    spawnMesh(p, [mkParticle([0.3, 0.3], r), mkParticle([0.7, 0.7], r)]); // 2 z 2 w pudełku
+    const first = p.particles[0]!.objectId;
+    const second = p.particles[2]!.objectId;
+    assert(first !== second, "dwa spawny powinny dostać różne objectId");
+    const box = { kind: "region_sensor", shape: "box", pos: [0.5, 0.5], size: [0.5, 0.5, 0, 0] };
+    p.setSensors([
+      S.Sensor.assert({ ...box, objectId: first }),
+      S.Sensor.assert({ ...box, objectId: second }),
+      S.Sensor.assert({ ...box, objectId: 0 }),
+    ]);
+    const got = await readSensorsOnce(p);
+    const states = got.map((sensor, i) => asRegion(sensor, `10.7 sensor ${i}`)).map((r) => [r.state, r.count]);
+    assertApprox(states[0]![0]!, 0.5, 1e-6, "obiekt 1: połowa w pudełku");
+    assertApprox(states[1]![0]!, 1, 1e-6, "obiekt 2: całość w pudełku");
+    assertApprox(states[2]![0]!, 0.75, 1e-6, "świat: 3 z 4");
+    assert(states[2]![1] === 3, `świat: count 3, był ${states[2]![1]}`);
+  }),
+
+  test("10.8 RegionSensor z includeMpm liczy cząstki MPM w populacji świata", async (p) => {
+    setParams(p);
+    p.spawnMpm([mkMpmParticle([0.5, 0.5]), mkMpmParticle([0.4, 0.4]), mkMpmParticle([9, 9])]);
+    const box = { kind: "region_sensor", shape: "box", pos: [0.5, 0.5], size: [0.5, 0.5, 0, 0] };
+    p.setSensors([S.Sensor.assert({ ...box, includeMpm: true }), S.Sensor.assert({ ...box, includeMpm: false })]);
+    const got = await readSensorsOnce(p);
+    const withMpm = asRegion(got[0], "10.8 sensor 0");
+    const without = asRegion(got[1], "10.8 sensor 1");
+    assertApprox(withMpm.state, 2 / 3, 1e-3, "2 z 3 cząstek MPM w pudełku");
+    assert(withMpm.count === 2, `count MPM powinien być 2, był ${withMpm.count}`);
+    assertApprox(without.state, 0, 1e-6, "bez MPM i bez XPBD populacja jest pusta");
+    assert(without.triggered === false, "pusta populacja nie wyzwala");
+  }),
+
+  test("10.9 wyłączony sensor nic nie liczy i czyta jako zero", async (p) => {
+    setParams(p);
+    const r = { radius: 0.1 };
+    spawnMesh(p, [mkParticle([0.5, 0.5], r), mkParticle([0.2, 0.8], r)]);
+    const box = { kind: "region_sensor", shape: "box", pos: [0.5, 0.5], size: [0.5, 0.5, 0, 0], threshold: 0.5 };
+    p.setSensors([S.Sensor.assert({ ...box, enabled: false }), S.Sensor.assert(box)]);
+    const got = await readSensorsOnce(p);
+    const off = asRegion(got[0], "10.9 sensor 0");
+    const on = asRegion(got[1], "10.9 sensor 1");
+    assert(off.state === 0 && off.count === 0 && off.triggered === false, `wyłączony sensor czyta ${off.state}/${off.count}/${off.triggered}`);
+    assertApprox(on.state, 1, 1e-6, "włączony sensor obok widzi obie cząstki");
+    assert(on.triggered === true, "włączony sensor wyzwala");
+  }),
 ];

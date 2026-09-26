@@ -6,11 +6,6 @@ import {
   DEFAULT_GAS_MATERIALS,
 } from "../util";
 
-const QUERY_PIPELINES = new Set<PhysicsProgramName>([
-  "processQueriesMpm",
-  "processQueriesXpbd",
-]);
-
 import { RadixSort } from "../util/RadixSort";
 import radixSortCode from "../shaders/radixSort.wgsl?raw";
 import { createPhysicsRuntime, type GpuResources, type PhysicsRuntime } from "../physics.runtime";
@@ -83,6 +78,24 @@ const createDefaultSimulation = (): S.Simulation => {
   });
 };
 
+/** UV tekstury bryły względem rogu bboxa (patrz ENGINE.PARTICLE_FLAG_UV). Stała skala w
+ * świecie — wzór ma tę samą gęstość na każdej bryle i jedzie razem z nią. */
+function packMeshUvs(particles: S.Particle[]) {
+  let minX = Infinity;
+  let minY = Infinity;
+  for (const p of particles) {
+    minX = Math.min(minX, p.pos[0]);
+    minY = Math.min(minY, p.pos[1]);
+  }
+  const quant = (d: number) =>
+    Math.max(0, Math.min(255, Math.round((d / S.ENGINE.PARTICLE_UV_RANGE) * 255)));
+  for (const p of particles) {
+    const u = quant(p.pos[0] - minX);
+    const v = quant(p.pos[1] - minY);
+    p.flags = (p.flags & ~0x1ffff00) | (u << 8) | (v << 16) | S.ENGINE.PARTICLE_FLAG_UV;
+  }
+}
+
 export class Physics {
   private device!: GPUDevice;
 
@@ -123,6 +136,17 @@ export class Physics {
   private nextObjectId = 1;
 
   public lastTelemetry: S.TelemetryResult | null = null;
+
+  // Sensory (processSensors.wgsl): pełny zestaw pisze setSensors, odczyty (state/count/
+  // triggered) wracają co trzecią klatkę i lądują w TYCH SAMYCH obiektach, po czym woła się
+  // onSensorsUpdated. Jeden slot callbacku, jak w audio — konsument czyści go przy odmontowaniu.
+  public sensors: S.Sensor[] = [];
+  public sensorCount = 0;
+  public onSensorsUpdated: ((sensors: S.Sensor[]) => void) | null = null;
+  private sensorsCpuBuffer = new ArrayBuffer(S.SIZEOF_Sensor * ENGINE.MAX_SENSORS);
+  private sensorsDataView = new DataView(this.sensorsCpuBuffer);
+  private sensorReadbackSlots: AudioReadbackSlot[] = [];
+  private sensorReadbackEpoch = 0;
 
   // Resolver pojedynczego query w locie (lupa/inspekcja). onQueriesProcessed rozwiązuje
   // go wynikiem mpm_result/xpbd_result. Tylko jedno query naraz (chroni isQuerying/activeQueriesCount).
@@ -233,6 +257,14 @@ export class Physics {
       }),
       pending: false,
     }));
+    this.sensorReadbackSlots = Array.from({ length: 2 }, (_, i) => ({
+      buffer: this.device.createBuffer({
+        label: `sensors_staging_${i}`,
+        size: S.SIZEOF_Sensor * ENGINE.MAX_SENSORS,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      }),
+      pending: false,
+    }));
     this.writeInitialAudioSignals();
   }
 
@@ -272,7 +304,6 @@ export class Physics {
   }
 
   private assignColor(a: number, b: number, c = -1): number {
-    if (b < 0 && c < 0) return 0;
     let color = 0;
     const setA = this.particleColors[a];
     const setB = b >= 0 ? this.particleColors[b] : undefined;
@@ -299,11 +330,12 @@ export class Physics {
     if (
       c.kind === "distance_constraint" ||
       c.kind === "bending_constraint" ||
-      c.kind === "area_constraint"
+      c.kind === "area_constraint" ||
+      c.kind === "angle_constraint"
     ) {
       if (c.idxB >= 0) this.particleColors[c.idxB]?.delete(color);
     }
-    if (c.kind === "bending_constraint" || c.kind === "area_constraint") {
+    if (c.kind === "bending_constraint" || c.kind === "area_constraint" || c.kind === "angle_constraint") {
       if (c.idxC >= 0) this.particleColors[c.idxC]?.delete(color);
     }
     this.colorCounts[color]--;
@@ -645,6 +677,25 @@ export class Physics {
       }
     }
 
+    // Sensory liczą się po całym kroku (finalne pozycje); odczyt co trzecią klatkę, jak audio.
+    let sensorReadback: AudioReadbackSlot | undefined;
+    if (!isPaused && this.sensorCount > 0) {
+      this.runCompute(enc, "processSensors");
+      if (this.frameCount % 3 === 0) {
+        sensorReadback = this.sensorReadbackSlots.find((slot) => !slot.pending);
+        if (sensorReadback) {
+          sensorReadback.pending = true;
+          enc.copyBufferToBuffer(
+            this.buffers.sensorsBuffer,
+            0,
+            sensorReadback.buffer,
+            0,
+            this.sensorCount * S.SIZEOF_Sensor,
+          );
+        }
+      }
+    }
+
     if (this.queriesEnabled && this.activeQueriesCount > 0) {
       this.runCompute(enc, "processQueriesMpm");
       this.runCompute(enc, "processQueriesXpbd");
@@ -678,6 +729,9 @@ export class Physics {
 
     dev.queue.submit([enc.finish()]);
     if (audioReadback) void this.readAudioImpacts(audioReadback, this.audioReadbackEpoch);
+    if (sensorReadback) {
+      void this.readSensors(sensorReadback, this.sensorReadbackEpoch, this.sensorCount);
+    }
     if (vertexSplitScheduled) this.syncGpuAllocatedParticleCount();
     if (!isPaused && this.meshFaceCount > 0 && this.frameCount % 15 === 0) {
       this.scanAndConvertOrphanParticles();
@@ -1053,6 +1107,9 @@ export class Physics {
       case "clearConstraintGrid":
         return groups(S.ENGINE.COLLISION_GRID_SIZE);
 
+      case "processSensors":
+        return Math.max(1, this.sensorCount);
+
       case "processQueriesMpm":
       case "processQueriesXpbd":
       case "scanGridSnap":
@@ -1078,17 +1135,29 @@ export class Physics {
     this.device.queue.writeBuffer(this.buffers.xpbdAllocBuffer, 0, raw);
   }
 
+  /** Rezerwuje niezerowy identyfikator mieszczący się w polu Particle.objectId (u8). */
+  private allocateObjectId(): number | null {
+    const used = new Uint8Array(256);
+    for (const particle of this.particles) {
+      if (particle.mass > 0 && particle.objectId > 0 && particle.objectId <= 255) {
+        used[particle.objectId] = 1;
+      }
+    }
+
+    for (let offset = 0; offset < 255; offset++) {
+      const candidate = ((this.nextObjectId - 1 + offset) % 255) + 1;
+      if (used[candidate] !== 0) continue;
+      this.nextObjectId = candidate === 255 ? 1 : candidate + 1;
+      return candidate;
+    }
+    return null;
+  }
+
   public queryTelemetry() {
     if (!this.queriesEnabled || this.isQuerying) return;
 
-    const view = new DataView(this.queriesCpuBuffer);
-    for (let i = 0; i < S.SIZEOF_Query * 4; i++) {
-      view.setUint8(i, 0);
-    }
-
-    // tag 6 = telemetry_result (kanoniczna numeracja unii Query, zgodna z shaderami query).
-    view.setUint8(0, 6);
-    S.serializeTelemetryResult(
+    new Uint8Array(this.queriesCpuBuffer).fill(0);
+    S.serializeQuery(
       {
         mpmParticles: 0,
         xpbdParticles: 0,
@@ -1097,12 +1166,75 @@ export class Physics {
         averageTemperature: 0,
         maxTemperature: 0,
         kind: "telemetry_result",
-      },
-      view,
-      8,
+      } as S.Query,
+      this.queriesDataView,
+      0,
     );
 
     this.activeQueriesCount = 1;
+  }
+
+  /**
+   * Zastępuje CAŁY zestaw sensorów (edytor pisze go po każdej edycji). Rzuca powyżej
+   * ENGINE.MAX_SENSORS zamiast ucinać — ucięty sensor to cicho martwy trigger w grze.
+   * Odczyty zaczynają od zera; index w liście = slot na GPU = index w onSensorsUpdated.
+   */
+  public setSensors(list: readonly S.Sensor[]) {
+    if (list.length > ENGINE.MAX_SENSORS) {
+      throw new Error(`setSensors: ${list.length} sensors exceed ENGINE.MAX_SENSORS=${ENGINE.MAX_SENSORS}.`);
+    }
+    this.sensors = list.map((sensor) => {
+      const copy = { ...sensor } as S.Sensor;
+      if (copy.kind !== "none") {
+        copy.state = 0;
+        copy.count = 0;
+        copy.triggered = false;
+      }
+      return copy;
+    });
+    this.sensorCount = this.sensors.length;
+    this.sensorReadbackEpoch++;
+    if (!this.ready) return;
+    new Uint8Array(this.sensorsCpuBuffer).fill(0);
+    for (let i = 0; i < this.sensors.length; i++) {
+      S.serializeSensor(this.sensors[i]!, this.sensorsDataView, i * S.SIZEOF_Sensor);
+    }
+    // Cały bufor, nie tylko aktywne sloty: reszta ma być tagiem none.
+    this.device.queue.writeBuffer(this.buffers.sensorsBuffer, 0, this.sensorsCpuBuffer);
+  }
+
+  public resetSensors() {
+    this.sensors = [];
+    this.sensorCount = 0;
+    this.sensorReadbackEpoch++;
+    if (!this.ready) return;
+    const enc = this.device.createCommandEncoder();
+    enc.clearBuffer(this.buffers.sensorsBuffer);
+    this.device.queue.submit([enc.finish()]);
+  }
+
+  private async readSensors(slot: AudioReadbackSlot, epoch: number, count: number) {
+    try {
+      await slot.buffer.mapAsync(GPUMapMode.READ);
+      const copy = slot.buffer.getMappedRange(0, count * S.SIZEOF_Sensor).slice(0);
+      slot.buffer.unmap();
+      slot.pending = false;
+      // Zestaw wymieniony w locie: odczyt jest o poprzednich sensorach.
+      if (epoch !== this.sensorReadbackEpoch || count !== this.sensorCount) return;
+      const view = new DataView(copy);
+      for (let i = 0; i < count; i++) {
+        const fresh = S.deserializeSensor(view, i * S.SIZEOF_Sensor);
+        const own = this.sensors[i];
+        if (!own || own.kind === "none" || fresh.kind === "none" || fresh.kind !== own.kind) continue;
+        own.state = fresh.state;
+        own.count = fresh.count;
+        own.triggered = fresh.triggered;
+      }
+      this.onSensorsUpdated?.(this.sensors);
+    } catch (err) {
+      slot.pending = false;
+      console.error("Błąd odczytu sensorów:", err);
+    }
   }
 
   public spawnMeshObject(mesh: S.MeshObject) {
@@ -1121,8 +1253,44 @@ export class Physics {
 
     if (activeParticles.length === 0) return;
 
+    const activeConstraints: S.Constraint[] = [];
+    for (let i = 0; i < mesh.constraints.length; i++) {
+      const c = mesh.constraints[i];
+      if (c.kind === "none" || c.broken) continue;
+
+      const remapped = { ...c } as S.Constraint;
+      if (remapped.kind !== "none") remapped.idxA += particleOffset;
+      if (
+        remapped.kind === "distance_constraint" ||
+        remapped.kind === "bending_constraint" ||
+        remapped.kind === "area_constraint" ||
+        remapped.kind === "angle_constraint"
+      ) {
+        remapped.idxB += particleOffset;
+      }
+      if (
+        remapped.kind === "bending_constraint" ||
+        remapped.kind === "area_constraint" ||
+        remapped.kind === "angle_constraint"
+      ) {
+        remapped.idxC += particleOffset;
+      }
+      activeConstraints.push(remapped);
+    }
+
+    const sourceFaces = mesh.faces ?? [];
+
+    // Wszystkie warunki odrzucenia sprawdzamy przed zmianą CPU, GPU i kolorów grafu.
     if (this.particleCount + activeParticles.length > S.ENGINE.MAX_PARTICLES) {
       console.warn("Cannot spawn MeshObject: particles limit exceeded.");
+      return;
+    }
+    if (this.constraintCount + activeConstraints.length > S.ENGINE.MAX_CONSTRAINTS) {
+      console.warn("Cannot spawn MeshObject: constraints limit exceeded.");
+      return;
+    }
+    if (this.meshFaceCount + sourceFaces.length > S.ENGINE.MAX_CONSTRAINTS) {
+      console.warn("Cannot spawn MeshObject: face limit exceeded.");
       return;
     }
 
@@ -1131,13 +1299,22 @@ export class Physics {
     // zgadzać z tym, co loader zapisał. Fallback: własny licznik (spawny z kodu/testów bez id).
     const provided = activeParticles[0]!.objectId;
     const useProvided = provided > 0 && activeParticles.every((p) => p.objectId === provided);
-    const objectId = useProvided ? provided : this.nextObjectId++;
-    if (useProvided) this.nextObjectId = Math.max(this.nextObjectId, provided + 1);
+    if (useProvided && (!Number.isInteger(provided) || provided > 255)) {
+      console.warn(`Cannot spawn MeshObject: objectId ${provided} is outside u8 range 1..255.`);
+      return;
+    }
+    const objectId = useProvided ? provided : this.allocateObjectId();
+    if (objectId === null) {
+      console.warn("Cannot spawn MeshObject: all non-zero u8 objectIds are in use.");
+      return;
+    }
+    if (useProvided) this.nextObjectId = objectId === 255 ? 1 : objectId + 1;
     for (const p of activeParticles) {
       p.objectId = objectId;
       p.collisionGroupId = objectId;
       if (belongsToMesh) p.flags |= S.ENGINE.PARTICLE_FLAG_MESH;
     }
+    if (belongsToMesh) packMeshUvs(activeParticles);
 
     const pStaging = new ArrayBuffer(activeParticles.length * S.SIZEOF_Particle);
     const pView = new DataView(pStaging);
@@ -1153,25 +1330,7 @@ export class Physics {
     this.particles.push(...activeParticles);
     this.particleCount += activeParticles.length;
 
-    const activeConstraints: S.Constraint[] = [];
-    for (let i = 0; i < mesh.constraints.length; i++) {
-      const c = mesh.constraints[i];
-      if (c.kind === "none" || c.broken) continue;
-
-      const remapped = { ...c } as any;
-      if (remapped.idxA !== undefined) remapped.idxA += particleOffset;
-      if (remapped.idxB !== undefined) remapped.idxB += particleOffset;
-      if (remapped.idxC !== undefined) remapped.idxC += particleOffset;
-
-      activeConstraints.push(remapped);
-    }
-
-    if (this.constraintCount + activeConstraints.length > S.ENGINE.MAX_CONSTRAINTS) {
-      console.warn("Cannot spawn MeshObject: constraints limit exceeded.");
-      return;
-    }
-
-    const activeFaces = (mesh.faces ?? []).map((face) => ({
+    const activeFaces = sourceFaces.map((face) => ({
       ...face,
       idxA: face.idxA + particleOffset,
       idxB: face.idxB + particleOffset,
@@ -1179,11 +1338,6 @@ export class Physics {
       objectId,
       alive: face.alive !== false,
     }));
-    if (this.meshFaceCount + activeFaces.length > S.ENGINE.MAX_CONSTRAINTS) {
-      console.warn("Cannot spawn MeshObject: face limit exceeded.");
-      return;
-    }
-
     // Kolory przydzielamy PRZED serializacją — JEDEN bulk writeBuffer dla całego batcha.
     // Stary wzorzec (bulk bez kolorów + N pojedynczych nadpisań tych samych slotów z kolorem)
     // robił setki małych writeBuffer w jednej klatce: na Adreno powodował zacięcie przy
@@ -1193,7 +1347,11 @@ export class Physics {
       if (c.kind === "none") continue;
       if (c.kind === "distance_constraint") {
         c.color = this.assignColor(c.idxA, c.idxB, -1);
-      } else if (c.kind === "bending_constraint" || c.kind === "area_constraint") {
+      } else if (
+        c.kind === "bending_constraint" ||
+        c.kind === "area_constraint" ||
+        c.kind === "angle_constraint"
+      ) {
         c.color = this.assignColor(c.idxA, c.idxB, c.idxC);
       } else if (c.kind === "anchor_constraint") {
         c.color = this.assignColor(c.idxA, -1, -1);
@@ -1261,7 +1419,11 @@ export class Physics {
       let color = 0;
       if (c.kind === "distance_constraint") {
         c.color = this.assignColor(c.idxA, c.idxB, -1);
-      } else if (c.kind === "bending_constraint" || c.kind === "area_constraint") {
+      } else if (
+        c.kind === "bending_constraint" ||
+        c.kind === "area_constraint" ||
+        c.kind === "angle_constraint"
+      ) {
         c.color = this.assignColor(c.idxA, c.idxB, c.idxC);
       } else if (c.kind === "anchor_constraint") {
         c.color = this.assignColor(c.idxA, -1, -1);
@@ -1284,6 +1446,10 @@ export class Physics {
 
   public setParticleCollisionGroupId(index: number, collisionGroupId: number) {
     if (!this.ready) return;
+    if (!Number.isInteger(collisionGroupId) || collisionGroupId < 0 || collisionGroupId > 255) {
+      console.warn(`Cannot set collisionGroupId: ${collisionGroupId} is outside u8 range 0..255.`);
+      return;
+    }
     const particle = this.particles[index];
     if (!particle) return;
 
@@ -1306,6 +1472,17 @@ export class Physics {
 
   public mergeParticleCollisionGroups(fromGroupId: number, toGroupId: number) {
     if (!this.ready || fromGroupId === toGroupId) return;
+    if (
+      !Number.isInteger(fromGroupId) ||
+      fromGroupId < 0 ||
+      fromGroupId > 255 ||
+      !Number.isInteger(toGroupId) ||
+      toGroupId < 0 ||
+      toGroupId > 255
+    ) {
+      console.warn(`Cannot merge collision groups: ids must be in u8 range 0..255.`);
+      return;
+    }
 
     for (let i = 0; i < this.particles.length; i++) {
       const particle = this.particles[i];
@@ -1531,7 +1708,11 @@ export class Physics {
       this.maxColor = 0;
       for (const c of constraints) {
         if (c.kind === "distance_constraint") c.color = this.assignColor(c.idxA, c.idxB);
-        else if (c.kind === "area_constraint" || c.kind === "bending_constraint")
+        else if (
+          c.kind === "area_constraint" ||
+          c.kind === "bending_constraint" ||
+          c.kind === "angle_constraint"
+        )
           c.color = this.assignColor(c.idxA, c.idxB, c.idxC);
         else if (c.kind === "anchor_constraint") c.color = this.assignColor(c.idxA, -1, -1);
       }
@@ -1851,6 +2032,9 @@ export class Physics {
     this.constraints = [];
     this.meshFaces = [];
     this.nextObjectId = 1;
+    this.sensors = [];
+    this.sensorCount = 0;
+    this.sensorReadbackEpoch++;
     this.writeInitialAudioSignals();
     this.simulation.absorbers.fill(none);
     this.simulation.heaters.fill(none);
@@ -1877,6 +2061,7 @@ export class Physics {
     enc.clearBuffer(this.buffers.constraintOrderBuffer);
     enc.clearBuffer(this.buffers.spatialSortBuffer);
     enc.clearBuffer(this.buffers.queriesBuffer);
+    enc.clearBuffer(this.buffers.sensorsBuffer);
     enc.clearBuffer(this.buffers.spawnRequestBuffer);
     enc.clearBuffer(this.buffers.mpmParticlesBuffer);
     enc.clearBuffer(this.buffers.mpmGridBuffer);

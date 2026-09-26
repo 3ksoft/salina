@@ -67,6 +67,9 @@ export function mkMpmParticle(pos: [number, number], o: MpmParticleOpts = {}): S
 export interface DistanceOpts {
   compliance?: number;
   breakThreshold?: number;
+  /** Luz jako wielokrotność rest (0 = brak granicy z tej strony). */
+  minRatio?: number;
+  maxRatio?: number;
 }
 
 export function mkDistance(
@@ -82,6 +85,8 @@ export function mkDistance(
     isBoundary: false,
     collidesWithMpm: true,
     isRope: false,
+    minRatio: o.minRatio ?? 0,
+    maxRatio: o.maxRatio ?? 0,
     restValue,
     originalRest: restValue,
     breakThreshold: o.breakThreshold ?? 0,
@@ -114,6 +119,97 @@ export function mkArea(
     broken: false,
     lambda: 0,
   };
+}
+
+export interface AnchorOpts {
+  compliance?: number;
+  /** Limit impulsu (siła); 0 = bez limitu. */
+  maxForce?: number;
+}
+
+export function mkAnchor(idxA: number, pos: [number, number], o: AnchorOpts = {}): S.AnchorConstraint {
+  return {
+    kind: "anchor_constraint",
+    idxA,
+    pos: [...pos],
+    maxForce: o.maxForce ?? 0,
+    compliance: o.compliance ?? 1e-6,
+    color: 0,
+    broken: false,
+    lambda: 0,
+  };
+}
+
+export interface AngleOpts {
+  compliance?: number;
+  /** Dopuszczalne wychylenie od restValue; domyślnie pełny obrót = staw bez limitu. */
+  minAngle?: number;
+  maxAngle?: number;
+  motorTorque?: number;
+  motorCompliance?: number;
+}
+
+/** Staw A → B (wierzchołek) → C o spoczynkowym kącie `restAngle` (radiany, jak jointAngle). */
+export function mkAngle(
+  idxA: number,
+  idxB: number,
+  idxC: number,
+  restAngle: number,
+  o: AngleOpts = {},
+): S.AngleConstraint {
+  return {
+    kind: "angle_constraint",
+    idxA,
+    idxB,
+    idxC,
+    restValue: restAngle,
+    originalRest: restAngle,
+    minAngle: o.minAngle ?? -Math.PI,
+    maxAngle: o.maxAngle ?? Math.PI,
+    motorTorque: o.motorTorque ?? 0,
+    motorCompliance: o.motorCompliance ?? 0.002,
+    motorLambda: 0,
+    compliance: o.compliance ?? 1e-6,
+    color: 0,
+    broken: false,
+    lambda: 0,
+  };
+}
+
+/** Kąt A→B→C tym samym atan2 co solver (bending i angle_constraint). */
+export const jointAngle = (
+  a: readonly number[],
+  b: readonly number[],
+  c: readonly number[],
+): number => {
+  const dx0 = a[0]! - b[0]!;
+  const dy0 = a[1]! - b[1]!;
+  const dx1 = c[0]! - b[0]!;
+  const dy1 = c[1]! - b[1]!;
+  return Math.atan2(dx0 * dy1 - dy0 * dx1, dx0 * dx1 + dy0 * dy1);
+};
+
+export const wrapAngle = (x: number): number => {
+  let v = x;
+  while (v > Math.PI) v -= 2 * Math.PI;
+  while (v < -Math.PI) v += 2 * Math.PI;
+  return v;
+};
+
+/** Kroki symulacji do pierwszego odczytu sensorów (readback co trzecią klatkę) i jego wynik. */
+export async function readSensorsOnce(p: Physics, steps = 3): Promise<S.Sensor[]> {
+  let got: S.Sensor[] | null = null;
+  p.onSensorsUpdated = (list) => {
+    got = list.map((sensor) => ({ ...sensor }));
+  };
+  stepN(p, steps);
+  await p.waitForGpu();
+  for (let i = 0; i < 200 && got === null; i++) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  }
+  p.onSensorsUpdated = null;
+  if (got === null) throw new Error("sensory nie oddały odczytu po " + steps + " krokach");
+  return got;
 }
 
 /** Signed area trójkąta (shoelace) — zgodne ze znakiem używanym w solverze. */

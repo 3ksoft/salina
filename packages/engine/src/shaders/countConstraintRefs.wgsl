@@ -51,5 +51,14 @@ fn countConstraintRefs(@builtin(global_invocation_id) id: vec3<u32>) {
         constraints[i] = pack_constraint_from_anchor_constraint(anc);
         atomicOr(&structural_degree.values[anc.idxA], 0x40000000u);
         atomicAdd(&xpbd_acc.deltas[anc.idxA].x, 1u);
+    } else if (tag == ConstraintTag_AngleConstraint) {
+        var jc = unpack_constraint_as_angle_constraint(c);
+        if (jc.broken != 0u) { return; }
+        jc.lambda = 0.0;
+        jc.motorLambda = 0.0;
+        constraints[i] = pack_constraint_from_angle_constraint(jc);
+        atomicAdd(&xpbd_acc.deltas[jc.idxA].x, 1u);
+        atomicAdd(&xpbd_acc.deltas[jc.idxB].x, 1u);
+        atomicAdd(&xpbd_acc.deltas[jc.idxC].x, 1u);
     }
 }
