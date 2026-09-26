@@ -1,4 +1,4 @@
-// Definicja renderera na Sandblasterze — 13 programów rysujących.
+// Definicja renderera na Sandblasterze — 14 programów rysujących.
 //
 // Logika renderu została w `shaders/render.include.wgsl`: to ten sam kod co wcześniej, ze
 // zdjętymi atrybutami entry pointów. Programy poniżej generują entry pointy i przepisują
@@ -125,6 +125,9 @@ export function defineRenderer(include: string, fieldInclude: string) {
       fragmentReturns?: unknown;
       fragmentCode?: string;
       common?: typeof common;
+      /** Domyślnie trójkąty; linie (constrainty) muszą to nadpisać, bo 6 wierzchołków
+       *  odcinków jako triangle-list to dwa zdegenerowane trójkąty — i pusty ekran. */
+      topology?: GPUPrimitiveTopology;
     } = {},
   ) => {
     const fields = Object.keys(varyings);
@@ -152,7 +155,7 @@ export function defineRenderer(include: string, fieldInclude: string) {
         ].join("\n"),
         targets: extra.targets ?? [BLEND_TARGET],
       },
-      primitive: { topology: "triangle-list" },
+      primitive: { topology: extra.topology ?? "triangle-list" },
     } as never);
   };
 
@@ -189,6 +192,9 @@ export function defineRenderer(include: string, fieldInclude: string) {
       { vertex: "vs_constraint", fragment: "fs_constraint", struct: "ConstraintLineOut" },
       { color: "f0_vec3f", alive: "f1_u32" },
       instanced,
+      // 3 odcinki na instancję (Renderer: draw(6, constraintCount)) — line-list, jak przed
+      // przeniesieniem na Sandblastera; triangle-list zjadało je bez śladu.
+      { topology: "line-list" },
     ),
     meshTriangles: scenePass(
       "meshTriangles",
@@ -199,8 +205,22 @@ export function defineRenderer(include: string, fieldInclude: string) {
         alive: "f2_u32",
         bary: "l3_vec3f",
         damage: "f4_f32",
+        uv: "l5_vec2f",
+        texInfo: "f6_u32",
       },
       vertexOnly,
+    ),
+    outline: scenePass(
+      "outline",
+      { vertex: "vs_outline", fragment: "fs_outline", struct: "OutlineOut" },
+      {
+        local: "l0_vec2f",
+        len: "f1_f32",
+        hw: "f2_f32",
+        color: "l3_vec4f",
+        alive: "f4_u32",
+      },
+      instanced,
     ),
     forceZones: zonePass("forceZones", "vs_force_zone"),
     heaterZones: zonePass("heaterZones", "vs_heater_zone"),

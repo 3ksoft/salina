@@ -2,12 +2,12 @@
 // wykonuje gesty (flick kamienia, pour wody, bomba) i zapisuje screenshoty + diagnostykę.
 //
 // Użycie: bun packages/toy/scripts/smoke.ts [baseUrl] [outDir]
-//   TOY_URL      — baza dev-servera (domyślnie http://localhost:3002)
+//   TOY_URL      — baza dev-servera (domyślnie http://localhost:5180)
 //   CHROMIUM_BIN — ścieżka do chromium (domyślnie /run/current-system/sw/bin/chromium)
 
 import { chromium } from "playwright-core";
 
-const base = process.argv[2] ?? process.env.TOY_URL ?? "http://localhost:3002";
+const base = process.argv[2] ?? process.env.TOY_URL ?? "http://localhost:5180";
 const outDir = process.argv[3] ?? "/tmp/salina-toy";
 const bin = process.env.CHROMIUM_BIN ?? "/run/current-system/sw/bin/chromium";
 
@@ -36,8 +36,16 @@ try {
   });
 
   console.log(`→ ${base}`);
-  await page.goto(base, { waitUntil: "load", timeout: 30000 });
+  // Domyślna plansza jest pusta — smoke potrzebuje seeda.
+  await page.goto(`${base}/?seed=full`, { waitUntil: "load", timeout: 30000 });
+  await page.waitForSelector("#cm-tools .cm-pill", { timeout: 60000 });
   await page.waitForTimeout(3000);
+
+  // Narzędzie z lewego dolnego rogu: pill rozwija panel, przycisk po data-id (CornerMenu).
+  const pickTool = async (id: string) => {
+    await page.locator("#cm-tools .cm-pill").click({ timeout: 5000 });
+    await page.locator(`#cm-tools .cm-btn[data-id="${id}"]`).click({ timeout: 5000 });
+  };
 
   const diag = async (label: string) => {
     const d = await page.evaluate(() => {
@@ -78,7 +86,8 @@ try {
   }
   await shoot("0-seed");
 
-  // Flick kamienia: szybki drag od środka w górę-prawo.
+  // Flick kamienia (spawner: domyślnie rock/circle): szybki drag od środka w górę-prawo.
+  await pickTool("spawn");
   await page.mouse.move(210, 500);
   await page.mouse.down();
   await page.mouse.move(260, 380, { steps: 4 });
@@ -86,7 +95,7 @@ try {
   await page.waitForTimeout(900);
 
   // Pour wody przez ~0.7 s.
-  await page.locator('button[data-tool="water"]').click({ force: true, timeout: 5000 });
+  await pickTool("water");
   await page.mouse.move(160, 250);
   await page.mouse.down();
   await page.waitForTimeout(700);
@@ -95,7 +104,7 @@ try {
   await shoot("1-water");
 
   // Bomba nisko po środku.
-  await page.locator('button[data-tool="bomb"]').click({ force: true, timeout: 5000 });
+  await pickTool("bomb");
   await page.mouse.click(210, 620);
   await page.waitForTimeout(500);
   await shoot("2-boom");

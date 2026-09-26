@@ -133,13 +133,13 @@ export const SIZEOF_Particle = 56;
 export const PARTICLE_POS_LEN = 2;
 export const PARTICLE_PREVPOS_LEN = 2;
 export const PARTICLE_TOPOINDEX_LEN = 2;
-export const SIZEOF_DistanceConstraint = 64;
+export const SIZEOF_DistanceConstraint = 68;
 export const SIZEOF_BendingConstraint = 48;
 export const SIZEOF_AreaConstraint = 48;
 export const SIZEOF_AnchorConstraint = 40;
 export const ANCHOR_CONSTRAINT_POS_LEN = 2;
 export const SIZEOF_AngleConstraint = 60;
-export const SIZEOF_Constraint = 72;
+export const SIZEOF_Constraint = 80;
 export const SIZEOF_Absorber = 48;
 export const ABSORBER_SIZE_LEN = 4;
 export const ABSORBER_POS_LEN = 2;
@@ -148,7 +148,7 @@ export const EMITTER_VELOCITY_LEN = 2;
 export const SIZEOF_Heater = 64;
 export const HEATER_SIZE_LEN = 4;
 export const HEATER_POS_LEN = 2;
-export const SIZEOF_Force = 64;
+export const SIZEOF_Force = 80;
 export const FORCE_SIZE_LEN = 4;
 export const FORCE_POS_LEN = 2;
 export const FORCE_FORCE_LEN = 2;
@@ -178,11 +178,11 @@ export const XPBD_WORKSPACE_PARTICLESSNAP_LEN = 16384;
 export const XPBD_WORKSPACE_STRUCTURALDEGREESNAPSHOT_LEN = 16384;
 export const SIZEOF_MeshData = 6422536;
 export const MESH_DATA_FACES_LEN = 65536;
-export const SIZEOF_MeshObject = 61440;
+export const SIZEOF_MeshObject = 65536;
 export const MESH_OBJECT_PARTICLES_LEN = 256;
 export const MESH_OBJECT_CONSTRAINTS_LEN = 512;
 export const MESH_OBJECT_FACES_LEN = 512;
-export const SIZEOF_GameObject = 80;
+export const SIZEOF_GameObject = 96;
 export const SIZEOF_RegionSensor = 64;
 export const REGION_SENSOR_SIZE_LEN = 4;
 export const REGION_SENSOR_POS_LEN = 2;
@@ -201,7 +201,7 @@ export const SIZEOF_SimulationState = 80;
 export const SIMULATION_STATE_WORLDBOUNDS_LEN = 4;
 export const SIMULATION_STATE_DOMAINOFFSET_LEN = 2;
 export const SIMULATION_STATE_ERASEPOS_LEN = 2;
-export const SIZEOF_Simulation = 5184;
+export const SIZEOF_Simulation = 5952;
 export const SIMULATION_ABSORBERS_LEN = 16;
 export const SIMULATION_HEATERS_LEN = 16;
 export const SIMULATION_FORCES_LEN = 16;
@@ -214,10 +214,10 @@ export const XPBD_RESULT_XPBD_LEN = 8;
 export const SIZEOF_MpmResult = 632;
 export const MPM_RESULT_MPM_LEN = 8;
 export const SIZEOF_TelemetryResult = 28;
-export const SIZEOF_SpawnMeshObject = 61448;
+export const SIZEOF_SpawnMeshObject = 65544;
 export const SIZEOF_SpawnMpm = 36872;
 export const SPAWN_MPM_ITEMS_LEN = 512;
-export const SIZEOF_SpawnRequest = 61456;
+export const SIZEOF_SpawnRequest = 65552;
 export const SIZEOF_Query = 640;
 export const SIZEOF_Spatials = 360448;
 export const SPATIALS_COLLISION_GRID_LEN = 4096;
@@ -1087,36 +1087,38 @@ export function deserializeDistanceConstraint(view: DataView, offset: number, ou
 			isBoundary: (view.getUint8(offset) !== 0),
 			collidesWithMpm: (view.getUint8(offset + 4) !== 0),
 			isRope: (view.getUint8(offset + 8) !== 0),
-			minRatio: view.getFloat32(offset + 12, true),
-			maxRatio: view.getFloat32(offset + 16, true),
-			color: view.getUint32(offset + 20, true),
-			idxA: view.getUint32(offset + 24, true),
-			idxB: view.getUint32(offset + 28, true),
-			breakThreshold: view.getFloat32(offset + 32, true),
-			damage: view.getFloat32(offset + 36, true),
-			lambda: view.getFloat32(offset + 40, true),
-			originalRest: view.getFloat32(offset + 44, true),
-			restValue: view.getFloat32(offset + 48, true),
-			compliance: view.getFloat32(offset + 52, true),
-			broken: (view.getUint8(offset + 56) !== 0),
+			oneSided: (view.getUint8(offset + 12) !== 0),
+			minRatio: view.getFloat32(offset + 16, true),
+			maxRatio: view.getFloat32(offset + 20, true),
+			color: view.getUint32(offset + 24, true),
+			idxA: view.getUint32(offset + 28, true),
+			idxB: view.getUint32(offset + 32, true),
+			breakThreshold: view.getFloat32(offset + 36, true),
+			damage: view.getFloat32(offset + 40, true),
+			lambda: view.getFloat32(offset + 44, true),
+			originalRest: view.getFloat32(offset + 48, true),
+			restValue: view.getFloat32(offset + 52, true),
+			compliance: view.getFloat32(offset + 56, true),
+			broken: (view.getUint8(offset + 60) !== 0),
 			kind: "distance_constraint",
 		} as any;
 	}
 	outObj.isBoundary = (view.getUint8(offset) !== 0);
 	outObj.collidesWithMpm = (view.getUint8(offset + 4) !== 0);
 	outObj.isRope = (view.getUint8(offset + 8) !== 0);
-	outObj.minRatio = view.getFloat32(offset + 12, true);
-	outObj.maxRatio = view.getFloat32(offset + 16, true);
-	outObj.color = view.getUint32(offset + 20, true);
-	outObj.idxA = view.getUint32(offset + 24, true);
-	outObj.idxB = view.getUint32(offset + 28, true);
-	outObj.breakThreshold = view.getFloat32(offset + 32, true);
-	outObj.damage = view.getFloat32(offset + 36, true);
-	outObj.lambda = view.getFloat32(offset + 40, true);
-	outObj.originalRest = view.getFloat32(offset + 44, true);
-	outObj.restValue = view.getFloat32(offset + 48, true);
-	outObj.compliance = view.getFloat32(offset + 52, true);
-	outObj.broken = (view.getUint8(offset + 56) !== 0);
+	outObj.oneSided = (view.getUint8(offset + 12) !== 0);
+	outObj.minRatio = view.getFloat32(offset + 16, true);
+	outObj.maxRatio = view.getFloat32(offset + 20, true);
+	outObj.color = view.getUint32(offset + 24, true);
+	outObj.idxA = view.getUint32(offset + 28, true);
+	outObj.idxB = view.getUint32(offset + 32, true);
+	outObj.breakThreshold = view.getFloat32(offset + 36, true);
+	outObj.damage = view.getFloat32(offset + 40, true);
+	outObj.lambda = view.getFloat32(offset + 44, true);
+	outObj.originalRest = view.getFloat32(offset + 48, true);
+	outObj.restValue = view.getFloat32(offset + 52, true);
+	outObj.compliance = view.getFloat32(offset + 56, true);
+	outObj.broken = (view.getUint8(offset + 60) !== 0);
 	outObj.kind = "distance_constraint";
 	return outObj;
 }
@@ -1125,19 +1127,20 @@ export function serializeDistanceConstraint(val: DistanceConstraint, view: DataV
 	view.setUint8(offset, (val.isBoundary ? 1 : 0));
 	view.setUint8(offset + 4, (val.collidesWithMpm ? 1 : 0));
 	view.setUint8(offset + 8, (val.isRope ? 1 : 0));
-	view.setFloat32(offset + 12, val.minRatio, true);
-	view.setFloat32(offset + 16, val.maxRatio, true);
-	view.setUint32(offset + 20, val.color, true);
-	view.setUint32(offset + 24, val.idxA, true);
-	view.setUint32(offset + 28, val.idxB, true);
-	view.setFloat32(offset + 32, val.breakThreshold, true);
-	view.setFloat32(offset + 36, val.damage, true);
-	view.setFloat32(offset + 40, val.lambda, true);
-	view.setFloat32(offset + 44, val.originalRest, true);
-	view.setFloat32(offset + 48, val.restValue, true);
-	view.setFloat32(offset + 52, val.compliance, true);
-	view.setUint8(offset + 56, (val.broken ? 1 : 0));
-	view.setUint8(offset + 60, 0);
+	view.setUint8(offset + 12, (val.oneSided ? 1 : 0));
+	view.setFloat32(offset + 16, val.minRatio, true);
+	view.setFloat32(offset + 20, val.maxRatio, true);
+	view.setUint32(offset + 24, val.color, true);
+	view.setUint32(offset + 28, val.idxA, true);
+	view.setUint32(offset + 32, val.idxB, true);
+	view.setFloat32(offset + 36, val.breakThreshold, true);
+	view.setFloat32(offset + 40, val.damage, true);
+	view.setFloat32(offset + 44, val.lambda, true);
+	view.setFloat32(offset + 48, val.originalRest, true);
+	view.setFloat32(offset + 52, val.restValue, true);
+	view.setFloat32(offset + 56, val.compliance, true);
+	view.setUint8(offset + 60, (val.broken ? 1 : 0));
+	view.setUint8(offset + 64, 0);
 }
 
 export function patchDistanceConstraint(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -1156,44 +1159,47 @@ export function patchDistanceConstraint(path: (string | number)[], pathIdx: numb
 		case "isRope":
 			view.setUint8(offset + 8, (val ? 1 : 0));
 			break;
-		case "minRatio":
-			view.setFloat32(offset + 12, val, true);
+		case "oneSided":
+			view.setUint8(offset + 12, (val ? 1 : 0));
 			break;
-		case "maxRatio":
+		case "minRatio":
 			view.setFloat32(offset + 16, val, true);
 			break;
-		case "color":
-			view.setUint32(offset + 20, val, true);
+		case "maxRatio":
+			view.setFloat32(offset + 20, val, true);
 			break;
-		case "idxA":
+		case "color":
 			view.setUint32(offset + 24, val, true);
 			break;
-		case "idxB":
+		case "idxA":
 			view.setUint32(offset + 28, val, true);
 			break;
-		case "breakThreshold":
-			view.setFloat32(offset + 32, val, true);
+		case "idxB":
+			view.setUint32(offset + 32, val, true);
 			break;
-		case "damage":
+		case "breakThreshold":
 			view.setFloat32(offset + 36, val, true);
 			break;
-		case "lambda":
+		case "damage":
 			view.setFloat32(offset + 40, val, true);
 			break;
-		case "originalRest":
+		case "lambda":
 			view.setFloat32(offset + 44, val, true);
 			break;
-		case "restValue":
+		case "originalRest":
 			view.setFloat32(offset + 48, val, true);
 			break;
-		case "compliance":
+		case "restValue":
 			view.setFloat32(offset + 52, val, true);
 			break;
+		case "compliance":
+			view.setFloat32(offset + 56, val, true);
+			break;
 		case "broken":
-			view.setUint8(offset + 56, (val ? 1 : 0));
+			view.setUint8(offset + 60, (val ? 1 : 0));
 			break;
 		case "kind":
-			view.setUint8(offset + 60, 0);
+			view.setUint8(offset + 64, 0);
 			break;
 		default: break;
 	}
@@ -1591,7 +1597,7 @@ export function deserializeConstraint(view: DataView, offset: number): Constrain
 }
 
 export function serializeConstraint(val: Constraint, view: DataView, offset: number): void {
-	for(let i=0; i<72; i++) view.setUint8(offset + i, 0);
+	for(let i=0; i<80; i++) view.setUint8(offset + i, 0);
 	switch(val.kind) {
 		case "anchor_constraint": {
 			view.setUint8(offset + 0, 1);
@@ -1878,20 +1884,22 @@ export function deserializeForceField(view: DataView, offset: number): ForceFiel
 	const v = view.getUint8(offset);
 	switch(v) {
 		case 0: return "cone";
-		case 1: return "force";
-		case 2: return "gravity";
-		case 3: return "radial";
-		case 4: return "vortex";
+		case 1: return "drive";
+		case 2: return "force";
+		case 3: return "gravity";
+		case 4: return "radial";
+		case 5: return "vortex";
 		default: throw new Error("Unknown Enum value for ForceField: " + v);
 	}
 }
 
 export function serializeForceField(val: ForceField, view: DataView, offset: number): void {
 	if(val === "cone") { view.setUint8(offset, 0); return; }
-	if(val === "force") { view.setUint8(offset, 1); return; }
-	if(val === "gravity") { view.setUint8(offset, 2); return; }
-	if(val === "radial") { view.setUint8(offset, 3); return; }
-	if(val === "vortex") { view.setUint8(offset, 4); return; }
+	if(val === "drive") { view.setUint8(offset, 1); return; }
+	if(val === "force") { view.setUint8(offset, 2); return; }
+	if(val === "gravity") { view.setUint8(offset, 3); return; }
+	if(val === "radial") { view.setUint8(offset, 4); return; }
+	if(val === "vortex") { view.setUint8(offset, 5); return; }
 }
 
 export function patchForceField(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -1921,9 +1929,12 @@ export function deserializeForce(view: DataView, offset: number, outObj?: any): 
 			buoyancy: (view.getUint8(offset + 40) !== 0),
 			rotation: view.getFloat32(offset + 44, true),
 			enabled: (view.getUint8(offset + 48) !== 0),
+			objectId: view.getUint32(offset + 52, true),
+			driveGain: view.getFloat32(offset + 56, true),
+			driveMaxAccel: view.getFloat32(offset + 60, true),
 			kind: "force",
-			field: deserializeForceField(view, offset + 53),
-			shape: deserializeSdfShape(view, offset + 54),
+			field: deserializeForceField(view, offset + 65),
+			shape: deserializeSdfShape(view, offset + 66),
 		} as any;
 	}
 	const _arr_size = new Array(4);
@@ -1946,9 +1957,12 @@ export function deserializeForce(view: DataView, offset: number, outObj?: any): 
 	outObj.buoyancy = (view.getUint8(offset + 40) !== 0);
 	outObj.rotation = view.getFloat32(offset + 44, true);
 	outObj.enabled = (view.getUint8(offset + 48) !== 0);
+	outObj.objectId = view.getUint32(offset + 52, true);
+	outObj.driveGain = view.getFloat32(offset + 56, true);
+	outObj.driveMaxAccel = view.getFloat32(offset + 60, true);
 	outObj.kind = "force";
-	outObj.field = deserializeForceField(view, offset + 53);
-	outObj.shape = deserializeSdfShape(view, offset + 54);
+	outObj.field = deserializeForceField(view, offset + 65);
+	outObj.shape = deserializeSdfShape(view, offset + 66);
 	return outObj;
 }
 
@@ -1961,9 +1975,12 @@ export function serializeForce(val: Force, view: DataView, offset: number): void
 	view.setUint8(offset + 40, (val.buoyancy ? 1 : 0));
 	view.setFloat32(offset + 44, val.rotation, true);
 	view.setUint8(offset + 48, (val.enabled ? 1 : 0));
-	view.setUint8(offset + 52, 0);
-	serializeForceField(val.field, view, offset + 53);
-	serializeSdfShape(val.shape, view, offset + 54);
+	view.setUint32(offset + 52, val.objectId, true);
+	view.setFloat32(offset + 56, val.driveGain, true);
+	view.setFloat32(offset + 60, val.driveMaxAccel, true);
+	view.setUint8(offset + 64, 0);
+	serializeForceField(val.field, view, offset + 65);
+	serializeSdfShape(val.shape, view, offset + 66);
 }
 
 export function patchForce(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -1997,14 +2014,23 @@ export function patchForce(path: (string | number)[], pathIdx: number, val: any,
 		case "enabled":
 			view.setUint8(offset + 48, (val ? 1 : 0));
 			break;
+		case "objectId":
+			view.setUint32(offset + 52, val, true);
+			break;
+		case "driveGain":
+			view.setFloat32(offset + 56, val, true);
+			break;
+		case "driveMaxAccel":
+			view.setFloat32(offset + 60, val, true);
+			break;
 		case "kind":
-			view.setUint8(offset + 52, 0);
+			view.setUint8(offset + 64, 0);
 			break;
 		case "field":
-			patchForceField(path, pathIdx + 1, val, view, offset + 53);
+			patchForceField(path, pathIdx + 1, val, view, offset + 65);
 			break;
 		case "shape":
-			patchSdfShape(path, pathIdx + 1, val, view, offset + 54);
+			patchSdfShape(path, pathIdx + 1, val, view, offset + 66);
 			break;
 		default: break;
 	}
@@ -2553,11 +2579,11 @@ export function deserializeMeshObject(view: DataView, offset: number, outObj?: a
 			_arr_particles[i] = ({ pos: [view.getFloat32(_off_particles, true), view.getFloat32(_off_particles + 4, true)], prevPos: [view.getFloat32(_off_particles + 8, true), view.getFloat32(_off_particles + 12, true)], topoIndex: [view.getFloat32(_off_particles + 16, true), view.getFloat32(_off_particles + 20, true)], mass: view.getFloat32(_off_particles + 24, true), friction: view.getFloat32(_off_particles + 28, true), radius: view.getFloat32(_off_particles + 32, true), isStatic: (view.getUint8(_off_particles + 36) !== 0), flags: view.getUint32(_off_particles + 40, true), temp: view.getFloat32(_off_particles + 44, true), kind: "particle", material: deserializeSolidType(view, _off_particles + 49), objectId: view.getUint8(_off_particles + 50), collisionGroupId: view.getUint8(_off_particles + 51), wetness: view.getUint8(_off_particles + 52), salinity: view.getUint8(_off_particles + 53), damage: view.getUint8(_off_particles + 54) });
 		}
 		const _arr_constraints = new Array(512);
-		for (let i = 0, _off_constraints = offset + 14336; i < 512; i++, _off_constraints += 72) {
+		for (let i = 0, _off_constraints = offset + 14336; i < 512; i++, _off_constraints += 80) {
 			_arr_constraints[i] = deserializeConstraint(view, _off_constraints);
 		}
 		const _arr_faces = new Array(512);
-		for (let i = 0, _off_faces = offset + 51200; i < 512; i++, _off_faces += 20) {
+		for (let i = 0, _off_faces = offset + 55296; i < 512; i++, _off_faces += 20) {
 			_arr_faces[i] = ({ idxA: view.getUint32(_off_faces, true), idxB: view.getUint32(_off_faces + 4, true), idxC: view.getUint32(_off_faces + 8, true), objectId: view.getUint32(_off_faces + 12, true), alive: (view.getUint8(_off_faces + 16) !== 0) });
 		}
 		return {
@@ -2571,11 +2597,11 @@ export function deserializeMeshObject(view: DataView, offset: number, outObj?: a
 		_arr_particles[i] = ({ pos: [view.getFloat32(_off_particles, true), view.getFloat32(_off_particles + 4, true)], prevPos: [view.getFloat32(_off_particles + 8, true), view.getFloat32(_off_particles + 12, true)], topoIndex: [view.getFloat32(_off_particles + 16, true), view.getFloat32(_off_particles + 20, true)], mass: view.getFloat32(_off_particles + 24, true), friction: view.getFloat32(_off_particles + 28, true), radius: view.getFloat32(_off_particles + 32, true), isStatic: (view.getUint8(_off_particles + 36) !== 0), flags: view.getUint32(_off_particles + 40, true), temp: view.getFloat32(_off_particles + 44, true), kind: "particle", material: deserializeSolidType(view, _off_particles + 49), objectId: view.getUint8(_off_particles + 50), collisionGroupId: view.getUint8(_off_particles + 51), wetness: view.getUint8(_off_particles + 52), salinity: view.getUint8(_off_particles + 53), damage: view.getUint8(_off_particles + 54) });
 	}
 	const _arr_constraints = new Array(512);
-	for (let i = 0, _off_constraints = offset + 14336; i < 512; i++, _off_constraints += 72) {
+	for (let i = 0, _off_constraints = offset + 14336; i < 512; i++, _off_constraints += 80) {
 		_arr_constraints[i] = deserializeConstraint(view, _off_constraints);
 	}
 	const _arr_faces = new Array(512);
-	for (let i = 0, _off_faces = offset + 51200; i < 512; i++, _off_faces += 20) {
+	for (let i = 0, _off_faces = offset + 55296; i < 512; i++, _off_faces += 20) {
 		_arr_faces[i] = ({ idxA: view.getUint32(_off_faces, true), idxB: view.getUint32(_off_faces + 4, true), idxC: view.getUint32(_off_faces + 8, true), objectId: view.getUint32(_off_faces + 12, true), alive: (view.getUint8(_off_faces + 16) !== 0) });
 	}
 	outObj.particles = _arr_particles;
@@ -2586,8 +2612,8 @@ export function deserializeMeshObject(view: DataView, offset: number, outObj?: a
 
 export function serializeMeshObject(val: MeshObject, view: DataView, offset: number): void {
 	{ for (let i = 0, __o = offset; i < 256; i++, __o += 56) { const __e = val.particles[i]!; { { view.setFloat32(__o, __e.pos[0]!, true); view.setFloat32(__o + 4, __e.pos[1]!, true); } { view.setFloat32(__o + 8, __e.prevPos[0]!, true); view.setFloat32(__o + 12, __e.prevPos[1]!, true); } { view.setFloat32(__o + 16, __e.topoIndex[0]!, true); view.setFloat32(__o + 20, __e.topoIndex[1]!, true); } view.setFloat32(__o + 24, __e.mass, true); view.setFloat32(__o + 28, __e.friction, true); view.setFloat32(__o + 32, __e.radius, true); view.setUint8(__o + 36, (__e.isStatic ? 1 : 0)); view.setUint32(__o + 40, __e.flags, true); view.setFloat32(__o + 44, __e.temp, true); view.setUint8(__o + 48, 0); serializeSolidType(__e.material, view, __o + 49); view.setUint8(__o + 50, __e.objectId); view.setUint8(__o + 51, __e.collisionGroupId); view.setUint8(__o + 52, __e.wetness); view.setUint8(__o + 53, __e.salinity); view.setUint8(__o + 54, __e.damage); } } }
-	{ for (let i = 0, __o = offset + 14336; i < 512; i++, __o += 72) { const __e = val.constraints[i]!; serializeConstraint(__e, view, __o); } }
-	{ for (let i = 0, __o = offset + 51200; i < 512; i++, __o += 20) { const __e = val.faces[i]!; { view.setUint32(__o, __e.idxA, true); view.setUint32(__o + 4, __e.idxB, true); view.setUint32(__o + 8, __e.idxC, true); view.setUint32(__o + 12, __e.objectId, true); view.setUint8(__o + 16, (__e.alive ? 1 : 0)); } } }
+	{ for (let i = 0, __o = offset + 14336; i < 512; i++, __o += 80) { const __e = val.constraints[i]!; serializeConstraint(__e, view, __o); } }
+	{ for (let i = 0, __o = offset + 55296; i < 512; i++, __o += 20) { const __e = val.faces[i]!; { view.setUint32(__o, __e.idxA, true); view.setUint32(__o + 4, __e.idxB, true); view.setUint32(__o + 8, __e.idxC, true); view.setUint32(__o + 12, __e.objectId, true); view.setUint8(__o + 16, (__e.alive ? 1 : 0)); } } }
 }
 
 export function patchMeshObject(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -2601,10 +2627,10 @@ export function patchMeshObject(path: (string | number)[], pathIdx: number, val:
 			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset; i < 256; i++, __o += 56) { const __e = val[i]!; { { view.setFloat32(__o, __e.pos[0]!, true); view.setFloat32(__o + 4, __e.pos[1]!, true); } { view.setFloat32(__o + 8, __e.prevPos[0]!, true); view.setFloat32(__o + 12, __e.prevPos[1]!, true); } { view.setFloat32(__o + 16, __e.topoIndex[0]!, true); view.setFloat32(__o + 20, __e.topoIndex[1]!, true); } view.setFloat32(__o + 24, __e.mass, true); view.setFloat32(__o + 28, __e.friction, true); view.setFloat32(__o + 32, __e.radius, true); view.setUint8(__o + 36, (__e.isStatic ? 1 : 0)); view.setUint32(__o + 40, __e.flags, true); view.setFloat32(__o + 44, __e.temp, true); view.setUint8(__o + 48, 0); serializeSolidType(__e.material, view, __o + 49); view.setUint8(__o + 50, __e.objectId); view.setUint8(__o + 51, __e.collisionGroupId); view.setUint8(__o + 52, __e.wetness); view.setUint8(__o + 53, __e.salinity); view.setUint8(__o + 54, __e.damage); } } } return; } { const idx = path[pathIdx + 1] as number; patchParticle(path, pathIdx + 2, val, view, offset + 0 + (idx * 56)); }
 			break;
 		case "constraints":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 14336; i < 512; i++, __o += 72) { const __e = val[i]!; serializeConstraint(__e, view, __o); } } return; } { const idx = path[pathIdx + 1] as number; patchConstraint(path, pathIdx + 2, val, view, offset + 14336 + (idx * 72)); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 14336; i < 512; i++, __o += 80) { const __e = val[i]!; serializeConstraint(__e, view, __o); } } return; } { const idx = path[pathIdx + 1] as number; patchConstraint(path, pathIdx + 2, val, view, offset + 14336 + (idx * 80)); }
 			break;
 		case "faces":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 51200; i < 512; i++, __o += 20) { const __e = val[i]!; { view.setUint32(__o, __e.idxA, true); view.setUint32(__o + 4, __e.idxB, true); view.setUint32(__o + 8, __e.idxC, true); view.setUint32(__o + 12, __e.objectId, true); view.setUint8(__o + 16, (__e.alive ? 1 : 0)); } } } return; } { const idx = path[pathIdx + 1] as number; patchMeshFace(path, pathIdx + 2, val, view, offset + 51200 + (idx * 20)); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 55296; i < 512; i++, __o += 20) { const __e = val[i]!; { view.setUint32(__o, __e.idxA, true); view.setUint32(__o + 4, __e.idxB, true); view.setUint32(__o + 8, __e.idxC, true); view.setUint32(__o + 12, __e.objectId, true); view.setUint8(__o + 16, (__e.alive ? 1 : 0)); } } } return; } { const idx = path[pathIdx + 1] as number; patchMeshFace(path, pathIdx + 2, val, view, offset + 55296 + (idx * 20)); }
 			break;
 		default: break;
 	}
@@ -2622,7 +2648,7 @@ export function deserializeGameObject(view: DataView, offset: number): GameObjec
 }
 
 export function serializeGameObject(val: GameObject, view: DataView, offset: number): void {
-	for(let i=0; i<80; i++) view.setUint8(offset + i, 0);
+	for(let i=0; i<96; i++) view.setUint8(offset + i, 0);
 	switch(val.kind) {
 		case "absorber": {
 			view.setUint8(offset + 0, 1);
@@ -3333,73 +3359,73 @@ export function patchSimulationState(path: (string | number)[], pathIdx: number,
 export function deserializeSimulation(view: DataView, offset: number, outObj?: any): Simulation {
 	if (!outObj) {
 		const _arr_absorbers = new Array(16);
-		for (let i = 0, _off_absorbers = offset; i < 16; i++, _off_absorbers += 80) {
+		for (let i = 0, _off_absorbers = offset; i < 16; i++, _off_absorbers += 96) {
 			_arr_absorbers[i] = deserializeGameObject(view, _off_absorbers);
 		}
 		const _arr_heaters = new Array(16);
-		for (let i = 0, _off_heaters = offset + 1280; i < 16; i++, _off_heaters += 80) {
+		for (let i = 0, _off_heaters = offset + 1536; i < 16; i++, _off_heaters += 96) {
 			_arr_heaters[i] = deserializeGameObject(view, _off_heaters);
 		}
 		const _arr_forces = new Array(16);
-		for (let i = 0, _off_forces = offset + 2560; i < 16; i++, _off_forces += 80) {
+		for (let i = 0, _off_forces = offset + 3072; i < 16; i++, _off_forces += 96) {
 			_arr_forces[i] = deserializeGameObject(view, _off_forces);
 		}
 		const _arr_materials = new Array(11);
-		for (let i = 0, _off_materials = offset + 3968; i < 11; i++, _off_materials += 64) {
+		for (let i = 0, _off_materials = offset + 4736; i < 11; i++, _off_materials += 64) {
 			_arr_materials[i] = ({ friction: view.getFloat32(_off_materials, true), gasExpansion: view.getFloat32(_off_materials + 4, true), latentHeat: view.getFloat32(_off_materials + 8, true), plasticFlow: view.getFloat32(_off_materials + 12, true), shearModulus: view.getFloat32(_off_materials + 16, true), viscosity: view.getFloat32(_off_materials + 20, true), yieldStrength: view.getFloat32(_off_materials + 24, true), negativePressureScale: view.getFloat32(_off_materials + 28, true), specificHeat: view.getFloat32(_off_materials + 32, true), blend: view.getFloat32(_off_materials + 36, true), density: view.getFloat32(_off_materials + 40, true), conductivity: view.getFloat32(_off_materials + 44, true), bulkModulus: view.getFloat32(_off_materials + 48, true), gamma: view.getFloat32(_off_materials + 52, true), pressureMultMax: view.getFloat32(_off_materials + 56, true), phase: deserializeMaterialPhase(view, _off_materials + 60) });
 		}
 		const _arr_xpbd_materials = new Array(9);
-		for (let i = 0, _off_xpbd_materials = offset + 4672; i < 9; i++, _off_xpbd_materials += 56) {
+		for (let i = 0, _off_xpbd_materials = offset + 5440; i < 9; i++, _off_xpbd_materials += 56) {
 			_arr_xpbd_materials[i] = ({ breakScale: view.getFloat32(_off_xpbd_materials, true), complianceScale: view.getFloat32(_off_xpbd_materials + 4, true), conductivity: view.getFloat32(_off_xpbd_materials + 8, true), damagePropagation: view.getFloat32(_off_xpbd_materials + 12, true), damageRecoveryRate: view.getFloat32(_off_xpbd_materials + 16, true), friction: view.getFloat32(_off_xpbd_materials + 20, true), plasticityRate: view.getFloat32(_off_xpbd_materials + 24, true), yieldThreshold: view.getFloat32(_off_xpbd_materials + 28, true), density: view.getFloat32(_off_xpbd_materials + 32, true), specificHeat: view.getFloat32(_off_xpbd_materials + 36, true), areaBreakScale: view.getFloat32(_off_xpbd_materials + 40, true), compressionBreakScale: view.getFloat32(_off_xpbd_materials + 44, true), fracturePropagationRate: view.getFloat32(_off_xpbd_materials + 48, true), damageRate: view.getFloat32(_off_xpbd_materials + 52, true) });
 		}
 		return {
 			absorbers: _arr_absorbers,
 			heaters: _arr_heaters,
 			forces: _arr_forces,
-			params: deserializeSimulationParams(view, offset + 3840),
+			params: deserializeSimulationParams(view, offset + 4608),
 			materials: _arr_materials,
 			xpbd_materials: _arr_xpbd_materials,
-			xpbd_particles: view.getUint32(offset + 5176, true),
+			xpbd_particles: view.getUint32(offset + 5944, true),
 		} as any;
 	}
 	const _arr_absorbers = new Array(16);
-	for (let i = 0, _off_absorbers = offset; i < 16; i++, _off_absorbers += 80) {
+	for (let i = 0, _off_absorbers = offset; i < 16; i++, _off_absorbers += 96) {
 		_arr_absorbers[i] = deserializeGameObject(view, _off_absorbers);
 	}
 	const _arr_heaters = new Array(16);
-	for (let i = 0, _off_heaters = offset + 1280; i < 16; i++, _off_heaters += 80) {
+	for (let i = 0, _off_heaters = offset + 1536; i < 16; i++, _off_heaters += 96) {
 		_arr_heaters[i] = deserializeGameObject(view, _off_heaters);
 	}
 	const _arr_forces = new Array(16);
-	for (let i = 0, _off_forces = offset + 2560; i < 16; i++, _off_forces += 80) {
+	for (let i = 0, _off_forces = offset + 3072; i < 16; i++, _off_forces += 96) {
 		_arr_forces[i] = deserializeGameObject(view, _off_forces);
 	}
 	const _arr_materials = new Array(11);
-	for (let i = 0, _off_materials = offset + 3968; i < 11; i++, _off_materials += 64) {
+	for (let i = 0, _off_materials = offset + 4736; i < 11; i++, _off_materials += 64) {
 		_arr_materials[i] = ({ friction: view.getFloat32(_off_materials, true), gasExpansion: view.getFloat32(_off_materials + 4, true), latentHeat: view.getFloat32(_off_materials + 8, true), plasticFlow: view.getFloat32(_off_materials + 12, true), shearModulus: view.getFloat32(_off_materials + 16, true), viscosity: view.getFloat32(_off_materials + 20, true), yieldStrength: view.getFloat32(_off_materials + 24, true), negativePressureScale: view.getFloat32(_off_materials + 28, true), specificHeat: view.getFloat32(_off_materials + 32, true), blend: view.getFloat32(_off_materials + 36, true), density: view.getFloat32(_off_materials + 40, true), conductivity: view.getFloat32(_off_materials + 44, true), bulkModulus: view.getFloat32(_off_materials + 48, true), gamma: view.getFloat32(_off_materials + 52, true), pressureMultMax: view.getFloat32(_off_materials + 56, true), phase: deserializeMaterialPhase(view, _off_materials + 60) });
 	}
 	const _arr_xpbd_materials = new Array(9);
-	for (let i = 0, _off_xpbd_materials = offset + 4672; i < 9; i++, _off_xpbd_materials += 56) {
+	for (let i = 0, _off_xpbd_materials = offset + 5440; i < 9; i++, _off_xpbd_materials += 56) {
 		_arr_xpbd_materials[i] = ({ breakScale: view.getFloat32(_off_xpbd_materials, true), complianceScale: view.getFloat32(_off_xpbd_materials + 4, true), conductivity: view.getFloat32(_off_xpbd_materials + 8, true), damagePropagation: view.getFloat32(_off_xpbd_materials + 12, true), damageRecoveryRate: view.getFloat32(_off_xpbd_materials + 16, true), friction: view.getFloat32(_off_xpbd_materials + 20, true), plasticityRate: view.getFloat32(_off_xpbd_materials + 24, true), yieldThreshold: view.getFloat32(_off_xpbd_materials + 28, true), density: view.getFloat32(_off_xpbd_materials + 32, true), specificHeat: view.getFloat32(_off_xpbd_materials + 36, true), areaBreakScale: view.getFloat32(_off_xpbd_materials + 40, true), compressionBreakScale: view.getFloat32(_off_xpbd_materials + 44, true), fracturePropagationRate: view.getFloat32(_off_xpbd_materials + 48, true), damageRate: view.getFloat32(_off_xpbd_materials + 52, true) });
 	}
 	outObj.absorbers = _arr_absorbers;
 	outObj.heaters = _arr_heaters;
 	outObj.forces = _arr_forces;
-	outObj.params = deserializeSimulationParams(view, offset + 3840);
+	outObj.params = deserializeSimulationParams(view, offset + 4608);
 	outObj.materials = _arr_materials;
 	outObj.xpbd_materials = _arr_xpbd_materials;
-	outObj.xpbd_particles = view.getUint32(offset + 5176, true);
+	outObj.xpbd_particles = view.getUint32(offset + 5944, true);
 	return outObj;
 }
 
 export function serializeSimulation(val: Simulation, view: DataView, offset: number): void {
-	{ for (let i = 0, __o = offset; i < 16; i++, __o += 80) { const __e = val.absorbers[i]!; serializeGameObject(__e, view, __o); } }
-	{ for (let i = 0, __o = offset + 1280; i < 16; i++, __o += 80) { const __e = val.heaters[i]!; serializeGameObject(__e, view, __o); } }
-	{ for (let i = 0, __o = offset + 2560; i < 16; i++, __o += 80) { const __e = val.forces[i]!; serializeGameObject(__e, view, __o); } }
-	serializeSimulationParams(val.params, view, offset + 3840);
-	{ for (let i = 0, __o = offset + 3968; i < 11; i++, __o += 64) { const __e = val.materials[i]!; { view.setFloat32(__o, __e.friction, true); view.setFloat32(__o + 4, __e.gasExpansion, true); view.setFloat32(__o + 8, __e.latentHeat, true); view.setFloat32(__o + 12, __e.plasticFlow, true); view.setFloat32(__o + 16, __e.shearModulus, true); view.setFloat32(__o + 20, __e.viscosity, true); view.setFloat32(__o + 24, __e.yieldStrength, true); view.setFloat32(__o + 28, __e.negativePressureScale, true); view.setFloat32(__o + 32, __e.specificHeat, true); view.setFloat32(__o + 36, __e.blend, true); view.setFloat32(__o + 40, __e.density, true); view.setFloat32(__o + 44, __e.conductivity, true); view.setFloat32(__o + 48, __e.bulkModulus, true); view.setFloat32(__o + 52, __e.gamma, true); view.setFloat32(__o + 56, __e.pressureMultMax, true); serializeMaterialPhase(__e.phase, view, __o + 60); } } }
-	{ for (let i = 0, __o = offset + 4672; i < 9; i++, __o += 56) { const __e = val.xpbd_materials[i]!; { view.setFloat32(__o, __e.breakScale, true); view.setFloat32(__o + 4, __e.complianceScale, true); view.setFloat32(__o + 8, __e.conductivity, true); view.setFloat32(__o + 12, __e.damagePropagation, true); view.setFloat32(__o + 16, __e.damageRecoveryRate, true); view.setFloat32(__o + 20, __e.friction, true); view.setFloat32(__o + 24, __e.plasticityRate, true); view.setFloat32(__o + 28, __e.yieldThreshold, true); view.setFloat32(__o + 32, __e.density, true); view.setFloat32(__o + 36, __e.specificHeat, true); view.setFloat32(__o + 40, __e.areaBreakScale, true); view.setFloat32(__o + 44, __e.compressionBreakScale, true); view.setFloat32(__o + 48, __e.fracturePropagationRate, true); view.setFloat32(__o + 52, __e.damageRate, true); } } }
-	view.setUint32(offset + 5176, val.xpbd_particles, true);
+	{ for (let i = 0, __o = offset; i < 16; i++, __o += 96) { const __e = val.absorbers[i]!; serializeGameObject(__e, view, __o); } }
+	{ for (let i = 0, __o = offset + 1536; i < 16; i++, __o += 96) { const __e = val.heaters[i]!; serializeGameObject(__e, view, __o); } }
+	{ for (let i = 0, __o = offset + 3072; i < 16; i++, __o += 96) { const __e = val.forces[i]!; serializeGameObject(__e, view, __o); } }
+	serializeSimulationParams(val.params, view, offset + 4608);
+	{ for (let i = 0, __o = offset + 4736; i < 11; i++, __o += 64) { const __e = val.materials[i]!; { view.setFloat32(__o, __e.friction, true); view.setFloat32(__o + 4, __e.gasExpansion, true); view.setFloat32(__o + 8, __e.latentHeat, true); view.setFloat32(__o + 12, __e.plasticFlow, true); view.setFloat32(__o + 16, __e.shearModulus, true); view.setFloat32(__o + 20, __e.viscosity, true); view.setFloat32(__o + 24, __e.yieldStrength, true); view.setFloat32(__o + 28, __e.negativePressureScale, true); view.setFloat32(__o + 32, __e.specificHeat, true); view.setFloat32(__o + 36, __e.blend, true); view.setFloat32(__o + 40, __e.density, true); view.setFloat32(__o + 44, __e.conductivity, true); view.setFloat32(__o + 48, __e.bulkModulus, true); view.setFloat32(__o + 52, __e.gamma, true); view.setFloat32(__o + 56, __e.pressureMultMax, true); serializeMaterialPhase(__e.phase, view, __o + 60); } } }
+	{ for (let i = 0, __o = offset + 5440; i < 9; i++, __o += 56) { const __e = val.xpbd_materials[i]!; { view.setFloat32(__o, __e.breakScale, true); view.setFloat32(__o + 4, __e.complianceScale, true); view.setFloat32(__o + 8, __e.conductivity, true); view.setFloat32(__o + 12, __e.damagePropagation, true); view.setFloat32(__o + 16, __e.damageRecoveryRate, true); view.setFloat32(__o + 20, __e.friction, true); view.setFloat32(__o + 24, __e.plasticityRate, true); view.setFloat32(__o + 28, __e.yieldThreshold, true); view.setFloat32(__o + 32, __e.density, true); view.setFloat32(__o + 36, __e.specificHeat, true); view.setFloat32(__o + 40, __e.areaBreakScale, true); view.setFloat32(__o + 44, __e.compressionBreakScale, true); view.setFloat32(__o + 48, __e.fracturePropagationRate, true); view.setFloat32(__o + 52, __e.damageRate, true); } } }
+	view.setUint32(offset + 5944, val.xpbd_particles, true);
 }
 
 export function patchSimulation(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -3410,25 +3436,25 @@ export function patchSimulation(path: (string | number)[], pathIdx: number, val:
 	const key = path[pathIdx];
 	switch(key) {
 		case "absorbers":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset; i < 16; i++, __o += 80) { const __e = val[i]!; serializeGameObject(__e, view, __o); } } return; } { const idx = path[pathIdx + 1] as number; patchGameObject(path, pathIdx + 2, val, view, offset + 0 + (idx * 80)); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset; i < 16; i++, __o += 96) { const __e = val[i]!; serializeGameObject(__e, view, __o); } } return; } { const idx = path[pathIdx + 1] as number; patchGameObject(path, pathIdx + 2, val, view, offset + 0 + (idx * 96)); }
 			break;
 		case "heaters":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 1280; i < 16; i++, __o += 80) { const __e = val[i]!; serializeGameObject(__e, view, __o); } } return; } { const idx = path[pathIdx + 1] as number; patchGameObject(path, pathIdx + 2, val, view, offset + 1280 + (idx * 80)); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 1536; i < 16; i++, __o += 96) { const __e = val[i]!; serializeGameObject(__e, view, __o); } } return; } { const idx = path[pathIdx + 1] as number; patchGameObject(path, pathIdx + 2, val, view, offset + 1536 + (idx * 96)); }
 			break;
 		case "forces":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 2560; i < 16; i++, __o += 80) { const __e = val[i]!; serializeGameObject(__e, view, __o); } } return; } { const idx = path[pathIdx + 1] as number; patchGameObject(path, pathIdx + 2, val, view, offset + 2560 + (idx * 80)); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 3072; i < 16; i++, __o += 96) { const __e = val[i]!; serializeGameObject(__e, view, __o); } } return; } { const idx = path[pathIdx + 1] as number; patchGameObject(path, pathIdx + 2, val, view, offset + 3072 + (idx * 96)); }
 			break;
 		case "params":
-			patchSimulationParams(path, pathIdx + 1, val, view, offset + 3840);
+			patchSimulationParams(path, pathIdx + 1, val, view, offset + 4608);
 			break;
 		case "materials":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 3968; i < 11; i++, __o += 64) { const __e = val[i]!; { view.setFloat32(__o, __e.friction, true); view.setFloat32(__o + 4, __e.gasExpansion, true); view.setFloat32(__o + 8, __e.latentHeat, true); view.setFloat32(__o + 12, __e.plasticFlow, true); view.setFloat32(__o + 16, __e.shearModulus, true); view.setFloat32(__o + 20, __e.viscosity, true); view.setFloat32(__o + 24, __e.yieldStrength, true); view.setFloat32(__o + 28, __e.negativePressureScale, true); view.setFloat32(__o + 32, __e.specificHeat, true); view.setFloat32(__o + 36, __e.blend, true); view.setFloat32(__o + 40, __e.density, true); view.setFloat32(__o + 44, __e.conductivity, true); view.setFloat32(__o + 48, __e.bulkModulus, true); view.setFloat32(__o + 52, __e.gamma, true); view.setFloat32(__o + 56, __e.pressureMultMax, true); serializeMaterialPhase(__e.phase, view, __o + 60); } } } return; } { const idx = path[pathIdx + 1] as number; patchMpmMaterial(path, pathIdx + 2, val, view, offset + 3968 + (idx * 64)); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 4736; i < 11; i++, __o += 64) { const __e = val[i]!; { view.setFloat32(__o, __e.friction, true); view.setFloat32(__o + 4, __e.gasExpansion, true); view.setFloat32(__o + 8, __e.latentHeat, true); view.setFloat32(__o + 12, __e.plasticFlow, true); view.setFloat32(__o + 16, __e.shearModulus, true); view.setFloat32(__o + 20, __e.viscosity, true); view.setFloat32(__o + 24, __e.yieldStrength, true); view.setFloat32(__o + 28, __e.negativePressureScale, true); view.setFloat32(__o + 32, __e.specificHeat, true); view.setFloat32(__o + 36, __e.blend, true); view.setFloat32(__o + 40, __e.density, true); view.setFloat32(__o + 44, __e.conductivity, true); view.setFloat32(__o + 48, __e.bulkModulus, true); view.setFloat32(__o + 52, __e.gamma, true); view.setFloat32(__o + 56, __e.pressureMultMax, true); serializeMaterialPhase(__e.phase, view, __o + 60); } } } return; } { const idx = path[pathIdx + 1] as number; patchMpmMaterial(path, pathIdx + 2, val, view, offset + 4736 + (idx * 64)); }
 			break;
 		case "xpbd_materials":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 4672; i < 9; i++, __o += 56) { const __e = val[i]!; { view.setFloat32(__o, __e.breakScale, true); view.setFloat32(__o + 4, __e.complianceScale, true); view.setFloat32(__o + 8, __e.conductivity, true); view.setFloat32(__o + 12, __e.damagePropagation, true); view.setFloat32(__o + 16, __e.damageRecoveryRate, true); view.setFloat32(__o + 20, __e.friction, true); view.setFloat32(__o + 24, __e.plasticityRate, true); view.setFloat32(__o + 28, __e.yieldThreshold, true); view.setFloat32(__o + 32, __e.density, true); view.setFloat32(__o + 36, __e.specificHeat, true); view.setFloat32(__o + 40, __e.areaBreakScale, true); view.setFloat32(__o + 44, __e.compressionBreakScale, true); view.setFloat32(__o + 48, __e.fracturePropagationRate, true); view.setFloat32(__o + 52, __e.damageRate, true); } } } return; } { const idx = path[pathIdx + 1] as number; patchXpbdMaterial(path, pathIdx + 2, val, view, offset + 4672 + (idx * 56)); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 5440; i < 9; i++, __o += 56) { const __e = val[i]!; { view.setFloat32(__o, __e.breakScale, true); view.setFloat32(__o + 4, __e.complianceScale, true); view.setFloat32(__o + 8, __e.conductivity, true); view.setFloat32(__o + 12, __e.damagePropagation, true); view.setFloat32(__o + 16, __e.damageRecoveryRate, true); view.setFloat32(__o + 20, __e.friction, true); view.setFloat32(__o + 24, __e.plasticityRate, true); view.setFloat32(__o + 28, __e.yieldThreshold, true); view.setFloat32(__o + 32, __e.density, true); view.setFloat32(__o + 36, __e.specificHeat, true); view.setFloat32(__o + 40, __e.areaBreakScale, true); view.setFloat32(__o + 44, __e.compressionBreakScale, true); view.setFloat32(__o + 48, __e.fracturePropagationRate, true); view.setFloat32(__o + 52, __e.damageRate, true); } } } return; } { const idx = path[pathIdx + 1] as number; patchXpbdMaterial(path, pathIdx + 2, val, view, offset + 5440 + (idx * 56)); }
 			break;
 		case "xpbd_particles":
-			view.setUint32(offset + 5176, val, true);
+			view.setUint32(offset + 5944, val, true);
 			break;
 		default: break;
 	}
@@ -3746,7 +3772,7 @@ export function deserializeSpawnMeshObject(view: DataView, offset: number, outOb
 
 export function serializeSpawnMeshObject(val: SpawnMeshObject, view: DataView, offset: number): void {
 	serializeMeshObject(val.item, view, offset);
-	view.setUint8(offset + 61440, 0);
+	view.setUint8(offset + 65536, 0);
 }
 
 export function patchSpawnMeshObject(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -3760,7 +3786,7 @@ export function patchSpawnMeshObject(path: (string | number)[], pathIdx: number,
 			patchMeshObject(path, pathIdx + 1, val, view, offset + 0);
 			break;
 		case "kind":
-			view.setUint8(offset + 61440, 0);
+			view.setUint8(offset + 65536, 0);
 			break;
 		default: break;
 	}
@@ -3819,7 +3845,7 @@ export function deserializeSpawnRequest(view: DataView, offset: number): SpawnRe
 }
 
 export function serializeSpawnRequest(val: SpawnRequest, view: DataView, offset: number): void {
-	for(let i=0; i<61456; i++) view.setUint8(offset + i, 0);
+	for(let i=0; i<65552; i++) view.setUint8(offset + i, 0);
 	switch(val.kind) {
 		case "none": {
 			view.setUint8(offset + 0, 0);

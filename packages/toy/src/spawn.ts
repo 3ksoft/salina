@@ -7,7 +7,9 @@ import type { Physics } from "../../engine/src/physics/Physics";
 import * as S from "../../engine/src/util";
 import { spawnScene, type ToyElement } from "./prefabs";
 import { buildBoxMesh } from "./mesh";
+import { buildRagdoll, type RagdollJoint } from "./ragdoll";
 import type { SolidType } from "../../engine/src/util";
+import type { Entity } from "../../sandbox/src/types";
 import { TUNING } from "./tuning";
 
 // Licznik objectId kontynuowany między wywołaniami loadera — bez tego każde wywołanie
@@ -72,6 +74,38 @@ export function spawnBoxDirect(
   const start = engine.physics.particleCount;
   engine.physics.spawnMeshObject(buildBoxMesh({ material, x, y, w, h, breakPercent, ...flags }));
   kickTail(engine, start, vel);
+}
+
+/** Zespawnowany ragdoll: indeksy GLOBALNE (do testów i przyszłego sterowania stawami). */
+export interface RagdollHandle {
+  start: number;
+  count: number;
+  pins: [number, number][];
+  joints: RagdollJoint[];
+}
+
+/** Ragdoll-manekin (ragdoll.ts): jeden MeshObject, objectId przydziela silnik. */
+export function spawnRagdoll(
+  engine: AppEngine,
+  material: SolidType,
+  x: number,
+  y: number,
+  height: number,
+  vel: [number, number] = [0, 0],
+  gravity: number = TUNING.gravity,
+): RagdollHandle | null {
+  const start = engine.physics.particleCount;
+  const built = buildRagdoll({ material, x, y, height, gravity });
+  engine.physics.spawnMeshObject(built.mesh);
+  const count = engine.physics.particleCount - start;
+  if (count === 0) return null; // odrzucony (limit cząstek/więzów)
+  kickTail(engine, start, vel);
+  return {
+    start,
+    count,
+    pins: built.pins.map(([a, b]) => [a + start, b + start] as [number, number]),
+    joints: built.joints.map((j) => ({ ...j, a: j.a + start, b: j.b + start, c: j.c + start })),
+  };
 }
 
 const MPM_MATERIALS = { ...S.DEFAULT_FLUID_MATERIALS, ...S.DEFAULT_GAS_MATERIALS };
@@ -201,7 +235,45 @@ export function spawnMpmBlob(
  * Bomba: przegrzany, przegęszczony krążek pary z radialnym kopem. Ciśnienie gazu robi
  * resztę — rozpycha wodę, przewraca stosy, a progi break w XPBD łamią meshe w zasięgu.
  */
-export function explode(physics: Physics, x: number, y: number) {
+// Aktywne podmuchy granatów: strefa radialna żyje blastFrames klatek SYMULACJI (licznik
+// fizyki, nie czas ścienny) — slow-mo po wybuchu nie może skracać impulsu.
+const blasts: { entity: Entity; until: number }[] = [];
+
+/** Granat: krótki podmuch radialny (impuls dla brył i MPM) + mały obłoczek pary. */
+export function explode(engine: AppEngine, x: number, y: number, gravity: number = TUNING.gravity) {
+  const b = TUNING.bomb;
+  const entity = engine.world.add({
+    transform: { pos: { x, y } },
+    force: {
+      enabled: true,
+      field: "radial",
+      shape: "circle",
+      size: [b.blastRadius, b.blastRadius, 0, 0],
+      rotation: 0,
+      force: { x: -b.blastG * gravity, y: 0 }, // ujemne = odpycha
+      affectMpm: true,
+      affectXpbd: true,
+    },
+  } as Entity);
+  blasts.push({ entity, until: engine.physics.frameCount + b.blastFrames });
+  spawnSteamPuff(engine.physics, x, y);
+}
+
+/** Zdejmuje wygasłe podmuchy — wołane co klatkę przez hosta. */
+export function tickBlasts(engine: AppEngine) {
+  for (let i = blasts.length - 1; i >= 0; i--) {
+    if (engine.physics.frameCount < blasts[i]!.until) continue;
+    engine.world.remove(blasts[i]!.entity);
+    blasts.splice(i, 1);
+  }
+}
+
+/** Reset świata czyści encje sam — tu tylko zapominamy uchwyty. */
+export function clearBlasts() {
+  blasts.length = 0;
+}
+
+function spawnSteamPuff(physics: Physics, x: number, y: number) {
   const b = TUNING.bomb;
   const parts = mpmDisc({
     x,

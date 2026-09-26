@@ -1,7 +1,6 @@
 import type { World } from "miniplex";
-import { createGridMeshFromPolygons } from "../../../engine/src/core/Mesh";
-import { orientPolygon } from "../../../engine/src/core/Polygon";
 import { extractImagePolygons, type ImagePolygons } from "./imageMesh";
+import { buildSolidMesh, type SolidMeshOptions } from "./solidMesh";
 import {
   type Constraint,
   DEFAULT_FLUID_MATERIALS,
@@ -21,8 +20,6 @@ import {
 import type { Physics } from "../../../engine/src/physics/Physics";
 import type { Entity, ScheduleComp } from "../types";
 import {
-  AREA_CONSTRAINT_BASE_COMPLIANCE,
-  BENDING_BASE_COMPLIANCE,
   MESH_BENDING_BASE_COMPLIANCE,
   CONSTRAINT_BASE_COMPLIANCE,
   MESH_CONSTRAINT_DEFAULT_BREAK,
@@ -319,11 +316,14 @@ function attachChainEndpoints(
 
     constraints.push({
       kind: "distance_constraint",
+      minRatio: 0,
+      maxRatio: 0,
       idxA: endpoint.chainIdx,
       idxB: nearest.index,
       isBoundary: false,
       collidesWithMpm: true,
       isRope: false,
+      oneSided: false,
       restValue: nearest.distance,
       compliance: CONSTRAINT_BASE_COMPLIANCE,
       breakThreshold: 0,
@@ -419,27 +419,6 @@ function ellipsePolygon(
 // Triangulacja + cząstki XPBD + constrainty + render-side trójkąty. Używana przez
 // elementy z `customData.salina.kind === "solid"` i geometrią shape/closed-line.
 
-// Resample obwodu wielokąta na punkty co ~spacing (jak subdivideRing w Mesh.ts): każda krawędź
-// dzielona na ceil(len/spacing) odcinków; pierwszy punkt krawędzi włączony (róg), ostatni nie
-// (= róg następnej krawędzi) → uporządkowana pętla bez duplikatów rogów.
-function resamplePerimeter(
-  poly: { x: number; y: number }[],
-  spacing: number,
-): { x: number; y: number }[] {
-  const out: { x: number; y: number }[] = [];
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i]!;
-    const b = poly[(i + 1) % poly.length]!;
-    const len = Math.hypot(b.x - a.x, b.y - a.y);
-    const segs = Math.max(1, Math.ceil(len / Math.max(spacing, 1e-3)));
-    for (let s = 0; s < segs; s++) {
-      const t = s / segs;
-      out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
-    }
-  }
-  return out;
-}
-
 // Resample otwartej łamanej (rope/łańcuch) co ~spacing, zachowując OBA końce oraz każdy narysowany
 // róg. Każda krawędź dzielona na round(len/spacing) odcinków (start włączony), a na końcu doklejamy
 // ostatni wierzchołek — dzięki temu endpointy (mocowanie do brył) trafiają dokładnie na cząstki.
@@ -462,104 +441,6 @@ function resamplePolyline(
   }
   out.push(pts[pts.length - 1]!);
   return out;
-}
-
-// Tryb "outline": 1 warstwa cząstek po obwodzie, zamknięta pętla distance (i→i+1, ostatni→pierwszy).
-// isBoundary=true → pętla jest powierzchnią kolizyjną (może zamknąć gaz jak skóra balonika). Sama
-// z siebie floppy (brak area/ciśnienia) — zapada się pod grawitacją; z gazem w środku rozdmuchuje się.
-function spawnOutlineLoop(
-  polygon: { x: number; y: number }[],
-  opts: Parameters<typeof spawnSolidMesh>[1],
-  physics: Physics,
-  elementId: string,
-): void {
-  const loop = resamplePerimeter(polygon, opts.polyDensity);
-  if (loop.length < 3) {
-    console.warn(`Excalidraw loader: outline za mały (id=${elementId})`);
-    return;
-  }
-  const matProps = DEFAULT_SOLID_MATERIALS[opts.material];
-  const mass = particleMassFromMaterial(opts.material, opts.radius);
-  const particles: Particle[] = loop.map((pt) => ({
-    kind: "particle",
-    pos: [pt.x, pt.y],
-    prevPos: [pt.x, pt.y],
-    mass,
-    friction: matProps.friction,
-    topoIndex: [0, 0],
-    flags: 0,
-    radius: opts.radius,
-    isStatic: opts.isStatic,
-    material: opts.material,
-    objectId: opts.objectId,
-    collisionGroupId: opts.objectId,
-    wetness: 0,
-    salinity: 0,
-    damage: 0,
-    temp: opts.temp ?? 20,
-  }));
-  const constraints: Constraint[] = [];
-  // "Stiffness ×" działa też na outline (sznurek/balonik) — dzieli compliance pętli.
-  const invStiffness = 1 / Math.max(opts.stiffness ?? 1, 1e-3);
-  // Pętla outline = krawędzie strukturalne (structural OFF → luźne cząstki bez sznurka).
-  if (opts.structuralConstraints !== false) {
-    const n = loop.length;
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n;
-      const a = loop[i]!;
-      const b = loop[j]!;
-      const rest = Math.hypot(a.x - b.x, a.y - b.y);
-      constraints.push({
-        kind: "distance_constraint",
-        idxA: i,
-        idxB: j,
-        isBoundary: true,
-        collidesWithMpm: opts.collidesWithMpm !== false,
-        isRope: false,
-        restValue: rest,
-        compliance: CONSTRAINT_BASE_COMPLIANCE * invStiffness,
-        breakThreshold: opts.breakThreshold,
-        damage: 0,
-        color: 0,
-        broken: false,
-        originalRest: rest,
-        lambda: 0,
-      });
-    }
-  }
-  // Bending: w każdym węźle kąt (prev, i, next) wraca do wartości spawnu → pętla trzyma kształt
-  // (obręcz/drut) zamiast zapadać się jak sznurek. atan2(cross, dot) — konwencja jak solver bending.
-  if (opts.bendingConstraints) {
-    const n = loop.length;
-    for (let i = 0; i < n; i++) {
-      const ia = (i - 1 + n) % n;
-      const ic = (i + 1) % n;
-      const A = loop[ia]!;
-      const B = loop[i]!;
-      const C = loop[ic]!;
-      const ax = A.x - B.x;
-      const ay = A.y - B.y;
-      const cx = C.x - B.x;
-      const cy = C.y - B.y;
-      const angle = Math.atan2(ax * cy - ay * cx, ax * cx + ay * cy);
-      constraints.push({
-        kind: "bending_constraint",
-        idxA: ia,
-        idxB: i,
-        idxC: ic,
-        restValue: angle,
-        originalRest: angle,
-        breakThreshold: opts.breakThreshold,
-        compliance: BENDING_BASE_COMPLIANCE * invStiffness,
-        damage: 0,
-        color: 0,
-        broken: false,
-        lambda: 0,
-      });
-    }
-  }
-  physics.spawnMeshObject({ particles, constraints, faces: [] } as MeshObject);
-  console.debug(`Excalidraw loader: outline id=${elementId} ${opts.material} — pętla ${particles.length} cząstek`);
 }
 
 // Wspólne opcje kształtu meshu z propsów (fill + per-obiekt toggle typów więzów).
@@ -590,286 +471,25 @@ function meshShapeOpts(props: Record<string, unknown>): {
 
 function spawnSolidMesh(
   polygon: { x: number; y: number }[],
-  opts: {
-    material: SolidType;
-    radius: number;
-    polyDensity: number;
-    objectId: number;
-    isStatic: boolean;
-    breakThreshold: number;
-    temp?: number;
-    // Wypełnienie: "solid" pełny grid; "outline" pojedyncza zamknięta pętla-sznurek wzdłuż
-    // obwodu (skóra balonika). "shell" usunięty 2026-07-18.
-    fill?: "solid" | "outline";
-    // Dziury w meshu (world-space, np. z wektoryzacji obrazka) — ignorowane przy fill=outline.
-    holes?: { x: number; y: number }[][];
-    // Mnożnik sztywności per obiekt: dzieli compliance bazowe wszystkich więzów tego mesha.
-    stiffness?: number;
-    // Per-obiekt wł/wył typów więzów (model tkaninowy):
-    //   structural — krótkie krawędzie siatki + CAŁY obwód (kolizje isBoundary);
-    //   shear — diagonale triangulacji + cross-brace (OFF → quady ścinają się jak tkanina);
-    //   area — anty-ścinanie przez pola; bending — kąty po obwodzie (solid) / pętli (outline).
-    structuralConstraints?: boolean;
-    shearConstraints?: boolean;
-    areaConstraints?: boolean;
-    bendingConstraints?: boolean;
-    collidesWithMpm?: boolean;
-  },
+  opts: SolidMeshOptions,
   physics: Physics,
   elementId: string,
 ): void {
-  // createGridMeshFromPolygons klasyfikuje poligon po znaku polygonArea: >0 = outer, <0 = dziura.
-  // Flip horizontal/vertical w excalidraw odwraca kolejność wierzchołków → ujemne pole → poligon
-  // trafia do dziur, brak outera, pusty mesh. Orientujemy TĄ SAMĄ funkcją (polygonArea) na dodatnie
-  // pole, żeby pojedynczy poligon zawsze był traktowany jako outer, niezależnie od nawinięcia.
-  const oriented = orientPolygon(polygon);
-
-  // "outline" to zupełnie inna ścieżka: nie grid, tylko 1 warstwa cząstek po obwodzie w zamkniętej
-  // pętli distance (sznurek). Floppy sam z siebie; z gazem w środku ciśnienie rozdmucha go w balon.
-  if (opts.fill === "outline") {
-    spawnOutlineLoop(oriented, opts, physics, elementId);
+  // Cała geometria/fizyka bryły siedzi w solidMesh.ts (wspólne z edytorem pira);
+  // tu zostaje tylko spawn i log.
+  const mesh = buildSolidMesh(polygon, opts);
+  if (!mesh) {
+    console.warn(
+      opts.fill === "outline"
+        ? `Excalidraw loader: outline za mały (id=${elementId})`
+        : `Excalidraw loader: triangulacja zwróciła 0 punktów (id=${elementId})`,
+    );
     return;
   }
-
-  // Dziury: createGridMeshFromPolygons klasyfikuje po znaku pola (>0 outer, <0 dziura) —
-  // wymuszamy ujemną orientację niezależnie od nawinięcia źródła (import/flip/wektoryzacja).
-  const holePolys = (opts.holes ?? []).map((h) => {
-    const o = orientPolygon(h);
-    return o.slice().reverse();
-  });
-  const mesh = createGridMeshFromPolygons([oriented, ...holePolys], opts.polyDensity);
-  if (mesh.points.length === 0) {
-    console.warn(`Excalidraw loader: triangulacja zwróciła 0 punktów (id=${elementId})`);
-    return;
-  }
-  const matProps = DEFAULT_SOLID_MATERIALS[opts.material];
-  // Lumped vertex mass: każdy trójkąt rozdziela density * area równo na trzy wierzchołki.
-  // Dzięki temu całkowita masa = density * pole mesha i nie zależy od polyDensity ani radius.
-  const vertexMasses = new Array<number>(mesh.points.length).fill(0);
-  for (let i = 0; i < mesh.indices.length; i += 3) {
-    const ia = mesh.indices[i]!;
-    const ib = mesh.indices[i + 1]!;
-    const ic = mesh.indices[i + 2]!;
-    const a = mesh.points[ia]!;
-    const b = mesh.points[ib]!;
-    const c = mesh.points[ic]!;
-    const area = Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) * 0.5;
-    const share = matProps.density * area / 3;
-    vertexMasses[ia] += share;
-    vertexMasses[ib] += share;
-    vertexMasses[ic] += share;
-  }
-
-  // Budujemy jeden MeshObject z lokalnymi indeksami (== indeks mesh.points), a silnik
-  // (spawnMeshObject) remapuje je na globalne + nadaje objectId/collisionGroupId i kolory constraintów.
-  const particles: Particle[] = mesh.points.map((pt, index) => ({
-    kind: "particle",
-    pos: [pt.x, pt.y],
-    prevPos: [pt.x, pt.y],
-    mass: Math.max(vertexMasses[index]!, 1e-8),
-    friction: matProps.friction,
-    topoIndex: [0, 0],
-    flags: 0,
-    radius: opts.radius,
-    isStatic: opts.isStatic,
-    material: opts.material,
-    objectId: opts.objectId,
-    collisionGroupId: opts.objectId,
-    wetness: 0,
-    salinity: 0,
-    damage: 0,
-    temp: opts.temp ?? 20,
-  }));
-
-  // "Stiffness ×" z panelu: dzieli compliance bazowe (większy = sztywniej). Clamp od dołu,
-  // żeby dzielenie nie eksplodowało; 0 nie jest dozwolone (α=0 przez materiał, nie tu).
-  const invStiffness = 1 / Math.max(opts.stiffness ?? 1, 1e-3);
-  const constraints: Constraint[] = [];
-  const seen = new Set<string>();
-  const edgeUseCount = new Map<string, number>();
-  // Dla cross-brace: wewnętrzna krawędź → wierzchołki naprzeciw niej w obu trójkątach.
-  const edgeOpposite = new Map<string, number[]>();
-  for (let i = 0; i < mesh.indices.length; i += 3) {
-    const triangle = [mesh.indices[i], mesh.indices[i + 1], mesh.indices[i + 2]];
-    if (triangle.some((idx) => idx === undefined)) continue;
-    for (let edge = 0; edge < 3; edge++) {
-      const a = triangle[edge]!;
-      const b = triangle[(edge + 1) % 3]!;
-      const key = a < b ? `${a}_${b}` : `${b}_${a}`;
-      edgeUseCount.set(key, (edgeUseCount.get(key) ?? 0) + 1);
-      (edgeOpposite.get(key) ?? edgeOpposite.set(key, []).get(key)!).push(triangle[(edge + 2) % 3]!);
-    }
-  }
-  // Klasyfikacja krawędzi structural vs shear: obwód (edgeUseCount==1) ZAWSZE structural;
-  // wewnętrzne dłuższe niż ~1.25× spacingu to diagonale triangulacji (grid step = polyDensity,
-  // diagonala ≈ 1.41×). Cross-brace'y są shear z definicji (wchodzą przez addShear).
-  const shearLenSq = (1.25 * opts.polyDensity) ** 2;
-  const structuralOn = opts.structuralConstraints !== false;
-  const shearOn = opts.shearConstraints !== false;
-  const addEdge = (am: number, bm: number, forceShear = false) => {
-    const key = am < bm ? `${am}_${bm}` : `${bm}_${am}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    const pa = mesh.points[am]!;
-    const pb = mesh.points[bm]!;
-    const dx = pa.x - pb.x;
-    const dy = pa.y - pb.y;
-    const isShear = forceShear
-      || (edgeUseCount.get(key) !== 1 && dx * dx + dy * dy > shearLenSq);
-    if (isShear ? !shearOn : !structuralOn) return;
-    constraints.push({
-      kind: "distance_constraint",
-      idxA: am,
-      idxB: bm,
-      // Krawędź należąca do jednego trójkąta jest obwodem. Krawędź wspólna dla dwóch
-      // trójkątów pozostaje więzem mechanicznym, ale nie może kolidować z MPM.
-      isBoundary: edgeUseCount.get(key) === 1,
-      collidesWithMpm: opts.collidesWithMpm !== false,
-      isRope: false,
-      restValue: Math.hypot(pa.x - pb.x, pa.y - pb.y),
-      // Baza × Stiffness; GPU domnaża complianceScale/breakScale materiału.
-      compliance: CONSTRAINT_BASE_COMPLIANCE * invStiffness,
-      breakThreshold: opts.breakThreshold,
-      damage: 0,
-      color: 0,
-      broken: false,
-      originalRest: Math.hypot(pa.x - pb.x, pa.y - pb.y),
-      lambda: 0,
-    });
-  };
-
-  const areaOn = opts.areaConstraints !== false;
-
-  // Bending po OBWODZIE mesh'a (jak w outline): checkbox bendingConstraints. Krawędzie brzegowe
-  // (edgeUseCount==1) sklejamy w uporządkowane pętle i w każdym węźle pętli wieszamy bending
-  // constraint (kąt prev–curr–next wraca do spawnu). Usztywnia zginanie samej powierzchni —
-  // uzupełnia cross-brace tam, gdzie diagonale nie wystarczają (długie cienkie belki).
-  if (opts.bendingConstraints) {
-    const nbr = new Map<number, number[]>();
-    for (const [key, count] of edgeUseCount) {
-      if (count !== 1) continue;
-      const [a, b] = key.split("_").map(Number) as [number, number];
-      (nbr.get(a) ?? nbr.set(a, []).get(a)!).push(b);
-      (nbr.get(b) ?? nbr.set(b, []).get(b)!).push(a);
-    }
-    const visited = new Set<number>();
-    for (const [start, ns] of nbr) {
-      if (visited.has(start) || ns.length !== 2) continue;
-      // Idziemy po pętli aż wrócimy do startu; nie-manifold (węzeł o ≠2 sąsiadach) → odrzucamy.
-      const loop: number[] = [start];
-      visited.add(start);
-      let prev = start;
-      let curr = ns[0]!;
-      let closed = false;
-      while (true) {
-        if (curr === start) { closed = true; break; }
-        if (visited.has(curr)) break;
-        loop.push(curr);
-        visited.add(curr);
-        const nn = nbr.get(curr);
-        if (!nn || nn.length !== 2) break;
-        const next = nn[0] === prev ? nn[1]! : nn[0]!;
-        prev = curr;
-        curr = next;
-      }
-      if (!closed || loop.length < 3) continue;
-      for (let k = 0; k < loop.length; k++) {
-        const ia = loop[(k - 1 + loop.length) % loop.length]!;
-        const ib = loop[k]!;
-        const ic = loop[(k + 1) % loop.length]!;
-        const A = mesh.points[ia]!;
-        const B = mesh.points[ib]!;
-        const C = mesh.points[ic]!;
-        const ax = A.x - B.x;
-        const ay = A.y - B.y;
-        const cx = C.x - B.x;
-        const cy = C.y - B.y;
-        // atan2(cross, dot) — ta sama konwencja co solver bending i spawnOutlineLoop.
-        const angle = Math.atan2(ax * cy - ay * cx, ax * cx + ay * cy);
-        constraints.push({
-          kind: "bending_constraint",
-          idxA: ia,
-          idxB: ib,
-          idxC: ic,
-          restValue: angle,
-          originalRest: angle,
-          breakThreshold: opts.breakThreshold,
-          compliance: MESH_BENDING_BASE_COMPLIANCE * invStiffness,
-          damage: 0,
-          color: 0,
-          broken: false,
-          lambda: 0,
-        });
-      }
-    }
-  }
-
-  // Cross-brace (bend springs): dla każdej WEWNĘTRZNEJ krawędzi (wspólnej dla 2 trójkątów)
-  // distance constraint między przeciwległymi wierzchołkami. Bez tego cienki pasek trójkątów
-  // (belka, deska, most) zgina się ZA DARMO: przeguby na wspólnych krawędziach obracają się
-  // nie zmieniając ani długości krawędzi, ani pól — compliance steruje rozciąganiem, nie
-  // zginaniem. Brace zamienia zgięcie w rozciąganie diagonali → belka trzyma linię,
-  // a sztywność zgięciowa dalej skaluje się complianceScale materiału. isBoundary=false
-  // (nie jest powierzchnią kolizyjną — klucz spoza edgeUseCount), breakThreshold jak
-  // krawędzie (pęka razem z meshem). Koszt: ~+50% distance constraints. Grupa: shear.
-  if (shearOn) {
-    for (const [key, opposite] of edgeOpposite) {
-      if (edgeUseCount.get(key) === 2 && opposite.length === 2 && opposite[0] !== opposite[1]) {
-        addEdge(opposite[0]!, opposite[1]!, true);
-      }
-    }
-  }
-
-  for (let i = 0; i < mesh.indices.length; i += 3) {
-    const i0 = mesh.indices[i];
-    const i1 = mesh.indices[i + 1];
-    const i2 = mesh.indices[i + 2];
-    if (i0 === undefined || i1 === undefined || i2 === undefined) continue;
-    if (structuralOn || shearOn) {
-      addEdge(i0, i1);
-      addEdge(i1, i2);
-      addEdge(i2, i0);
-    }
-
-    if (!areaOn) continue;
-    const p0 = mesh.points[i0]!;
-    const p1 = mesh.points[i1]!;
-    const p2 = mesh.points[i2]!;
-    // Signed area (shoelace) — shader też używa signed, więc znak musi się zgadzać
-    // inaczej constraint ciągnie do złej strony i wywraca trójkąt.
-    const restArea = 0.5 * ((p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x));
-    constraints.push({
-      kind: "area_constraint",
-      idxA: i0,
-      idxB: i1,
-      idxC: i2,
-      restValue: restArea,
-      compliance: AREA_CONSTRAINT_BASE_COMPLIANCE * invStiffness,
-      // Area łamie się na WŁASNE odkształcenie pola (względne, w solveConstraints). Bez tego
-      // ocalałe area trzymały rozciągnięte trójkąty jako sztywne "długie linie" po pęknięciu
-      // krawędzi. breakScale materiału auto-gejtuje: szkło pęka łatwo, guma tylko przy ogromnym
-      // rozciągnięciu. Dawniej 0 (nigdy) → zombie-trójkąty.
-      breakThreshold: opts.breakThreshold,
-      damage: 0,
-      color: 0,
-      broken: false,
-      originalRest: restArea,
-      lambda: 0,
-    });
-  }
-
-  const faces = [] as MeshObject["faces"];
-  for (let i = 0; i < mesh.indices.length; i += 3) {
-    const idxA = mesh.indices[i];
-    const idxB = mesh.indices[i + 1];
-    const idxC = mesh.indices[i + 2];
-    if (idxA === undefined || idxB === undefined || idxC === undefined) continue;
-    faces.push({ idxA, idxB, idxC, objectId: opts.objectId, alive: true });
-  }
-  physics.spawnMeshObject({ particles, constraints, faces } as MeshObject);
+  physics.spawnMeshObject(mesh as MeshObject);
   console.debug(
-    `Excalidraw loader: mesh id=${elementId} ${opts.material} — ` +
-      `points=${particles.length}, constraints=${constraints.length}`,
+    `Excalidraw loader: ${opts.fill === "outline" ? "outline" : "mesh"} id=${elementId} ${opts.material} — ` +
+      `points=${mesh.particles.length}, constraints=${mesh.constraints.length}`,
   );
 }
 
@@ -1650,6 +1270,8 @@ function handleLine(
       // Baza; GPU domnaża complianceScale materiału. XPBD niestabilny przy compliance 0.
       constraints.push({
         kind: "distance_constraint",
+        minRatio: 0,
+        maxRatio: 0,
         // Segment liny uczestniczy w kolizjach punkt–segment. Shader pomija własne końce oraz
         // najbliższych sąsiadów topologicznych, ale pozwala zderzać się odległym fragmentom liny.
         idxA: i,
@@ -1657,6 +1279,7 @@ function handleLine(
         isBoundary: true,
         collidesWithMpm: propBool(p, "collidesWithMpm", true),
         isRope: true,
+        oneSided: false,
         restValue: Math.hypot(a[0] - b[0], a[1] - b[1]),
         compliance: CONSTRAINT_BASE_COMPLIANCE * chainInvStiffness,
         breakThreshold: 0,

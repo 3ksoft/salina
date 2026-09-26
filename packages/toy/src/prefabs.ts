@@ -1,4 +1,5 @@
 import { TUNING } from "./tuning";
+import { RAGDOLL_ASPECT } from "./ragdoll";
 
 // Prefaby zabawki: gołe obiekty elementów w formacie, który rozumie loadExcalidrawScene
 // (ten sam customData.salina co stampy z excalidraw library) — ale budowane literałami,
@@ -56,8 +57,8 @@ export const gameareaElement = (): ToyElement =>
   worldEl("rectangle", "gamearea", 0, 0, WORLD_HALF_W * 2, WORLD_HALF_H * 2, salina("gamearea"));
 
 // Globalna grawitacja jako force zone na całą planszę (jak stamp "G" w sandboxie).
-// Trzymana jako encja world → ZoneSystem; tilt telefonu może później mutować accelerationX/Y.
-const gravityElement = (): ToyElement =>
+// Trzymana jako encja world → ZoneSystem; tryby grawitacji (tilt/zero) mutują jej wektor.
+const gravityElement = (g: number): ToyElement =>
   worldEl(
     "rectangle",
     "gravity",
@@ -68,14 +69,14 @@ const gravityElement = (): ToyElement =>
     salina("force", {
       field: "gravity",
       accelerationX: 0,
-      accelerationY: -9.81,
+      accelerationY: -g,
       buoyancy: true,
     }),
   );
 
 /** Scena startowa: pusta plansza + grawitacja. Ściany daje worldBounds (kontakt "rock"). */
-export const initialScene = (): ToyScene => ({
-  elements: [gameareaElement(), gravityElement()],
+export const initialScene = (gravity: number): ToyScene => ({
+  elements: [gameareaElement(), gravityElement(gravity)],
 });
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
@@ -85,9 +86,10 @@ const rand = (a: number, b: number) => a + Math.random() * (b - a);
 // same (solver/driver — w trakcie diagnozy), a duże kształty do multi-toucha muszą przeżyć
 // łapanie dwoma palcami. Zrywanie wróci jako opcja, jak solver będzie stabilny na mobile.
 
-// v1: tylko koło/kwadrat/deska. Balloon+rope wrócą w innej formie (osobna obsługa),
-// diamond wykopany na rzecz planka (decyzja 2026-07-21).
-export type SpawnShape = "circle" | "square" | "plank";
+// Koło/kwadrat/deska + ragdoll. Balloon+rope wrócą w innej formie (osobna obsługa),
+// diamond wykopany na rzecz planka (decyzja 2026-07-21). Ragdoll nie jest elementem
+// excalidraw — spawnuje go spawnRagdoll (spawn.ts), tu ma tylko wymiary do ghosta.
+export type SpawnShape = "circle" | "square" | "plank" | "ragdoll";
 
 /** Wymiary prefaba w world units (rope: w = długość). Losowane RAZ na gest spawnu —
  * ghost-podgląd i faktyczny spawn muszą pokazywać te same wymiary. */
@@ -107,6 +109,10 @@ export const rollDims = (shape: SpawnShape, mpm = false): PrefabDims => {
     }
     case "plank":
       return { w: rand(...D.plank), h: rand(...D.plankThickness) };
+    case "ragdoll": {
+      const h = rand(...TUNING.ragdoll.height);
+      return { w: h * RAGDOLL_ASPECT, h };
+    }
   }
 };
 
@@ -128,6 +134,8 @@ export const spawnPrefab = (
       return worldEl("rectangle", "square", wx, wy, dims.w, dims.h, solid());
     case "plank":
       return worldEl("rectangle", "plank", wx, wy, dims.w, dims.h, solid());
+    case "ragdoll":
+      throw new Error("ragdoll nie jest elementem excalidraw — spawnuje go spawnRagdoll");
   }
 };
 

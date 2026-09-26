@@ -24,6 +24,14 @@ export interface MenuEntry {
   onPick: (variantId?: string) => void;
   /** Toggle (pauza/mute): nie jest "wyborem" — menu nie zwija się po tapnięciu. */
   toggle?: boolean;
+  /** Aktualnie wybrana pozycja (podświetlenie w trybie listy). */
+  active?: () => boolean;
+}
+
+/** Grupa pozycji w trybie listy (jak <optgroup>). */
+export interface MenuGroup {
+  title: string;
+  entries: MenuEntry[];
 }
 
 export interface CornerMenuOpts {
@@ -35,8 +43,13 @@ export interface CornerMenuOpts {
   /** vertical: panel rozwija się kolumną wzdłuż krawędzi pionowej (dolne rogi — ciasno
    * w poziomie), a warianty pozycji idą wtedy poziomo ku środkowi. Default: horizontal. */
   orientation?: "horizontal" | "vertical";
-  /** Rzędy pozycji (materiały mają 4 rzędy-kategorie, reszta 1). */
-  rows: () => MenuEntry[][];
+  /** Rzędy pozycji (siatka ikon). Ignorowane, gdy podane `groups`. */
+  rows?: () => MenuEntry[][];
+  /** Tryb listy — graficzny select z grupami: pod pillem pionowa lista „ikona + nazwa"
+   * z nagłówkami grup. Dla wyborów, których ikona sama nie mówi, co jest czym. */
+  groups?: () => MenuGroup[];
+  /** Nazwa aktywnej pozycji — pill w trybie listy pokazuje ikonę + nazwę. */
+  activeLabel?: () => string;
   /** Zwinięty pill = aktywny stan. */
   activeIcon: () => { icon: string; swatch?: boolean; squash?: boolean };
   /** Przyciski zawsze widoczne obok pilla (pauza). */
@@ -58,6 +71,7 @@ export class CornerMenu {
       `cm-${opts.vertical}`,
       `cm-${opts.orientation ?? "horizontal"}`,
     );
+    if (opts.groups) opts.el.classList.add("cm-list");
     this.render();
   }
 
@@ -111,6 +125,7 @@ export class CornerMenu {
       },
       disabled,
     );
+    base.dataset.id = entry.id;
     if (entry.label) base.title = entry.label;
     // Warianty: kolumna uciekająca od krawędzi (dół → nad bazą dzięki column-reverse w CSS).
     for (const v of entry.variants ?? []) {
@@ -124,10 +139,38 @@ export class CornerMenu {
         },
         disabled,
       );
+      vb.dataset.id = v.id;
       col.appendChild(vb);
     }
     col.appendChild(base);
     return col;
+  }
+
+  private listPanel(groups: MenuGroup[]): HTMLElement {
+    const panel = document.createElement("div");
+    panel.className = "cm-listpanel";
+    for (const group of groups) {
+      const title = document.createElement("div");
+      title.className = "cm-group";
+      title.textContent = group.title;
+      panel.appendChild(title);
+      for (const entry of group.entries) {
+        const disabled = entry.disabled?.() ?? false;
+        const item = this.button(
+          `cm-item${entry.active?.() ? " active" : ""}`,
+          `${iconImg(entry.icon(), entry.squashIcon)}<span>${entry.label ?? entry.id}</span>`,
+          () => {
+            entry.onPick();
+            if (this.opts.collapseOnSelect()) this.collapse();
+            else this.render();
+          },
+          disabled,
+        );
+        item.dataset.id = entry.id;
+        panel.appendChild(item);
+      }
+    }
+    return panel;
   }
 
   private render() {
@@ -135,26 +178,33 @@ export class CornerMenu {
     el.innerHTML = "";
 
     const active = this.opts.activeIcon();
+    const label = this.opts.activeLabel?.();
     const pill = this.button(
-      `cm-pill${active.swatch ? " cm-swatch" : ""}${this.open ? " open" : ""}`,
-      iconImg(active.icon, active.squash),
+      `cm-pill${active.swatch && !label ? " cm-swatch" : ""}${label ? " cm-select" : ""}${this.open ? " open" : ""}`,
+      label
+        ? `${iconImg(active.icon, active.squash)}<span>${label}</span><span class="cm-caret">▾</span>`
+        : iconImg(active.icon, active.squash),
       () => (this.open ? this.collapse() : this.expand()),
     );
     el.appendChild(pill);
 
     for (const p of this.opts.pinned ?? []) {
-      el.appendChild(
-        this.button(`cm-btn cm-pinned`, iconImg(p.icon()), () => {
-          p.onPick();
-          this.render();
-        }),
-      );
+      const pb = this.button(`cm-btn cm-pinned`, iconImg(p.icon()), () => {
+        p.onPick();
+        this.render();
+      });
+      pb.dataset.id = p.id;
+      el.appendChild(pb);
     }
 
     if (!this.open) return;
+    if (this.opts.groups) {
+      el.appendChild(this.listPanel(this.opts.groups()));
+      return;
+    }
     const panel = document.createElement("div");
     panel.className = "cm-panel";
-    for (const row of this.opts.rows()) {
+    for (const row of this.opts.rows?.() ?? []) {
       const rowEl = document.createElement("div");
       rowEl.className = "cm-row";
       for (const entry of row) rowEl.appendChild(this.entryColumn(entry));

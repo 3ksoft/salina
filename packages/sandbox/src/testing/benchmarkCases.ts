@@ -70,6 +70,8 @@ export const BENCHMARK_TESTS: UnitTest[] = [
     const constraints = [
       {
         kind: "distance_constraint",
+        minRatio: 0,
+        maxRatio: 0,
         idxA: 0,
         idxB: 1,
         restValue: 1,

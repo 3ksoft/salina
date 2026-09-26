@@ -14,8 +14,8 @@ let ok = false;
 try {
   const page = await browser.newPage({ viewport: { width: 420, height: 800 } });
   page.on("pageerror", (e) => console.log(`[pageerror] ${e.message}`));
-  await page.goto(base, { waitUntil: "load", timeout: 30000 });
-  await page.waitForSelector("#toolbar button", { timeout: 60000 });
+  await page.goto(`${base}/?seed=full`, { waitUntil: "load", timeout: 30000 });
+  await page.waitForSelector("#cm-tools .cm-pill", { timeout: 60000 });
   await page.waitForTimeout(1500); // woda zdąży opaść na dno
 
   const res = await page.evaluate(async () => {

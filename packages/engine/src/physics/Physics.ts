@@ -922,11 +922,19 @@ export class Physics {
     // z params.worldBounds. Wcześniej zostawało [0,0,0,0] (degeneracja) → wszystkie cząstki
     // clampowane do [-radius,-radius]. Kopiujemy (nie mutujemy współdzielonego Defaults).
     const wb = this.simulation.params.worldBounds;
+    // Domena gridu MPM z zapasem wokół świata. P2G trzyma cząstki 2 komórki od krawędzi
+    // domeny (szablon B-spline), więc domena zaczynająca się dokładnie w rogu świata dawała
+    // martwy pas 1 wu przy lewej i dolnej ścianie (asymetria). Zapas 4 komórki = 2 na szablon
+    // + 1.5 na odsuniętą płaszczyznę ściany MPM (mpm_wall_bounds w helpers.wgsl) + luz.
+    // Świat większy niż domena minus zapas centrujemy.
+    const mpmPad = (4 * S.ENGINE.MPM_DOMAIN) / S.ENGINE.MPM_GRID_RES;
+    const domainAxis = (lo: number, hi: number) =>
+      hi - lo + 2 * mpmPad <= S.ENGINE.MPM_DOMAIN ? lo - mpmPad : (lo + hi - S.ENGINE.MPM_DOMAIN) / 2;
     const state: S.SimulationState = {
       ...S.SimulationStateDefaults,
       dt: subDt,
       worldBounds: [wb[0], wb[1], wb[2], wb[3]] as [number, number, number, number],
-      domainOffset: [wb[0], wb[1]] as [number, number],
+      domainOffset: [domainAxis(wb[0], wb[2]), domainAxis(wb[1], wb[3])] as [number, number],
       mpm_dx: S.ENGINE.MPM_DOMAIN / S.ENGINE.MPM_GRID_RES,
       mpm_invDx: S.ENGINE.MPM_GRID_RES / S.ENGINE.MPM_DOMAIN,
       mpmGridRes: S.ENGINE.MPM_GRID_RES,

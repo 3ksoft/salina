@@ -36,7 +36,7 @@ export const $ = scope({
     y: "au32",
   },
 
-  SdfShape: "'circle' | 'box' | 'rounded_box' | 'capsule' | 'ring' | 'ellipse'| 'rhombus'",
+  SdfShape: "'circle' | 'box' | 'rounded_box' | 'ellipse' | 'rhombus'",
   Sdf: {
     shape: "SdfShape",
     size: ["vec4f", "=", () => [1, 1, 0, 0]],
@@ -105,6 +105,17 @@ export const $ = scope({
     // Odcinek otwartego łańcucha. Solver kolizji używa tej flagi do odfiltrowania kontaktu
     // końcowego segmentu z bryłą mocowania bez wyłączania kolizji całych grup.
     isRope: "boolean = false",
+    // Krawędź jednostronna (tylko z isBoundary): bryła leży po LEWEJ stronie kierunku A→B
+    // (obwód CCW, y w górę), zewnątrz jest po prawej. Kolizja wypycha na zewnątrz także cząstki,
+    // które w tym substepie przeszły za krawędź albo siedzą płytko za nią — dwustronna krawędź
+    // wypycha od najbliższego punktu, więc cząstkę, która przeskoczyła, wciska głębiej w bryłę
+    // (napięta lina przeciągana przez narożnik pustego obwodu terenu).
+    oneSided: "boolean = false",
+    // Luz: dopuszczalny zakres długości jako wielokrotność restValue. 0 = brak granicy z tej
+    // strony; oba 0 = zwykły więz dwustronny. Lina to maxRatio = 1: nie rozciąga się, ale
+    // może zwisać. Wewnątrz zakresu solver nie koryguje i zeruje λ.
+    minRatio: "f32 = 0",
+    maxRatio: "f32 = 0",
     kind: "'distance_constraint'",
   },
 
@@ -122,9 +133,34 @@ export const $ = scope({
     "...": "BaseConstraint",
     kind: "'anchor_constraint'",
     pos: ["vec2f", "=", () => [0, 0]],
+    // Limit impulsu (siła; λ ma jednostkę siła·dt²): palec ciągnący ciężkie ciało ślizga się
+    // zamiast je teleportować. 0 = bez limitu.
+    maxForce: "f32 = 0",
   },
 
-  Constraint: "none | DistanceConstraint | BendingConstraint | AreaConstraint | AnchorConstraint",
+  // Staw A → B (wierzchołek) → C. Kąt liczony tym samym atan2 co bending; restValue to
+  // spoczynkowy kąt i zarazem CEL motoru. minAngle/maxAngle to dopuszczalne wychylenie od
+  // restValue (limit jednostronny do bliższej granicy). Nie dziedziczy po PairConstraint:
+  // staw się nie kruszy — kruszą się kości (distance) obok.
+  AngleConstraint: {
+    "...": "BaseConstraint",
+    kind: "'angle_constraint'",
+    idxB: "u32",
+    idxC: "u32",
+    restValue: "f32 = 0",
+    originalRest: "f32 = 0",
+    minAngle: "f32 = -3.14159265",
+    maxAngle: "f32 = 3.14159265",
+    // Napęd do restValue: 0 = staw bierny. |λ motoru| ≤ motorTorque·dt² (moment, nie siła —
+    // gradient kąta ma jednostkę 1/długość). Własna, celowo miękka podatność: sztywny napęd
+    // skokowo przestawia staw, a Verlet czyta ten skok jako prędkość.
+    motorTorque: "f32 = 0",
+    motorCompliance: "f32 = 0.002",
+    motorLambda: "f32 = 0",
+  },
+
+  Constraint:
+    "none | DistanceConstraint | BendingConstraint | AreaConstraint | AnchorConstraint | AngleConstraint",
 
   Absorber: {
     "...": "Sdf",
@@ -162,7 +198,11 @@ export const $ = scope({
   // vortex = styczny wir wokół środka strefy.
   // radial: siła dośrodkowa ku środkowi strefy (odkurzacz/magnes); znak accelerationX
   // wybiera ssanie (+) vs odpychanie (−). Dodane 2026-07-21 pod vacuum w toy.
-  ForceField: "'cone' | 'force' | 'gravity' | 'radial' | 'vortex'",
+  // drive: serwo prędkości — `force` to prędkość DOCELOWA (wu/s), nie przyspieszenie. Liczone per
+  // cząstka na GPU z jej bieżącej prędkości, więc nadaje się do sterowania postacią: regulator
+  // na CPU widzi stan z opóźnieniem readbacku (pod obciążeniem GPU nawet kilkadziesiąt kroków)
+  // i przy takim opóźnieniu wpada w oscylacje. Tempo: driveGain, limit: driveMaxAccel.
+  ForceField: "'cone' | 'drive' | 'force' | 'gravity' | 'radial' | 'vortex'",
 
   Force: {
     "...": "Sdf",
@@ -175,6 +215,14 @@ export const $ = scope({
     pos: ["vec2f", "=", () => [0, 0]],
     force: ["vec2f", "=", () => [0, 0]],
     enabled: "boolean = true",
+    // 0 = wszystkie cząstki XPBD w kształcie strefy; >0 = tylko cząstki obiektu o tym objectId
+    // (strefa „przypięta" do obiektu: postać, silnik rakiety — nie rusza podłoża pod nim).
+    // MPM nie ma objectId, więc strefa z objectId > 0 go pomija.
+    objectId: "u32 = 0",
+    // Tylko field=drive: Δv = (v_cel − v)·(1 − e^(−driveGain·dt)) na substep (1/s),
+    // |Δv| ≤ driveMaxAccel·dt (wu/s², 0 = bez limitu).
+    driveGain: "f32 = 0",
+    driveMaxAccel: "f32 = 0",
   },
 
   MeshFace: {
@@ -243,6 +291,44 @@ export const $ = scope({
 
   GameObject: "none | Absorber | Heater | Force",
 
+  // --- Sensors ---
+  // Odczyty świata dla gry i edytora: GPU liczy (processSensors.wgsl), CPU czyta co kilka
+  // klatek (Physics.setSensors / onSensorsUpdated). Pola state/count/triggered pisze silnik —
+  // autor ich nie ustawia. `none` to pusty slot bufora, nie treść.
+  RegionSensor: {
+    "...": "Sdf",
+    kind: "'region_sensor'",
+    // Wyłączony sensor nic nie liczy i czyta jako 0 / nie wyzwolony.
+    enabled: "boolean = true",
+    pos: ["vec2f", "=", () => [0, 0]],
+    rotation: "f32 = 0",
+    // Cząstki MPM (woda, gaz) wchodzą do populacji — tylko przy objectId == 0, bo MPM nie
+    // ma objectId.
+    includeMpm: "boolean = false",
+    // Ułamek 0..1, od którego sensor jest `triggered`.
+    threshold: "f32 = 0.5",
+    // 0 = wszystkie cząstki świata; >0 = tylko obiekt o tym id (ułamek po jego cząstkach).
+    objectId: "u32 = 0",
+    // Odczyty: ułamek populacji wewnątrz kształtu, ile sztuk, czy próg przekroczony.
+    state: "f32 = 0",
+    count: "u32 = 0",
+    triggered: "boolean = false",
+  },
+
+  BreakSensor: {
+    kind: "'break_sensor'",
+    enabled: "boolean = true",
+    // 0 = wszystkie kruszalne więzy świata; >0 = więzy obiektu (po objectId cząstki idxA).
+    objectId: "u32 = 0",
+    threshold: "f32 = 0.5",
+    // Odczyty: ułamek zerwanych więzów distance/bending/area, ile zerwanych, próg.
+    state: "f32 = 0",
+    count: "u32 = 0",
+    triggered: "boolean = false",
+  },
+
+  Sensor: "none | RegionSensor | BreakSensor",
+
   MpmParticle: {
     kind: "'mpm_particle'",
     material: "MpmType",
@@ -281,6 +367,7 @@ export const $ = scope({
     enableBendingConstraints: "u32",
     enableAreaConstraints: "u32",
     enableAnchorConstraints: "u32",
+    enableAngleConstraints: "u32",
     worldBounds: "vec4f",
     isPaused: "u32",
     phase: "u32",
@@ -454,16 +541,17 @@ export const SimulationParamsDefaults = {
   enableBendingConstraints: 1,
   enableAreaConstraints: 1,
   enableAnchorConstraints: 1,
-  worldBounds: [-25.6, -51.2, 25.6, 51.2],
+  enableAngleConstraints: 1,
+  worldBounds: [-25.6, -51.2, 25.6, 51.2] as [number, number, number, number],
   isPaused: 0,
   phase: 0,
   dt: 0,
-};
+} satisfies typeof $.SimulationParams.infer;
 
 export const SimulationStateDefaults = {
-  worldBounds: [0, 0, 0, 0],
-  domainOffset: [0, 0],
-  erasePos: [0, 0],
+  worldBounds: [0, 0, 0, 0] as [number, number, number, number],
+  domainOffset: [0, 0] as [number, number],
+  erasePos: [0, 0] as [number, number],
   eraseActive: 0,
   eraseRadiusSq: 0,
   mpm_dx: 0,
@@ -473,5 +561,7 @@ export const SimulationStateDefaults = {
   phase: 0,
   constraintOffset: 0,
   constraintCount: 0,
+  mpmParticleCount: 0,
+  collectSpatialStats: 0,
   dt: 0,
-};
+} satisfies typeof $.SimulationState.infer;

@@ -349,6 +349,46 @@ export const ALL_TESTS: UnitTest[] = [
     assertApprox(dx / dy, 6 / 4, 0.35, "proporcja przemieszczeń odpowiada sumie sił");
   }),
 
+  // drive = serwo prędkości liczone na GPU z bieżącej prędkości cząstki (sterowanie postacią
+  // bez opóźnienia readbacku). `force` to prędkość DOCELOWA.
+  test("2.17 drive: cząstka dąży do prędkości docelowej i jej nie przestrzeliwuje", async (p) => {
+    setParams(p, { damping: 1 });
+    setForce(p, 0, { field: "drive", size: [1e4, 1e4, 0, 0], force: [5, 0], driveGain: 20 });
+    spawnMesh(p, [mkParticle([0, 0])]);
+    const vel = (q: S.Particle) => [(q.pos[0] - q.prevPos[0]) / 0.016, (q.pos[1] - q.prevPos[1]) / 0.016];
+    let maxVx = 0;
+    for (let i = 0; i < 6; i++) {
+      stepN(p, 10);
+      maxVx = Math.max(maxVx, vel((await p.readParticlesBack())[0]!)[0]!);
+    }
+    const [vx, vy] = vel((await p.readParticlesBack())[0]!);
+    assertApprox(vx!, 5, 0.05, "vx po 60 krokach");
+    assertApprox(vy!, 0, 1e-4, "vy (cel ma zerową składową pionową)");
+    assert(maxVx <= 5 + 1e-3, `przestrzał celu: max vx=${maxVx.toFixed(4)}`);
+  }),
+
+  test("2.18 drive z driveMaxAccel rozpędza liniowo z zadanym przyspieszeniem", async (p) => {
+    setParams(p, { damping: 1 });
+    setForce(p, 0, { field: "drive", size: [1e4, 1e4, 0, 0], force: [10, 0], driveGain: 100, driveMaxAccel: 5 });
+    spawnMesh(p, [mkParticle([0, 0])]);
+    stepN(p, 30);
+    const q = (await p.readParticlesBack())[0]!;
+    assertApprox((q.pos[0] - q.prevPos[0]) / 0.016, 5 * 30 * 0.016, 0.05, "vx = a·t przy limicie");
+  }),
+
+  test("2.19 strefa z objectId działa tylko na cząstki tego obiektu", async (p) => {
+    setParams(p, { damping: 1 });
+    spawnMesh(p, [mkParticle([-2, 0])]);
+    spawnMesh(p, [mkParticle([2, 0])]);
+    const target = p.particles[0]!.objectId;
+    assert(target !== p.particles[1]!.objectId, "dwa spawny powinny dostać różne objectId");
+    setForce(p, 0, { size: [1e4, 1e4, 0, 0], force: [0, 3], objectId: target });
+    stepN(p, 30);
+    const rb = await p.readParticlesBack();
+    assert(rb[0]!.pos[1] > 0.1, `cząstka obiektu ${target} powinna ruszyć w górę, y=${rb[0]!.pos[1]}`);
+    assertApprox(rb[1]!.pos[1], 0, 1e-6, "cząstka innego obiektu stoi");
+  }),
+
   test("2.13 force field=vortex wiruje wokół środka (nie dmucha)", async (p) => {
     setParams(p, { damping: 1 });
     // CCW (force.x >= 0). Cząstki po przeciwnych stronach środka muszą ruszyć w PRZECIWNE
@@ -394,27 +434,33 @@ export const ALL_TESTS: UnitTest[] = [
   }),
 
   test("2.8 blok MPM pod grawitacją zachowuje objętość", async (p) => {
-    setParams(p, { worldBounds: [-10, 0, 10, 20] });
-    p.collectSpatialStats = true;
-    setForce(p, 0, {
-      force: [0, -9.81],
-      size: [1e4, 1e4, 0, 0],
-      affectMpm: true,
-      affectXpbd: false,
-    });
-    const particles = [];
     // Parametry odpowiadają loaderowi sandboxa: spacing=0.5, stała masa=0.0225.
-    for (let x = -1; x <= 1; x += 0.5) {
-      for (let y = 3; y <= 5; y += 0.5) {
-        particles.push(mkMpmParticle([x, y], { mass: 0.0225, material: "water" }));
+    const spawnBlock = (shiftX: number) => {
+      setParams(p, { worldBounds: [-10, 0, 10, 20] });
+      setForce(p, 0, {
+        force: [0, -9.81],
+        size: [1e4, 1e4, 0, 0],
+        affectMpm: true,
+        affectXpbd: false,
+      });
+      const particles = [];
+      for (let x = -1; x <= 1; x += 0.5) {
+        for (let y = 3; y <= 5; y += 0.5) {
+          particles.push(mkMpmParticle([x + shiftX, y], { mass: 0.0225, material: "water" }));
+        }
       }
-    }
-    p.spawnMpm(particles);
+      p.spawnMpm(particles);
+      return particles.length;
+    };
+
+    const shifts = [-0.027, -0.013, 0.013, 0.027];
+    p.collectSpatialStats = true;
+    const count = spawnBlock(shifts[0]!);
     p.step(0.016, false);
     const initialStats = await p.readP2gWorkgroupStats();
     assert(initialStats.shared > 0, `typowy blok MPM nie użył shared P2G: ${JSON.stringify(initialStats)}`);
     const activeCells = await p.readMpmActiveCellCount();
-    assert(activeCells > 1 && activeCells <= particles.length, `active MPM cells=${activeCells}`);
+    assert(activeCells > 1 && activeCells <= count, `active MPM cells=${activeCells}`);
     const activeCellIds = await p.readMpmActiveCells();
     assert(activeCellIds.length === activeCells, "active cell list length mismatch");
     assert(
@@ -422,18 +468,38 @@ export const ALL_TESTS: UnitTest[] = [
       "active cell list must be strictly ordered",
     );
     p.collectSpatialStats = false;
-    stepN(p, 239);
-    const rb = await p.readMpmParticlesBack();
-    assertFinite(rb, "2.8");
-    const ys = rb.map((particle) => particle.pos[1]);
-    const xs = rb.map((particle) => particle.pos[0]);
-    const centroidX = rb.reduce((sum, particle) => sum + particle.pos[0], 0) / rb.length;
-    const height = Math.max(...ys) - Math.min(...ys);
-    assert(height > 0.45, `blok MPM zapadł się do cienkiej linii, wysokość=${height}`);
-    assert(
-      Math.abs(centroidX) < 0.5,
-      `symetryczny blok MPM ma poziomy bias, centroidX=${centroidX}, x=[${Math.min(...xs)}, ${Math.max(...xs)}]`,
-    );
+
+    // Bias sprawdzamy na ZESPOLE warunków początkowych, nie na jednym przebiegu. Rozlany blok
+    // rozpada się na krople i chlupocze chaotycznie: który bok dostanie więcej wody, decyduje
+    // numeryczny drobiazg (blok przesunięty o 0.013 wu dawał +0.95 zamiast −1.2), a rozlana
+    // woda zostaje potem po tej stronie przez sekundy — jeden przebieg, nawet uśredniony po
+    // czasie, mierzył fazę chaosu. Systematyczna asymetria (martwy pas przy jednej ścianie)
+    // przesuwa średnią zespołu; chaotyczny rozdział się w niej znosi.
+    const means: number[] = [];
+    let minHeight = Infinity;
+    for (const [i, shift] of shifts.entries()) {
+      if (i > 0) {
+        p.reset();
+        spawnBlock(shift);
+      }
+      stepN(p, i === 0 ? 129 : 130);
+      let sum = 0;
+      let rb = await p.readMpmParticlesBack();
+      for (let sample = 0; ; sample++) {
+        assertFinite(rb, "2.8");
+        sum += rb.reduce((acc, particle) => acc + particle.pos[0], 0) / rb.length;
+        if (sample === 11) break;
+        stepN(p, 10);
+        rb = await p.readMpmParticlesBack();
+      }
+      means.push(sum / 12);
+      const ys = rb.map((particle) => particle.pos[1]);
+      minHeight = Math.min(minHeight, Math.max(...ys) - Math.min(...ys));
+    }
+    const bias = means.reduce((a, b) => a + b, 0) / means.length;
+    console.log(`[TESTS] DIAG 2.8: średni centroidX per przesunięcie ${shifts.map((sh, i) => `${sh}→${means[i]!.toFixed(2)}`).join(", ")}; bias ${bias.toFixed(3)}`);
+    assert(minHeight > 0.45, `blok MPM zapadł się do cienkiej linii, wysokość=${minHeight}`);
+    assert(Math.abs(bias) < 0.5, `symetryczny blok MPM ma poziomy bias: średnia zespołu centroidX=${bias.toFixed(3)}`);
   }),
 
   test("2.8b shared P2G zachowuje masę dla 64 cząstek w jednej komórce", async (p) => {
@@ -821,6 +887,174 @@ export const ALL_TESTS: UnitTest[] = [
       `mesh collision delta powinna być signed i mała, pos=${rb[2]!.pos}`,
     );
     assert(rb[2]!.pos[0] < -0.2, `cząstka powinna zostać wypchnięta w lewo, pos=${rb[2]!.pos}`);
+  }),
+
+  // Krawędź jednostronna: statyczny odcinek A=(5,0) → B=(−5,0); bryła po lewej stronie A→B,
+  // czyli pod spodem (y<0), zewnątrz nad nim. Cząstka spada z prędkością 0.7/substep — w jednym
+  // kroku ląduje 0.1 POD krawędzią. Dwustronna krawędź wypchnęłaby ją od najbliższego punktu,
+  // czyli w dół (głębiej w bryłę); jednostronna musi ją oddać na zewnątrz.
+  test("5.5 jednostronna krawędź wypycha na zewnątrz cząstkę, która przeskoczyła ją w jednym substepie", async (p) => {
+    setParams(p, { damping: 1, collisionIterations: 1, worldBounds: [-20, -20, 20, 20] });
+    const edge = (oneSided: boolean) => {
+      spawnMesh(
+        p,
+        [mkParticle([5, 0], { radius: 0.1, isStatic: true }), mkParticle([-5, 0], { radius: 0.1, isStatic: true })],
+        [mkDistance(0, 1, 10, { isBoundary: true, oneSided })],
+      );
+    };
+    edge(true);
+    spawnMesh(p, [mkParticle([0, 0.6], { radius: 0.1, vel: [0, -0.7] })]);
+    stepN(p, 12);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.5");
+    assert(rb[2]!.pos[1] > 0, `cząstka powinna zostać nad krawędzią, y=${rb[2]!.pos[1].toFixed(3)}`);
+    assert(rb[2]!.pos[1] < 0.5, `bez odbicia w kosmos, y=${rb[2]!.pos[1].toFixed(3)}`);
+
+    // Kontrola: ta sama scena z dwustronną krawędzią tuneluje — test mierzy to, co naprawiamy.
+    p.reset();
+    setParams(p, { damping: 1, collisionIterations: 1, worldBounds: [-20, -20, 20, 20] });
+    edge(false);
+    spawnMesh(p, [mkParticle([0, 0.6], { radius: 0.1, vel: [0, -0.7] })]);
+    stepN(p, 12);
+    const rb2 = await p.readParticlesBack();
+    assert(rb2[2]!.pos[1] < 0, `dwustronna krawędź miała przepuścić cząstkę, y=${rb2[2]!.pos[1].toFixed(3)}`);
+  }),
+
+  test("5.6 jednostronna krawędź nie ściąga cząstki leżącej głęboko w bryle", async (p) => {
+    setParams(p, { damping: 1, collisionIterations: 1, worldBounds: [-20, -20, 20, 20] });
+    spawnMesh(
+      p,
+      [mkParticle([5, 0], { radius: 0.1, isStatic: true }), mkParticle([-5, 0], { radius: 0.1, isStatic: true })],
+      [mkDistance(0, 1, 10, { isBoundary: true, oneSided: true })],
+    );
+    // Np. przeciwna strona ściany: 1.0 pod krawędzią (> 2·minDist), bez ruchu.
+    spawnMesh(p, [mkParticle([0, -1], { radius: 0.1 })]);
+    stepN(p, 12);
+    const rb = await p.readParticlesBack();
+    assertPos(rb[2]!.pos, [0, -1], 1e-4, "cząstka głęboko w bryle zostaje na miejscu");
+  }),
+
+  test("5.8 jednostronna krawędź podpiera cząstkę z zewnątrz jak zwykła krawędź", async (p) => {
+    setParams(p, { damping: 1, collisionIterations: 1, worldBounds: [-20, -20, 20, 20] });
+    setGlobalForce(p, [0, -9.81]);
+    spawnMesh(
+      p,
+      [mkParticle([5, 0], { radius: 0.1, isStatic: true }), mkParticle([-5, 0], { radius: 0.1, isStatic: true })],
+      [mkDistance(0, 1, 10, { isBoundary: true, oneSided: true })],
+    );
+    spawnMesh(p, [mkParticle([0, 1], { radius: 0.1 })]);
+    stepN(p, 120);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.8");
+    assertApprox(rb[2]!.pos[1], 0.2, 0.05, "cząstka leży na krawędzi (y ≈ minDist)");
+  }),
+
+  // Segment liny (0,0) → (4,0) nad statycznym punktem (jak narożnik terenu) w (2,−0.5), r=0.2;
+  // lina opada 0.7/substep, więc w jednym kroku ląduje 0.2 POD punktem (minDist 0.3). Sam test
+  // odległości wypchnąłby ją od punktu, czyli dalej w dół — lina przeskoczyłaby narożnik.
+  test("5.9 statyczny punkt nie przechodzi przez segment liny (test przejścia)", async (p) => {
+    const scene = (isRope: boolean) => {
+      setParams(p, { damping: 1, collisionIterations: 1, worldBounds: [-20, -20, 20, 20] });
+      spawnMesh(p, [mkParticle([2, -0.5], { radius: 0.2, isStatic: true })]);
+      spawnMesh(
+        p,
+        [mkParticle([0, 0], { radius: 0.1, vel: [0, -0.7] }), mkParticle([4, 0], { radius: 0.1, vel: [0, -0.7] })],
+        [mkDistance(0, 1, 4, { isBoundary: true, isRope, maxRatio: 1 })],
+      );
+      stepN(p, 12);
+    };
+    scene(true);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.9");
+    for (const i of [1, 2]) {
+      assert(rb[i]!.pos[1] > -0.6, `lina powinna zostać nad punktem, y=${rb[i]!.pos[1].toFixed(3)}`);
+      assert(rb[i]!.pos[1] < 0.5, `bez odbicia w kosmos, y=${rb[i]!.pos[1].toFixed(3)}`);
+    }
+
+    // Kontrola: ten sam segment bez isRope (sam test odległości) przeskakuje punkt.
+    p.reset();
+    scene(false);
+    const rb2 = await p.readParticlesBack();
+    assert(rb2[1]!.pos[1] < -0.5, `bez testu przejścia segment miał przeskoczyć punkt, y=${rb2[1]!.pos[1].toFixed(3)}`);
+  }),
+
+  test("5.10 lina mijająca statyczny punkt za końcem segmentu nie jest traktowana jak przejście", async (p) => {
+    setParams(p, { damping: 1, collisionIterations: 1, worldBounds: [-20, -20, 20, 20] });
+    // Punkt 1 wu za końcem B — lina opadając zmienia jego stronę prostej AB, ale go nie mija.
+    spawnMesh(p, [mkParticle([5, -0.5], { radius: 0.1, isStatic: true })]);
+    spawnMesh(
+      p,
+      [mkParticle([0, 0], { radius: 0.1, vel: [0, -0.7] }), mkParticle([4, 0], { radius: 0.1, vel: [0, -0.7] })],
+      [mkDistance(0, 1, 4, { isBoundary: true, isRope: true, maxRatio: 1 })],
+    );
+    stepN(p, 4);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.10");
+    for (const i of [1, 2]) assert(rb[i]!.pos[1] < -1.5, `lina powinna swobodnie opaść, y=${rb[i]!.pos[1].toFixed(3)}`);
+    assertApprox(rb[2]!.pos[0], 4, 1e-3, "bez odchylenia w bok");
+  }),
+
+  // Segment liny ze statycznym końcem A (kotwica) obraca się w dół i przechodzi przez statyczny punkt
+  // tuż przy A (u ≈ 0.23). Wypchnięcie obracałoby segment wokół A i lekki koniec B dostawałby korektę
+  // ~ penetracja/u — kilkakrotnie większą niż jego ruch; w grze nić przy kotwicy wylatywała w kosmos.
+  // Wypchnięcie (tylko do linii punktu, z ograniczoną dźwignią) nie może wyrzucić końca.
+  test("5.12 przejście statycznego punktu tuż przy kotwicy liny nie wyrzuca jej końca", async (p) => {
+    setParams(p, { damping: 1, collisionIterations: 3, worldBounds: [-20, -20, 20, 20] });
+    spawnMesh(p, [mkParticle([0.3, -0.35], { radius: 0.2, isStatic: true })]);
+    spawnMesh(
+      p,
+      [mkParticle([0, 0], { radius: 0.1, isStatic: true }), mkParticle([2, 0], { radius: 0.1, mass: 0.01, vel: [0, -0.6] })],
+      [mkDistance(0, 1, 2, { isBoundary: true, isRope: true, maxRatio: 1 })],
+    );
+    for (let s = 0; s < 6; s++) {
+      p.step(0.016, false);
+      const rb = await p.readParticlesBack();
+      assertFinite(rb, "5.12");
+      const b = rb[2]!;
+      const v = Math.hypot(b.pos[0] - b.prevPos[0], b.pos[1] - b.prevPos[1]);
+      assert(v <= 0.65, `koniec liny nie może przyspieszyć ponad swój ruch, przesunięcie/substep=${v.toFixed(3)} (krok ${s})`);
+      // Lina zatrzymuje się na punkcie (kąt −49°) — nie przechodzi pod niego.
+      assert(Math.atan2(b.pos[1], b.pos[0]) > -1.0, `lina przeszła przez punkt, B=${b.pos.map((x) => x.toFixed(2))}`);
+    }
+  }),
+
+  // Lina opada skosem na statyczny punkt: przejście wypycha ją wzdłuż normalnej, ale ruch wzdłuż
+  // segmentu zostaje — lina ślizga się po narożniku. (Cofanie końców po drodze z substepu zabijało
+  // też ten ruch i nić naciągnięta na narożnik zamierała w powietrzu.)
+  test("5.13 lina przechodząca przez statyczny punkt zachowuje ruch wzdłuż segmentu", async (p) => {
+    setParams(p, { damping: 1, collisionIterations: 1, worldBounds: [-20, -20, 20, 20] });
+    spawnMesh(p, [mkParticle([2, 0], { radius: 0.2, isStatic: true })]);
+    spawnMesh(
+      p,
+      [mkParticle([0, 0.35], { radius: 0.1, vel: [0.2, -0.5] }), mkParticle([4, 0.35], { radius: 0.1, vel: [0.2, -0.5] })],
+      [mkDistance(0, 1, 4, { isBoundary: true, isRope: true, maxRatio: 1 })],
+    );
+    p.step(0.016, false);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.13");
+    for (const i of [1, 2]) {
+      const vx = rb[i]!.pos[0] - rb[i]!.prevPos[0];
+      assertApprox(vx, 0.2, 0.02, `ruch wzdłuż segmentu zachowany (cząstka ${i})`);
+      assert(rb[i]!.pos[1] > -0.1, `lina powinna zostać nad punktem, y=${rb[i]!.pos[1].toFixed(3)}`);
+    }
+  }),
+
+  // Test przejścia liny działa tylko dla punktów STATYCZNYCH (narożniki terenu, kotwice). Dla
+  // dynamicznych (inne liny, ciała) sumowane pełne korekty wielu kontaktów przestrzeliwały: dwie
+  // lekkie nici zaczepione o siebie albo ciało pchane przez nić eksplodowały (tysiące wu/substep).
+  // Dynamiczna cząstka przelatująca przez segment liny zachowuje się jak przed testem przejścia.
+  test("5.11 dynamiczna cząstka nie dostaje testu przejścia przez linę (tylko statyczne punkty)", async (p) => {
+    setParams(p, { damping: 1, collisionIterations: 1, worldBounds: [-20, -20, 20, 20] });
+    spawnMesh(
+      p,
+      [mkParticle([0, 0], { radius: 0.1, isStatic: true }), mkParticle([4, 0], { radius: 0.1, isStatic: true })],
+      [mkDistance(0, 1, 4, { isBoundary: true, isRope: true, maxRatio: 1 })],
+    );
+    spawnMesh(p, [mkParticle([2, 0.6], { radius: 0.1, vel: [0, -0.7] })]);
+    stepN(p, 4);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.11");
+    assert(rb[2]!.pos[1] < -0.5, `cząstka dynamiczna miała przelecieć jak dawniej, y=${rb[2]!.pos[1].toFixed(3)}`);
   }),
 
   test("5.4 MPM nie przenika przez statyczną krawędź XPBD", async (p) => {

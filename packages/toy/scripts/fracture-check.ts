@@ -57,6 +57,7 @@ const probeFn = async () => {
     broken,
     total,
     gpuParticles: alloc.particleCount as number,
+    mpm: e.physics.mpmParticleCount as number,
     decodeError,
   };
 };
@@ -75,7 +76,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 420, height: 800 } });
   page.on("pageerror", (e) => fail(`pageerror: ${e.message}`));
   await page.goto(`${base}/?scene=box&res=3&bt=50`, { waitUntil: "load", timeout: 30000 });
-  await page.waitForSelector("#cm-tools button", { timeout: 60000 });
+  await page.waitForSelector("#cm-tools .cm-pill", { timeout: 60000 });
   await page.waitForTimeout(1000); // kostka osiada
   await page.evaluate(() => {
     const e: any = (window as any).engine;
@@ -136,22 +137,34 @@ try {
   const page2 = await browser.newPage({ viewport: { width: 420, height: 800 } });
   page2.on("pageerror", (e) => fail(`pageerror: ${e.message}`));
   await page2.goto(`${base}/?scene=box&res=6&bt=1&y=15`, { waitUntil: "load", timeout: 30000 });
-  await page2.waitForSelector("#cm-tools button", { timeout: 60000 });
+  await page2.waitForSelector("#cm-tools .cm-pill", { timeout: 60000 });
 
+  // Licznik `broken` żyje chwilę: przy całkowitym rozpadzie osierocone cząstki idą do MPM
+  // razem z constraintami (con → 0), więc przy szybkim upadku (g=26) rzadkie próbkowanie
+  // przegapia pik. Stąd gęste próbki i drugi dowód rozpadu: ubytek constraintów + nowe MPM.
   let maxBroken = 0;
-  for (let i = 0; i < 20; i++) {
-    await page2.waitForTimeout(300);
+  let startTotal = -1;
+  let minTotal = Infinity;
+  let maxMpm = 0;
+  for (let i = 0; i < 40; i++) {
+    await page2.waitForTimeout(150);
     const s = await page2.evaluate(probeFn);
     if (s.decodeError) {
-      fail(`shatter: korupcja particles (t=${(i * 0.3).toFixed(1)}s): ${s.decodeError}`);
+      fail(`shatter: korupcja particles (t=${(i * 0.15).toFixed(2)}s): ${s.decodeError}`);
       break;
     }
+    if (startTotal < 0) startTotal = s.total;
+    minTotal = Math.min(minTotal, s.total);
+    maxMpm = Math.max(maxMpm, s.mpm);
     maxBroken = Math.max(maxBroken, s.broken);
   }
+  const transmuted = minTotal < startTotal && maxMpm > 0;
   const lost2 = await deviceLost(page2);
   if (lost2) fail(`shatter: device lost: ${lost2}`);
-  if (maxBroken === 0) fail("shatter: nic nie pękło — scena repro nie zadziałała");
-  console.log(`shatter: peak broken ${maxBroken}, device OK, dekodowanie czyste`);
+  if (maxBroken === 0 && !transmuted) fail("shatter: nic nie pękło — scena repro nie zadziałała");
+  console.log(
+    `shatter: peak broken ${maxBroken}, con ${startTotal}→${minTotal}, mpm ${maxMpm}, device OK, dekodowanie czyste`,
+  );
 
   console.log(ok ? "✓ fracture OK" : "✗ fracture FAILED");
 } finally {

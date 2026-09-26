@@ -34,7 +34,15 @@ fn applyZonesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var i = 0u; i < SIMULATION_FORCES_LEN; i++) {
         let f = unpack_game_object_as_force(simulation.forces[i]);
         if (f.enabled == 0u || f.affectMpm == 0u) { continue; }
-        
+        // MPM nie ma objectId — strefa przypięta do obiektu XPBD go nie dotyczy.
+        if (f.objectId != 0u) { continue; }
+        if (f.field == ForceField_drive) {
+            if (sdfInside(pt.pos, f.pos, f.rotation, f.shape, f.size)) {
+                pt.vel += driveDeltaV(pt.vel, f, state.dt);
+            }
+            continue;
+        }
+
         let mat = simulation.materials[min(pt.material, SIMULATION_MATERIALS_LEN - 1u)];
         let base_dv = applyForceField(pt.pos, f);
         let is_gas = mat.phase == MaterialPhase_gas;

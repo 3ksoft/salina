@@ -231,10 +231,16 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     viscosity: 0.0,          // Ciało sypkie nie ma lepkości płynnej
     latentHeat: 0.0,
     gasExpansion: 0,
-    shearModulus: 20,
-    yieldStrength: 2,
+    // Sypkość z Druckera–Pragera (mpmP2g/mpmG2p): granica = kohezja + √2·friction·docisk.
+    // friction = tan φ, ale na grubym gridzie (kupka ~6 komórek) numeryczny kąt wychodzi
+    // niższy niż atan(μ): 0.9 daje zmierzone ~31° przy zawaleniu kolumny (granular-check),
+    // ~22° po zrzucie z wysoka (rozbryzg). Moduł ścinania musi być duży względem
+    // naprężeń w kupce (~ρ·g·h ≈ 350), inaczej przed płynięciem żwir trzęsie się jak galareta
+    // (przy 20 odkształcenie sprężyste sięgało kilkuset %). Kohezja prawie zero — suchy żwir.
+    shearModulus: 400,
+    yieldStrength: 0.5,
     plasticFlow: 0.9,
-    friction: 0.35,
+    friction: 0.9,
   },
   junk: {
     // Zniszczone metale / twarde śmieci
@@ -242,7 +248,10 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     blend: 0.7,
     bulkModulus: 2000,
     gamma: 8,
-    negativePressureScale: 0.3,
+    // Granulat o bardzo wysokim tarciu (poszarpane kawałki zahaczają o siebie), ale BEZ kleju:
+    // przy rozciąganiu 0.3 i kohezji 70 zrzucony złom rozlewał się w placek i już się nie
+    // usypywał (kąt ~15°), a postawiony stał ścianą pod 56°.
+    negativePressureScale: 0.05,
     pressureMultMax: 10,
     density: 5.0,            // Średnia gęstość złomu stalowo-aluminiowego
     conductivity: 15.0,
@@ -251,9 +260,9 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     latentHeat: 0.0,
     gasExpansion: 0,
     shearModulus: 700,
-    yieldStrength: 70,
-    plasticFlow: 0.45,
-    friction: 0.7,
+    yieldStrength: 8,
+    plasticFlow: 0.9,
+    friction: 1.0,
   },
   splinter: {
     // Drzazgi i odpadki drewniane
@@ -261,7 +270,9 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     blend: 0.7,
     bulkModulus: 800,
     gamma: 4,
-    negativePressureScale: 0.1,
+    // Drzazgi zahaczają o siebie (wysokie tarcie), ale nie kleją się: przy 0.1 rozciągania
+    // i kohezji 20 kupka stała kolumną pod kątem ~70°.
+    negativePressureScale: 0.02,
     pressureMultMax: 5,
     density: 0.8,            // Drewno unosi się na wodzie (gęstość < 1.0)
     conductivity: 0.15,
@@ -270,8 +281,10 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     latentHeat: 0.0,
     gasExpansion: 0,
     shearModulus: 180,
-    yieldStrength: 20,
-    plasticFlow: 0.65,
+    yieldStrength: 3,
+    // Pełniejsza projekcja plastyczna: przy 0.65 nadmiar odkształcenia zostawał w pamięci
+    // sprężystej i kupka długo pełzła.
+    plasticFlow: 0.9,
     friction: 0.65,
   },
   oil: {

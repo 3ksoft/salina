@@ -13,7 +13,11 @@ const root = resolve(here, "..");
 const output = resolve(root, "src/render.artifact.generated.ts");
 const reportOutput = resolve(root, "dist/render.report.html");
 
-const include = await readFile(resolve(root, "src/shaders/render.include.wgsl"), "utf8");
+// Bryły (paleta, tekstury, kontur) w osobnym pliku, doklejane do wspólnego include'a.
+const include = [
+  await readFile(resolve(root, "src/shaders/render.include.wgsl"), "utf8"),
+  await readFile(resolve(root, "src/shaders/render.solid.wgsl"), "utf8"),
+].join("\n");
 const fieldInclude = await readFile(resolve(root, "src/shaders/render.field.wgsl"), "utf8");
 const { engine } = defineRenderer(include, fieldInclude);
 const artifact = engine.serialize(engine.link());

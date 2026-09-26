@@ -88,8 +88,35 @@ fn mpm_tait_pressure(bulk: f32, gamma: f32, negScale: f32, multMax: f32, J: f32,
     return clamp(pressure, -bulk, bulk * multMax);
 }
 
+// Ściany świata widziane przez MPM. Grid zatrzymuje MPM skórką 2 komórek przed ścianą
+// (mpmGridSolve), a na ten dystans skalibrowana jest kotwica gęstości wody (test 9.1 —
+// skórka 1 komórki psuła prądy przyścienne). Zamiast ruszać kalibrację, cały układ
+// (skórka, clamp cząstek, kotwica, tarcie) liczy się od płaszczyzny odsuniętej o 1.5 komórki
+// NA ZEWNĄTRZ: MPM zatrzymuje się ~0.5 komórki od widocznej ściany, a nie 2 komórki przed
+// nią (niewidzialna półka nad podłogą). XPBD dalej zderza się z prawdziwą ścianą.
+fn mpm_wall_bounds(wb: vec4<f32>, dx: f32) -> vec4<f32> {
+    let e = MPM_WALL_OUTSET_CELLS * dx;
+    return wb + vec4<f32>(-e, -e, e, e);
+}
+
+// Serwo prędkości strefy field=drive (zmiana prędkości na substep). Wołający sprawdza kształt
+// i objectId — tu tylko prawo sterowania. Wykładnicze dążenie jest stabilne dla każdego
+// driveGain·dt (nigdy nie przestrzeli celu), limit ogranicza przyspieszenie.
+fn driveDeltaV(vel: vec2<f32>, f: Force, dt: f32) -> vec2<f32> {
+    let k = 1.0 - exp(-max(f.driveGain, 0.0) * dt);
+    var dv = (f.force - vel) * k;
+    if (f.driveMaxAccel > 0.0) {
+        let lim = f.driveMaxAccel * dt;
+        let l = length(dv);
+        if (l > lim) { dv = dv * (lim / l); }
+    }
+    return dv;
+}
+
 fn applyForceField(pos: vec2<f32>, f: Force) -> vec2<f32> {
     let state = unpack_words_to_simulation_state(state_raw);
+    // drive potrzebuje prędkości cząstki — obsługuje go wołający przez driveDeltaV.
+    if (f.field == ForceField_drive) { return vec2<f32>(0.0); }
     let f_len = length(f.force);
     if (f_len < 1e-5) { return vec2<f32>(0.0); }
 

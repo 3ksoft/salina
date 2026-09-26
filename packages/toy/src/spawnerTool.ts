@@ -6,6 +6,7 @@
 // na gest (rollDims), skala pinch persystentna per kształt.
 import type { Renderable } from "../../renderer/src/core/Renderer";
 import { type PrefabDims, rollDims, type SpawnShape } from "./prefabs";
+import { ragdollOutlines } from "./ragdoll";
 import { TUNING } from "./tuning";
 
 export type SpawnerState = "idle" | "spawning" | "resize";
@@ -143,6 +144,12 @@ export class SpawnerTool {
           width: 0.18,
           color: line,
         });
+        break;
+      }
+      case "ragdoll": {
+        for (const points of ragdollOutlines(x, y, h * 2)) {
+          out.push({ id: id++, kind: "line", points, closed: true, width: 0.14, color: line });
+        }
         break;
       }
     }

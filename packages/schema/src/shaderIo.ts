@@ -11,7 +11,7 @@
 import { location } from "@sandblaster/core";
 
 const IO_TYPES = ["vec2f", "vec3f", "vec4f", "u32", "f32"] as const;
-const IO_INDICES = [0, 1, 2, 3, 4] as const;
+const IO_INDICES = [0, 1, 2, 3, 4, 5, 6, 7] as const;
 
 /** `l<i>_<typ>` — zwykły varying, `f<i>_<typ>` — z `@interpolate(flat)`. */
 export const SHADER_IO: Record<string, unknown> = {};

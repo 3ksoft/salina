@@ -88,16 +88,19 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     var boundary_is_xpbd = false;
     let grid_pos = vec2<f32>(gx, gy);
 
+    let wall = mpm_wall_bounds(state.worldBounds, state.mpm_dx);
     let world_distances = vec4<f32>(
-        gx - state.worldBounds.x,
-        state.worldBounds.z - gx,
-        gy - state.worldBounds.y,
-        state.worldBounds.w - gy,
+        gx - wall.x,
+        wall.z - gx,
+        gy - wall.y,
+        wall.w - gy,
     );
     // The particle centre is clamped one physical particle radius before the wall,
-    // while the quadratic transfer has a 1.5-cell support. A two-cell contact skin
-    // lets the grid see that constraint before the emergency particle projection.
-    // It is expressed as a shifted SDF, not as a second axis-specific BC path.
+    // while the quadratic transfer has a 1.5-cell support, so the grid needs a contact
+    // skin to see the wall before the emergency particle projection. It is expressed as
+    // a shifted SDF, not as a second axis-specific BC path.
+    // Two cells, measured from the outset MPM wall plane (mpm_wall_bounds) — the fluid
+    // density anchor is calibrated for this stand-off (test 9.1).
     let world_contact_skin = 2.0 * state.mpm_dx;
     minD = world_distances.x - world_contact_skin;
     bestN = vec2<f32>(1.0, 0.0);

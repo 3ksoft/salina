@@ -58,6 +58,10 @@ export class Renderer {
   showStructuralDegree = false;
   // Podświetl distance-constrainty z isBoundary (brzeg meshu kolidujący z MPM) na magenta.
   showBoundaries = false;
+  // Wygląd „gry" (toy): kontur brył po brzegowych constraintach + bez kropek cząstek meshy.
+  // Sandbox zostaje przy widoku debugowym (oba false).
+  showOutline = false;
+  hideMeshParticles = false;
 
   private currentVp = new Float32Array(16);
   private viewportWidth = 0;
@@ -281,6 +285,8 @@ export class Renderer {
     showParticles?: boolean;
     showStructuralDegree?: boolean;
     showBoundaries?: boolean;
+    showOutline?: boolean;
+    hideMeshParticles?: boolean;
   }) {
     if (opts.showConstraints !== undefined) this.showConstraints = opts.showConstraints;
     if (opts.showObjects !== undefined) this.showObjects = opts.showObjects;
@@ -290,6 +296,8 @@ export class Renderer {
     if (opts.showStructuralDegree !== undefined)
       this.showStructuralDegree = opts.showStructuralDegree;
     if (opts.showBoundaries !== undefined) this.showBoundaries = opts.showBoundaries;
+    if (opts.showOutline !== undefined) this.showOutline = opts.showOutline;
+    if (opts.hideMeshParticles !== undefined) this.hideMeshParticles = opts.hideMeshParticles;
     this.writeRenderParams();
   }
 
@@ -314,7 +322,8 @@ export class Renderer {
           (this.showObjects ? 2 : 0) |
           (this.showTriangles ? 4 : 0) |
           (this.showStructuralDegree ? 8 : 0) |
-          (this.showBoundaries ? 16 : 0),
+          (this.showBoundaries ? 16 : 0) |
+          (this.hideMeshParticles ? 32 : 0),
       } as S.RenderParams,
       new DataView(buf),
       0,
@@ -413,6 +422,11 @@ export class Renderer {
           if (this.showTriangles && this.physics.meshFaceCount > 0) {
             pass.setPipeline(this.programs.meshTriangles);
             pass.draw(this.physics.meshFaceCount * 3, 1, 0, 0);
+          }
+          // Kontur na wierzchu wypełnienia: pół grubości na zewnątrz, pół na rancie.
+          if (this.showOutline && this.physics.constraintCount > 0) {
+            pass.setPipeline(this.programs.outline);
+            pass.draw(6, this.physics.constraintCount, 0, 0);
           }
           if ((this.showConstraints || this.showBoundaries) && this.physics.constraintCount > 0) {
             // 3 line-list segmenty na instancję: area pokazuje AB/BC/CA, bending AB/BC,

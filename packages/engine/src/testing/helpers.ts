@@ -70,6 +70,11 @@ export interface DistanceOpts {
   /** Luz jako wielokrotność rest (0 = brak granicy z tej strony). */
   minRatio?: number;
   maxRatio?: number;
+  /** Krawędź kolizyjna (punkt–odcinek); oneSided: bryła po lewej stronie A→B. */
+  isBoundary?: boolean;
+  oneSided?: boolean;
+  /** Segment liny (dwustronny, z testem przejścia punktu przez segment). */
+  isRope?: boolean;
 }
 
 export function mkDistance(
@@ -82,9 +87,10 @@ export function mkDistance(
     kind: "distance_constraint",
     idxA,
     idxB,
-    isBoundary: false,
+    isBoundary: o.isBoundary ?? false,
     collidesWithMpm: true,
-    isRope: false,
+    isRope: o.isRope ?? false,
+    oneSided: o.oneSided ?? false,
     minRatio: o.minRatio ?? 0,
     maxRatio: o.maxRatio ?? 0,
     restValue,
@@ -244,6 +250,9 @@ export interface ForceOpts {
   affectXpbd?: boolean;
   buoyancy?: boolean;
   enabled?: boolean;
+  objectId?: number;
+  driveGain?: number;
+  driveMaxAccel?: number;
 }
 
 /** Ustawia pojedynczy slot force-zone w Simulation. */
@@ -260,6 +269,9 @@ export function setForce(p: Physics, slot: number, o: ForceOpts): void {
     affectXpbd: o.affectXpbd ?? true,
     buoyancy: o.buoyancy ?? false,
     enabled: o.enabled ?? true,
+    objectId: o.objectId ?? 0,
+    driveGain: o.driveGain ?? 0,
+    driveMaxAccel: o.driveMaxAccel ?? 0,
   };
   p.markSimulationDirty();
 }

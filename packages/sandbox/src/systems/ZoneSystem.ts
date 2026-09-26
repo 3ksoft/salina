@@ -74,6 +74,9 @@ export class ZoneSystem extends BaseSystem {
         affectXpbd: f.affectXpbd,
         buoyancy: f.buoyancy ?? f.field === "gravity",
         enabled: true,
+        objectId: f.objectId ?? 0,
+        driveGain: f.driveGain ?? 0,
+        driveMaxAccel: f.driveMaxAccel ?? 0,
       };
     }
 

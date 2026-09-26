@@ -12,9 +12,20 @@ import {
   WORLD_HALF_H,
   WORLD_HALF_W,
 } from "./prefabs";
-import { explode, setNextObjectId, spawnBoxDirect, spawnMpmBlob, spawnSolid, spawnWater } from "./spawn";
+import {
+  clearBlasts,
+  explode,
+  type RagdollHandle,
+  setNextObjectId,
+  spawnBoxDirect,
+  spawnMpmBlob,
+  spawnRagdoll,
+  spawnSolid,
+  spawnWater,
+  tickBlasts,
+} from "./spawn";
 import { type GrabHandle, startGrab } from "./grab";
-import type { MpmType, SolidType } from "../../engine/src/util";
+import { type MpmType, type SolidType, serializeSolidType } from "../../engine/src/util";
 import type { Entity } from "../../sandbox/src/types";
 import {
   attachEngine,
@@ -28,8 +39,10 @@ import { CornerMenu } from "./cornerMenu";
 import { TUNING } from "./tuning";
 import type { Renderable } from "../../renderer/src/core/Renderer";
 import { Soundblaster } from "./audio/Soundblaster";
+import { TiltSensor } from "./tilt";
+import { Juice } from "./juice";
 
-type Tool = "grab" | "spawn" | "water" | "heat" | "bomb";
+type Tool = "grab" | "spawn" | "water" | "heat" | "bomb" | "tornado" | "magnet";
 type GravityMode = "down" | "tilt" | "zero";
 
 const appEl = document.getElementById("app")!;
@@ -39,6 +52,8 @@ const errorEl = document.getElementById("error")!;
 let tool: Tool = "grab";
 let engine: AppEngine;
 const sound = new Soundblaster();
+const tilt = new TiltSensor();
+const juice = new Juice();
 // SolidType jest sortowany alfabetycznie przez schema-pop (patrz createDefaultSimulation).
 const SOLID_AUDIO_MATERIAL_BY_ID = [
   "glass",
@@ -62,6 +77,8 @@ let spawnShape: SpawnShape = "circle";
 let spawnMat: string = "rock";
 
 const isMpmMat = (m: string) => (MPM_MATS as readonly string[]).includes(m);
+// Żywe ragdolle (indeksy stawów/szpilek) — reset czyści; e2e czyta przez window.toy.
+const ragdolls: RagdollHandle[] = [];
 
 // FSM spawnera (TOOLS.md): ghost-podgląd + pinch-resize; spawn na primaryUp.
 const spawner = new SpawnerTool(
@@ -74,6 +91,9 @@ const spawner = new SpawnerTool(
     );
     if (isMpmMat(req.material)) {
       spawnMpmBlob(engine.physics, req.material as MpmType, px, py, req.dims.w / 2, req.vel);
+    } else if (req.shape === "ragdoll") {
+      const handle = spawnRagdoll(engine, req.material as SolidType, px, py, req.dims.h, req.vel, GRAVITY);
+      if (handle) ragdolls.push(handle);
     } else if (req.shape === "square" || req.shape === "plank") {
       // Kostka/deska: bezpośredni builder siatki (bez loadera).
       spawnBoxDirect(engine, req.material as SolidType, px, py, req.dims.w, req.dims.h, req.vel, 0, BOX_FLAGS);
@@ -97,11 +117,35 @@ const spawner = new SpawnerTool(
 let heatHot = true;
 // Water/Absorb: analogicznie — drugi tap odwraca kran ↔ odkurzacz.
 let waterAbsorb = false;
+// Magnet/Repel: analogicznie — wariant w menu odwraca przyciąganie.
+let magnetRepel = false;
+
+// Tornado (wir, MPM + bryły) i magnes (radial, tylko bryły) — strefa siły jadąca za palcem,
+// jak odkurzacz. Siły w wielokrotności g (knob ?g= nie może ich rozstrajać).
+function addForceZone(kind: "tornado" | "magnet", x: number, y: number): Entity {
+  const vortex = kind === "tornado";
+  const r = vortex ? TUNING.tornado.radius : TUNING.magnet.radius;
+  const a = (vortex ? TUNING.tornado.strengthG : TUNING.magnet.strengthG) * GRAVITY;
+  return engine.world.add({
+    transform: { pos: { x, y } },
+    force: {
+      enabled: true,
+      field: vortex ? "vortex" : "radial",
+      shape: "circle",
+      size: [r, r, 0, 0],
+      rotation: 0,
+      // radial: dodatnie ssie do środka, ujemne odpycha; vortex: znak = skrętność.
+      force: { x: !vortex && magnetRepel ? -a : a, y: 0 },
+      affectMpm: vortex,
+      affectXpbd: true,
+    },
+  } as Entity);
+}
 
 // --- Grawitacja: down → tilt (akcelerometr) → zero-g. Mutujemy wektor istniejącej
-// strefy gravity (encja world → ZoneSystem syncuje do simulation.forces co klatkę). ---
+// strefy gravity (encja world → ZoneSystem syncuje do simulation.forces co klatkę).
+// Tilt: TiltSensor daje kierunek w g, pętla juice co klatkę mnoży go przez GRAVITY. ---
 let gravityMode: GravityMode = "down";
-let tiltHandler: ((e: DeviceOrientationEvent) => void) | null = null;
 
 function setGravity(x: number, y: number) {
   for (const e of engine.world.with("transform", "force")) {
@@ -114,46 +158,13 @@ function setGravity(x: number, y: number) {
 }
 
 async function setGravityMode(mode: GravityMode): Promise<void> {
-  if (tiltHandler) {
-    window.removeEventListener("deviceorientation", tiltHandler);
-    tiltHandler = null;
-  }
+  if (mode !== "tilt") tilt.stop();
+  // tilt — iOS wymaga requestPermission Z GESTU (jesteśmy w handlerze klika ✓); odmowa = down.
+  if (mode === "tilt" && !(await tilt.start())) mode = "down";
   gravityMode = mode;
-  if (mode === "down") {
-    setGravity(0, -9.81);
-    return;
-  }
-  if (mode === "zero") {
-    setGravity(0, 0);
-    return;
-  }
-  // tilt — iOS wymaga requestPermission Z GESTU (jesteśmy w handlerze klika ✓).
-  const DOE = DeviceOrientationEvent as unknown as {
-    requestPermission?: () => Promise<string>;
-  };
-  if (typeof DOE.requestPermission === "function") {
-    try {
-      if ((await DOE.requestPermission()) !== "granted") return setGravityMode("down");
-    } catch {
-      return setGravityMode("down");
-    }
-  }
-  setGravity(0, -9.81); // do pierwszego eventu (desktop bez sensora = zwykłe down)
-  tiltHandler = (e) => {
-    // Portret: gamma = przechył lewo/prawo, beta = przód/tył. Rzut grawitacji na
-    // płaszczyznę ekranu; clamp długości do g (sin²β+sin²γ może przekroczyć 1).
-    const beta = ((e.beta ?? 90) * Math.PI) / 180;
-    const gamma = ((e.gamma ?? 0) * Math.PI) / 180;
-    let gx = 9.81 * Math.sin(gamma);
-    let gy = -9.81 * Math.sin(beta);
-    const m = Math.hypot(gx, gy);
-    if (m > 9.81) {
-      gx *= 9.81 / m;
-      gy *= 9.81 / m;
-    }
-    setGravity(gx, gy);
-  };
-  window.addEventListener("deviceorientation", tiltHandler);
+  // Tilt startuje od „w dół" (desktop bez czujnika zostaje przy zwykłym down).
+  if (mode === "zero") setGravity(0, 0);
+  else setGravity(0, -GRAVITY);
 }
 
 // Knoby jakości w URL — do A/B na słabych telefonach bez przebudowy:
@@ -167,6 +178,8 @@ const qnum = (key: string): number | null => {
   const v = query.get(key);
   return v !== null && Number.isFinite(+v) && +v > 0 ? +v : null;
 };
+// ?g=9.81 — grawitacja (default TUNING.gravity).
+const GRAVITY = qnum("g") ?? TUNING.gravity;
 const RES_SCALE = Math.min(qnum("res") ?? 1, 2);
 // Bisekcja klas więzów w bezpośrednim builderze kostki (?noarea=1 / ?noshear=1):
 // wyłącza area/diagonale we WSZYSTKICH kostkach (spawner + scene=box).
@@ -183,6 +196,8 @@ const WATER_SPACING = qnum("space") ?? TUNING.mpm.fluidSpacing;
 
 // Kamera: dopasuj ortho tak, żeby cała plansza (z małym marginesem) mieściła się
 // w canvasie niezależnie od aspektu (renderer: half-height = 50 / zoom).
+let cameraZoom = 1;
+const cameraPos = new Float32Array(2);
 function fitCamera() {
   const canvas = engine.canvas;
   if (canvas.width === 0 || canvas.height === 0) return;
@@ -190,16 +205,50 @@ function fitCamera() {
   const margin = 1.04;
   const zoomH = 50 / (WORLD_HALF_H * margin);
   const zoomW = (50 * aspect) / (WORLD_HALF_W * margin);
-  engine.renderer.updateCamera(new Float32Array([0, 0]), Math.min(zoomH, zoomW));
+  cameraZoom = Math.min(zoomH, zoomW);
+  applyCamera();
+}
+
+// Kamera = środek planszy + wstrząs. Input liczy się względem kamery BEZ wstrząsu
+// (toWorld odejmuje offset), inaczej anchor pod palcem drgałby razem z ekranem.
+function applyCamera() {
+  cameraPos[0] = juice.offset[0];
+  cameraPos[1] = juice.offset[1];
+  engine.renderer.updateCamera(cameraPos, cameraZoom);
+}
+
+// Sztywność brył w skali toya (TUNING.materials). Materiały siedzą w simulation.xpbd_materials
+// w kolejności enuma SolidType — indeks bierzemy z codeca, nie z ręcznej listy (desync
+// kolejności materiałów już raz cicho pomieszał parametry). reset() ich nie rusza.
+function applyMaterialTuning() {
+  const mats = engine.physics.simulation.xpbd_materials;
+  const view = new DataView(new ArrayBuffer(1));
+  const k = TUNING.gravity / GRAVITY;
+  for (const [name, cs] of Object.entries(TUNING.materials.complianceScale)) {
+    serializeSolidType(name as SolidType, view, 0);
+    const m = mats[view.getUint8(0)];
+    if (m) m.complianceScale = cs * k;
+  }
+  engine.physics.markSimulationDirty();
 }
 
 async function loadWorld() {
-  const nextId = await loadExcalidrawScene(initialScene() as any, engine.world, engine.physics, {});
+  const nextId = await loadExcalidrawScene(initialScene(GRAVITY) as any, engine.world, engine.physics, {});
   setNextObjectId(nextId);
 }
 
 async function seedContent() {
   const variant = query.get("seed");
+  // ?ragdoll=N — N manekinów rzędami u góry (materiał ?mat=, default drewno); łączy się
+  // z resztą seeda.
+  const ragdollCount = qnum("ragdoll");
+  if (ragdollCount) {
+    const mat = (query.get("mat") as SolidType) ?? "wood";
+    for (let i = 0; i < ragdollCount; i++) {
+      const handle = spawnRagdoll(engine, mat, -11 + (i % 3) * 11, 14 - Math.floor(i / 3) * 14, 12, [0, 0], GRAVITY);
+      if (handle) ragdolls.push(handle);
+    }
+  }
   // Repro różnicy Android vs iPhone/desktop (constrainty strzelające same):
   // ?scene=box = jeden ŁAMLIWY kwadrat (próg ?bt=N %, default 10 jak sandbox), bez wody.
   // ?scene=stack: 23 kostki 2×2 w stosie (5 kolumn × 5 warstw) — deterministyczna scena
@@ -248,6 +297,8 @@ async function seedContent() {
 
 async function resetWorld() {
   engine.physics.reset();
+  ragdolls.length = 0;
+  clearBlasts();
   engine.world.clear();
   await loadWorld();
   await seedContent();
@@ -274,6 +325,7 @@ type Finger = {
   heater: Entity | null;
   absorber: Entity | null;
   vacuum: Entity | null;
+  zone: Entity | null;
   released: boolean;
 };
 
@@ -310,7 +362,8 @@ function setupInput() {
   // przy res<1 (skalowanie rozdzielczości) trzeba przeliczyć.
   const toWorld = (cx: number, cy: number): [number, number] => {
     const k = canvas.width / Math.max(1, canvas.clientWidth);
-    return engine.renderer.canvasToWorld(cx * k, cy * k);
+    const [wx, wy] = engine.renderer.canvasToWorld(cx * k, cy * k);
+    return [wx - juice.offset[0], wy - juice.offset[1]];
   };
 
   // Promień dotyku: PointerEvent.width/height (CSS px, elipsa kontaktu) → world units.
@@ -352,6 +405,7 @@ function setupInput() {
       heater: null,
       absorber: null,
       vacuum: null,
+      zone: null,
       released: false,
     };
     updateContact(f, e);
@@ -374,10 +428,13 @@ function setupInput() {
         material: "rock",
       });
       // readback jest async — palec mógł już puścić zanim anchor powstał.
-      void startGrab(engine, pos, touchScale(f)).then((handle) => {
+      void startGrab(engine, pos, touchScale(f), GRAVITY).then((handle) => {
         if (f.released) handle.release();
         else f.grab = handle;
       });
+    } else if (tool === "tornado" || tool === "magnet") {
+      const [wx, wy] = toWorld(f.x, f.y);
+      f.zone = addForceZone(tool, wx, wy);
     } else if (tool === "heat") {
       // Strefa heater/cooler pod palcem (ZoneSystem → simulation.heaters, 16 slotów).
       const [wx, wy] = toWorld(f.x, f.y);
@@ -483,6 +540,7 @@ function setupInput() {
     if (f.heater) engine.world.remove(f.heater);
     if (f.absorber) engine.world.remove(f.absorber);
     if (f.vacuum) engine.world.remove(f.vacuum);
+    if (f.zone) engine.world.remove(f.zone);
     sound.setEmitter(`grab:${e.pointerId}`, null);
     sound.setEmitter(`heat:${e.pointerId}`, null);
     sound.setEmitter(`water:${e.pointerId}`, null);
@@ -505,14 +563,16 @@ function setupInput() {
       spawner.secondaryUp();
       return;
     }
-    if (cancelled || tool === "grab" || tool === "water" || tool === "heat" || tool === "spawn")
+    if (cancelled || tool !== "bomb")
       return;
 
     const [wx, wy] = toWorld(e.offsetX, e.offsetY);
     if (tool === "bomb") {
       const pos = clampToWorld(wx, wy, 2);
-      explode(engine.physics, ...pos);
+      explode(engine, ...pos, GRAVITY);
       sound.emit({ kind: "explosion", position: pos, energy: 1 });
+      juice.slowmo();
+      juice.shake(TUNING.shake.bomb);
       if ("vibrate" in navigator) navigator.vibrate?.(TUNING.bomb.vibrateMs);
       return;
     }
@@ -533,6 +593,7 @@ function setupInput() {
       if (f.heater) engine.world.remove(f.heater);
       if (f.absorber) engine.world.remove(f.absorber);
     if (f.vacuum) engine.world.remove(f.vacuum);
+    if (f.zone) engine.world.remove(f.zone);
       sound.setEmitter(`grab:${id}`, null);
       sound.setEmitter(`heat:${id}`, null);
       sound.setEmitter(`water:${id}`, null);
@@ -592,6 +653,10 @@ function setupInput() {
         const ar = TUNING.water.absorbRadius * touchScale(f);
         f.absorber.absorber!.size[0] = ar;
         f.absorber.absorber!.size[1] = ar;
+      }
+      if (f.zone?.transform) {
+        f.zone.transform.pos.x = wx;
+        f.zone.transform.pos.y = wy;
       }
       if (f.vacuum?.transform) {
         f.vacuum.transform.pos.x = wx;
@@ -676,14 +741,31 @@ function coordinateMenus() {
   });
 }
 
-// Kategorie materiałów: dense = XPBD (2 rzędy po 3), loose/fluid/gas = MPM (po 3).
-const MAT_CATEGORIES: readonly (readonly string[])[] = [
-  SOLID_MATS.slice(0, 3),
-  SOLID_MATS.slice(3),
-  ["gravel", "junk", "splinter"],
-  ["water", "oil", "lava"],
-  ["oxygen", "methane", "steam"],
+// Materiały jako graficzny select z grupami (jak <optgroup>): same kulki nie mówiły,
+// co jest czym, więc każda pozycja ma nazwę.
+const MAT_GROUPS: readonly { title: string; mats: readonly string[] }[] = [
+  { title: "Solids", mats: SOLID_MATS },
+  { title: "Granular", mats: ["gravel", "junk", "splinter"] },
+  { title: "Fluids", mats: ["water", "oil", "lava"] },
+  { title: "Gases", mats: ["oxygen", "methane", "steam"] },
 ];
+const MAT_LABELS: Record<string, string> = {
+  wood: "Wood",
+  rock: "Rock",
+  glass: "Glass",
+  metal: "Metal",
+  rubber: "Rubber",
+  styrofoam: "Styrofoam",
+  gravel: "Gravel",
+  junk: "Junk",
+  splinter: "Splinters",
+  water: "Water",
+  oil: "Oil",
+  lava: "Lava",
+  oxygen: "Oxygen",
+  methane: "Methane",
+  steam: "Steam",
+};
 
 let paused = false;
 let muted = false;
@@ -691,6 +773,8 @@ let muted = false;
 function toolIcon(t: Tool): string {
   if (t === "water") return waterAbsorb ? "absorb" : "pour";
   if (t === "heat") return heatHot ? "heat" : "cool";
+  if (t === "tornado") return "tornado.svg";
+  if (t === "magnet") return magnetRepel ? "repel.svg" : "magnet.svg";
   return t; // grab / spawn / bomb = 1:1 z nazwą pliku
 }
 
@@ -730,6 +814,17 @@ function setupCorners() {
         onPick: (v) => {
           heatHot = v !== "cool";
           pick("heat");
+        },
+      },
+      { id: "tornado", icon: () => "tornado.svg", label: "Tornado", onPick: () => pick("tornado") },
+      {
+        id: "magnet",
+        icon: () => "magnet.svg",
+        label: "Magnet",
+        variants: [{ id: "repel", icon: "repel.svg" }],
+        onPick: (v) => {
+          magnetRepel = v === "repel";
+          pick("magnet");
         },
       },
       { id: "bomb", icon: () => "bomb", label: "Bomb", onPick: () => pick("bomb") },
@@ -790,13 +885,16 @@ function setupCorners() {
     vertical: "top",
     collapseOnSelect,
     activeIcon: () => ({ icon: `mat-${spawnMat}`, swatch: true }),
-    rows: () =>
-      MAT_CATEGORIES.map((cat) =>
-        cat.map((mt) => ({
+    activeLabel: () => MAT_LABELS[spawnMat] ?? spawnMat,
+    groups: () =>
+      MAT_GROUPS.map((g) => ({
+        title: g.title,
+        entries: g.mats.map((mt) => ({
           id: mt,
           icon: () => `mat-${mt}`,
           swatch: true,
-          label: mt,
+          label: MAT_LABELS[mt] ?? mt,
+          active: () => spawnMat === mt,
           onPick: () => {
             spawnMat = mt;
             if (isMpmMat(mt)) spawnShape = "circle"; // blob MPM nie ma kształtu
@@ -804,7 +902,7 @@ function setupCorners() {
             refreshMenus();
           },
         })),
-      ),
+      })),
   });
   menus.push(materialsMenu);
 
@@ -814,6 +912,7 @@ function setupCorners() {
     { id: "circle", icon: "shape-circle.svg" },
     { id: "square", icon: "shape-square.svg" },
     { id: "plank", icon: "shape-plank.svg" },
+    { id: "ragdoll", icon: "shape-ragdoll.svg" },
   ];
   const shapesMenu = new CornerMenu({
     el: document.getElementById("cm-shapes")!,
@@ -868,6 +967,8 @@ async function boot() {
     return;
   }
   loaderEl.style.display = "none";
+  // Wygląd gry: kontur brył zamiast kropek cząstek na meshach (sandbox zostaje debugowy).
+  engine.renderer.setDebugFlags({ showOutline: true, hideMeshParticles: true });
   attachEngine(engine, (title, detail) => showErrorPanel(errorEl, title, detail));
   if (query.get("nofracture") === "1") {
     engine.physics.disableFractureMachinery = true;
@@ -893,12 +994,16 @@ async function boot() {
   if (iter) params.constraintIterations = Math.round(iter);
   if (sub || iter) engine.physics.markSimulationDirty();
 
+  applyMaterialTuning();
   await loadWorld();
   await seedContent();
-  engine.physics.audioEnergyReference = TUNING.audio.impactEnergyReference;
+  engine.physics.audioEnergyReference = TUNING.audio.impactEnergyReference * (GRAVITY / 9.81);
   engine.physics.audioMinEnergy = TUNING.audio.impactMinEnergy;
   engine.physics.onAudioImpacts = (impacts) => {
+    const { impactThreshold, impactGain } = TUNING.shake;
     for (const impact of impacts) {
+      if (impact.energy > impactThreshold)
+        juice.shake(((impact.energy - impactThreshold) / (1 - impactThreshold)) * impactGain);
       sound.emit({
         kind: "impact",
         position: impact.pos,
@@ -908,6 +1013,23 @@ async function boot() {
     }
   };
   engine.isPaused = false;
+
+  // Pętla juice: slow-mo → AppEngine.timeScale, wstrząs → kamera, tilt → wektor grawitacji.
+  let juiceLast = performance.now();
+  const juiceTick = () => {
+    const now = performance.now();
+    juice.update(Math.min(0.1, (now - juiceLast) / 1000));
+    juiceLast = now;
+    engine.timeScale = juice.timeScale;
+    applyCamera();
+    tickBlasts(engine);
+    if (gravityMode === "tilt" && tilt.source !== "none")
+      setGravity(tilt.gravity[0] * GRAVITY, tilt.gravity[1] * GRAVITY);
+    requestAnimationFrame(juiceTick);
+  };
+  juiceTick();
+  // Uchwyt dla skryptów e2e (juice-check).
+  (window as any).toy = { juice, tilt, ragdolls, gravity: GRAVITY, gravityMode: () => gravityMode };
 
   // Diag zrywania (?scene=box albo ?breakdiag=1): broken/damaged/maxDamage co pół sekundy.
   // Zmiany broken idą do ring-buffera raportu (Copy details złapie historię na telefonie).
@@ -975,7 +1097,8 @@ async function boot() {
     const p = engine.physics;
     hudEl.textContent =
       `${fps} fps\nxpbd ${p.particleCount} · mpm ${p.mpmParticleCount} · con ${p.constraintCount}` +
-      `\nsub ${params.substeps} · iter ${params.constraintIterations} · res ${RES_SCALE}` +
+      `\nsub ${params.substeps} · iter ${params.constraintIterations} · res ${RES_SCALE} · g ${GRAVITY}` +
+      (gravityMode === "tilt" ? `\n${tilt.describe()}` : "") +
       (breakStats ? `\n${breakStats}` : "") +
       (allocStats ? `\n${allocStats}` : "") +
       (colorStats ? `\n${colorStats}` : "");

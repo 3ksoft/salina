@@ -7,6 +7,8 @@
       content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
     />
     <title>Salina Toy</title>
+    <link rel="icon" type="image/png" href="/icons/app-icon.png" />
+    <link rel="apple-touch-icon" href="/icons/app-icon.png" />
     <style>
       * {
         margin: 0;
@@ -95,6 +97,57 @@
       .cm-right .cm-row { flex-direction: row-reverse; }
       .cm-col { display: flex; flex-direction: column; gap: 8px; }
       .cm-top .cm-col { flex-direction: column-reverse; }
+      /* Tryb listy (graficzny select z grupami): pill z nazwą, pod nim pionowa lista. */
+      .corner-menu.cm-list { flex-direction: column; align-items: flex-start; }
+      .cm-pill.cm-select {
+        width: auto;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 0 12px 0 6px;
+        color: #e8eef5;
+        font: 600 15px/1 system-ui, sans-serif;
+      }
+      .cm-pill.cm-select img { width: 38px; height: 38px; margin: 0; border-radius: 50%; }
+      .cm-caret { opacity: 0.6; font-size: 12px; }
+      .cm-listpanel {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 6px;
+        min-width: 180px;
+        max-height: calc(100vh - 100px);
+        overflow-y: auto;
+        scrollbar-width: none;
+        border: 2px solid rgba(53, 195, 221, 0.25);
+        border-radius: 14px;
+        background: rgba(20, 26, 38, 0.92);
+        backdrop-filter: blur(6px);
+      }
+      .cm-listpanel::-webkit-scrollbar { display: none; }
+      .cm-group {
+        padding: 8px 8px 3px;
+        color: rgba(53, 195, 221, 0.8);
+        font: 700 11px/1 system-ui, sans-serif;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+      .cm-item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 3px 10px 3px 3px;
+        border: none;
+        border-radius: 10px;
+        background: none;
+        color: #e8eef5;
+        font: 15px/1 system-ui, sans-serif;
+        text-align: left;
+        cursor: pointer;
+      }
+      .cm-item img { width: 30px; height: 30px; border-radius: 50%; flex: none; pointer-events: none; }
+      .cm-item.active { background: rgba(53, 195, 221, 0.2); }
+      .cm-item.disabled { opacity: 0.3; }
 
       #hud {
         /* Dół, POD rozwijanymi menu (z-index niżej) — nie gryzie się z materiałami. */

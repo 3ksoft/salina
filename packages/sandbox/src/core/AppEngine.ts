@@ -31,6 +31,9 @@ export class AppEngine {
   isPaused = true;
   skipPhysics = false; // fixture runner overruje gdy chce sterować dispatchami sam
   dt = 1 / 60;
+  /** Tempo symulacji względem czasu rzeczywistego (slow-mo). Skaluje AKUMULATOR, nie dt —
+   * solver zawsze dostaje ten sam krok, więc stabilność nie zależy od tempa. */
+  timeScale = 1;
 
   private lastTime = performance.now();
   private accumulator = 0;
@@ -134,7 +137,7 @@ export class AppEngine {
     let frameDt = (now - this.lastTime) / 1000;
     if (frameDt > 0.25) frameDt = 0.25;
     this.lastTime = now;
-    this.accumulator += frameDt;
+    this.accumulator += frameDt * this.timeScale;
 
     this.fpsFrameCount++;
     this.fpsTimer += frameDt;
@@ -145,7 +148,7 @@ export class AppEngine {
     }
 
     if (!this.isPaused) {
-      for (const s of this.systems) s.update(frameDt);
+      for (const s of this.systems) s.update(frameDt * this.timeScale);
     }
     let steps = 0;
     while (this.accumulator >= this.dt && steps < 5) {

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fromModule, SchemaAnalyzer } from "@schema-pop/core";
 import { tsCodec, tsExports, wgsl } from "@schema-pop/exporter";
+import type { PopModule } from "@schema-pop/schema";
 import { schema } from "./";
 import { isShaderIoName } from "./shaderIo";
 
@@ -35,9 +36,12 @@ const assertSchema = (schema: any) => {
 };
 // Aliasy shader-IO (l0_vec2f, f1_u32, …) to dekoracje interfejsu shadera, nie typy danych —
 // w codecu i schema.wgsl byłyby 50 śmieciowymi wpisami.
+// Object.fromEntries nie zachowuje symbolicznego brandu modułu ArkType. fromModule korzysta
+// wyłącznie z jego nazwanych eksportów, więc po odfiltrowaniu aliasów shader-IO przywracamy
+// typ modułu jawnie.
 const dataTypes = Object.fromEntries(
   Object.entries(schema).filter(([name]) => !isShaderIoName(name)),
-);
+) as unknown as PopModule;
 const popSchema = fromModule(dataTypes).schema;
 save("dist/pop.json", JSON.stringify(popSchema, null, 2));
 const result = analyzer.analyze(popSchema, cfg);

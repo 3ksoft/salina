@@ -73,6 +73,7 @@ export const RENDER_PROGRAM_NAMES = [
   "mpmParticles",
   "constraints",
   "meshTriangles",
+  "outline",
   "forceZones",
   "heaterZones",
   "absorberZones",

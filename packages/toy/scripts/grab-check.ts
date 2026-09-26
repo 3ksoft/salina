@@ -65,11 +65,26 @@ try {
   if (held.wy < before.wy + 5) fail(`kamień nie poszedł w górę (dy=${(held.wy - before.wy).toFixed(1)})`);
 
   await page.mouse.up();
-  await page.waitForTimeout(1500); // spada
 
-  const after = await probe();
-  console.log(`released:  world (${after.wx.toFixed(1)}, ${after.wy.toFixed(1)})`);
-  if (after.wy > held.wy - 3) fail(`kamień nie spadł po puszczeniu (dy=${(after.wy - held.wy).toFixed(1)})`);
+  // Bryła wisi na sztywnym anchorze za krawędź i po szarpnięciu buja się jak wahadło —
+  // puszczona w fazie wznoszenia najpierw leci w górę/bok. Jeden odczyt po stałym czasie
+  // łapał to jako „nie spadł" (flake ~1/5). Kryterium: anchor zwolniony i minimum wysokości
+  // w oknie 3 s wyraźnie poniżej punktu puszczenia.
+  await page.waitForTimeout(100);
+  const anchorGone = await page.evaluate(
+    (idx) => (window as any).engine.physics.constraints[idx]?.kind === "none",
+    held.constraints - 1,
+  );
+  if (!anchorGone) fail("anchor nie został zwolniony po puszczeniu");
+  let minY = Infinity;
+  let after = held;
+  for (let t = 0; t < 30; t++) {
+    await page.waitForTimeout(100);
+    after = await probe();
+    minY = Math.min(minY, after.wy);
+  }
+  console.log(`released:  world (${after.wx.toFixed(1)}, ${after.wy.toFixed(1)}), min y ${minY.toFixed(1)}`);
+  if (minY > held.wy - 5) fail(`kamień nie spadł po puszczeniu (min dy=${(minY - held.wy).toFixed(1)})`);
 
   console.log(ok ? "✓ grab OK" : "✗ grab FAILED");
 } finally {

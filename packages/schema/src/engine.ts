@@ -14,8 +14,15 @@ export const ENGINE = {
   MAX_COLORS: 32,
   TOPOLOGY_EDGE_SLOTS: 131072,
   PARTICLE_FLAG_MESH: 1,
+  // UV tekstury bryły w Particle.flags: bity 8–15 = u, 16–23 = v (0..255 na PARTICLE_UV_RANGE
+  // wu od rogu bboxa mesha), bit 24 = UV ważne. Flags przeżywa GPU vertex-split, więc odłamek
+  // zachowuje teksturę. Renderer (render.solid.wgsl) rozpakowuje to samo — zmiana tu = tam.
+  PARTICLE_FLAG_UV: 1 << 24,
+  PARTICLE_UV_RANGE: 32,
   COLLISION_GRID_SIZE: 64 * 64,
   WORKGROUPS: 512,
+  // Sloty sensorów (Physics.setSensors rzuca powyżej).
+  MAX_SENSORS: 64,
 };
 
 // MOBILE LIMITS

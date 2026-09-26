@@ -154,8 +154,12 @@ fn vs_particle(vi: u32, ii: u32) -> VertexOutput {
 	out.pos = view_proj() * vec4<f32>(world, 0.0, 1.0);
 	out.uv = uv;
 	out.material = material;
-	// Cząstki z masą zawsze widoczne (mesh-triangles usunięto w reorg → mesh renderujemy jako cząstki).
-	out.alive = select(OVERLAY_MODE_NONE, 1u, mass > 0.0);
+	out.alive = select(0u, 1u, mass > 0.0);
+	// Kropki na meshach robią z bryły „koronkę" — przy włączonym konturze gra je chowa.
+	if ((renderParams.debugFlags & DEBUG_FLAGS_HIDE_MESH_PARTICLES) != 0u &&
+		(p.flags & PARTICLE_FLAG_MESH) != 0u) {
+		out.alive = 0u;
+	}
 
 	var val: f32 = 0.0;
 	if (renderParams.overlayMode == OVERLAY_MODE_THERMAL) {
@@ -167,7 +171,7 @@ fn vs_particle(vi: u32, ii: u32) -> VertexOutput {
 	} else if (renderParams.overlayMode == OVERLAY_MODE_WETNESS) {
 		val = f32(wetness);
 	}
-	var base_color = object_base_color(objectId);
+	var base_color = object_base_color(objectId, material);
 	if ((renderParams.debugFlags & DEBUG_FLAGS_SHOW_ALL_PARTICLES) != 0u) {
 		base_color = vec4<f32>(debug_color_from_index(objectId), 1.0);
 	}
@@ -191,16 +195,6 @@ fn vs_particle(vi: u32, ii: u32) -> VertexOutput {
 	out.color = get_overlay_color(base_color, val, renderParams.minVal, renderParams.maxVal, renderParams.overlayMode);
 
 	return out;
-}
-
-// Kolor cząstki XPBD: 1:1 z excalidraw (object_colors[objectId], alpha>0 = wpis istnieje),
-// fallback neutralna szarość dla cząstek bez elementu źródłowego (np. spawnowane z kodu).
-fn object_base_color(object_id: u32) -> vec4<f32> {
-	if (object_id < arrayLength(&object_colors)) {
-		let c = object_colors[object_id];
-		if (c.a > 0.0) { return c; }
-	}
-	return vec4<f32>(0.80, 0.82, 0.88, 1.0);
 }
 
 // Paleta MPM na kanonicznym MpmType (co=0 … water=10). Rozgrzane >400° przechodzi w żar
@@ -462,6 +456,20 @@ fn vs_constraint(vi: u32, ii: u32) -> ConstraintLineOut {
 			out.alive = 0u;
 		}
 		colorIdx = bc.color;
+	} else if (tag == ConstraintTag_AngleConstraint) {
+		// Staw rysowany jak bending: dwa ramiona A–B i B–C.
+		let jc = unpack_constraint_as_angle_constraint(c);
+		broken = jc.broken != 0u;
+		if (vi < 2u) {
+			pA = unpack_particle(particles[jc.idxA]).pos;
+			pB = unpack_particle(particles[jc.idxB]).pos;
+		} else if (vi < 4u) {
+			pA = unpack_particle(particles[jc.idxB]).pos;
+			pB = unpack_particle(particles[jc.idxC]).pos;
+		} else {
+			out.alive = 0u;
+		}
+		colorIdx = jc.color;
 	} else {
 		out.alive = 0u;
 	}
@@ -499,6 +507,10 @@ struct MeshTriOut {
 	alive: u32,
 	bary: vec3<f32>,
 	damage: f32,
+	// UV tekstury (wu, render.solid.wgsl) i info: bit 0 = UV ważne na całym trójkącie,
+	// bity 8+ = objectId (ziarno wzoru).
+	uv: vec2<f32>,
+	texInfo: u32,
 };
 
 fn vs_mesh_triangle(vi: u32) -> MeshTriOut {
@@ -512,6 +524,8 @@ fn vs_mesh_triangle(vi: u32) -> MeshTriOut {
 	out.pos = vec4<f32>(0.0, 0.0, 0.0, 1.0);
 	out.bary = vec3<f32>(0.0);
 	out.damage = 0.0;
+	out.uv = vec2<f32>(0.0);
+	out.texInfo = 0u;
 
 	let face = unpack_mesh_face(mesh_faces[faceIdx]);
 	if (face.alive == 0u) { return out; }
@@ -532,6 +546,12 @@ fn vs_mesh_triangle(vi: u32) -> MeshTriOut {
 	let pb = unpack_particle(particles[face.idxB]);
 	let pc = unpack_particle(particles[face.idxC]);
 	out.damage = f32(max(pa.damage, max(pb.damage, pc.damage))) / 255.0;
+	// Tekstura tylko gdy WSZYSTKIE trzy wierzchołki mają UV — mieszany trójkąt rozmazałby wzór.
+	out.uv = particle_uv(p.flags);
+	if (particle_has_uv(pa.flags) && particle_has_uv(pb.flags) && particle_has_uv(pc.flags) &&
+		renderParams.overlayMode == OVERLAY_MODE_NONE) {
+		out.texInfo = 1u | (p.objectId << 8u);
+	}
 
 	var val: f32 = 0.0;
 	if (renderParams.overlayMode == OVERLAY_MODE_THERMAL) {
@@ -543,9 +563,10 @@ fn vs_mesh_triangle(vi: u32) -> MeshTriOut {
 	} else if (renderParams.overlayMode == OVERLAY_MODE_WETNESS) {
 		val = f32(p.wetness);
 	}
-	var base_color = object_base_color(p.objectId);
+	var base_color = object_base_color(p.objectId, p.material);
 	if ((renderParams.debugFlags & DEBUG_FLAGS_SHOW_ALL_PARTICLES) != 0u) {
 		base_color = vec4<f32>(debug_color_from_index(p.objectId), 1.0);
+		out.texInfo = 0u;
 	}
 	out.color = get_overlay_color(base_color, val, renderParams.minVal, renderParams.maxVal, renderParams.overlayMode);
 
@@ -559,7 +580,15 @@ fn fs_mesh_triangle(in: MeshTriOut) -> vec4<f32> {
 	let edge_dist = min(in.bary.x, min(in.bary.y, in.bary.z));
 	let w = fwidth(edge_dist) * 1.5;
 	let edge = smoothstep(0.0, w * 2.0, edge_dist);
-	var rgb = in.color.rgb * mix(0.72, 1.0, edge);
+	var rgb = in.color.rgb;
+	if ((in.texInfo & 1u) != 0u) {
+		// Z teksturą siatka ma być ledwo widoczna — przy res=2 przekątna quada przecinała
+		// bryłę jak przekreślenie.
+		let seed = fract(f32(in.texInfo >> 8u) * 0.6180339887);
+		rgb = rgb * material_texture(in.material, in.uv, seed) * mix(0.96, 1.0, edge);
+	} else {
+		rgb = rgb * mix(0.72, 1.0, edge);
+	}
 	// Tint pęknięcia: narastający damage przyciemnia i czerwieni trójkąt ZANIM pęknie —
 	// widać, gdzie mesh zaraz się rozsypie.
 	rgb = mix(rgb, vec3<f32>(0.45, 0.08, 0.05), clamp(in.damage, 0.0, 1.0) * 0.65);

@@ -12,48 +12,49 @@ const SMB_circle: u32 = 7u;
 const SMB_co: u32 = 8u;
 const SMB_cone: u32 = 9u;
 const SMB_distance_constraint: u32 = 10u;
-const SMB_ellipse: u32 = 11u;
-const SMB_fluid: u32 = 12u;
-const SMB_force: u32 = 13u;
-const SMB_gas: u32 = 14u;
-const SMB_glass: u32 = 15u;
-const SMB_gravel: u32 = 16u;
-const SMB_gravity: u32 = 17u;
-const SMB_heater: u32 = 18u;
-const SMB_ice: u32 = 19u;
-const SMB_jello: u32 = 20u;
-const SMB_junk: u32 = 21u;
-const SMB_lava: u32 = 22u;
-const SMB_metal: u32 = 23u;
-const SMB_methane: u32 = 24u;
-const SMB_mpm: u32 = 25u;
-const SMB_mpm_particle: u32 = 26u;
-const SMB_mpm_result: u32 = 27u;
-const SMB_nitrogen: u32 = 28u;
-const SMB_none: u32 = 29u;
-const SMB_oil: u32 = 30u;
-const SMB_oxygen: u32 = 31u;
-const SMB_particle: u32 = 32u;
-const SMB_plastic: u32 = 33u;
-const SMB_radial: u32 = 34u;
-const SMB_radius_query: u32 = 35u;
-const SMB_region_sensor: u32 = 36u;
-const SMB_rhombus: u32 = 37u;
-const SMB_rock: u32 = 38u;
-const SMB_rounded_box: u32 = 39u;
-const SMB_rubber: u32 = 40u;
-const SMB_solid: u32 = 41u;
-const SMB_spawn_mesh_object: u32 = 42u;
-const SMB_spawn_mpm: u32 = 43u;
-const SMB_splinter: u32 = 44u;
-const SMB_steam: u32 = 45u;
-const SMB_styrofoam: u32 = 46u;
-const SMB_telemetry_result: u32 = 47u;
-const SMB_vortex: u32 = 48u;
-const SMB_water: u32 = 49u;
-const SMB_wood: u32 = 50u;
-const SMB_xpbd: u32 = 51u;
-const SMB_xpbd_result: u32 = 52u;
+const SMB_drive: u32 = 11u;
+const SMB_ellipse: u32 = 12u;
+const SMB_fluid: u32 = 13u;
+const SMB_force: u32 = 14u;
+const SMB_gas: u32 = 15u;
+const SMB_glass: u32 = 16u;
+const SMB_gravel: u32 = 17u;
+const SMB_gravity: u32 = 18u;
+const SMB_heater: u32 = 19u;
+const SMB_ice: u32 = 20u;
+const SMB_jello: u32 = 21u;
+const SMB_junk: u32 = 22u;
+const SMB_lava: u32 = 23u;
+const SMB_metal: u32 = 24u;
+const SMB_methane: u32 = 25u;
+const SMB_mpm: u32 = 26u;
+const SMB_mpm_particle: u32 = 27u;
+const SMB_mpm_result: u32 = 28u;
+const SMB_nitrogen: u32 = 29u;
+const SMB_none: u32 = 30u;
+const SMB_oil: u32 = 31u;
+const SMB_oxygen: u32 = 32u;
+const SMB_particle: u32 = 33u;
+const SMB_plastic: u32 = 34u;
+const SMB_radial: u32 = 35u;
+const SMB_radius_query: u32 = 36u;
+const SMB_region_sensor: u32 = 37u;
+const SMB_rhombus: u32 = 38u;
+const SMB_rock: u32 = 39u;
+const SMB_rounded_box: u32 = 40u;
+const SMB_rubber: u32 = 41u;
+const SMB_solid: u32 = 42u;
+const SMB_spawn_mesh_object: u32 = 43u;
+const SMB_spawn_mpm: u32 = 44u;
+const SMB_splinter: u32 = 45u;
+const SMB_steam: u32 = 46u;
+const SMB_styrofoam: u32 = 47u;
+const SMB_telemetry_result: u32 = 48u;
+const SMB_vortex: u32 = 49u;
+const SMB_water: u32 = 50u;
+const SMB_wood: u32 = 51u;
+const SMB_xpbd: u32 = 52u;
+const SMB_xpbd_result: u32 = 53u;
 
 alias QueryTag = u32;
 const QueryTag_none: QueryTag = 0u;
@@ -246,6 +247,7 @@ struct DistanceConstraint {
 	isBoundary: u32,
 	collidesWithMpm: u32,
 	isRope: u32,
+	oneSided: u32,
 	minRatio: f32,
 	maxRatio: f32,
 	color: u32,
@@ -338,7 +340,7 @@ struct AngleConstraint {
 };
 
 
-alias Constraint = array<u32, 18>;
+alias Constraint = array<u32, 20>;
 
 alias AbsorberKind = u32;
 const AbsorberKind_absorber: AbsorberKind = 0u;
@@ -388,10 +390,11 @@ const HEATER_POS_LEN: u32 = 2u;
 
 alias ForceField = u32;
 const ForceField_cone: ForceField = 0u;
-const ForceField_force: ForceField = 1u;
-const ForceField_gravity: ForceField = 2u;
-const ForceField_radial: ForceField = 3u;
-const ForceField_vortex: ForceField = 4u;
+const ForceField_drive: ForceField = 1u;
+const ForceField_force: ForceField = 2u;
+const ForceField_gravity: ForceField = 3u;
+const ForceField_radial: ForceField = 4u;
+const ForceField_vortex: ForceField = 5u;
 
 alias ForceKind = u32;
 const ForceKind_force: ForceKind = 0u;
@@ -405,6 +408,9 @@ struct Force {
 	buoyancy: u32,
 	rotation: f32,
 	enabled: u32,
+	objectId: u32,
+	driveGain: f32,
+	driveMaxAccel: f32,
 	kind: ForceKind,
 	field: ForceField,
 	shape: SdfShape,
@@ -510,7 +516,7 @@ const MESH_OBJECT_PARTICLES_LEN: u32 = 256u;
 const MESH_OBJECT_CONSTRAINTS_LEN: u32 = 512u;
 const MESH_OBJECT_FACES_LEN: u32 = 512u;
 
-alias GameObject = array<u32, 20>;
+alias GameObject = array<u32, 24>;
 
 alias RegionSensorKind = u32;
 const RegionSensorKind_region_sensor: RegionSensorKind = 0u;
@@ -726,7 +732,7 @@ struct SpawnMpm {
 
 const SPAWN_MPM_ITEMS_LEN: u32 = 512u;
 
-alias SpawnRequest = array<u32, 15364>;
+alias SpawnRequest = array<u32, 16388>;
 
 alias Query = array<u32, 160>;
 

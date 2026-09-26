@@ -30,10 +30,12 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     let domain_offset = state.domainOffset;
 
     let mpmRadius = pt.radius * sqrt(max(pt.J, 0.0));
-    let b_min_x = state.worldBounds.x + mpmRadius;
-    let b_max_x = state.worldBounds.z - mpmRadius;
-    let b_min_y = state.worldBounds.y + mpmRadius;
-    let b_max_y = state.worldBounds.w - mpmRadius;
+    // Ściany świata dla MPM: odsunięta płaszczyzna (mpm_wall_bounds), spójnie z grid solve.
+    let wall = mpm_wall_bounds(state.worldBounds, dx);
+    let b_min_x = wall.x + mpmRadius;
+    let b_max_x = wall.z - mpmRadius;
+    let b_min_y = wall.y + mpmRadius;
+    let b_max_y = wall.w - mpmRadius;
 
     pt.pos.x = clamp(pt.pos.x, b_min_x, b_max_x);
     pt.pos.y = clamp(pt.pos.y, b_min_y, b_max_y);
@@ -230,15 +232,18 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     // (warstwa przy ścianie niesie ciężar słupa nad sobą): τ = μ·p działa na warstwę grubości
     // dx → Δv_t = μ·p·dt/(ρ·dx). μ = mat.friction, więc woda (0) i gazy ślizgają się jak dotąd.
     if (mat.friction > 0.0 && !is_gas) {
-        let skin = 2.0 * dx + mpmRadius;
+        // Pas warstwy kontaktowej: grid zatrzymuje MPM 2 komórki od płaszczyzny ściany
+        // (skórka w mpmGridSolve), plus pół komórki i promień ziarna. Szerszy pas hamowałby
+        // kilka warstw naraz, czyli tarcie mocniejsze niż μ.
+        let skin = 2.5 * dx + mpmRadius;
         let p_wall = max(mpm_tait_pressure(mat.bulkModulus, mat.gamma, mat.negativePressureScale,
             mat.pressureMultMax, pt.J, simulation.params.jMin, simulation.params.jMax), 0.0);
         let dv = mat.friction * p_wall * state.dt / max(mat.density * dx, 1e-6);
         // Podłoga/sufit hamują ruch w x, ściany boczne w y.
-        if (pt.pos.y - state.worldBounds.y < skin || state.worldBounds.w - pt.pos.y < skin) {
+        if (pt.pos.y - wall.y < skin || wall.w - pt.pos.y < skin) {
             pt.vel.x = sign(pt.vel.x) * max(abs(pt.vel.x) - dv, 0.0);
         }
-        if (pt.pos.x - state.worldBounds.x < skin || state.worldBounds.z - pt.pos.x < skin) {
+        if (pt.pos.x - wall.x < skin || wall.z - pt.pos.x < skin) {
             pt.vel.y = sign(pt.vel.y) * max(abs(pt.vel.y) - dv, 0.0);
         }
     }
@@ -288,8 +293,8 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         // w pompę energii, bo tam działa też gałąź w górę. Przy powierzchni swobodnej pomiar
         // zaniżony → target>1 → EOS z negativePressureScale≈0 daje ~0 = poprawny brzeg p=0.
         let wb_dist = min(
-            min(pt.pos.x - state.worldBounds.x, state.worldBounds.z - pt.pos.x),
-            min(pt.pos.y - state.worldBounds.y, state.worldBounds.w - pt.pos.y),
+            min(pt.pos.x - wall.x, wall.z - pt.pos.x),
+            min(pt.pos.y - wall.y, wall.w - pt.pos.y),
         );
         // XPBD used to be invisible here. Its truncated transfer kernel was read as
         // true expansion, so the upward J correction removed pressure and drove a

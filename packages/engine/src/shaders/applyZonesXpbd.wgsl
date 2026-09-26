@@ -10,7 +10,15 @@ fn applyZonesXpbd(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var k = 0u; k < SIMULATION_FORCES_LEN; k++) {
         let f = unpack_game_object_as_force(simulation.forces[k]);
         if (f.enabled == 0u || f.affectXpbd == 0u) { continue; }
-        let dv = applyForceField(p.pos, f);
+        if (f.objectId != 0u && p.objectId != f.objectId) { continue; }
+        var dv = vec2<f32>(0.0);
+        if (f.field == ForceField_drive) {
+            if (!sdfInside(p.pos, f.pos, f.rotation, f.shape, f.size)) { continue; }
+            // Prędkość z ostatniego substepu (Verlet), tak jak liczy ją integrate.
+            dv = driveDeltaV((p.pos - p.prevPos) / state.dt, f, state.dt);
+        } else {
+            dv = applyForceField(p.pos, f);
+        }
         let force_val = (p.mass * dv) / state.dt;
         atomicAdd(&xpbd_acc.forces[i].x, bitcast<u32>(i32(force_val.x * MPM_FP_SCALE)));
         atomicAdd(&xpbd_acc.forces[i].y, bitcast<u32>(i32(force_val.y * MPM_FP_SCALE)));
