@@ -78,6 +78,16 @@ fn rand_vec2(seed: u32) -> vec2<f32> {
     return vec2<f32>(r1 * 2.0 - 1.0, r2 * 2.0 - 1.0);
 }
 
+// Ciśnienie Taita fazy nie-gazowej MPM. Wspólne dla mpmP2g (stress) i mpmG2p (granica
+// plastyczności sypkich zależna od docisku) — dwa osobne wzory rozjechałyby siłę i projekcję.
+// Gołe liczby zamiast MpmMaterial: helpers trafia też do programów bez bindingu simulation.
+fn mpm_tait_pressure(bulk: f32, gamma: f32, negScale: f32, multMax: f32, J: f32, jMin: f32, jMax: f32) -> f32 {
+    let compression = pow(clamp(J, jMin, jMax), -gamma);
+    var pressure = bulk * (compression - 1.0);
+    if (pressure < 0.0) { pressure *= negScale; }
+    return clamp(pressure, -bulk, bulk * multMax);
+}
+
 fn applyForceField(pos: vec2<f32>, f: Force) -> vec2<f32> {
     let state = unpack_words_to_simulation_state(state_raw);
     let f_len = length(f.force);

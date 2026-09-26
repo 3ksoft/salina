@@ -177,6 +177,17 @@ export class Physics {
   private orphanScanPending = false;
   private physicsPaused = false;
   private orphanScanEpoch = 0;
+  // Epoka układu slotów XPBD: rośnie, gdy indeksy cząstek/więzów przestają znaczyć to, co
+  // znaczyły (reset, kompaktowanie). Asynchroniczny odczyt alokatora z poprzedniej epoki
+  // opisuje nieistniejący już stan i jest odrzucany.
+  private xpbdLayoutEpoch = 0;
+  // Licznik zapisów CPU do buforów XPBD (spawn, więzy, kotwice, grupy kolizji, zapisy hosta).
+  // Kompaktowanie robi snapshot GPU i wgrywa go z powrotem — zapis CPU zrobiony w trakcie
+  // jego readbacku by przepadł, więc kompaktowanie się wtedy wycofuje.
+  private xpbdCpuWrites = 0;
+  /** Po kompaktowaniu XPBD (konwersja cząstek do MPM): stary indeks → nowy albo −1 (usunięty),
+   * osobno dla cząstek i więzów. Kto trzyma indeksy (gra, edytor), musi je tu przemapować. */
+  public onXpbdCompacted: ((particleRemap: Int32Array, constraintRemap: Int32Array) => void) | null = null;
 
   // Parametry symulacji (referencja do wewnętrznych parametrów simulation)
   public params!: S.SimulationParams;
@@ -342,11 +353,19 @@ export class Physics {
     while (this.maxColor > 0 && this.colorCounts[this.maxColor] === 0) this.maxColor--;
   }
 
+  /** Host pisze bezpośrednio do buforów cząstek/więzów (np. prędkość początkowa po spawnie,
+   * zmiana długości liny) — zgłasza to, żeby trwające kompaktowanie nie nadpisało zapisu
+   * snapshotem sprzed niego. Metody Physics zgłaszają swoje zapisy same. */
+  public notifyXpbdWrite() {
+    this.xpbdCpuWrites++;
+  }
+
   /** Aktualizuje cel kotwicy (anchor constraint) — grab palcem/myszą. Pisze pojedynczy slot. */
   public setAnchorPos(idx: number, pos: [number, number]) {
     if (!this.ready) return;
     const c = this.constraints[idx];
     if (!c || c.kind !== "anchor_constraint") return;
+    this.notifyXpbdWrite();
     c.pos = [pos[0], pos[1]];
     const staging = new ArrayBuffer(S.SIZEOF_Constraint);
     S.serializeConstraint(c, new DataView(staging), 0);
@@ -363,6 +382,7 @@ export class Physics {
     if (!this.ready) return;
     const c = this.constraints[idx];
     if (!c || c.kind === "none" || !("broken" in c)) return;
+    this.notifyXpbdWrite();
     c.broken = true;
     const staging = new ArrayBuffer(S.SIZEOF_Constraint);
     S.serializeConstraint(c, new DataView(staging), 0);
@@ -380,6 +400,7 @@ export class Physics {
     if (!this.ready) return;
     const c = this.constraints[idx];
     if (!c || c.kind === "none") return;
+    this.notifyXpbdWrite();
     this.removeConstraintColor(idx);
     const none = { kind: "none" } as S.Constraint;
     this.constraints[idx] = none;
@@ -1316,6 +1337,7 @@ export class Physics {
     }
     if (belongsToMesh) packMeshUvs(activeParticles);
 
+    this.notifyXpbdWrite();
     const pStaging = new ArrayBuffer(activeParticles.length * S.SIZEOF_Particle);
     const pView = new DataView(pStaging);
     for (let i = 0; i < activeParticles.length; i++) {
@@ -1411,6 +1433,7 @@ export class Physics {
       return;
     }
 
+    this.notifyXpbdWrite();
     const cStaging = new ArrayBuffer(activeConstraints.length * S.SIZEOF_Constraint);
     const cView = new DataView(cStaging);
 
@@ -1453,6 +1476,7 @@ export class Physics {
     const particle = this.particles[index];
     if (!particle) return;
 
+    this.notifyXpbdWrite();
     particle.collisionGroupId = collisionGroupId;
     const staging = new ArrayBuffer(S.SIZEOF_Particle);
     S.serializeParticle(particle, new DataView(staging), 0);
@@ -1464,6 +1488,7 @@ export class Physics {
     const particle = this.particles[index];
     if (!particle) return;
 
+    this.notifyXpbdWrite();
     particle.topoIndex = [particle.topoIndex[0], attached ? 1 : 0];
     const staging = new ArrayBuffer(S.SIZEOF_Particle);
     S.serializeParticle(particle, new DataView(staging), 0);
@@ -1488,6 +1513,7 @@ export class Physics {
       const particle = this.particles[i];
       if (!particle || particle.collisionGroupId !== fromGroupId) continue;
 
+      this.notifyXpbdWrite();
       particle.collisionGroupId = toGroupId;
       const staging = new ArrayBuffer(S.SIZEOF_Particle);
       S.serializeParticle(particle, new DataView(staging), 0);
@@ -1560,15 +1586,11 @@ export class Physics {
     if (this.physicsPaused || this.orphanScanPending || this.xpbdConversionInProgress) return;
     const scanEpoch = this.orphanScanEpoch;
     const scanStillCurrent = () => !this.physicsPaused && scanEpoch === this.orphanScanEpoch;
+    const layoutEpoch = this.xpbdLayoutEpoch;
     this.orphanScanPending = true;
     void this.readXpbdAllocatorBack()
       .then((alloc) => {
-        if (!scanStillCurrent()) return null;
-        // Opóźnione mirrory wyłącznie dla renderera/HUD-u i publicznej diagnostyki.
-        this.particleCount = Math.min(alloc.particleCount, S.ENGINE.MAX_PARTICLES);
-        this.constraintCount = Math.min(alloc.constraintCount, S.ENGINE.MAX_CONSTRAINTS);
-        this.meshFaceCount = Math.min(alloc.faceCount, S.ENGINE.MAX_CONSTRAINTS);
-        this.simulation.xpbd_particles = this.particleCount;
+        if (!scanStillCurrent() || !this.applyAllocatorReadback(alloc, layoutEpoch)) return null;
         return this.readStructuralDegreesBack(this.particleCount);
       })
       .then((degrees) => {
@@ -1625,6 +1647,8 @@ export class Physics {
     if (!this.ready || this.xpbdConversionInProgress || !shouldContinue()) return false;
 
     this.xpbdConversionInProgress = true;
+    const layoutEpoch = this.xpbdLayoutEpoch;
+    const cpuWrites = this.xpbdCpuWrites;
     try {
       const alloc = await this.readXpbdAllocatorBack();
       const [gpuParticles, gpuConstraints, gpuFaces, gpuFaceAlive] = await Promise.all([
@@ -1633,7 +1657,13 @@ export class Physics {
         this.readMeshFacesBack(alloc.faceCount),
         this.readMeshFaceAliveBack(alloc.faceCount),
       ]);
-      if (!shouldContinue()) return false;
+      // Snapshot wgramy z powrotem w całości — jest spójny tylko, jeśli w trakcie readbacku nikt
+      // nie pisał do XPBD z CPU (spawn, więzy, kotwice, zapisy hosta) ani nie zresetował świata.
+      // Inaczej te zapisy by przepadły; skan sierot ponowi próbę za 15 klatek. Od tego miejsca
+      // nie ma już awaitów, więc nic nie wejdzie między ten test a podmianę buforów.
+      if (!shouldContinue() || layoutEpoch !== this.xpbdLayoutEpoch || cpuWrites !== this.xpbdCpuWrites) {
+        return false;
+      }
       const selectedIndices = new Set<number>();
       const converted: S.Particle[] = [];
       gpuParticles.forEach((particle, index) => {
@@ -1672,6 +1702,7 @@ export class Physics {
       }
 
       const constraints: S.Constraint[] = [];
+      const constraintRemap = new Int32Array(gpuConstraints.length).fill(-1);
       for (let oldConstraintIdx = 0; oldConstraintIdx < gpuConstraints.length; oldConstraintIdx++) {
         const source = gpuConstraints[oldConstraintIdx]!;
         if (source.kind === "none") continue;
@@ -1689,6 +1720,7 @@ export class Physics {
         anyC.idxA = a;
         if (b >= 0) anyC.idxB = b;
         if (d >= 0) anyC.idxC = d;
+        constraintRemap[oldConstraintIdx] = constraints.length;
         constraints.push(c);
       }
 
@@ -1716,10 +1748,6 @@ export class Physics {
           c.color = this.assignColor(c.idxA, c.idxB, c.idxC);
         else if (c.kind === "anchor_constraint") c.color = this.assignColor(c.idxA, -1, -1);
       }
-
-      // Ostatni punkt anulowania automatycznego skanu. Od tego miejsca nie ma już
-      // awaitów, więc pauza nie może wejść w połowie kompaktowania buforów.
-      if (!shouldContinue()) return false;
 
       const enc = this.device.createCommandEncoder();
       enc.clearBuffer(this.buffers.particlesBuffer);
@@ -1761,6 +1789,14 @@ export class Physics {
       this.simulationDirty = true;
       this.syncXpbdAllocatorCounts();
       this.spawnMpm(spawned);
+      // Indeksy sprzed kompaktowania nic już nie znaczą: odczyty alokatora w locie idą do kosza,
+      // a host dostaje mapę stary → nowy, żeby przepiąć trzymane indeksy.
+      this.xpbdLayoutEpoch++;
+      try {
+        this.onXpbdCompacted?.(remap, constraintRemap);
+      } catch (error) {
+        console.error("[PHYS] onXpbdCompacted handler failed:", error);
+      }
       return true;
     } finally {
       this.xpbdConversionInProgress = false;
@@ -1920,17 +1956,38 @@ export class Physics {
   private syncGpuAllocatedParticleCount() {
     if (this.splitAllocatorReadbackPending) return;
     this.splitAllocatorReadbackPending = true;
+    const layoutEpoch = this.xpbdLayoutEpoch;
     void this.readXpbdAllocatorBack()
       .then((alloc) => {
-        this.particleCount = Math.min(alloc.particleCount, S.ENGINE.MAX_PARTICLES);
-        this.constraintCount = Math.min(alloc.constraintCount, S.ENGINE.MAX_CONSTRAINTS);
-        this.meshFaceCount = Math.min(alloc.faceCount, S.ENGINE.MAX_CONSTRAINTS);
-        this.simulation.xpbd_particles = this.particleCount;
-        this.simulationDirty = true;
+        this.applyAllocatorReadback(alloc, layoutEpoch);
+      })
+      .catch((error) => {
+        console.error("[PHYS] allocator readback after vertex split failed:", error);
       })
       .finally(() => {
         this.splitAllocatorReadbackPending = false;
       });
+  }
+
+  /**
+   * Liczniki CPU z asynchronicznego odczytu alokatora GPU (sync po vertex split, skan sierot).
+   * Odczyt wraca kilka klatek później. W obrębie jednej epoki układu CPU (spawn, addConstraints)
+   * i GPU (vertex split) tylko DOPISUJĄ, więc wynik starszy niż spawn z CPU jest nieaktualny,
+   * a nie „prawdziwszy" — bierzemy max. Cofnięcie licznika kazałoby następnemu spawnowi pisać
+   * po zajętych slotach (zduplikowane cząstki, nadpisane więzy, rozjazd constraints.length
+   * z constraintCount). Odczyt sprzed resetu/kompaktowania odrzucamy w całości.
+   *
+   * Nadal otwarte (osobna sprawa): spawn z CPU w oknie między vertex splitem a powrotem tego
+   * odczytu pisze od licznika sprzed splitu, więc może trafić w cząstki świeżo wydzielone na GPU.
+   */
+  private applyAllocatorReadback(alloc: S.XpbdAllocator, layoutEpoch: number): boolean {
+    if (layoutEpoch !== this.xpbdLayoutEpoch) return false;
+    this.particleCount = Math.min(Math.max(this.particleCount, alloc.particleCount), S.ENGINE.MAX_PARTICLES);
+    this.constraintCount = Math.min(Math.max(this.constraintCount, alloc.constraintCount), S.ENGINE.MAX_CONSTRAINTS);
+    this.meshFaceCount = Math.min(Math.max(this.meshFaceCount, alloc.faceCount), S.ENGINE.MAX_CONSTRAINTS);
+    this.simulation.xpbd_particles = this.particleCount;
+    this.simulationDirty = true;
+    return true;
   }
 
   public async readMeshFacesBack(count = this.meshFaceCount): Promise<S.MeshFace[]> {
@@ -2013,6 +2070,8 @@ export class Physics {
 
   public reset() {
     const none = { kind: "none" } as S.none;
+    // Odczyty alokatora w locie opisują świat sprzed resetu — nie mogą przywrócić jego liczników.
+    this.xpbdLayoutEpoch++;
     this.lastTelemetry = null;
     this.particleCount = 0;
     this.constraintCount = 0;

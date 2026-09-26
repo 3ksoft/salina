@@ -28,6 +28,12 @@ const asRegion = (sensor: S.Sensor | undefined, what: string): S.RegionSensor =>
   if (sensor?.kind !== "region_sensor") throw new Error(`${what}: oczekiwano region_sensor, było ${sensor?.kind}`);
   return sensor;
 };
+// Czeka, aż odczyty alokatora zlecone wcześniej wrócą i ich `.then` się wykona: mapAsync
+// rozwiązują się w kolejności zgłoszeń, a makrotask domyka łańcuchy promise'ów.
+const settleReadbacks = async (p: { readXpbdAllocatorBack(): Promise<unknown> }): Promise<void> => {
+  await p.readXpbdAllocatorBack();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+};
 const asBreak = (sensor: S.Sensor | undefined, what: string): S.BreakSensor => {
   if (sensor?.kind !== "break_sensor") throw new Error(`${what}: oczekiwano break_sensor, było ${sensor?.kind}`);
   return sensor;
@@ -150,6 +156,72 @@ export const ALL_TESTS: UnitTest[] = [
     invalid.collisionGroupId = 256;
     spawnMesh(p, [invalid]);
     assert(p.particleCount === 2, `spawn z objectId=256 zmienił particleCount na ${p.particleCount}`);
+  }),
+
+  // Asynchroniczne odczyty alokatora (skan sierot co 15 klatek, sync po vertex split) wracają
+  // po kilku klatkach. Spawn z CPU w tym oknie nie może zostać „cofnięty" przez stary odczyt —
+  // inaczej następny spawn trafia w zajęte sloty (zduplikowane cząstki, nadpisane więzy).
+  test("0.7 spóźniony odczyt alokatora nie cofa liczników po spawnie z CPU", async (p) => {
+    setParams(p);
+    spawnMesh(p, [mkParticle([0, 0]), mkParticle([2, 0])], [mkDistance(0, 1, 2)]);
+    (p as unknown as { syncGpuAllocatedParticleCount(): void }).syncGpuAllocatedParticleCount();
+    spawnMesh(p, [mkParticle([4, 0]), mkParticle([6, 0])], [mkDistance(0, 1, 2)]);
+    await settleReadbacks(p);
+    assert(p.particleCount === 4, `particleCount po spóźnionym odczycie == 4, było ${p.particleCount}`);
+    assert(p.constraintCount === 2, `constraintCount po spóźnionym odczycie == 2, było ${p.constraintCount}`);
+
+    spawnMesh(p, [mkParticle([8, 0])]);
+    const rb = await p.readParticlesBack();
+    assert(rb.length === 5, `po kolejnym spawnie 5 cząstek, było ${rb.length}`);
+    assertPos(rb[2]!.pos, [4, 0], 1e-6, "cząstka ze spawnu w oknie odczytu nie nadpisana");
+    assertPos(rb[4]!.pos, [8, 0], 1e-6, "kolejny spawn w nowym slocie");
+  }),
+
+  test("0.8 reset unieważnia odczyt alokatora w locie", async (p) => {
+    setParams(p);
+    spawnMesh(p, [mkParticle([0, 0]), mkParticle([2, 0]), mkParticle([4, 0])]);
+    (p as unknown as { syncGpuAllocatedParticleCount(): void }).syncGpuAllocatedParticleCount();
+    p.reset();
+    spawnMesh(p, [mkParticle([5, 5])]);
+    await settleReadbacks(p);
+    assert(p.particleCount === 1, `odczyt sprzed resetu przywrócił particleCount=${p.particleCount}`);
+  }),
+
+  test("0.9 kompaktowanie wycofuje się, gdy CPU zapisał coś w trakcie jego readbacku", async (p) => {
+    setParams(p);
+    spawnMesh(p, [mkParticle([0, 0]), mkParticle([2, 0])]);
+    const pending = p.degradeXpbdParticles([0]);
+    spawnMesh(p, [mkParticle([4, 0])]);
+    const converted = await pending;
+    assert(!converted, "kompaktowanie na snapshocie sprzed spawnu powinno się wycofać");
+    assert(p.particleCount === 3, `spawn z okna readbacku zgubiony: particleCount=${p.particleCount}`);
+    const rb = await p.readParticlesBack();
+    assertPos(rb[2]!.pos, [4, 0], 1e-6, "cząstka ze spawnu w oknie readbacku");
+
+    // Bez przeszkadzania kompaktowanie przechodzi.
+    assert(await p.degradeXpbdParticles([0]), "ponowne kompaktowanie bez zapisów CPU");
+    assert(p.particleCount === 2, `po kompaktowaniu 2 cząstki, było ${p.particleCount}`);
+  }),
+
+  test("0.10 kompaktowanie zgłasza przenumerowanie cząstek i więzów", async (p) => {
+    setParams(p);
+    spawnMesh(p, [mkParticle([0, 0]), mkParticle([2, 0]), mkParticle([4, 0])], [mkDistance(1, 2, 2)]);
+    spawnMesh(p, [mkParticle([6, 0]), mkParticle([8, 0])], [mkDistance(0, 1, 2)]);
+    let got: { particles: number[]; constraints: number[] } | null = null;
+    p.onXpbdCompacted = (particles, constraints) => {
+      got = { particles: [...particles], constraints: [...constraints] };
+    };
+    assert(await p.degradeXpbdParticles([1]), "kompaktowanie cząstki 1");
+    const remap = got as { particles: number[]; constraints: number[] } | null;
+    if (!remap) throw new Error("onXpbdCompacted nie został wywołany");
+    assert(
+      JSON.stringify(remap.particles) === "[0,-1,1,2,3]",
+      `remap cząstek [0,-1,1,2,3], było ${JSON.stringify(remap.particles)}`,
+    );
+    assert(
+      JSON.stringify(remap.constraints) === "[-1,0]",
+      `remap więzów [-1,0], było ${JSON.stringify(remap.constraints)}`,
+    );
   }),
 
   // === Poziom 1 — pojedyncza cząstka w próżni ===

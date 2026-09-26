@@ -202,7 +202,13 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         let e11 = f11 - rc;
         let strain_norm = sqrt(e00*e00 + e01*e01 + e10*e10 + e11*e11);
         let effective_shear = mat.shearModulus * shear_fraction;
-        let effective_yield = mat.yieldStrength * shear_fraction;
+        var effective_yield = mat.yieldStrength * shear_fraction;
+        // Ta sama granica Druckera–Pragera co w mpmP2g (docisk z tego samego J).
+        if (mat.phase == MaterialPhase_solid) {
+            let pressure = mpm_tait_pressure(mat.bulkModulus, mat.gamma, mat.negativePressureScale,
+                mat.pressureMultMax, pt.J, simulation.params.jMin, simulation.params.jMax);
+            effective_yield += MPM_DP_NORM * mat.friction * max(pressure, 0.0);
+        }
         let yield_strain = effective_yield / max(2.0 * effective_shear, 1e-6);
         let projected_scale = select(1.0, yield_strain / max(strain_norm, 1e-6), strain_norm > yield_strain && yield_strain > 0.0);
         let flow = clamp(mat.plasticFlow, 0.0, 1.0);
@@ -216,6 +222,25 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         let reset = clamp(state.dt * 5.0, 0.0, 1.0);
         pt.F0 = mix(pt.F0, vec2<f32>(1.0, 0.0), reset);
         pt.F1 = mix(pt.F1, vec2<f32>(0.0, 1.0), reset);
+    }
+    // Tarcie Coulomba o ściany świata. Grid solve robi przy nich tylko poślizg (zeruje
+    // składową normalną), a tarcie dostają wyłącznie krawędzie XPBD (solveMpmXpbdCollisions).
+    // W toyu podłogą jest ściana świata, więc sypkie leżały „na lodzie": podstawa kupki
+    // uciekała na boki i żaden kąt zsypu nie mógł się utrzymać. Nacisk z lokalnego ciśnienia
+    // (warstwa przy ścianie niesie ciężar słupa nad sobą): τ = μ·p działa na warstwę grubości
+    // dx → Δv_t = μ·p·dt/(ρ·dx). μ = mat.friction, więc woda (0) i gazy ślizgają się jak dotąd.
+    if (mat.friction > 0.0 && !is_gas) {
+        let skin = 2.0 * dx + mpmRadius;
+        let p_wall = max(mpm_tait_pressure(mat.bulkModulus, mat.gamma, mat.negativePressureScale,
+            mat.pressureMultMax, pt.J, simulation.params.jMin, simulation.params.jMax), 0.0);
+        let dv = mat.friction * p_wall * state.dt / max(mat.density * dx, 1e-6);
+        // Podłoga/sufit hamują ruch w x, ściany boczne w y.
+        if (pt.pos.y - state.worldBounds.y < skin || state.worldBounds.w - pt.pos.y < skin) {
+            pt.vel.x = sign(pt.vel.x) * max(abs(pt.vel.x) - dv, 0.0);
+        }
+        if (pt.pos.x - state.worldBounds.x < skin || state.worldBounds.z - pt.pos.x < skin) {
+            pt.vel.y = sign(pt.vel.y) * max(abs(pt.vel.y) - dv, 0.0);
+        }
     }
     pt.pos += pt.vel * state.dt;
 

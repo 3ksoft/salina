@@ -138,7 +138,14 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
     // wnosi wyłącznie shear. Fluid/gas nie wchodzą w tę gałąźć.
     let shear_fraction = select(pt.solidFraction, 1.0, mat.phase == MaterialPhase_solid);
     let effective_shear = mat.shearModulus * shear_fraction;
-    let effective_yield = mat.yieldStrength * shear_fraction;
+    var effective_yield = mat.yieldStrength * shear_fraction;
+    // Sypkie (Drucker–Prager): płyną, gdy ścinanie przekroczy tarcie × docisk — stąd kąt
+    // zsypu niezależny od wielkości kupki. Stała granica (yieldStrength) sama dawała pastę:
+    // mała → rozpływa się jak płyn, duża → stoi bryłą. yieldStrength zostaje jako kohezja,
+    // mat.friction = tan φ (ta sama liczba co tarcie o ściany). Musi = mpmG2p.
+    if (mat.phase == MaterialPhase_solid) {
+        effective_yield += MPM_DP_NORM * mat.friction * max(pressure, 0.0);
+    }
     if (effective_shear > 0.0) {
         let detF = pt.F0.x * pt.F1.y - pt.F0.y * pt.F1.x;
         let inv_sqrt_j = inverseSqrt(max(abs(detF), 1e-6));
