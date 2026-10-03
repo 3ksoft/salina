@@ -12,6 +12,9 @@ fn applyZonesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
         if (abs.enabled == 0u) { continue; }
         if (sdfInside(pt.pos, abs.pos, abs.rotation, abs.shape, abs.size)) {
             if (abs.filterGas == 0xFFFFFFFFu || abs.filterGas == pt.material) {
+                if (abs.tally != 0u) {
+                    atomicAdd(&spatials.absorbed[min(abs.tally, SPATIALS_ABSORBED_LEN) - 1u], 1u);
+                }
                 pt.mass = 0.0;
                 pt.vel = vec2<f32>(0.0);
                 pt.J = 1.0;

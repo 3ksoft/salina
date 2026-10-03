@@ -42,7 +42,7 @@ const u32 = (category: string, extra: Partial<Hint> = {}): Hint => ({
 const bool = (category: string): Hint => ({ category, type: "u32", editor: "bool" });
 
 // Pola wewnętrzne / plumbing — nie pokazujemy ich w panelu strojenia.
-const HIDDEN = new Set(["worldBounds", "isPaused", "phase"]);
+const HIDDEN = new Set(["worldBounds", "isPaused", "phase", "maxParticleRadius"]);
 
 // Overlay UI-hintów. Klucz == nazwa pola w SimulationParams.
 const HINTS: Record<string, Hint> = {
@@ -52,6 +52,18 @@ const HINTS: Record<string, Hint> = {
   collisionIterations: u32("Solver", { min: 1, max: 32, step: 1 }),
   dt: f32("Solver", { min: 0.001, max: 0.05, step: 0.001 }),
   globalDamping: f32("Solver", { min: 0, max: 1, step: 0.01 }),
+  depenetrationSpeed: f32("Solver", {
+    min: 0,
+    max: 30,
+    step: 0.5,
+    description: "Max speed (wu/s) at which a particle is pulled out of another body",
+  }),
+  contactFriction: f32("Solver", {
+    min: 0,
+    max: 2,
+    step: 0.05,
+    description: "Friction multiplier for XPBD contacts with edges and colliders (0 = frictionless)",
+  }),
 
   // MPM
   mpmDamping: f32("MPM", { min: 0, max: 1, step: 0.01 }),

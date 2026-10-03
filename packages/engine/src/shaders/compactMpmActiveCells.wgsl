@@ -6,7 +6,9 @@ var<workgroup> active_offsets: array<u32, 256>;
 @compute @workgroup_size(256)
 fn compactMpmActiveCells(@builtin(local_invocation_id) id: vec3<u32>) {
     let tid = id.x;
-    let cell_count = SPATIAL_SORT_WORKSPACE_MPMCELLRANGES_LEN;
+    // Tylko używana część gridu — pojemność (512²) jest większa niż domyślna rozdzielczość.
+    let state = unpack_words_to_simulation_state(state_raw);
+    let cell_count = min(state.mpmGridRes * state.mpmGridRes, SPATIAL_SORT_WORKSPACE_MPMCELLRANGES_LEN);
     let block_size = (cell_count + 255u) / 256u;
     let begin = tid * block_size;
     let end = min(begin + block_size, cell_count);

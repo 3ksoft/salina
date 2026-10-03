@@ -7,8 +7,10 @@ import {
   mkAngle,
   mkArea,
   mkDistance,
+  mkGridMesh,
   mkMpmParticle,
   mkParticle,
+  pointInPolygon,
   readSensorsOnce,
   setForce,
   setGlobalForce,
@@ -38,6 +40,36 @@ const asBreak = (sensor: S.Sensor | undefined, what: string): S.BreakSensor => {
   if (sensor?.kind !== "break_sensor") throw new Error(`${what}: oczekiwano break_sensor, było ${sensor?.kind}`);
   return sensor;
 };
+
+// Kolider (Physics.setColliders): statyczny prostokąt bez cząstek.
+const collider = (pos: [number, number], hx: number, hy: number, o: Partial<S.Collider> = {}): S.Collider => ({
+  shape: "box",
+  size: [hx, hy, 0, 0],
+  pos,
+  rotation: 0,
+  enabled: true,
+  oneWay: false,
+  friction: 0.5,
+  surfaceSpeed: 0,
+  ...o,
+});
+
+// Statyczna łamana-podłoże jak teren gry: prosta pod kątem `deg` przez (0,0), od −half do +half,
+// bryła pod spodem. at(s, r) = punkt s wzdłuż stoku, na którym leży cząstka o promieniu r.
+const groundLine = (p: Parameters<UnitTest["fn"]>[0], deg: number, half: number, friction: number) => {
+  const dir: [number, number] = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
+  const nrm: [number, number] = [-dir[1], dir[0]];
+  const re = 0.1;
+  const pts: S.Particle[] = [];
+  for (let s = -half; s <= half + 1e-6; s += 0.5) pts.push(mkParticle([dir[0] * s, dir[1] * s], { isStatic: true, radius: re, friction }));
+  // A→B w górę stoku, bryła po prawej (2) — pod spodem.
+  const chain = pts.slice(1).map((_, i) => mkDistance(i, i + 1, 0.5, { isBoundary: true, solidSide: 2 }));
+  spawnMesh(p, pts, chain);
+  const at = (s: number, r: number): [number, number] => [dir[0] * s + nrm[0] * (r + re), dir[1] * s + nrm[1] * (r + re)];
+  return { count: pts.length, dir, at };
+};
+// Prędkość cząstki (wu/s) z Verleta: pos − prevPos to przemieszczenie w podkroku.
+const velOf = (q: S.Particle, subDt: number): [number, number] => [(q.pos[0] - q.prevPos[0]) / subDt, (q.pos[1] - q.prevPos[1]) / subDt];
 
 export const ALL_TESTS: UnitTest[] = [
   test("0.0 radix sort porządkuje stabilnie klucze u32 między workgroupami", async (p, device) => {
@@ -387,6 +419,18 @@ export const ALL_TESTS: UnitTest[] = [
     const rb = await p.readParticlesBack();
     assert(rb[0]!.pos[1] > 0.1, `cząstka obiektu ${target} powinna ruszyć w górę, y=${rb[0]!.pos[1]}`);
     assertApprox(rb[1]!.pos[1], 0, 1e-6, "cząstka innego obiektu stoi");
+  }),
+
+  test("2.20 ostatni slot strefy siły (SIMULATION_FORCES_LEN − 1) działa jak pierwszy", async (p) => {
+    const n = S.SIMULATION_FORCES_LEN;
+    assert(n >= 32, `SIMULATION_FORCES_LEN >= 32, było ${n}`);
+    assert(p.simulation.forces.length === n, `simulation.forces.length == ${n}, było ${p.simulation.forces.length}`);
+    setParams(p, { damping: 1 });
+    spawnMesh(p, [mkParticle([0, 0])]);
+    setForce(p, n - 1, { size: [1e4, 1e4, 0, 0], force: [0, 3] });
+    stepN(p, 30);
+    const rb = await p.readParticlesBack();
+    assert(rb[0]!.pos[1] > 0.1, `siła z ostatniego slotu powinna ruszyć cząstkę w górę, y=${rb[0]!.pos[1]}`);
   }),
 
   test("2.13 force field=vortex wiruje wokół środka (nie dmucha)", async (p) => {
@@ -889,66 +933,6 @@ export const ALL_TESTS: UnitTest[] = [
     assert(rb[2]!.pos[0] < -0.2, `cząstka powinna zostać wypchnięta w lewo, pos=${rb[2]!.pos}`);
   }),
 
-  // Krawędź jednostronna: statyczny odcinek A=(5,0) → B=(−5,0); bryła po lewej stronie A→B,
-  // czyli pod spodem (y<0), zewnątrz nad nim. Cząstka spada z prędkością 0.7/substep — w jednym
-  // kroku ląduje 0.1 POD krawędzią. Dwustronna krawędź wypchnęłaby ją od najbliższego punktu,
-  // czyli w dół (głębiej w bryłę); jednostronna musi ją oddać na zewnątrz.
-  test("5.5 jednostronna krawędź wypycha na zewnątrz cząstkę, która przeskoczyła ją w jednym substepie", async (p) => {
-    setParams(p, { damping: 1, collisionIterations: 1, worldBounds: [-20, -20, 20, 20] });
-    const edge = (oneSided: boolean) => {
-      spawnMesh(
-        p,
-        [mkParticle([5, 0], { radius: 0.1, isStatic: true }), mkParticle([-5, 0], { radius: 0.1, isStatic: true })],
-        [mkDistance(0, 1, 10, { isBoundary: true, oneSided })],
-      );
-    };
-    edge(true);
-    spawnMesh(p, [mkParticle([0, 0.6], { radius: 0.1, vel: [0, -0.7] })]);
-    stepN(p, 12);
-    const rb = await p.readParticlesBack();
-    assertFinite(rb, "5.5");
-    assert(rb[2]!.pos[1] > 0, `cząstka powinna zostać nad krawędzią, y=${rb[2]!.pos[1].toFixed(3)}`);
-    assert(rb[2]!.pos[1] < 0.5, `bez odbicia w kosmos, y=${rb[2]!.pos[1].toFixed(3)}`);
-
-    // Kontrola: ta sama scena z dwustronną krawędzią tuneluje — test mierzy to, co naprawiamy.
-    p.reset();
-    setParams(p, { damping: 1, collisionIterations: 1, worldBounds: [-20, -20, 20, 20] });
-    edge(false);
-    spawnMesh(p, [mkParticle([0, 0.6], { radius: 0.1, vel: [0, -0.7] })]);
-    stepN(p, 12);
-    const rb2 = await p.readParticlesBack();
-    assert(rb2[2]!.pos[1] < 0, `dwustronna krawędź miała przepuścić cząstkę, y=${rb2[2]!.pos[1].toFixed(3)}`);
-  }),
-
-  test("5.6 jednostronna krawędź nie ściąga cząstki leżącej głęboko w bryle", async (p) => {
-    setParams(p, { damping: 1, collisionIterations: 1, worldBounds: [-20, -20, 20, 20] });
-    spawnMesh(
-      p,
-      [mkParticle([5, 0], { radius: 0.1, isStatic: true }), mkParticle([-5, 0], { radius: 0.1, isStatic: true })],
-      [mkDistance(0, 1, 10, { isBoundary: true, oneSided: true })],
-    );
-    // Np. przeciwna strona ściany: 1.0 pod krawędzią (> 2·minDist), bez ruchu.
-    spawnMesh(p, [mkParticle([0, -1], { radius: 0.1 })]);
-    stepN(p, 12);
-    const rb = await p.readParticlesBack();
-    assertPos(rb[2]!.pos, [0, -1], 1e-4, "cząstka głęboko w bryle zostaje na miejscu");
-  }),
-
-  test("5.8 jednostronna krawędź podpiera cząstkę z zewnątrz jak zwykła krawędź", async (p) => {
-    setParams(p, { damping: 1, collisionIterations: 1, worldBounds: [-20, -20, 20, 20] });
-    setGlobalForce(p, [0, -9.81]);
-    spawnMesh(
-      p,
-      [mkParticle([5, 0], { radius: 0.1, isStatic: true }), mkParticle([-5, 0], { radius: 0.1, isStatic: true })],
-      [mkDistance(0, 1, 10, { isBoundary: true, oneSided: true })],
-    );
-    spawnMesh(p, [mkParticle([0, 1], { radius: 0.1 })]);
-    stepN(p, 120);
-    const rb = await p.readParticlesBack();
-    assertFinite(rb, "5.8");
-    assertApprox(rb[2]!.pos[1], 0.2, 0.05, "cząstka leży na krawędzi (y ≈ minDist)");
-  }),
-
   test("5.4 MPM nie przenika przez statyczną krawędź XPBD", async (p) => {
     setParams(p, { worldBounds: [-10, -10, 10, 10] });
     setForce(p, 0, {
@@ -1066,6 +1050,536 @@ export const ALL_TESTS: UnitTest[] = [
       Math.abs(sideMeanVy) < 0.3 && sideMeanSpeed < 0.45,
       `trwały prąd przy krawędzi XPBD: meanVy=${sideMeanVy.toFixed(3)}, meanSpeed=${sideMeanSpeed.toFixed(3)}`,
     );
+  }),
+
+  test("5.4e woda nie przecieka przez ostre kąty konturu (wcięcie i kolec) bez trójkątów", async (p) => {
+    setParams(p, { worldBounds: [-8, -6, 8, 10], substeps: 4 });
+    setForce(p, 0, {
+      force: [0, -9.81],
+      size: [100, 100, 0, 0],
+      affectMpm: true,
+      affectXpbd: false,
+    });
+    // Jak kontur „outline" z sandboksa: wierzchołki tylko w narożnikach (długie krawędzie),
+    // malutkie cząstki, brak trójkątów (krawędzie dwustronne). Dno z wcięciem 21° w dół
+    // i kolcem 19° w górę, zamknięte pokrywą.
+    const outline: [number, number][] = [
+      [-3, 4], [-3, 0], [-1.2, 0], [-0.9, -1.6], [-0.6, 0], [0.6, 0], [0.9, 1.8], [1.2, 0], [3, 0], [3, 4],
+    ];
+    const edges = outline.map((a, i) => {
+      const b = outline[(i + 1) % outline.length]!;
+      return { ...mkDistance(i, (i + 1) % outline.length, Math.hypot(b[0] - a[0], b[1] - a[1])), isBoundary: true } as S.Constraint;
+    });
+    spawnMesh(p, outline.map((pos) => mkParticle(pos, { isStatic: true, radius: 0.021 })), edges);
+    const inside = (x: number, y: number) => {
+      let c = false;
+      for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+        const [xi, yi] = outline[i]!;
+        const [xj, yj] = outline[j]!;
+        if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
+      }
+      return c;
+    };
+    const fluid: S.MpmParticle[] = [];
+    const sp = 0.2;
+    for (let x = -2.8; x <= 2.8; x += sp) {
+      for (let y = 0.25; y <= 2.6; y += sp) {
+        if (inside(x, y) && Math.abs(x - 0.9) > 0.5) fluid.push(mkMpmParticle([x, y], { material: "water", mass: sp * sp, radius: sp / 2 }));
+      }
+    }
+    p.spawnMpm(fluid);
+    let worst: S.MpmParticle[] = [];
+    for (let k = 0; k < 6; k++) {
+      stepN(p, 100);
+      const rb = await p.readMpmParticlesBack();
+      assertFinite(rb, "5.4e");
+      const out = rb.filter((q) => q.mass > 0 && !inside(q.pos[0], q.pos[1]));
+      if (out.length > worst.length) worst = out;
+    }
+    const where = worst.slice(0, 4).map((q) => `(${q.pos[0].toFixed(2)}, ${q.pos[1].toFixed(2)})`).join(" ");
+    assert(worst.length === 0, `woda wyciekła przez kontur: ${worst.length} z ${fluid.length} cząstek poza zbiornikiem ${where}`);
+  }),
+
+  test("5.4f drobna siatka MPM (mpmCellSize 0.25): woda rozlewa się bliżej ścian zbiornika, bez wybuchu", async (p) => {
+    // Gra w małej skali (zbiornik 3 wu) przy komórce 0.5 dostawała „poduszkę": grid solve trzyma
+    // węzły ~komórkę od krawędzi, więc woda stała z dala od ścian. Ta sama scena przy 0.5 i 0.25.
+    const run = async (cell: number) => {
+      p.reset();
+      p.mpmCellSize = cell;
+      setParams(p, { worldBounds: [-8, -6, 8, 10], substeps: 4 });
+      setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: false });
+      const outline: [number, number][] = [[-1.5, 2.5], [-1.5, 0], [1.5, 0], [1.5, 2.5]];
+      const edges = outline.slice(0, -1).map((a, i) => {
+        const b = outline[i + 1]!;
+        return { ...mkDistance(i, i + 1, Math.hypot(b[0] - a[0], b[1] - a[1])), isBoundary: true } as S.Constraint;
+      });
+      spawnMesh(p, outline.map((pos) => mkParticle(pos, { isStatic: true, radius: 0.05 })), edges);
+      const sp = 0.1;
+      const fluid: S.MpmParticle[] = [];
+      for (let x = -0.7; x <= 0.7; x += sp) {
+        for (let y = 0.3; y <= 1.3; y += sp) fluid.push(mkMpmParticle([x, y], { material: "water", mass: sp * sp, radius: sp / 2 }));
+      }
+      p.spawnMpm(fluid);
+      stepN(p, 400);
+      const rb = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+      assertFinite(rb, `5.4f (${cell})`);
+      const speed = Math.max(...rb.map((q) => Math.hypot(q.vel[0], q.vel[1])));
+      const outside = rb.filter((q) => Math.abs(q.pos[0]) > 1.5 || q.pos[1] < 0).length;
+      // Profil tafli: najwyższa cząstka w 12 pasach po 0.25 wu. Wypełniony pas = tafla ponad
+      // połową mediany (pojedyncza cząstka przy ścianie się nie liczy).
+      const prof: number[] = [];
+      for (let k = 0; k < 12; k++) {
+        const x0 = -1.5 + k * 0.25;
+        const ys = rb.filter((q) => q.pos[0] >= x0 && q.pos[0] < x0 + 0.25).map((q) => q.pos[1]);
+        prof.push(ys.length ? Math.max(...ys) : 0);
+      }
+      const median = [...prof].sort((a, b) => a - b)[6]!;
+      const filled = prof.filter((h) => h > median * 0.5).length;
+      const inner = prof.filter((h) => h > median * 0.5).slice(1, -1);
+      const bumpiness = Math.max(...inner) - Math.min(...inner);
+      return { n: rb.length, spawned: fluid.length, speed, outside, filled, bumpiness, prof: prof.map((h) => h.toFixed(2)).join(" ") };
+    };
+    try {
+      const coarse = await run(0.5);
+      const fine = await run(0.25);
+      const info = `0.5: ${JSON.stringify(coarse)} · 0.25: ${JSON.stringify(fine)}`;
+      assert(fine.n === fine.spawned && fine.outside === 0, `woda zginęła albo uciekła ze zbiornika: ${info}`);
+      assert(fine.speed < 1, `woda przy drobnej siatce nie uspokoiła się (wybuch/drganie): ${info}`);
+      assert(fine.filled >= 10 && fine.filled > coarse.filled, `drobna siatka nie rozlała wody po zbiorniku (pasy z wodą z 12): ${info}`);
+      assert(fine.bumpiness < 0.2, `tafla przy drobnej siatce nie jest płaska: ${info}`);
+    } finally {
+      p.mpmCellSize = 0.5;
+    }
+  }),
+
+  // Odplątywanie (resolvePenetrations): cząstka w środku cudzej bryły wychodzi najbliższym brzegiem.
+  // Bez tego kontakt punkt–odcinek nie widział jej głębiej niż promień kontaktu, a płytko za
+  // krawędzią pchał ją od najbliższego punktu — w głąb.
+  test("5.9 cząstka zespawnowana w środku bryły wychodzi najbliższym brzegiem, bez wystrzału", async (p) => {
+    setParams(p, { damping: 1, collisionIterations: 1, worldBounds: [-20, -20, 20, 20] });
+    const box = mkGridMesh([-2, -1], 8, 4, 0.5, { isStatic: true, radius: 0.1 });
+    spawnMesh(p, box.particles, box.constraints, box.faces);
+    const n = box.particles.length;
+    // Najbliżej lewy brzeg (0.5), górny 0.7.
+    spawnMesh(p, [mkParticle([-1.5, 0.3], { radius: 0.1 })]);
+    stepN(p, 60);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.9");
+    const q = rb[n]!;
+    assert(q.pos[0] < -2.15, `cząstka powinna wyjść lewym brzegiem, x=${q.pos[0].toFixed(3)}`);
+    assertApprox(q.pos[1], 0.3, 0.05, "wychodzi prostopadle do brzegu");
+    const speed = Math.hypot(q.pos[0] - q.prevPos[0], q.pos[1] - q.prevPos[1]) / 0.016;
+    const limit = p.simulation.params.depenetrationSpeed;
+    assert(speed <= limit * 1.1, `wyjście z prędkością <= ${limit}, było ${speed.toFixed(2)}`);
+  }),
+
+  test("5.10 dwie bryły zespawnowane na sobie rozplątują się i nie wybuchają", async (p) => {
+    setParams(p, { damping: 1, collisionIterations: 2, worldBounds: [-20, -20, 20, 20] });
+    const a = mkGridMesh([-1.3, -0.8], 4, 4, 0.4, { radius: 0.1 });
+    const b = mkGridMesh([-0.2, -0.6], 3, 3, 0.4, { radius: 0.1 });
+    spawnMesh(p, a.particles, a.constraints, a.faces);
+    spawnMesh(p, b.particles, b.constraints, b.faces);
+    const na = a.particles.length;
+    stepN(p, 120);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.10");
+    const polyA = a.outline.map((i) => rb[i]!.pos);
+    const polyB = b.outline.map((i) => rb[na + i]!.pos);
+    const aInB = a.particles.filter((_, i) => pointInPolygon(rb[i]!.pos, polyB)).length;
+    const bInA = b.particles.filter((_, i) => pointInPolygon(rb[na + i]!.pos, polyA)).length;
+    assert(aInB === 0 && bInA === 0, `bryły nadal przeplecione: A w B ${aInB}, B w A ${bInA}`);
+    let maxSpeed = 0;
+    for (const q of rb) maxSpeed = Math.max(maxSpeed, Math.hypot(q.pos[0] - q.prevPos[0], q.pos[1] - q.prevPos[1]) / 0.016);
+    const limit = p.simulation.params.depenetrationSpeed;
+    assert(maxSpeed < 2 * limit, `rozplątanie bez wybuchu: max v=${maxSpeed.toFixed(2)} (limit ${limit})`);
+    const area = (poly: readonly (readonly number[])[]) =>
+      Math.abs(poly.reduce((s, q, i) => {
+        const r = poly[(i + 1) % poly.length]!;
+        return s + q[0]! * r[1]! - r[0]! * q[1]!;
+      }, 0)) / 2;
+    assertApprox(area(polyA), 1.6 * 1.6, 0.35, "bryła A zachowuje pole");
+    assertApprox(area(polyB), 1.2 * 1.2, 0.25, "bryła B zachowuje pole");
+  }),
+
+  test("5.11 szybka cząstka, która w substepie przeskoczyła brzeg, wraca na zewnątrz", async (p) => {
+    setParams(p, { damping: 1, collisionIterations: 1, worldBounds: [-20, -20, 20, 20] });
+    const box = mkGridMesh([-2, -1], 8, 4, 0.5, { isStatic: true, radius: 0.1 });
+    spawnMesh(p, box.particles, box.constraints, box.faces);
+    const n = box.particles.length;
+    // Po pierwszym integrate 0.15 pod górnym brzegiem (płycej niż promień kontaktu 0.2):
+    // kontakt dwustronny pchałby ją w dół, a pusta w środku bryła przepuściłaby ją na wylot.
+    spawnMesh(p, [mkParticle([0.1, 1.35], { radius: 0.1, vel: [0, -0.5] })]);
+    stepN(p, 30);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.11");
+    const q = rb[n]!;
+    assert(q.pos[1] > 1.1, `cząstka powinna zostać nad bryłą, y=${q.pos[1].toFixed(3)}`);
+    const vy = (q.pos[1] - q.prevPos[1]) / 0.016;
+    assert(vy <= p.simulation.params.depenetrationSpeed * 1.1, `bez odbicia w kosmos, vy=${vy.toFixed(2)}`);
+  }),
+
+  test("5.12 brzeg bez strony bryły (pusty obwód bez trójkątów) nie wypycha cząstki ze środka", async (p) => {
+    setParams(p, { damping: 1, collisionIterations: 1, worldBounds: [-20, -20, 20, 20] });
+    // Zbiornik jak w 5.4d: obwód z samych krawędzi brzegowych. Środek jest pusty, nie „w bryle".
+    const box = mkGridMesh([-2, -2], 4, 4, 1, { isStatic: true, radius: 0.1 });
+    const ring = box.outline.map((i) => box.particles[i]!);
+    const edges = ring.map((q, i) => {
+      const r = ring[(i + 1) % ring.length]!;
+      return mkDistance(i, (i + 1) % ring.length, Math.hypot(r.pos[0] - q.pos[0], r.pos[1] - q.pos[1]), { isBoundary: true });
+    });
+    spawnMesh(p, ring, edges);
+    spawnMesh(p, [mkParticle([0.6, -0.4], { radius: 0.1 })]);
+    stepN(p, 30);
+    const rb = await p.readParticlesBack();
+    assertPos(rb[ring.length]!.pos, [0.6, -0.4], 1e-4, "cząstka w pustym zbiorniku stoi");
+  }),
+
+  test("5.13 bryła z wklęsłym narożnikiem: na zewnątrz nic, w środku przy narożniku wyjście przez róg", async (p) => {
+    setParams(p, { damping: 1, collisionIterations: 1, worldBounds: [-20, -20, 20, 20] });
+    // L: kwadrat 4×4 bez prawej górnej ćwiartki, wklęsły róg w (0, 0).
+    const l = mkGridMesh([-2, -2], 8, 8, 0.5, { isStatic: true, radius: 0.1 }, (i, j) => i < 4 || j < 4);
+    spawnMesh(p, l.particles, l.constraints, l.faces);
+    const n = l.particles.length;
+    const sides = (await p.readConstraintsBack()).filter(
+      (c): c is S.DistanceConstraint => c.kind === "distance_constraint" && c.isBoundary,
+    );
+    assert(sides.length === 32 && sides.every((c) => c.solidSide !== 0), "spawn nadał stronę bryły każdemu brzegowi");
+    // Wycięcie przy wklęsłym rogu i skos przy wypukłym — poza zasięgiem kontaktu (0.15).
+    spawnMesh(p, [mkParticle([0.3, 0.3], { radius: 0.05 })]);
+    spawnMesh(p, [mkParticle([2.3, -2.3], { radius: 0.05 })]);
+    // W środku, w obszarze wierzchołka wklęsłego rogu (najbliższy punkt = róg z obu krawędzi).
+    spawnMesh(p, [mkParticle([-0.2, -0.25], { radius: 0.05 })]);
+    stepN(p, 40);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.13");
+    assertPos(rb[n]!.pos, [0.3, 0.3], 1e-4, "cząstka w wycięciu przy wklęsłym rogu stoi");
+    assertPos(rb[n + 1]!.pos, [2.3, -2.3], 1e-4, "cząstka przy wypukłym rogu stoi");
+    const c = rb[n + 2]!.pos;
+    assert(c[0] > 0.1 && c[1] > 0.1, `cząstka ze środka powinna wyjść przez wklęsły róg, pos=${c[0].toFixed(3)},${c[1].toFixed(3)}`);
+  }),
+
+  test("5.14 kontur bez trójkątów ze stroną podaną ręcznie (teren) wypycha cząstkę na właściwą stronę", async (p) => {
+    setParams(p, { damping: 1, collisionIterations: 1, worldBounds: [-20, -20, 20, 20] });
+    // Otwarta łamana (−5,0) → (5,0), bryła pod spodem: A→B w prawo, więc bryła po PRAWEJ (2).
+    const pts: S.Particle[] = [];
+    for (let x = -5; x <= 5 + 1e-6; x += 0.5) pts.push(mkParticle([x, 0], { isStatic: true, radius: 0.1 }));
+    const chain = pts.slice(1).map((_, i) => mkDistance(i, i + 1, 0.5, { isBoundary: true, solidSide: 2 }));
+    spawnMesh(p, pts, chain);
+    spawnMesh(p, [mkParticle([0.25, -0.5], { radius: 0.1 })]);
+    stepN(p, 40);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.14");
+    const q = rb[pts.length]!;
+    assert(q.pos[1] > 0.15, `cząstka powinna wyjść nad kontur, y=${q.pos[1].toFixed(3)}`);
+    assertApprox(q.pos[0], 0.25, 0.05, "wychodzi prostopadle");
+  }),
+
+  test("5.15 setGroupsCollide wyłącza kontakt pary grup (i rozplątywanie), bez ruszania cząstek", async (p) => {
+    const run = async (collide: boolean) => {
+      p.reset();
+      setParams(p, { damping: 1, collisionIterations: 1, worldBounds: [-20, -20, 20, 20] });
+      setGlobalForce(p, [0, -9.81]);
+      const box = mkGridMesh([-2, -1], 8, 4, 0.5, { isStatic: true, radius: 0.1 });
+      spawnMesh(p, box.particles, box.constraints, box.faces);
+      const n = box.particles.length;
+      spawnMesh(p, [mkParticle([0, 2], { radius: 0.2 })]);
+      p.setGroupsCollide(p.particles[0]!.collisionGroupId, p.particles[n]!.collisionGroupId, collide);
+      stepN(p, 90);
+      const rb = await p.readParticlesBack();
+      assertFinite(rb, "5.15");
+      return rb[n]!.pos[1];
+    };
+    const off = await run(false);
+    assert(off < -1.5, `wyłączona para: cząstka powinna przelecieć przez bryłę, y=${off.toFixed(2)}`);
+    const on = await run(true);
+    assert(on > 1.0 && on < 1.5, `włączona para: cząstka leży na bryle, y=${on.toFixed(2)}`);
+  }),
+
+  test("5.16 setGroupGhost: duch przelatuje przez ruchomą bryłę, ale ląduje na nieruchomej", async (p) => {
+    setParams(p, { damping: 1, collisionIterations: 1, worldBounds: [-20, -20, 20, 20] });
+    setGlobalForce(p, [0, -9.81]);
+    const ground = mkGridMesh([-4, -3], 16, 2, 0.5, { isStatic: true, radius: 0.1 });
+    spawnMesh(p, ground.particles, ground.constraints, ground.faces);
+    const ng = ground.particles.length;
+    // Ruchoma płyta nad gruntem i spadająca na nią cząstka-duch.
+    const plank = mkGridMesh([-2, 0], 8, 1, 0.5, { radius: 0.1 });
+    spawnMesh(p, plank.particles, plank.constraints, plank.faces);
+    const np = plank.particles.length;
+    spawnMesh(p, [mkParticle([0, 3], { radius: 0.15 })]);
+    const ghost = ng + np;
+    p.setGroupGhost(p.particles[ghost]!.collisionGroupId, true);
+    stepN(p, 120);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.16");
+    const y = rb[ghost]!.pos[1];
+    // Grunt ma wierzch na y=-2, płyta osiada na nim (wierzch ≈-1.3). Duch na płycie leżałby przy
+    // ≈-1.05, przeleciawszy przez nią leży na gruncie przy ≈-1.75.
+    assert(y < -1.5 && y > -2.0, `duch powinien przelecieć przez płytę i leżeć na gruncie, y=${y.toFixed(2)}`);
+  }),
+
+  test("5.17 kolider: korytko trzyma cząstkę XPBD i wodę, wypycha z wnętrza", async (p) => {
+    setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 4 });
+    setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+    // Dno y∈[−0.25, 0.25], ściany x=±2 do y=2.
+    p.setColliders([
+      collider([0, 0], 2.25, 0.25),
+      collider([-2, 1], 0.25, 1),
+      collider([2, 1], 0.25, 1, { shape: "rounded_box", size: [0.25, 1, 0.1, 0] }),
+    ]);
+    // Spadająca cząstka, cząstka w środku dna (bliżej wierzchu) i woda.
+    spawnMesh(p, [mkParticle([-1, 3], { radius: 0.2 }), mkParticle([1, 0.1], { radius: 0.2 })]);
+    const fluid: S.MpmParticle[] = [];
+    const sp = 0.1;
+    for (let x = -0.6; x <= 0.6; x += sp) {
+      for (let y = 1.2; y <= 2.0; y += sp) fluid.push(mkMpmParticle([x, y], { material: "water", mass: sp * sp, radius: sp / 2 }));
+    }
+    p.spawnMpm(fluid);
+    stepN(p, 300);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.17");
+    const [falling, inside] = [rb[0]!.pos[1], rb[1]!.pos[1]];
+    assert(Math.abs(falling - 0.45) < 0.05, `cząstka powinna leżeć na dnie (y≈0.45), y=${falling.toFixed(3)}`);
+    assert(Math.abs(inside - 0.45) < 0.05, `cząstka z wnętrza dna powinna wyjść na wierzch (y≈0.45), y=${inside.toFixed(3)}`);
+    const water = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+    assertFinite(water, "5.17 woda");
+    const out = water.filter((q) => q.pos[1] < 0.25 || Math.abs(q.pos[0]) > 1.75);
+    const speed = Math.max(...water.map((q) => Math.hypot(q.vel[0], q.vel[1])));
+    assert(water.length === fluid.length, `woda zginęła: ${water.length} z ${fluid.length}`);
+    assert(out.length === 0, `woda w koliderze albo poza korytkiem: ${out.length}, np. (${out[0]?.pos.map((v) => v.toFixed(2))})`);
+    assert(speed < 1, `woda w korytku się nie uspokoiła: ${speed.toFixed(2)} wu/s`);
+  }),
+
+  test("5.18 kolider oneWay (półka): od dołu przepuszcza, od góry trzyma — cząstkę XPBD i wodę", async (p) => {
+    setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 4 });
+    // Grawitacja w górę: cząstka spod półki i woda spod niej przelatują na drugą stronę.
+    setForce(p, 0, { force: [0, 9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+    p.setColliders([collider([0, 2], 2, 0.1, { oneWay: true })]);
+    spawnMesh(p, [mkParticle([0, 0.5], { radius: 0.2 })]);
+    const fluid: S.MpmParticle[] = [];
+    const sp = 0.1;
+    for (let x = -0.5; x <= 0.5; x += sp) {
+      for (let y = 0.6; y <= 1.2; y += sp) fluid.push(mkMpmParticle([x, y], { material: "water", mass: sp * sp, radius: sp / 2 }));
+    }
+    p.spawnMpm(fluid);
+    stepN(p, 60);
+    const up = (await p.readParticlesBack())[0]!.pos[1];
+    const waterUp = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+    const passed = waterUp.filter((q) => q.pos[1] > 2.1).length;
+    assert(up > 2.3, `cząstka spod półki powinna przelecieć w górę, y=${up.toFixed(2)}`);
+    assert(passed > fluid.length * 0.9, `woda spod półki powinna przelecieć w górę: ${passed} z ${fluid.length}`);
+    // Grawitacja w dół: cząstka spada na półkę i na niej zostaje.
+    setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+    stepN(p, 200);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.18");
+    const y = rb[0]!.pos[1];
+    assert(Math.abs(y - 2.3) < 0.05, `cząstka powinna leżeć na półce (y≈2.3), y=${y.toFixed(3)}`);
+    // Woda z góry (świeża scena — tamta rozlała się pod sufitem świata) zostaje na półce. Woda
+    // rozlewa się bez końca, więc półka jest dnem kubka ze zwykłymi ścianami.
+    p.reset();
+    setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 4 });
+    setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+    p.setColliders([
+      collider([0, 2], 2, 0.1, { oneWay: true }),
+      collider([-1.2, 3], 0.2, 1),
+      collider([1.2, 3], 0.2, 1),
+    ]);
+    p.spawnMpm(fluid.map((q) => ({ ...q, pos: [q.pos[0], q.pos[1] + 2] as [number, number] })));
+    stepN(p, 300);
+    const water = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+    assertFinite(water, "5.18 woda");
+    const onShelf = water.filter((q) => q.pos[1] > 2.1 && Math.abs(q.pos[0]) < 1).length;
+    const ys = water.map((q) => q.pos[1]).sort((a, b) => a - b);
+    const xs = water.map((q) => q.pos[0]).sort((a, b) => a - b);
+    assert(
+      onShelf > fluid.length * 0.9,
+      `woda powinna zostać na półce: ${onShelf} z ${fluid.length} (y ${ys[0]!.toFixed(2)}…${ys[ys.length >> 1]!.toFixed(2)}…${ys[ys.length - 1]!.toFixed(2)}, x ${xs[0]!.toFixed(2)}…${xs[xs.length - 1]!.toFixed(2)})`,
+    );
+  }),
+
+  test("5.19 półka a bryła z wielu cząstek: okrakiem (środek pod półką) przelatuje, cała nad nią — staje", async (p) => {
+    setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 4 });
+    setGlobalForce(p, [0, -9.81]);
+    p.setColliders([collider([-2, 1.95], 1.5, 0.05, { oneWay: true }), collider([2, 1.95], 1.5, 0.05, { oneWay: true })]);
+    // Siatka 3×3 komórek = 4×4 cząstki. Lewa: rzędy 1.4 … 2.15 — górny nad półką (wierzch 2.0),
+    // środek bryły (1.78) pod nią. Dawniej górny rząd stawał na półce i bryła na niej wisiała.
+    // Prawa: cała nad półką — leży dolnym rzędem na 2.08, środek 2.455.
+    const straddle = mkGridMesh([-2.25, 1.4], 3, 3, 0.25, { radius: 0.08 });
+    spawnMesh(p, straddle.particles, straddle.constraints, straddle.faces);
+    const above = mkGridMesh([1.75, 2.4], 3, 3, 0.25, { radius: 0.08 });
+    spawnMesh(p, above.particles, above.constraints, above.faces);
+    // Trzecia: zrzucona z wysoka (~9 wu/s przy półce) — spód po kroku jest już w półce.
+    const dropped = mkGridMesh([1.75, 6.4], 3, 3, 0.25, { radius: 0.08 });
+    spawnMesh(p, dropped.particles, dropped.constraints, dropped.faces);
+    stepN(p, 150);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.19");
+    const n = straddle.particles.length;
+    const cy = (from: number, to: number) => rb.slice(from, to).reduce((s, q) => s + q.pos[1], 0) / (to - from);
+    const fell = cy(0, n);
+    const rest = cy(n, n + above.particles.length);
+    assert(fell < 0, `bryła okrakiem powinna przelecieć przez półkę, środek y=${fell.toFixed(2)}`);
+    const ys = rb.slice(n, n + above.particles.length).map((q) => q.pos[1].toFixed(2));
+    assert(Math.abs(rest - 2.455) < 0.05, `bryła nad półką powinna na niej stać (środek y≈2.455), y=${rest.toFixed(2)} [${ys.join(" ")}]`);
+    const m = n + above.particles.length;
+    const landed = cy(m, m + dropped.particles.length);
+    assert(landed > 2.2, `bryła zrzucona z wysoka powinna wylądować na półce, środek y=${landed.toFixed(2)}`);
+  }),
+
+  test("5.20 półka: duża kula przelatująca od dołu nie dostaje kopa, potem na niej ląduje", async (p) => {
+    setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 20], substeps: 4 });
+    setGlobalForce(p, [0, -9.81]);
+    p.setColliders([collider([0, 1.95], 1.5, 0.05, { oneWay: true })]);
+    // Kula r=0.5 pod półką (wierzch 2.0), 7 wu/s w górę: szczyt na 1.0 + 7²/(2·9.81) ≈ 3.5.
+    // Dawniej, gdy jej środek mijał wierzch, półka wypychała ją o resztę promienia jednym ruchem.
+    const v = 7 * (0.016 / 4);
+    spawnMesh(p, [mkParticle([0, 1.0], { radius: 0.5, vel: [0, v] })]);
+    let peak = -Infinity;
+    for (let k = 0; k < 12; k++) {
+      stepN(p, 5);
+      peak = Math.max(peak, (await p.readParticlesBack())[0]!.pos[1]);
+    }
+    assert(peak < 3.65, `kula poleciała wyżej, niż wynika z prędkości (≈3.5): szczyt y=${peak.toFixed(2)}`);
+    stepN(p, 120);
+    const y = (await p.readParticlesBack())[0]!.pos[1];
+    assert(Math.abs(y - 2.5) < 0.05, `kula powinna leżeć na półce (y≈2.5), y=${y.toFixed(3)}`);
+  }),
+
+  test("5.21 tarcie punkt–odcinek: poniżej atan μ stoi, powyżej zjeżdża z g(sinθ−μcosθ), po płaskim hamuje na v²/2μg", async (p) => {
+    // Do 2026-10-02 kontakt z krawędzią w ogóle nie miał tarcia: wszystko stało na lodzie, owoc
+    // kołysał się w dołku terenu bez końca. μ = √(0.5·0.5) = 0.5, kąt tarcia 26.6°.
+    const g = 9.81;
+    const subDt = 0.016 / 4;
+    const run = async (deg: number, steps: number, o: { speed?: number; contactFriction?: number } = {}) => {
+      p.reset();
+      setParams(p, { damping: 1, substeps: 4, collisionIterations: 3, worldBounds: [-30, -30, 30, 30] });
+      p.simulation.params.contactFriction = o.contactFriction ?? 1;
+      p.markSimulationDirty();
+      setGlobalForce(p, [0, -g]);
+      const ground = groundLine(p, deg, 7, 0.5);
+      const start = ground.at(0, 0.2);
+      const v = (o.speed ?? 0) * subDt;
+      spawnMesh(p, [mkParticle(start, { radius: 0.2, friction: 0.5, vel: [ground.dir[0] * v, ground.dir[1] * v] })]);
+      stepN(p, steps);
+      const rb = await p.readParticlesBack();
+      assertFinite(rb, "5.21");
+      const q = rb[ground.count]!;
+      return (q.pos[0] - start[0]) * ground.dir[0] + (q.pos[1] - start[1]) * ground.dir[1];
+    };
+    const gentle = await run(15, 125);
+    assert(Math.abs(gentle) < 0.03, `na zboczu 15° (< atan 0.5) cząstka powinna stać, zjechała ${gentle.toFixed(3)}`);
+    // 40°, ~1 s: a = g(sin40° − 0.5·cos40°) ≈ 2.55 → droga ≈ 1.25 (bez tarcia ≈ 3.1).
+    const t = 62 * 0.016;
+    const expected = -0.5 * g * (Math.sin((40 * Math.PI) / 180) - 0.5 * Math.cos((40 * Math.PI) / 180)) * t * t;
+    const steep = await run(40, 62);
+    assert(Math.abs(steep - expected) < 0.2 * Math.abs(expected), `40°: droga ${steep.toFixed(2)}, z tarciem ≈${expected.toFixed(2)}`);
+    const slick = await run(40, 62, { contactFriction: 0 });
+    assert(slick < -2.7, `contactFriction 0 = bez tarcia: na 40° droga ≈−3.1, było ${slick.toFixed(2)}`);
+    // Po płaskim z 3 wu/s: staje po 3²/(2·0.5·g) ≈ 0.92.
+    const stop = await run(0, 95, { speed: 3 });
+    assert(Math.abs(stop - 0.917) < 0.15, `hamowanie z 3 wu/s: droga ${stop.toFixed(2)}, oczekiwane ≈0.92`);
+    const glide = await run(0, 95, { speed: 3, contactFriction: 0 });
+    assert(glide > 4, `bez tarcia sunie dalej (≈4.6), było ${glide.toFixed(2)}`);
+  }),
+
+  test("5.22 napęd w kontakcie (setGroupTraction): rozpędza do zadanej prędkości z ≤ μ·g, na zboczu stoi bez pełzania", async (p) => {
+    const g = 9.81;
+    const subDt = 0.016 / 4;
+    // Cząstka bez zwykłego tarcia (friction 0): po podłożu niesie ją tylko napęd.
+    const run = async (deg: number, steps: number, traction: { speed: number; grip: number } | null) => {
+      p.reset();
+      setParams(p, { damping: 1, substeps: 4, collisionIterations: 3, worldBounds: [-30, -30, 30, 30] });
+      setGlobalForce(p, [0, -g]);
+      const ground = groundLine(p, deg, 7, 0.8);
+      const start = ground.at(0, 0.2);
+      spawnMesh(p, [mkParticle(start, { radius: 0.2, friction: 0 })]);
+      p.setGroupTraction(p.particles[ground.count]!.collisionGroupId, traction);
+      stepN(p, steps);
+      const rb = await p.readParticlesBack();
+      assertFinite(rb, "5.22");
+      const q = rb[ground.count]!;
+      const v = velOf(q, subDt);
+      return {
+        along: (q.pos[0] - start[0]) * ground.dir[0] + (q.pos[1] - start[1]) * ground.dir[1],
+        speed: v[0] * ground.dir[0] + v[1] * ground.dir[1],
+      };
+    };
+    // Rozpęd: po 0.096 s najwyżej μ·g·t = 0.94 wu/s (przyczepność 1), po 1.4 s zadane 2 wu/s.
+    const early = await run(0, 6, { speed: 2, grip: 1 });
+    assert(early.speed > 0.5 && early.speed < 1.1, `po 0.1 s prędkość ≈ μ·g·t ≈ 0.94, było ${early.speed.toFixed(2)}`);
+    const cruise = await run(0, 90, { speed: 2, grip: 1 });
+    assert(Math.abs(cruise.speed - 2) < 0.1, `po 1.4 s prędkość powinna być zadana (2), było ${cruise.speed.toFixed(2)}`);
+    // Zbocze 20° bez zwykłego tarcia: napęd z prędkością 0 trzyma w miejscu (serwo prędkości
+    // w grze pełzło w dół z g·sinθ/gain), bez napędu zjeżdża.
+    const hold = await run(20, 125, { speed: 0, grip: 1 });
+    assert(Math.abs(hold.along) < 0.03, `napęd 0 na 20° powinien stać, przesunięcie ${hold.along.toFixed(3)}`);
+    const loose = await run(20, 125, null);
+    assert(loose.along < -1, `bez napędu i tarcia cząstka zjeżdża z 20°, przesunięcie ${loose.along.toFixed(2)}`);
+    // Za mała przyczepność na zbocze (μ 0.2 < tan 20° = 0.36): ślizga się mimo napędu.
+    const slip = await run(20, 125, { speed: 0, grip: 0.2 });
+    assert(slip.along < -0.3, `przyczepność 0.2 na 20° nie utrzyma, przesunięcie ${slip.along.toFixed(2)}`);
+  }),
+
+  test("5.23 napęd w kontakcie: na koliderze, ściany bez napędu, reakcja pcha ruchome podłoże (pęd zachowany)", async (p) => {
+    const g = 9.81;
+    const subDt = 0.016 / 4;
+    setParams(p, { damping: 1, substeps: 4, collisionIterations: 3, worldBounds: [-30, -30, 30, 30] });
+    setGlobalForce(p, [0, -g]);
+    // Kolider-podłoga i ściana po prawej; napęd w prawo dojeżdża do ściany i przy niej stoi
+    // (ściana ma normalną.y = 0 < minNy, więc nie „wjeżdża" po niej w górę).
+    p.setColliders([collider([0, -0.25], 10, 0.25), collider([3, 1], 0.25, 1)]);
+    spawnMesh(p, [mkParticle([0, 0.2], { radius: 0.2, friction: 0 })]);
+    p.setGroupTraction(p.particles[0]!.collisionGroupId, { speed: 1.5, grip: 1 });
+    stepN(p, 60);
+    let q = (await p.readParticlesBack())[0]!;
+    assertApprox(velOf(q, subDt)[0], 1.5, 0.1, "na koliderze zadana prędkość");
+    stepN(p, 120);
+    q = (await p.readParticlesBack())[0]!;
+    assert(q.pos[1] < 0.3 && q.pos[0] > 2.4, `przy ścianie stoi na podłodze, pos=${q.pos.map((v) => v.toFixed(2))}`);
+
+    // Ruchoma deska na podłożu bez tarcia, na niej cząstka z napędem 2 wu/s: deska jedzie
+    // do tyłu, pęd układu zostaje ≈0, prędkość względna = zadana.
+    p.reset();
+    setParams(p, { damping: 1, substeps: 4, collisionIterations: 3, worldBounds: [-30, -30, 30, 30] });
+    setGlobalForce(p, [0, -g]);
+    const ground = groundLine(p, 0, 9, 0);
+    const plank = mkGridMesh([-3, 0.2], 12, 1, 0.5, { radius: 0.1, friction: 0, mass: 0.1 });
+    spawnMesh(p, plank.particles, plank.constraints, plank.faces);
+    const first = ground.count;
+    const rider = first + plank.particles.length;
+    spawnMesh(p, [mkParticle([0, 1.0], { radius: 0.2, friction: 0, mass: 1 })]);
+    p.setGroupTraction(p.particles[rider]!.collisionGroupId, { speed: 2, grip: 1 });
+    stepN(p, 60);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.23");
+    const plankParts = rb.slice(first, rider);
+    const plankMass = plankParts.reduce((s, x) => s + x.mass, 0);
+    const plankV = plankParts.reduce((s, x) => s + x.mass * velOf(x, subDt)[0], 0) / plankMass;
+    const riderV = velOf(rb[rider]!, subDt)[0];
+    const momentum = plankMass * plankV + rb[rider]!.mass * riderV;
+    assert(plankV < -0.3, `deska powinna jechać do tyłu, v=${plankV.toFixed(2)}`);
+    assertApprox(riderV - plankV, 2, 0.25, "prędkość względem deski");
+    assert(Math.abs(momentum) < 0.25 * riderV, `pęd układu powinien zostać ≈0: ${momentum.toFixed(2)} (jeździec ${riderV.toFixed(2)}, deska ${plankV.toFixed(2)})`);
+  }),
+
+  test("5.24 kolider z prędkością powierzchni (taśmociąg): tarcie wiezie, napęd liczy się względem pasa", async (p) => {
+    const subDt = 0.016 / 4;
+    setParams(p, { damping: 1, substeps: 4, collisionIterations: 3, worldBounds: [-30, -30, 30, 30] });
+    setGlobalForce(p, [0, -9.81]);
+    // Dwa pasy po 1.5 wu/s zgodnie z zegarem (wierzch w prawo): na lewym zwykła cząstka z tarciem,
+    // na prawym cząstka z napędem −1 wu/s (idzie pod prąd).
+    p.setColliders([
+      collider([-6, -0.25], 5, 0.25, { surfaceSpeed: 1.5 }),
+      collider([6, -0.25], 5, 0.25, { surfaceSpeed: 1.5 }),
+    ]);
+    spawnMesh(p, [mkParticle([-9, 0.2], { radius: 0.2, friction: 0.5 })]);
+    spawnMesh(p, [mkParticle([6, 0.2], { radius: 0.2, friction: 0 })]);
+    p.setGroupTraction(p.particles[1]!.collisionGroupId, { speed: -1, grip: 1 });
+    stepN(p, 60);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.24");
+    assertApprox(velOf(rb[0]!, subDt)[0], 1.5, 0.1, "tarcie wiezie z prędkością pasa");
+    assertApprox(velOf(rb[1]!, subDt)[0], 0.5, 0.1, "napęd −1 na pasie 1.5 → 0.5 względem ziemi");
   }),
 
   // === Poziom 6 — queries (lupa/inspekcja) ===
@@ -1464,5 +1978,60 @@ export const ALL_TESTS: UnitTest[] = [
     assert(off.state === 0 && off.count === 0 && off.triggered === false, `wyłączony sensor czyta ${off.state}/${off.count}/${off.triggered}`);
     assertApprox(on.state, 1, 1e-6, "włączony sensor obok widzi obie cząstki");
     assert(on.triggered === true, "włączony sensor wyzwala");
+  }),
+
+  test("10.10 AbsorbSensor liczy cząstki MPM skasowane przez absorbery z tym samym tally", async (p) => {
+    setParams(p);
+    const absorber = (pos: [number, number], tally: number): S.GameObject => ({
+      kind: "absorber",
+      shape: "box",
+      size: [0.5, 0.5, 0, 0],
+      pos,
+      rotation: 0,
+      filterGas: 0xffffffff,
+      enabled: true,
+      tally,
+    });
+    p.simulation.absorbers[0] = absorber([0.5, 0.5], 2);
+    p.simulation.absorbers[1] = absorber([4.5, 0.5], 0);
+    p.simulation.absorbers[2] = absorber([8.5, 0.5], 2);
+    p.markSimulationDirty();
+    p.spawnMpm([
+      mkMpmParticle([0.4, 0.5]), mkMpmParticle([0.6, 0.5]), mkMpmParticle([0.5, 0.7]), // tally 2
+      mkMpmParticle([4.4, 0.5]), mkMpmParticle([4.6, 0.5]), // bez licznika
+      mkMpmParticle([8.5, 0.5]), // tally 2, drugi absorber
+      mkMpmParticle([-6, 6]), // poza absorberami
+    ]);
+    p.setSensors([
+      S.Sensor.assert({ kind: "absorb_sensor", tally: 2 }),
+      S.Sensor.assert({ kind: "absorb_sensor", tally: 1 }),
+      S.Sensor.assert({ kind: "absorb_sensor", tally: 2, enabled: false }),
+    ]);
+    const counts = async () =>
+      (await readSensorsOnce(p)).map((sensor, i) => {
+        if (sensor.kind !== "absorb_sensor") throw new Error(`10.10 sensor ${i}: oczekiwano absorb_sensor, było ${sensor.kind}`);
+        return sensor.count;
+      });
+    const first = await counts();
+    assert(first[0] === 4, `tally 2: 4 skasowane (dwa absorbery), było ${first[0]}`);
+    assert(first[1] === 0, `tally 1 nikt nie nabija, było ${first[1]}`);
+    assert(first[2] === 0, `wyłączony sensor czyta 0, było ${first[2]}`);
+    const later = await counts();
+    assert(later[0] === 4, `licznik narastający, nie liczy martwych drugi raz: ${later[0]}`);
+    const rb = await p.readMpmParticlesBack();
+    const alive = rb.filter((q) => q.mass > 0).length;
+    assert(alive === 1, `żyje tylko cząstka poza absorberami, żyje ${alive}`);
+  }),
+
+  test("10.11 readMpmParticlesBack ze spawnMpm w trakcie odczytu oddaje stan z chwili zlecenia", async (p) => {
+    setParams(p);
+    p.spawnMpm([mkMpmParticle([0, 0]), mkMpmParticle([1, 0])]);
+    stepN(p, 1);
+    const pending = p.readMpmParticlesBack();
+    p.spawnMpm([mkMpmParticle([2, 0]), mkMpmParticle([3, 0]), mkMpmParticle([4, 0])]);
+    const rb = await pending;
+    assert(rb.length === 2, `odczyt powinien mieć 2 cząstki sprzed spawnu, ma ${rb.length}`);
+    assertFinite(rb, "10.11");
+    assert((await p.readMpmParticlesBack()).length === 5, "kolejny odczyt widzi wszystkie 5");
   }),
 ];

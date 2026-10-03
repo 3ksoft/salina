@@ -111,6 +111,12 @@ export const $ = scope({
     // wypycha od najbliższego punktu, więc cząstkę, która przeskoczyła, wciska głębiej w bryłę
     // (napięta lina przeciągana przez narożnik pustego obwodu terenu).
     oneSided: "boolean = false",
+    // Strona bryły względem kierunku A→B (tylko z isBoundary): 0 = nieznana (lina, pęknięcie,
+    // brzeg bez trójkątów), 1 = bryła po LEWEJ (obwód CCW, y w górę), 2 = po PRAWEJ. Spawn
+    // meshu wylicza ją z trójkątów, updateMeshBoundaries z żywego trójkąta nowego brzegu; brzeg
+    // bez trójkątów (np. kontur terenu) może ją podać sam. resolvePenetrations wypycha z bryły
+    // tylko przez krawędzie o znanej stronie.
+    solidSide: "u8 = 0",
     // Luz: dopuszczalny zakres długości jako wielokrotność restValue. 0 = brak granicy z tej
     // strony; oba 0 = zwykły więz dwustronny. Lina to maxRatio = 1: nie rozciąga się, ale
     // może zwisać. Wewnątrz zakresu solver nie koryguje i zeruje λ.
@@ -169,6 +175,10 @@ export const $ = scope({
     rotation: "f32 = 0",
     filterGas: "u32",
     enabled: "boolean = true",
+    // 0 = nie liczy. k > 0: każda skasowana cząstka MPM dolicza się do licznika k−1
+    // (Spatials.absorbed), który oddaje AbsorbSensor o tym samym `tally` — np. pojemnik,
+    // który wylewa dokładnie tyle, ile wessał.
+    tally: "u32 = 0",
   },
 
   Emitter: {
@@ -291,6 +301,25 @@ export const $ = scope({
 
   GameObject: "none | Absorber | Heater | Force",
 
+  // Kolider: statyczny kształt kolizji dla cząstek XPBD i MPM — zamiast konturu ze statycznych
+  // cząstek. Nie ma cząstek (nic nie wchodzi do sortowania), daje dokładną odległość i normalną
+  // (woda w narożnikach) i wie, gdzie jest jego wnętrze (wypycha z niego). Kształty: circle
+  // (size.x = promień), box (size.xy = połówki), rounded_box (size.z = promień rogu).
+  // oneWay: półka — zderza tylko od góry (lokalne +y) to, co na początku podkroku było nad nią;
+  // co nadlatuje z dołu albo z boku, przechodzi.
+  Collider: {
+    "...": "Sdf",
+    pos: ["vec2f", "=", () => [0, 0]],
+    rotation: "f32 = 0",
+    enabled: "boolean = false",
+    oneWay: "boolean = false",
+    friction: "f32 = 0.5",
+    // Prędkość powierzchni (wu/s) wzdłuż obrysu, + = zgodnie z zegarem (wierzch w prawo, spód
+    // w lewo) — pas taśmociągu. Tarcie i napęd w kontakcie (setGroupTraction) liczą poślizg
+    // względem niej. Tylko cząstki XPBD.
+    surfaceSpeed: "f32 = 0",
+  },
+
   // --- Sensors ---
   // Odczyty świata dla gry i edytora: GPU liczy (processSensors.wgsl), CPU czyta co kilka
   // klatek (Physics.setSensors / onSensorsUpdated). Pola state/count/triggered pisze silnik —
@@ -327,7 +356,17 @@ export const $ = scope({
     triggered: "boolean = false",
   },
 
-  Sensor: "none | RegionSensor | BreakSensor",
+  AbsorbSensor: {
+    kind: "'absorb_sensor'",
+    enabled: "boolean = true",
+    // Licznik absorberów (Absorber.tally), 1..16.
+    tally: "u32 = 1",
+    // Odczyt: ile cząstek MPM skasowały absorbery z tym tally od resetu świata. Narastająco —
+    // odczyt przychodzi co kilka kroków, więc gra liczy różnice między kolejnymi odczytami.
+    count: "u32 = 0",
+  },
+
+  Sensor: "none | RegionSensor | BreakSensor | AbsorbSensor",
 
   MpmParticle: {
     kind: "'mpm_particle'",
@@ -372,6 +411,18 @@ export const $ = scope({
     isPaused: "u32",
     phase: "u32",
     dt: "f32",
+    // Najwyższa prędkość (wu/s), z jaką resolvePenetrations wyciąga cząstkę z cudzej bryły,
+    // ponad jej własny ruch w głąb. Świeże przejście przez brzeg jest cofane w całości, głęboki
+    // przeplot (spawn w bryle, ścisk) rozchodzi się z tą prędkością zamiast eksplodować.
+    depenetrationSpeed: "f32",
+    // Największy promień cząstki XPBD w scenie (Physics podnosi go przy spawnie). Broad-phase
+    // kontaktu punkt–odcinek poszerza obramowanie krawędzi o tyle — duża cząstka (np. postać-
+    // kulka) wchodziłaby w ścianę, zanim jej środek trafi do skanowanych komórek.
+    maxParticleRadius: "f32",
+    // Mnożnik tarcia kontaktu punkt–odcinek i kolidera: μ = √(μ cząstki · μ krawędzi) × to.
+    // 0 = kontakt bez tarcia (tak było do 2026-10-02 dla krawędzi). Napęd grupy
+    // (Physics.setGroupTraction) ma własną przyczepność i od tego nie zależy.
+    contactFriction: "f32",
   },
 
   SimulationState: {
@@ -395,7 +446,12 @@ export const $ = scope({
   Simulation: {
     absorbers: "GameObject[] == 16",
     heaters: "GameObject[] == 16",
-    forces: "GameObject[] == 16",
+    // Sloty stref siły: gry przypinają je do obiektów (postać: push + drive, impulsy, napędy,
+    // taśmociągi), więc 16 szybko się kończyło. Pętle w applyZones* idą po całej tablicy.
+    forces: "GameObject[] == 32",
+    // Kolidery (Physics.setColliders) — shadery idą po pierwszych colliderCount.
+    colliders: `Collider[] == ${ENGINE.MAX_COLLIDERS}`,
+    colliderCount: "u32 = 0",
     params: "SimulationParams",
     materials: "MpmMaterial[] == 11",
     xpbd_materials: "XpbdMaterial[] == 9",
@@ -470,6 +526,9 @@ export const $ = scope({
     collision_next: `u32[] == ${ENGINE.MAX_PARTICLES}`,
     constraint_grid: `au32[] == ${ENGINE.COLLISION_GRID_SIZE}`,
     constraint_next: `u32[] == ${ENGINE.MAX_CONSTRAINTS}`,
+    // Liczniki Absorber.tally (applyZonesMpm dodaje, processSensors czyta). Czyści je tylko
+    // reset świata.
+    absorbed: "au32[] == 16",
   },
 
   SpatialSortWorkspace: {
@@ -487,6 +546,35 @@ export const $ = scope({
     forces: `AtomicVec2i[] == ${ENGINE.MAX_PARTICLES}`,
     deltas: `AtomicVec2i[] == ${ENGINE.MAX_PARTICLES}`,
     thermal: `au32[] == ${ENGINE.MAX_PARTICLES}`,
+    // Suma pozycji (fixed-point) i liczba dynamicznych cząstek per grupa kolizji — środki brył dla
+    // resolvePenetrations (wspólny kierunek wyjścia bryły z bryły). Liczone raz na substep.
+    groupSum: "AtomicVec2i[] == 256",
+    groupCount: "au32[] == 256",
+    // Najniższy punkt bryły na początku substepu (min prevPos.y − promień), zakodowany jako atomicMax z (GROUP_LOW_OFFSET − y)
+    // w fixed-point — 0 po czyszczeniu znaczy „brak". Półki (Collider.oneWay) łapią bryłę dopiero,
+    // gdy cała jest nad nimi. Liczone raz na substep, razem z groupSum.
+    groupLow: "au32[] == 256",
+    // Bitmapa par grup kolizji (min·256+max), w których jakaś cząstka jednej dynamicznej bryły
+    // siedzi w drugiej. Kontakt dwustronny takiej pary milknie w obie strony (inaczej trzyma
+    // bryłę w środku pustej jak worek), rozplątuje ją resolvePenetrations. Co substep od nowa.
+    tangled: "au32[] == 2048",
+    // --- Trwałe (czyszczenie akumulatorów na początku substepu omija CZTERY ostatnie pola) ---
+    // Napęd w kontakcie per grupa kolizji (Physics.setGroupTraction), po 4 słowa (f32 przez
+    // bitcast): prędkość poślizgu wzdłuż stycznej (wu/s, + = w prawo po podłodze), przyczepność μ,
+    // najmniejsza normalna.y podłoża, flaga (1 = włączony). Kontakt cząstki takiej grupy z podłożem
+    // ściąga względną prędkość styczną do zadanej zamiast do zera — chód postaci jako tarcie stopy.
+    groupTraction: "u32[] == 1024",
+    // Grupy-duchy (bit g): kolidują tylko z nieruchomymi (teren), nie z ruchomymi bryłami ani
+    // z MPM — np. przedmiot niesiony przez postać. Pisze CPU (Physics.setGroupGhost).
+    collisionGhost: "u32[] == 8",
+    // Pary grup kolizji, które się nie zderzają (bit min·256+max): pisze CPU
+    // (Physics.setGroupsCollide), czytają solveMeshCollisions i resolvePenetrations.
+    collisionFilter: "u32[] == 2048",
+    // Grupy kolizji (do 4 × u8), z których brył cząstka właśnie wychodzi — zapisuje
+    // resolvePenetrations w iteracji kolizji, czyta solveMeshCollisions (pomija te pary).
+    // MUSI zostać ostatnim polem: resolvePenetrations pamięta wyjście z bryły między substepami.
+    // (groupTraction, collisionGhost i collisionFilter tuż przed nim — XPBD_ACC_PERSISTENT_OFFSET w Physics.)
+    inside: `u32[] == ${ENGINE.MAX_PARTICLES}`,
   },
 
   // Mały, niezależny od queries ring fizycznych impactów dla audio. GPU zapisuje
@@ -546,6 +634,9 @@ export const SimulationParamsDefaults = {
   isPaused: 0,
   phase: 0,
   dt: 0,
+  depenetrationSpeed: 5,
+  maxParticleRadius: 0.5,
+  contactFriction: 1,
 } satisfies typeof $.SimulationParams.infer;
 
 export const SimulationStateDefaults = {

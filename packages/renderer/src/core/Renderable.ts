@@ -10,6 +10,19 @@ export interface RenderableBase {
   layer?: RenderLayer;
   space?: RenderSpace;
   color: Rgba;
+  /**
+   * Pin to two XPBD particles: coordinates (position / vertices / points) are LOCAL to the
+   * midpoint of particles `a` and `b`; with `rotate` the axes turn with the direction a→b,
+   * otherwise they stay world-aligned. The GPU resolves them at draw time, so the shape rides
+   * on the body without the lag of reading particle positions back to the CPU. World space only.
+   */
+  attach?: RenderAttach;
+}
+
+export interface RenderAttach {
+  a: number;
+  b: number;
+  rotate?: boolean;
 }
 
 export interface SdfRenderable extends RenderableBase {

@@ -43,6 +43,14 @@ fn effectiveConductivity(a: f32, b: f32) -> f32 {
     return select(0.0, 2.0 * ka * kb / (ka + kb), ka + kb > 1e-8);
 }
 
+// Czy cząstka wychodzi z bryły grupy g (maska xpbd_acc.inside z resolvePenetrations: do 4 × u8,
+// 0 = pusto).
+fn insideGroup(mask: u32, g: u32) -> bool {
+    if (g == 0u || mask == 0u) { return false; }
+    return extractBits(mask, 0u, 8u) == g || extractBits(mask, 8u, 8u) == g ||
+        extractBits(mask, 16u, 8u) == g || extractBits(mask, 24u, 8u) == g;
+}
+
 fn getCellIDClamp(pos: vec2<f32>) -> vec2<u32> {
     // cellSize musi być >= maksymalna odległość interakcji (radius * 2 = 1.0).
     // Dla pionowych granic świata 102.4 ([-51.2, 51.2]) ustawiamy cellSize = 1.6,

@@ -10,6 +10,38 @@ fn emit_audio_impact(pos: vec2<f32>, energy: f32, material: u32, group_id: u32) 
     audioSignals.impacts[slot] = pack_audio_impact(impact);
 }
 
+// Para grup wyłączona z kolizji przez Physics.setGroupsCollide.
+fn pairFiltered(a: u32, b: u32) -> bool {
+    if (a == 0u || b == 0u || a == b) { return false; }
+    let key = min(a, b) * 256u + max(a, b);
+    return (xpbd_acc.collisionFilter[key >> 5u] & (1u << (key & 31u))) != 0u;
+}
+
+fn isGhost(g: u32) -> bool {
+    return g != 0u && (xpbd_acc.collisionGhost[g >> 5u] & (1u << (g & 31u))) != 0u;
+}
+
+// Napęd w kontakcie grupy (Physics.setGroupTraction): x = prędkość poślizgu (wu/s), y = przyczepność μ,
+// z = najmniejsza normalna.y podłoża, w = 1 gdy włączony. Kopia w solveColliders — wspólny include
+// nie wchodzi w grę, większość pipeline'ów nie ma bindingu xpbd_acc.
+fn groupTraction(g: u32) -> vec4<f32> {
+    if (g == 0u || g > 255u) { return vec4<f32>(0.0); }
+    let k = g * 4u;
+    return vec4<f32>(
+        bitcast<f32>(xpbd_acc.groupTraction[k]),
+        bitcast<f32>(xpbd_acc.groupTraction[k + 1u]),
+        bitcast<f32>(xpbd_acc.groupTraction[k + 2u]),
+        bitcast<f32>(xpbd_acc.groupTraction[k + 3u]),
+    );
+}
+
+// Para dynamicznych brył przepleciona w tym substepie (bitmapa z resolvePenetrations).
+fn pairTangled(a: u32, b: u32) -> bool {
+    if (a == 0u || b == 0u || a == b) { return false; }
+    let key = min(a, b) * 256u + max(a, b);
+    return (atomicLoad(&xpbd_acc.tangled[key >> 5u]) & (1u << (key & 31u))) != 0u;
+}
+
 @compute @workgroup_size(64)
 fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x; if (i >= arrayLength(&constraints)) { return; }
@@ -31,7 +63,7 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     // Obramowanie segmentu AB rozszerzone tak, by broad-phase objęło pełen zasięg kontaktu:
     // grubość liny + maksymalny promień cząstki (grid zakłada max interakcji ~0.5). Za mały pad
     // = narrow phase poprawny, ale część kontaktów nigdy nie trafia do przeszukiwanych komórek.
-    let pad = max(pA.radius, pB.radius) + 0.5;
+    let pad = max(pA.radius, pB.radius) + max(simulation.params.maxParticleRadius, 0.5);
     let minX = min(posA.x, posB.x) - pad;
     let maxX = max(posA.x, posB.x) + pad;
     let minY = min(posA.y, posB.y) - pad;
@@ -60,6 +92,15 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                 
                 let pj = unpack_particle(particles_snap[j]);
                 if (pj.mass <= 0.0) { continue; }
+                // Cząstkę wychodzącą z tej bryły prowadzi resolvePenetrations: w środku kontakt
+                // dwustronny pchałby ją od najbliższego punktu krawędzi (w głąb), a tuż za brzegiem
+                // wystrzeliłby ją z pasa kontaktu jednym ruchem.
+                if (insideGroup(xpbd_acc.inside[j], pA.collisionGroupId)) { continue; }
+                if (pairTangled(pj.collisionGroupId, pA.collisionGroupId)) { continue; }
+                if (pairFiltered(pj.collisionGroupId, pA.collisionGroupId)) { continue; }
+                // Duch zderza się tylko z nieruchomym (teren): ruchomy duch kontra ruchoma druga strona → nic.
+                let edgeStatic = pA.isStatic != 0u && pB.isStatic != 0u;
+                if (pj.isStatic == 0u && !edgeStatic && (isGhost(pj.collisionGroupId) || isGhost(pA.collisionGroupId))) { continue; }
 
                 // W stawie constraint mocujący endpoint i kontakt kolizyjny próbowały jednocześnie
                 // przyciągać i odpychać te same fragmenty, generując stałą „widmową” siłę.
@@ -84,46 +125,20 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                 let ab_len_sq = dot(ab, ab);
                 if (ab_len_sq <= 1e-6) { continue; }
                 
-                let tRaw = dot(ap, ab) / ab_len_sq;
-                let t = clamp(tRaw, 0.0, 1.0);
+                var t = dot(ap, ab) / ab_len_sq;
+                t = clamp(t, 0.0, 1.0);
                 let closest = posA + t * ab;
                 let d_vec = posP - closest;
                 let dist = length(d_vec);
-
+                
                 let thickness = mix(pA.radius, pB.radius, t); // promień wzdłuż segmentu (różne końce)
                 let minDist = pj.radius + thickness;
 
-                var hit = false;
-                var n = vec2<f32>(0.0, 0.0);
-                var penetration = 0.0;
-                // Relaksacja: wiele krawędzi dopisuje do tej samej cząstki w jednym przebiegu.
-                var relax = 0.4;
-                if (flags.oneSided != 0u && tRaw >= 0.0 && tRaw <= 1.0) {
-                    // Krawędź jednostronna: bryła po LEWEJ stronie A→B, zewnątrz = prawa normalna.
-                    // Odległość ze znakiem od prostej krawędzi — cząstka, która przeszła na drugą
-                    // stronę, dalej jest wypychana NA ZEWNĄTRZ (dwustronna wcisnęłaby ją głębiej).
-                    let nOut = vec2<f32>(ab.y, -ab.x) * inverseSqrt(ab_len_sq);
-                    let sd = dot(ap, nOut);
-                    let sdPrev = dot(pj.prevPos - posA, nOut);
-                    let crossed = sdPrev >= 0.0 && sd < 0.0;
-                    // Głęboko w środku i już tam była na starcie substepu — to nie jest penetracja
-                    // tej krawędzi (np. przeciwna strona ściany cieńszej niż 2·minDist), nie ruszamy.
-                    if (sd < minDist && (crossed || sd >= -minDist)) {
-                        hit = true;
-                        n = nOut;
-                        penetration = minDist - sd;
-                        // Przejście w jednym substepie: pełna korekta. Przy relaksacji cząstka zostaje
-                        // za krawędzią i w następnym substepie startuje już „w środku".
-                        if (crossed) { relax = 1.0; }
-                    }
-                } else if (dist < minDist) {
-                    hit = true;
+                if (dist < minDist) {
                     // Fallback przy dist≈0: prostopadła do segmentu, nie stałe (0,1) (bez biasu w górę).
-                    n = select(d_vec / dist, vec2<f32>(-ab.y, ab.x) * inverseSqrt(ab_len_sq), dist < 1e-5);
-                    penetration = minDist - dist;
-                }
+                    let n = select(d_vec / dist, vec2<f32>(-ab.y, ab.x) * inverseSqrt(ab_len_sq), dist < 1e-5);
+                    let penetration = minDist - dist;
 
-                if (hit) {
                     // Constraint punkt–segment: Q=(1-t)A+tB, C=|P-Q|-r. Gradienty ∇P=n, ∇A=-(1-t)n,
                     // ∇B=-t n → mianownik ma KWADRATY (u²wA+v²wB), ale korekty każdego końca wg jego
                     // WŁASNEJ inverse mass (wA/wB), nie wspólnego wC — inaczej łamie zachowanie pędu.
@@ -142,21 +157,45 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                             let hi = max(pj.objectId, pA.objectId);
                             emit_audio_impact(closest, pj.mass * impactSpeed * impactSpeed, pj.material, lo * 257u + hi);
                         }
-                        let lambda = penetration / denom * relax;
+                        let lambda = penetration / denom * 0.4; // relaksacja 0.4
+
+                        // Tarcie Coulomba, pozycyjne (jak kontakt w XPBD): przesunięcie styczne P
+                        // względem krawędzi w tym podkroku ściągamy do zera, najwyżej μ·korekta
+                        // normalna — stoi na zboczu do atan μ, hamuje z μ·g. Napęd w kontakcie
+                        // (setGroupTraction) ciągnie zamiast tego do zadanego poślizgu, z własną
+                        // przyczepnością. Stopą jest P (podłoże pod nim: n w górę) albo krawędź
+                        // (P pod nią: −n w górę) — cel wzdłuż stycznej wychodzi ten sam. Ta sama
+                        // relaksacja co normalna: wierzchołek konturu daje P dwa kontakty naraz.
+                        let tang = vec2<f32>(n.y, -n.x);
+                        var mu = sqrt(max(pj.friction * mix(pA.friction, pB.friction, t), 0.0)) * simulation.params.contactFriction;
+                        var slipGoal = 0.0;
+                        let footP = groupTraction(pj.collisionGroupId);
+                        let footE = groupTraction(pA.collisionGroupId);
+                        if (footP.w > 0.5 && n.y >= footP.z) {
+                            mu = footP.y;
+                            slipGoal = footP.x * simulation.params.dt;
+                        } else if (footE.w > 0.5 && -n.y >= footE.z) {
+                            mu = footE.y;
+                            slipGoal = footE.x * simulation.params.dt;
+                        }
+                        let slip = dot(relativeVel, tang) - slipGoal;
+                        let lambdaT = clamp(slip / denom * 0.4, -mu * lambda, mu * lambda);
+                        // Korekta P na jednostkę wP; końce krawędzi dostają ją z przeciwnym znakiem.
+                        let corr = n * lambda - tang * lambdaT;
 
                         // Akumulator atomowy: w jednej klatce wiele krawędzi wpisuje do tej samej
                         // cząstki (j) i wspólnych końców (idxA/B) — zapisy non-atomic byłyby race'em.
-                        let deltaP = n * (lambda * wP);
+                        let deltaP = corr * wP;
                         atomicAdd(&xpbd_acc.deltas[j].x, bitcast<u32>(i32(deltaP.x * MPM_FP_SCALE)));
                         atomicAdd(&xpbd_acc.deltas[j].y, bitcast<u32>(i32(deltaP.y * MPM_FP_SCALE)));
 
                         if (wA > 0.0) {
-                            let dA = -n * (lambda * wA * u);
+                            let dA = -corr * (wA * u);
                             atomicAdd(&xpbd_acc.deltas[idxA].x, bitcast<u32>(i32(dA.x * MPM_FP_SCALE)));
                             atomicAdd(&xpbd_acc.deltas[idxA].y, bitcast<u32>(i32(dA.y * MPM_FP_SCALE)));
                         }
                         if (wB > 0.0) {
-                            let dB = -n * (lambda * wB * v);
+                            let dB = -corr * (wB * v);
                             atomicAdd(&xpbd_acc.deltas[idxB].x, bitcast<u32>(i32(dB.x * MPM_FP_SCALE)));
                             atomicAdd(&xpbd_acc.deltas[idxB].y, bitcast<u32>(i32(dB.y * MPM_FP_SCALE)));
                         }

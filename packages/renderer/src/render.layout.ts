@@ -86,5 +86,6 @@ export const RENDER_PROGRAM_NAMES = [
 ] as const;
 export type RenderProgramName = (typeof RENDER_PROGRAM_NAMES)[number];
 
-export const EDITOR_VERTEX_FLOATS = 8;
+// position(2) color(4) space(1) attach a/b/rotate(3) — patrz Renderable.attach.
+export const EDITOR_VERTEX_FLOATS = 10;
 export const EDITOR_VERTEX_BYTES = EDITOR_VERTEX_FLOATS * 4;

@@ -25,3 +25,39 @@ fn sdfInside(worldP: vec2<f32>, pos: vec2<f32>, rotation: f32, shape: u32, size:
     }
     return false;
 }
+
+// Kolider (Collider): odległość ze znakiem od brzegu (ujemna w środku) i normalna na zewnątrz
+// w świecie — (d, nx, ny). circle: size.x = promień; box: size.xy = połówki boków;
+// rounded_box: jak box, size.z = promień rogu. Inne kształty liczą się jak box.
+fn colliderSdf(c: Collider, worldP: vec2<f32>) -> vec3<f32> {
+    let p = rotate(worldP - c.pos, -c.rotation);
+    var d = 0.0;
+    var n = vec2<f32>(0.0, 1.0);
+    if (c.shape == SdfShape_circle) {
+        let l = length(p);
+        d = l - c.size.x;
+        if (l > 1e-6) { n = p / l; }
+    } else {
+        let r = select(0.0, clamp(c.size.z, 0.0, min(c.size.x, c.size.y)), c.shape == SdfShape_rounded_box);
+        let q = abs(p) - (c.size.xy - vec2<f32>(r));
+        let s = vec2<f32>(select(-1.0, 1.0, p.x >= 0.0), select(-1.0, 1.0, p.y >= 0.0));
+        if (q.x > 0.0 || q.y > 0.0) {
+            let o = max(q, vec2<f32>(0.0));
+            let l = length(o);
+            d = l - r;
+            n = (o / max(l, 1e-6)) * s;
+        } else {
+            // W środku: najbliższy bok.
+            d = max(q.x, q.y) - r;
+            n = select(vec2<f32>(0.0, s.y), vec2<f32>(s.x, 0.0), q.x > q.y);
+        }
+    }
+    return vec3<f32>(d, rotate(n, c.rotation));
+}
+
+// Półka (oneWay): ile punkt jest nad górną krawędzią (lokalne +y) i czy leży w jej zakresie
+// w poprzek (|x| ≤ połówka + zapas). Zwraca (wysokość nad krawędzią, 1 = w zakresie).
+fn colliderShelf(c: Collider, worldP: vec2<f32>, margin: f32) -> vec2<f32> {
+    let p = rotate(worldP - c.pos, -c.rotation);
+    return vec2<f32>(p.y - c.size.y, select(0.0, 1.0, abs(p.x) <= c.size.x + margin));
+}

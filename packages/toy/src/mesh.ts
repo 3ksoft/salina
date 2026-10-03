@@ -85,6 +85,7 @@ export function buildBoxMesh(opts: BoxMeshOpts): S.MeshObject {
       collidesWithMpm: true,
       isRope: false,
       oneSided: false,
+      solidSide: 0,
       restValue: rest,
       compliance: CONSTRAINT_BASE_COMPLIANCE,
       breakThreshold,

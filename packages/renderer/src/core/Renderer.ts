@@ -21,7 +21,10 @@ import {
   type Vec2,
 } from "./Renderable";
 
-export type { Renderable, RenderLayer, RenderSpace } from "./Renderable";
+export type { Renderable, RenderAttach, RenderLayer, RenderSpace } from "./Renderable";
+
+/** Wierzchołek renderable bez przypięcia do cząstek (a < 0). */
+const NO_ATTACH = [-1, -1, 0] as const;
 
 
 export const THEME_CLEAR_COLORS = {
@@ -175,8 +178,9 @@ export class Renderer {
   /** Replaces the transient, renderer-owned editor scene. Pass [] to clear it. */
   setRenderables(renderables: readonly Renderable[]) {
     const floats: number[] = [];
+    let attach: readonly [number, number, number] = NO_ATTACH;
     const push = (position: Vec2, color: Rgba, space: RenderSpace) => {
-      floats.push(position[0], position[1], ...color, space === "screen" ? 1 : 0, 0);
+      floats.push(position[0], position[1], ...color, space === "screen" ? 1 : 0, ...attach);
     };
     const triangle = (a: Vec2, b: Vec2, c: Vec2, color: Rgba, space: RenderSpace) => {
       push(a, color, space);
@@ -191,6 +195,8 @@ export class Renderer {
     );
     for (const item of sorted) {
       const space = item.space ?? "world";
+      const at = space === "world" ? item.attach : undefined;
+      attach = at ? [at.a, at.b, at.rotate ? 1 : 0] : NO_ATTACH;
       if (item.kind === "mesh") {
         const indices = item.indices ?? item.vertices.map((_, i) => i);
         for (let i = 0; i + 2 < indices.length; i += 3) {
@@ -402,11 +408,11 @@ export class Renderer {
         (pass) => {
           if (this.showZones && this.physics.zoneCount > 0) {
             pass.setPipeline(this.programs.forceZones);
-            pass.draw(6, 16, 0, 0);
+            pass.draw(6, S.SIMULATION_FORCES_LEN, 0, 0);
             pass.setPipeline(this.programs.heaterZones);
-            pass.draw(6, 16, 0, 0);
+            pass.draw(6, S.SIMULATION_HEATERS_LEN, 0, 0);
             pass.setPipeline(this.programs.absorberZones);
-            pass.draw(6, 16, 0, 0);
+            pass.draw(6, S.SIMULATION_ABSORBERS_LEN, 0, 0);
           }
           // Composite gazów i płynów pod obiektami XPBD (mesh/constrainty/cząstki rysują
           // się na wierzchu). Gaz pierwszy — chmura jest ZA taflą płynu.

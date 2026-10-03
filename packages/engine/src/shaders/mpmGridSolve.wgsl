@@ -1,7 +1,7 @@
 @compute @workgroup_size(64)
 fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     let state = unpack_words_to_simulation_state(state_raw);
-    let gridRes = 256i; let idx = i32(id.x); if (idx >= gridRes * gridRes) { return; }
+    let gridRes = i32(state.mpmGridRes); let idx = i32(id.x); if (idx >= gridRes * gridRes) { return; }
     let m_heavy = loadGridFixed(&mpm_grid[idx].mass);
     let m_gas = bitcast<f32>(atomicLoad(&mpm_grid[idx].gas_mass));
     let m_total = m_heavy + m_gas;
@@ -130,6 +130,9 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
                 let idx_b = u32(edge.idxB);
                 let pa = unpack_particle(particles[idx_a]);
                 let pb = unpack_particle(particles[idx_b]);
+                // Duch (np. niesiony przedmiot) nie jest ścianą dla płynu.
+                let ghostG = pa.collisionGroupId;
+                if (ghostG != 0u && (xpbd_acc.collisionGhost[ghostG >> 5u] & (1u << (ghostG & 31u))) != 0u) { continue; }
                 let ab = pb.pos - pa.pos;
                 let ab_len_sq = dot(ab, ab);
                 if (ab_len_sq <= 1e-8) { continue; }
@@ -137,7 +140,7 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
                 let closest = mix(pa.pos, pb.pos, edge_t);
                 let delta = grid_pos - closest;
                 let delta_len = length(delta);
-                let edge_radius = max(mix(pa.radius, pb.radius, edge_t), 0.15);
+                let edge_radius = max(mix(pa.radius, pb.radius, edge_t), MPM_EDGE_MIN_RADIUS_CELLS * state.mpm_dx);
                 // Grid contact must cover the transfer support, not only the visible
                 // XPBD particle radius. One grid cell keeps the centre-side stencil
                 // constrained while CCD still handles a true one-step crossing.
@@ -164,6 +167,35 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
                     boundary_is_xpbd = true;
                 }
             }
+        }
+    }
+
+    // Kolidery: dokładna odległość i normalna z kształtu. Odstęp jak przy ścianach świata
+    // (pół komórki od brzegu) — pod niego skalibrowana jest kotwica gęstości w G2P (test 9.1).
+    // Półka trzyma tylko wodę nad sobą: węzły w jej zakresie i nad dolną krawędzią dostają
+    // normalną w górę, a warunek zabiera wyłącznie ruch w dół — woda od dołu przechodzi.
+    let collider_count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
+    for (var k = 0u; k < collider_count; k++) {
+        let c = simulation.colliders[k];
+        if (c.enabled == 0u) { continue; }
+        var cd = 0.0;
+        var cn = vec2<f32>(0.0, 1.0);
+        if (c.oneWay != 0u) {
+            let shelf = colliderShelf(c, grid_pos, 0.0);
+            if (shelf.y == 0.0 || shelf.x < -2.0 * c.size.y) { continue; }
+            cd = max(shelf.x, 0.0);
+            cn = rotate(vec2<f32>(0.0, 1.0), c.rotation);
+        } else {
+            let s = colliderSdf(c, grid_pos);
+            cd = s.x;
+            cn = s.yz;
+        }
+        let collider_dist = cd - 0.5 * state.mpm_dx;
+        if (collider_dist < minD) {
+            minD = collider_dist;
+            bestN = cn;
+            boundary_vel = vec2<f32>(0.0);
+            boundary_is_xpbd = false;
         }
     }
 

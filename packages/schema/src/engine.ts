@@ -5,11 +5,14 @@
 // ciągnęłaby ze sobą cały scope arktype — czyli dokładnie to, czego artefakt ma unikać.
 
 export const ENGINE = {
-  MAX_PARTICLES: 8192 * 2,
+  MAX_PARTICLES: 8192 * 4,
   MAX_CONSTRAINTS: 8192 * 8,
   MPM_MAX_PARTICLES: 16384 * 4,
-  MPM_GRID_RES: 256,
-  MPM_GRID_SIZE: 256 * 256,
+  // Pojemność siatki MPM (bufory). Faktyczną rozdzielczość wybiera Physics.mpmCellSize:
+  // domyślne 0.5 wu = 256² na domenie MPM_DOMAIN (jak dawniej), 0.25 = 512² (drobniejsza woda
+  // dla gier w mniejszej skali). Grid solve i czyszczenie idą tylko po używanej części.
+  MPM_GRID_RES: 512,
+  MPM_GRID_SIZE: 512 * 512,
   MPM_DOMAIN: 128,
   MAX_COLORS: 32,
   TOPOLOGY_EDGE_SLOTS: 131072,
@@ -23,6 +26,8 @@ export const ENGINE = {
   WORKGROUPS: 512,
   // Sloty sensorów (Physics.setSensors rzuca powyżej).
   MAX_SENSORS: 64,
+  // Sloty koliderów (Physics.setColliders rzuca powyżej).
+  MAX_COLLIDERS: 128,
 };
 
 // MOBILE LIMITS

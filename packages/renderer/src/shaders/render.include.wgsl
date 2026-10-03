@@ -29,6 +29,8 @@ struct EditorVertexInput {
 	position: vec2<f32>,
 	color: vec4<f32>,
 	space: f32,
+	// Renderable.attach: indeksy cząstek a, b (a < 0 = brak) i obrót z kierunkiem a→b (0/1).
+	attach: vec3<f32>,
 };
 
 struct EditorVertexOutput {
@@ -45,6 +47,17 @@ fn vs_editor(input: EditorVertexInput) -> EditorVertexOutput {
 			1.0 - input.position.y / viewport.y * 2.0,
 		);
 		out.pos = vec4<f32>(clip, 0.0, 1.0);
+	} else if (input.attach.x >= 0.0) {
+		// Przypięte do cząstek: pozycja lokalna względem środka odcinka a–b, liczona z bieżącego
+		// bufora cząstek — kształt jedzie z bryłą bez opóźnienia odczytu na CPU.
+		let pa = unpack_particle(particles[u32(input.attach.x)]).pos;
+		let pb = unpack_particle(particles[u32(input.attach.y)]).pos;
+		var ex = vec2<f32>(1.0, 0.0);
+		let d = pb - pa;
+		if (input.attach.z > 0.5 && dot(d, d) > 1e-12) { ex = normalize(d); }
+		let ey = vec2<f32>(-ex.y, ex.x);
+		let world = (pa + pb) * 0.5 + ex * input.position.x + ey * input.position.y;
+		out.pos = view_proj() * vec4<f32>(world, 0.0, 1.0);
 	} else {
 		out.pos = view_proj() * vec4<f32>(input.position, 0.0, 1.0);
 	}

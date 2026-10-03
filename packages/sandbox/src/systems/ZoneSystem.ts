@@ -38,6 +38,7 @@ export class ZoneSystem extends BaseSystem {
         // Bez tego default 0 znaczyłby "tylko material 0 (CO)" → absorber przepuszczał wodę itd.
         filterGas: e.absorber.filterGas ?? 0xffffffff,
         enabled: true,
+        tally: e.absorber.tally ?? 0,
       };
     }
 

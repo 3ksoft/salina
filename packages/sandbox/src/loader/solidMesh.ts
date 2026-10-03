@@ -152,6 +152,7 @@ export function buildOutlineLoop(polygon: Vec2[], opts: SolidMeshOptions): Built
         collidesWithMpm: opts.collidesWithMpm !== false,
         isRope: false,
         oneSided: false,
+        solidSide: 0,
         restValue: rest,
         compliance: CONSTRAINT_BASE_COMPLIANCE * invStiffness,
         breakThreshold: opts.breakThreshold,
@@ -267,6 +268,7 @@ export function buildSolidMesh(polygon: Vec2[], opts: SolidMeshOptions): BuiltMe
       collidesWithMpm: opts.collidesWithMpm !== false,
       isRope: false,
       oneSided: false,
+      solidSide: 0,
       restValue: rest,
       // Baza × Stiffness; GPU domnaża complianceScale/breakScale materiału.
       compliance: CONSTRAINT_BASE_COMPLIANCE * invStiffness,

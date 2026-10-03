@@ -322,13 +322,26 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
                     let ab_len_sq = dot(ab, ab);
                     if (ab_len_sq <= 1e-8) { continue; }
                     let edge_t = clamp(dot(pt.pos - pa.pos, ab) / ab_len_sq, 0.0, 1.0);
-                    let edge_radius = max(mix(pa.radius, pb.radius, edge_t), 0.15);
+                    let edge_radius = max(mix(pa.radius, pb.radius, edge_t), MPM_EDGE_MIN_RADIUS_CELLS * dx);
                     let surface_dist = abs(length(pt.pos - mix(pa.pos, pb.pos, edge_t)) - edge_radius);
                     xpbd_boundary_dist = min(xpbd_boundary_dist, surface_dist);
                 }
             }
         }
-        let boundary_dist = max(min(wb_dist, xpbd_boundary_dist), 0.0);
+        // Kolidery: odległość od brzegu kształtu (półka — tylko od góry, w jej zakresie).
+        var collider_boundary_dist = 1000.0;
+        let collider_count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
+        for (var k = 0u; k < collider_count; k++) {
+            let c = simulation.colliders[k];
+            if (c.enabled == 0u) { continue; }
+            if (c.oneWay != 0u) {
+                let shelf = colliderShelf(c, pt.pos, 0.0);
+                if (shelf.y != 0.0 && shelf.x >= 0.0) { collider_boundary_dist = min(collider_boundary_dist, shelf.x); }
+            } else {
+                collider_boundary_dist = min(collider_boundary_dist, abs(colliderSdf(c, pt.pos).x));
+            }
+        }
+        let boundary_dist = max(min(min(wb_dist, xpbd_boundary_dist), collider_boundary_dist), 0.0);
         // BEZ kompensacji pokrycia: zmierzone empirycznie (test 9.1, lustrzany P2G+gather
         // w TS), że przy BC tylko-wewnątrz-bryły woda dociska do ściany i pomiar czyta
         // 0.94-1.05× rest już od ~0.5·dx — deficyt kernela istnieje tylko w najbliższym

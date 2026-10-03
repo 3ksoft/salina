@@ -245,7 +245,7 @@ export function defineRenderer(include: string, fieldInclude: string) {
       ...common,
       resources: scene,
       vertex: {
-        params: engine.type({ position: "l0_vec2f", color: "l1_vec4f", space: "l2_f32" }),
+        params: engine.type({ position: "l0_vec2f", color: "l1_vec4f", space: "l2_f32", attach: "l3_vec3f" }),
         returns: engine.type({ pos: "builtin_position", color: "l0_vec4f" }),
         buffers: [
           {
@@ -254,6 +254,7 @@ export function defineRenderer(include: string, fieldInclude: string) {
               { shaderLocation: 0, offset: 0, format: "float32x2" },
               { shaderLocation: 1, offset: 8, format: "float32x4" },
               { shaderLocation: 2, offset: 24, format: "float32" },
+              { shaderLocation: 3, offset: 28, format: "float32x3" },
             ],
           },
         ],
@@ -262,6 +263,7 @@ export function defineRenderer(include: string, fieldInclude: string) {
           "v.position = position;",
           "v.color = color;",
           "v.space = space;",
+          "v.attach = attach;",
           "let o = vs_editor(v);",
           "out.pos = o.pos;",
           "out.color = o.color;",

@@ -34,9 +34,16 @@ export class AppEngine {
   /** Tempo symulacji względem czasu rzeczywistego (slow-mo). Skaluje AKUMULATOR, nie dt —
    * solver zawsze dostaje ten sam krok, więc stabilność nie zależy od tempa. */
   timeScale = 1;
+  /** Ile kroków fizyki może naraz czekać w kolejce GPU (0 = bez limitu). Gdy GPU nie nadąża,
+   * pętla dokładała kroki szybciej, niż GPU je liczyło: kolejka rosła, a readback stanu dla
+   * logiki gry (lustra cząstek, sensory) spóźniał się o dziesiątki kroków — sterowanie
+   * rozjeżdżało się z symulacją. Z limitem zaległy czas przepada: symulacja zwalnia, ale
+   * opóźnienie GPU↔CPU zostaje ograniczone. */
+  maxStepsInFlight = 6;
 
   private lastTime = performance.now();
   private accumulator = 0;
+  private stepsInFlight = 0;
   private fpsTimer = 0;
   private fpsFrameCount = 0;
   onFpsUpdate?: (fps: number) => void;
@@ -151,11 +158,16 @@ export class AppEngine {
       for (const s of this.systems) s.update(frameDt * this.timeScale);
     }
     let steps = 0;
-    while (this.accumulator >= this.dt && steps < 5) {
+    const maxInFlight = this.maxStepsInFlight > 0 ? this.maxStepsInFlight : Infinity;
+    while (this.accumulator >= this.dt && steps < 5 && this.stepsInFlight < maxInFlight) {
       this.physics.step(this.dt, this.isPaused);
+      this.stepsInFlight++;
+      void this.device.queue.onSubmittedWorkDone().then(() => this.stepsInFlight--);
       this.accumulator -= this.dt;
       steps++;
     }
+    // GPU nie nadąża — nie nadrabiamy zaległości kolejnymi krokami w kolejce.
+    if (this.stepsInFlight >= maxInFlight) this.accumulator = Math.min(this.accumulator, this.dt);
 
     // Ukryty pane (view mode editor) → clientWidth 0; render na zerowym canvasie rzuca błędami.
     if (this.canvas.clientWidth > 0 && this.canvas.clientHeight > 0) {

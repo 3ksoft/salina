@@ -7,6 +7,23 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
 
     let mpmRadius = pt.radius * sqrt(max(pt.J, 0.0));
 
+    // CCD dla cienkich granic: pozycja po G2P może znaleźć się już po drugiej stronie krawędzi.
+    // Tor kroku (start → koniec) liczymy RAZ, przed pętlą, i szukamy NAJWCZEŚNIEJSZEGO
+    // przecięcia ze wszystkimi krawędziami. Wcześniej każda krawędź liczyła start od nowa
+    // z pozycji i prędkości poprawionych przez poprzednią, a korekta odsuwała cząstkę o cały
+    // promień kontaktu — w ostrym wcięciu węższym niż ten promień lądowała za drugą ścianką
+    // i woda przeciekała (test 5.4e). Punkt toru przed pierwszym przecięciem leży po dobrej
+    // stronie wszystkich krawędzi naraz.
+    let path_end = pt.pos;
+    let path_start = pt.pos - pt.vel * state.dt;
+    let path = path_end - path_start;
+    var hit_fraction = 2.0;
+    var hit_a = 0u;
+    var hit_b = 0u;
+    var hit_t = 0.0;
+    var hit_normal = vec2<f32>(0.0);
+    var hit_coll_r = 0.0;
+
     let particleCell = getCellIDClamp(pt.pos);
     for (var dy_c = -2; dy_c <= 2; dy_c++) {
         for (var dx_c = -2; dx_c <= 2; dx_c++) {
@@ -21,120 +38,55 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                 let ci = spatials.constraint_next[item];
                 let c = constraints[ci];
                 let dc = unpack_constraint_as_distance_constraint(c);
+                if (dc.collidesWithMpm == 0u) { continue; }
 
                 let idxA = u32(dc.idxA);
                 let idxB = u32(dc.idxB);
                 let particleA = unpack_particle(particles[idxA]);
                 let particleB = unpack_particle(particles[idxB]);
+                // Duch (np. niesiony przedmiot) przechodzi przez płyn bez rozbryzgu.
+                let ghostG = particleA.collisionGroupId;
+                if (ghostG != 0u && (xpbd_acc.collisionGhost[ghostG >> 5u] & (1u << (ghostG & 31u))) != 0u) { continue; }
                 let a = particleA.pos;
                 let b = particleB.pos;
 
                 let ab = b - a;
-                let ap = pt.pos - a;
                 let ab_len_sq = dot(ab, ab);
                 if (ab_len_sq <= 1e-6) { continue; }
 
-                var t = dot(ap, ab) / ab_len_sq;
+                var t = dot(path_end - a, ab) / ab_len_sq;
                 t = clamp(t, 0.0, 1.0);
-                let closest = a + t * ab;
-                var d_vec = pt.pos - closest;
-                var dist = length(d_vec);
+                let d_vec = path_end - (a + t * ab);
+                let dist = length(d_vec);
 
                 // Cienka lina/outline nadal potrzebuje numerycznego contact skin. Bez minimum
                 // szybka cząstka gazu może przeskoczyć całą strefę kontaktu w jednym substepie.
-                let edge_radius = max(mix(particleA.radius, particleB.radius, t), 0.15);
+                let edge_radius = max(mix(particleA.radius, particleB.radius, t), MPM_EDGE_MIN_RADIUS_CELLS * state.mpm_dx);
                 let coll_r = mpmRadius + edge_radius;
-                // CCD dla cienkich granic: pozycja po G2P może znaleźć się już po drugiej
-                // stronie krawędzi. Wtedy kontakt punktowy widzi cząstkę oddalającą się i
-                // przepuszcza ją. Przecięcie toru środka z odcinkiem wykrywa taki przeskok.
-                let old_pos = pt.pos - pt.vel * state.dt;
-                let edge_cross = (b.x - a.x) * (pt.pos.y - a.y) - (b.y - a.y) * (pt.pos.x - a.x);
-                let old_edge_cross = (b.x - a.x) * (old_pos.y - a.y) - (b.y - a.y) * (old_pos.x - a.x);
-                let crossed_side = edge_cross * old_edge_cross <= 0.0;
-                let crossing_fraction = clamp(abs(old_edge_cross) / max(abs(old_edge_cross - edge_cross), 1e-8), 0.0, 1.0);
-                let crossing_pos = mix(old_pos, pt.pos, crossing_fraction);
-                let crossing_edge_t = dot(crossing_pos - a, ab) / ab_len_sq;
-                let swept_near_edge = crossed_side && crossing_edge_t >= 0.0 && crossing_edge_t <= 1.0;
-                if (dist >= coll_r && !swept_near_edge) { continue; }
 
-                if (swept_near_edge) {
-                    let edge_normal = normalize(vec2<f32>(-ab.y, ab.x));
-                    let side = select(-1.0, 1.0, old_edge_cross >= 0.0);
-                    d_vec = edge_normal * side;
-                    dist = 0.0;
-                    // Zachowaj stronę, z której cząstka nadleciała. To jest korekta wyłącznie
-                    // dla tunelowania; zwykły kontakt nadal korzysta z miękkiego biasu niżej.
-                    pt.pos = a + crossing_edge_t * ab + d_vec * coll_r;
-                }
-                if (dist <= 1e-5 && !swept_near_edge) { continue; }
-
-                let n = select(d_vec / max(dist, 1e-5), d_vec, swept_near_edge);
-                let penetration = coll_r - dist;
-                let inv_mass_mpm = 1.0 / max(pt.mass, 1e-8);
-                let inv_mass_a = invMassOfParticle(particleA);
-                let inv_mass_b = invMassOfParticle(particleB);
-                let wa = 1.0 - t;
-                let wb = t;
-                let edge_inv_mass = wa * wa * inv_mass_a + wb * wb * inv_mass_b;
-                let effective_inv_mass = inv_mass_mpm + edge_inv_mass;
-
-                let vel_a = select((particleA.pos - particleA.prevPos) / max(state.dt, 1e-6), vec2<f32>(0.0), inv_mass_a == 0.0);
-                let vel_b = select((particleB.pos - particleB.prevPos) / max(state.dt, 1e-6), vec2<f32>(0.0), inv_mass_b == 0.0);
-                let edge_vel = wa * vel_a + wb * vel_b;
-                let relative_vel = pt.vel - edge_vel;
-                let relative_vn = dot(relative_vel, n);
-
-                var phase_response = simulation.params.mpmXpbdFluidResponse;
-                var contact_solid_fraction = clamp(pt.solidFraction, 0.0, 1.0);
-                if (mat.phase == MaterialPhase_gas) {
-                    phase_response = simulation.params.mpmXpbdGasResponse;
-                    contact_solid_fraction = 0.0;
-                } else if (mat.phase == MaterialPhase_solid) {
-                    phase_response = simulation.params.mpmXpbdSolidResponse;
-                    contact_solid_fraction = 1.0;
-                } else {
-                    phase_response = mix(
-                        simulation.params.mpmXpbdFluidResponse,
-                        simulation.params.mpmXpbdSolidResponse,
-                        contact_solid_fraction
-                    );
+                // Przecięcie toru środka z odcinkiem. Zakres t z marginesem (1e-3 wu): tor przez
+                // wspólny wierzchołek dwóch krawędzi wypadał numerycznie tuż poza obie.
+                let edge_cross = ab.x * (path_end.y - a.y) - ab.y * (path_end.x - a.x);
+                let old_edge_cross = ab.x * (path_start.y - a.y) - ab.y * (path_start.x - a.x);
+                if (edge_cross * old_edge_cross <= 0.0 && old_edge_cross != edge_cross) {
+                    let crossing_fraction = clamp(abs(old_edge_cross) / abs(old_edge_cross - edge_cross), 0.0, 1.0);
+                    let crossing_edge_t = dot(path_start + path * crossing_fraction - a, ab) / ab_len_sq;
+                    let t_margin = 1e-3 / sqrt(ab_len_sq);
+                    if (crossing_edge_t >= -t_margin && crossing_edge_t <= 1.0 + t_margin && crossing_fraction < hit_fraction) {
+                        // Normalna po stronie, z której cząstka nadleciała.
+                        let side = select(-1.0, 1.0, old_edge_cross >= 0.0);
+                        hit_fraction = crossing_fraction;
+                        hit_a = idxA;
+                        hit_b = idxB;
+                        hit_t = clamp(crossing_edge_t, 0.0, 1.0);
+                        hit_normal = normalize(vec2<f32>(-ab.y, ab.x)) * side;
+                        hit_coll_r = coll_r;
+                    }
                 }
 
-                // Ordinary contact has already been resolved on the MPM grid, where it is
-                // visible to APIC C and J. This particle pass owns only swept CCD: applying
-                // the regular impulse here as well would count the same wall twice.
-                let slop_fraction = mix(0.05, 0.015, contact_solid_fraction);
-                let slop = slop_fraction * coll_r;
-                let separation_speed = simulation.params.mpmXpbdStiffness * phase_response * max(penetration - slop, 0.0);
-                let closing_impulse = max(-relative_vn, 0.0) / max(effective_inv_mass, 1e-8);
-                var bias_impulse = separation_speed / max(effective_inv_mass, 1e-8);
-                bias_impulse = min(bias_impulse, simulation.params.mpmXpbdMaxForce * max(phase_response, 0.0) * state.dt);
-                let normal_impulse = select(0.0, closing_impulse + bias_impulse, swept_near_edge);
-                var impulse = n * normal_impulse;
-
-                // Tarcie Coulomba korzysta z tego samego impulsu, więc również zachowuje pęd.
-                let tangent_vel = relative_vel - relative_vn * n;
-                let tangent_speed = length(tangent_vel);
-                let contact_friction = mix(mat.friction, max(mat.friction, 0.15), contact_solid_fraction);
-                if (contact_friction > 0.0 && tangent_speed > 1e-6) {
-                    let tangent_impulse = min(tangent_speed / max(effective_inv_mass, 1e-8), contact_friction * normal_impulse);
-                    impulse -= (tangent_vel / tangent_speed) * tangent_impulse;
-                }
-
-                pt.vel += impulse * inv_mass_mpm;
-
-                let force_vec = -impulse / max(state.dt, 1e-6);
-                let fA = force_vec * (1.0 - t); 
-                let fB = force_vec * t;
-
-                if (idxA < XPBD_ACCUMULATORS_FORCES_LEN) {
-                    atomicAdd(&xpbd_acc.forces[idxA].x, bitcast<u32>(i32(fA.x * MPM_FP_SCALE)));
-                    atomicAdd(&xpbd_acc.forces[idxA].y, bitcast<u32>(i32(fA.y * MPM_FP_SCALE)));
-                }
-                if (idxB < XPBD_ACCUMULATORS_FORCES_LEN) {
-                    atomicAdd(&xpbd_acc.forces[idxB].x, bitcast<u32>(i32(fB.x * MPM_FP_SCALE)));
-                    atomicAdd(&xpbd_acc.forces[idxB].y, bitcast<u32>(i32(fB.y * MPM_FP_SCALE)));
-                }
+                // Zwykły kontakt rozwiązuje grid MPM (widzi go APIC C i J); tu zostaje tylko
+                // wymiana ciepła z krawędzią w zasięgu kontaktu.
+                if (dist >= coll_r || dist <= 1e-5) { continue; }
 
                 // Zachowująca energię wymiana cieplna MPM↔XPBD. Efektywna przewodność jest
                 // harmoniczną obu materiałów, więc izolator po dowolnej stronie ogranicza kontakt.
@@ -169,6 +121,109 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                 atomicAddFixedClamped(&xpbd_acc.thermal[idxA], deltaTempA, 1000.0);
                 atomicAddFixedClamped(&xpbd_acc.thermal[idxB], deltaTempB, 1000.0);
             }
+        }
+    }
+
+    if (hit_fraction <= 1.0) {
+        // Cofamy cząstkę po torze tuż przed pierwsze przecięcie (o pół promienia, nie dalej
+        // niż do startu) i zabieramy prędkość w głąb krawędzi.
+        let path_len = length(path);
+        let backoff = min(0.5 * mpmRadius / max(path_len, 1e-8), hit_fraction);
+        pt.pos = path_start + path * (hit_fraction - backoff);
+
+        let particleA = unpack_particle(particles[hit_a]);
+        let particleB = unpack_particle(particles[hit_b]);
+        let n = hit_normal;
+        let penetration = hit_coll_r;
+        let inv_mass_mpm = 1.0 / max(pt.mass, 1e-8);
+        let inv_mass_a = invMassOfParticle(particleA);
+        let inv_mass_b = invMassOfParticle(particleB);
+        let wa = 1.0 - hit_t;
+        let wb = hit_t;
+        let edge_inv_mass = wa * wa * inv_mass_a + wb * wb * inv_mass_b;
+        let effective_inv_mass = inv_mass_mpm + edge_inv_mass;
+
+        let vel_a = select((particleA.pos - particleA.prevPos) / max(state.dt, 1e-6), vec2<f32>(0.0), inv_mass_a == 0.0);
+        let vel_b = select((particleB.pos - particleB.prevPos) / max(state.dt, 1e-6), vec2<f32>(0.0), inv_mass_b == 0.0);
+        let edge_vel = wa * vel_a + wb * vel_b;
+        let relative_vel = pt.vel - edge_vel;
+        let relative_vn = dot(relative_vel, n);
+
+        var phase_response = simulation.params.mpmXpbdFluidResponse;
+        var contact_solid_fraction = clamp(pt.solidFraction, 0.0, 1.0);
+        if (mat.phase == MaterialPhase_gas) {
+            phase_response = simulation.params.mpmXpbdGasResponse;
+            contact_solid_fraction = 0.0;
+        } else if (mat.phase == MaterialPhase_solid) {
+            phase_response = simulation.params.mpmXpbdSolidResponse;
+            contact_solid_fraction = 1.0;
+        } else {
+            phase_response = mix(
+                simulation.params.mpmXpbdFluidResponse,
+                simulation.params.mpmXpbdSolidResponse,
+                contact_solid_fraction
+            );
+        }
+
+        let slop_fraction = mix(0.05, 0.015, contact_solid_fraction);
+        let slop = slop_fraction * hit_coll_r;
+        let separation_speed = simulation.params.mpmXpbdStiffness * phase_response * max(penetration - slop, 0.0);
+        let closing_impulse = max(-relative_vn, 0.0) / max(effective_inv_mass, 1e-8);
+        var bias_impulse = separation_speed / max(effective_inv_mass, 1e-8);
+        bias_impulse = min(bias_impulse, simulation.params.mpmXpbdMaxForce * max(phase_response, 0.0) * state.dt);
+        let normal_impulse = closing_impulse + bias_impulse;
+        var impulse = n * normal_impulse;
+
+        // Tarcie Coulomba korzysta z tego samego impulsu, więc również zachowuje pęd.
+        let tangent_vel = relative_vel - relative_vn * n;
+        let tangent_speed = length(tangent_vel);
+        let contact_friction = mix(mat.friction, max(mat.friction, 0.15), contact_solid_fraction);
+        if (contact_friction > 0.0 && tangent_speed > 1e-6) {
+            let tangent_impulse = min(tangent_speed / max(effective_inv_mass, 1e-8), contact_friction * normal_impulse);
+            impulse -= (tangent_vel / tangent_speed) * tangent_impulse;
+        }
+
+        pt.vel += impulse * inv_mass_mpm;
+
+        let force_vec = -impulse / max(state.dt, 1e-6);
+        let fA = force_vec * (1.0 - hit_t);
+        let fB = force_vec * hit_t;
+        if (hit_a < XPBD_ACCUMULATORS_FORCES_LEN) {
+            atomicAdd(&xpbd_acc.forces[hit_a].x, bitcast<u32>(i32(fA.x * MPM_FP_SCALE)));
+            atomicAdd(&xpbd_acc.forces[hit_a].y, bitcast<u32>(i32(fA.y * MPM_FP_SCALE)));
+        }
+        if (hit_b < XPBD_ACCUMULATORS_FORCES_LEN) {
+            atomicAdd(&xpbd_acc.forces[hit_b].x, bitcast<u32>(i32(fB.x * MPM_FP_SCALE)));
+            atomicAdd(&xpbd_acc.forces[hit_b].y, bitcast<u32>(i32(fB.y * MPM_FP_SCALE)));
+        }
+    }
+
+    // Kolidery: wypchnięcie z kształtu i zabranie prędkości w głąb, tarcie jak przy krawędziach
+    // (woda ma 0). Półka tylko dla cząstki, która na początku kroku była nad nią.
+    let collider_count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
+    for (var k = 0u; k < collider_count; k++) {
+        let c = simulation.colliders[k];
+        if (c.enabled == 0u) { continue; }
+        var n = vec2<f32>(0.0, 1.0);
+        var depth = 0.0;
+        if (c.oneWay != 0u) {
+            let before = colliderShelf(c, path_start, mpmRadius);
+            if (before.y == 0.0 || before.x < mpmRadius - ONE_WAY_SLOP) { continue; }
+            depth = mpmRadius - colliderShelf(c, pt.pos, mpmRadius).x;
+            n = rotate(vec2<f32>(0.0, 1.0), c.rotation);
+        } else {
+            let s = colliderSdf(c, pt.pos);
+            depth = mpmRadius - s.x;
+            n = s.yz;
+        }
+        if (depth <= 0.0) { continue; }
+        pt.pos += n * depth;
+        let vn = dot(pt.vel, n);
+        if (vn < 0.0) {
+            pt.vel -= n * vn;
+            let mu = mix(mat.friction, max(mat.friction, 0.15), clamp(pt.solidFraction, 0.0, 1.0)) * c.friction;
+            let vt = length(pt.vel);
+            if (mu > 0.0 && vt > 1e-6) { pt.vel *= max(0.0, 1.0 - mu * -vn / vt); }
         }
     }
 

@@ -31,6 +31,17 @@ export interface P2gWorkgroupStats {
 
 type AudioReadbackSlot = { buffer: GPUBuffer; pending: boolean };
 
+const emptyCollider = (): S.Collider => ({
+  shape: "box",
+  size: [0, 0, 0, 0],
+  pos: [0, 0],
+  rotation: 0,
+  enabled: false,
+  oneWay: false,
+  friction: 0.5,
+  surfaceSpeed: 0,
+});
+
 const createDefaultSimulation = (): S.Simulation => {
   const emptyArray = (length: number): (typeof S.none)[] => Array(length).fill({ kind: "none" });
 
@@ -68,9 +79,11 @@ const createDefaultSimulation = (): S.Simulation => {
   ];
 
   return S.Simulation.assert({
-    absorbers: emptyArray(16),
-    heaters: emptyArray(16),
-    forces: emptyArray(16),
+    absorbers: emptyArray(S.SIMULATION_ABSORBERS_LEN),
+    heaters: emptyArray(S.SIMULATION_HEATERS_LEN),
+    forces: emptyArray(S.SIMULATION_FORCES_LEN),
+    colliders: Array.from({ length: S.SIMULATION_COLLIDERS_LEN }, emptyCollider),
+    colliderCount: 0,
     params: S.SimulationParamsDefaults,
     materials: mpmMaterials,
     xpbd_materials: xpbdMaterials,
@@ -80,6 +93,19 @@ const createDefaultSimulation = (): S.Simulation => {
 
 /** UV tekstury bryły względem rogu bboxa (patrz ENGINE.PARTICLE_FLAG_UV). Stała skala w
  * świecie — wzór ma tę samą gęstość na każdej bryle i jedzie razem z nią. */
+/** Początek trwałych pól XpbdAccumulators (groupTraction, collisionGhost, collisionFilter, inside) — ostatnich w strukturze. */
+const XPBD_ACC_PERSISTENT_OFFSET =
+  S.SIZEOF_XpbdAccumulators -
+  (S.XPBD_ACCUMULATORS_GROUPTRACTION_LEN +
+    S.XPBD_ACCUMULATORS_COLLISIONGHOST_LEN +
+    S.XPBD_ACCUMULATORS_COLLISIONFILTER_LEN +
+    S.XPBD_ACCUMULATORS_INSIDE_LEN) *
+    Uint32Array.BYTES_PER_ELEMENT;
+/** groupTraction otwiera trwałe pola, collisionGhost za nim, collisionFilter za collisionGhost. */
+const TRACTION_OFFSET = XPBD_ACC_PERSISTENT_OFFSET;
+const GHOST_OFFSET = TRACTION_OFFSET + S.XPBD_ACCUMULATORS_GROUPTRACTION_LEN * Uint32Array.BYTES_PER_ELEMENT;
+const FILTER_OFFSET = GHOST_OFFSET + S.XPBD_ACCUMULATORS_COLLISIONGHOST_LEN * Uint32Array.BYTES_PER_ELEMENT;
+
 function packMeshUvs(particles: S.Particle[]) {
   let minX = Infinity;
   let minY = Infinity;
@@ -93,6 +119,44 @@ function packMeshUvs(particles: S.Particle[]) {
     const u = quant(p.pos[0] - minX);
     const v = quant(p.pos[1] - minY);
     p.flags = (p.flags & ~0x1ffff00) | (u << 8) | (v << 16) | S.ENGINE.PARTICLE_FLAG_UV;
+  }
+}
+
+/** Strona bryły (solidSide) krawędzi brzegowych z trójkątów meshu: krawędź jednego żywego
+ * trójkąta ma bryłę po stronie jego trzeciego wierzchołka. Z geometrii spawnu, więc kierunek
+ * A→B i nawinięcie trójkątów są dowolne; strony podanej przez loader nie ruszamy. Więzy mają
+ * indeksy już przesunięte o `offset`, cząstki i trójkąty — lokalne. */
+function assignSolidSides(
+  particles: S.Particle[],
+  constraints: S.Constraint[],
+  faces: S.MeshFace[],
+  offset: number,
+) {
+  if (faces.length === 0) return;
+  const key = (a: number, b: number) => (a < b ? a * 65536 + b : b * 65536 + a);
+  // Krawędź → trzeci wierzchołek jej trójkąta; −1 = dwa trójkąty (krawędź wewnętrzna).
+  const third = new Map<number, number>();
+  const add = (a: number, b: number, c: number) => {
+    const k = key(a, b);
+    third.set(k, third.has(k) ? -1 : c);
+  };
+  for (const f of faces) {
+    if (f.alive === false) continue;
+    add(f.idxA, f.idxB, f.idxC);
+    add(f.idxB, f.idxC, f.idxA);
+    add(f.idxC, f.idxA, f.idxB);
+  }
+  for (const c of constraints) {
+    if (c.kind !== "distance_constraint" || !c.isBoundary || c.isRope || c.solidSide) continue;
+    const a = c.idxA - offset;
+    const b = c.idxB - offset;
+    const t = third.get(key(a, b));
+    if (t === undefined || t < 0) continue;
+    const pa = particles[a]!.pos;
+    const pb = particles[b]!.pos;
+    const pc = particles[t]!.pos;
+    const cross = (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pb[1] - pa[1]) * (pc[0] - pa[0]);
+    c.solidSide = cross > 0 ? 1 : 2;
   }
 }
 
@@ -197,6 +261,14 @@ export class Physics {
   public collectSpatialStats = false;
   /** Diagnostyczny przełącznik A/B. Counting jest właściwą ścieżką dla małej domeny gridu XPBD. */
   public xpbdGridStrategy: "counting" | "radix" = "counting";
+  /** Bok komórki siatki MPM (wu). Woda trzyma kształt z dokładnością do ~komórki: rozpływa się
+   * na odległość jednej od ścian, a kropla mniejsza niż dwie komórki leci jak galareta. Gra
+   * w mniejszej skali bierze drobniejszą siatkę. Rozdzielczość = MPM_DOMAIN / mpmCellSize,
+   * najwyżej ENGINE.MPM_GRID_RES (wtedy domena maleje). Wolno zmieniać w biegu — grid i klucze
+   * sortowania liczą się od nowa w każdym substepie. Cząstek na komórkę powinno być ~4–9. */
+  public mpmCellSize = 0.5;
+  /** Rozdzielczość siatki MPM z ostatniego uploadu stanu (dispatch i czyszczenie gridu). */
+  private mpmGridRes = 256;
 
   // === REAKTYWNE BUFORY ROBOCZE CPU ( scratchpady ) ===
   private simulationCpuBuffer = new ArrayBuffer(S.SIZEOF_Simulation);
@@ -563,13 +635,20 @@ export class Physics {
         );
         this.runCompute(enc, "finalizeMpmSortRanges");
         this.runCompute(enc, "compactMpmActiveCells");
-        enc.clearBuffer(this.buffers.mpmGridBuffer);
+        // Tylko używana część gridu (rozdzielczość z mpmCellSize, bufor ma pojemność 512²).
+        enc.clearBuffer(
+          this.buffers.mpmGridBuffer,
+          0,
+          S.SIZEOF_MpmGridNode * this.mpmGridRes * this.mpmGridRes,
+        );
 
         // xpbd_acc.forces MUSI być wyczyszczone PRZED solveMpmXpbdCollisions — inaczej reakcja
         // MPM→XPBD (zapisywana w solveMpmXpbdCollisions) jest kasowana zanim integrate ją przeczyta,
         // przez co XPBD wcinał się w MPM bez żadnego oporu. Teraz solveMpmXpbdCollisions i
         // applyZonesXpbd akumulują do świeżego bufora, a integrate czyta ich sumę (i zeruje).
-        enc.clearBuffer(this.buffers.xpbdAccBuffer);
+        // Bez trwałych pól na końcu (groupTraction, collisionGhost i collisionFilter z CPU, inside —
+        // resolvePenetrations pamięta między substepami, z których brył cząstka właśnie wychodzi).
+        enc.clearBuffer(this.buffers.xpbdAccBuffer, 0, XPBD_ACC_PERSISTENT_OFFSET);
 
         this.runCompute(enc, "mpmP2g");
         this.runCompute(enc, "mpmGridSolve");
@@ -608,7 +687,14 @@ export class Physics {
             usage: GPUBufferUsage.COPY_DST,
           });
         }
-        for (let it = 0; it < this.params.constraintIterations; it++) {
+        if (this.debugFlushBetweenColorDispatches === 0) {
+          // Wszystkie iteracje × kolory w JEDNYM passie: dispatch to osobny zakres synchronizacji,
+          // więc kolejny kolor widzi zapisy poprzedniego jak przy osobnych passach, a pass na
+          // dispatch (kolory × iteracje × substepy ≈ 700 na krok przy ~20 kolorach) kosztował
+          // milisekundy kodowania na CPU i bariery na GPU.
+          this.encodeSolverPass(enc);
+        }
+        for (let it = 0; it < this.params.constraintIterations && this.debugFlushBetweenColorDispatches > 0; it++) {
           for (let color = 0; color <= this.maxColor; color++) {
             const count = this.constraintColorCounts[color]!;
             if (count === 0) continue;
@@ -647,7 +733,9 @@ export class Physics {
           );
 
           enc.clearBuffer(this.buffers.xpbdAccBuffer, forcesBytes, deltasBytes);
-          enc.clearBuffer(this.buffers.spatialsBuffer);
+          // Tylko siatka cząstek — siatka krawędzi z początku substepu (constraint_grid) zostaje
+          // dla resolvePenetrations.
+          this.runCompute(enc, "clearGrid");
 
           this.runCompute(enc, "buildGridSnap");
           if (this.xpbdGridStrategy === "radix") {
@@ -670,8 +758,15 @@ export class Physics {
             this.runCompute(enc, "scanGridSnap");
             this.runCompute(enc, "scatterGridSnap");
           }
+          // Raz na substep: skan krawędzi per cząstka jest drogi, a maska wyjścia z brył i limit
+          // prędkości wyjścia i tak działają na cały substep (kolejne iteracje czytają maskę).
+          if (it === 0) {
+            this.runCompute(enc, "accumulateGroupCentroids");
+            this.runCompute(enc, "resolvePenetrations");
+          }
           this.runCompute(enc, "solveMeshCollisions");
           this.runCompute(enc, "applyMeshDeltas");
+          if (this.simulation.colliderCount > 0) this.runCompute(enc, "solveColliders");
         }
       }
 
@@ -927,18 +1022,22 @@ export class Physics {
     // martwy pas 1 wu przy lewej i dolnej ścianie (asymetria). Zapas 4 komórki = 2 na szablon
     // + 1.5 na odsuniętą płaszczyznę ściany MPM (mpm_wall_bounds w helpers.wgsl) + luz.
     // Świat większy niż domena minus zapas centrujemy.
-    const mpmPad = (4 * S.ENGINE.MPM_DOMAIN) / S.ENGINE.MPM_GRID_RES;
+    const dx = this.mpmCellSize;
+    const res = Math.min(S.ENGINE.MPM_GRID_RES, Math.ceil(S.ENGINE.MPM_DOMAIN / dx - 1e-6));
+    const domain = res * dx;
+    this.mpmGridRes = res;
+    const mpmPad = 4 * dx;
     const domainAxis = (lo: number, hi: number) =>
-      hi - lo + 2 * mpmPad <= S.ENGINE.MPM_DOMAIN ? lo - mpmPad : (lo + hi - S.ENGINE.MPM_DOMAIN) / 2;
+      hi - lo + 2 * mpmPad <= domain ? lo - mpmPad : (lo + hi - domain) / 2;
     const state: S.SimulationState = {
       ...S.SimulationStateDefaults,
       dt: subDt,
       worldBounds: [wb[0], wb[1], wb[2], wb[3]] as [number, number, number, number],
       domainOffset: [domainAxis(wb[0], wb[2]), domainAxis(wb[1], wb[3])] as [number, number],
-      mpm_dx: S.ENGINE.MPM_DOMAIN / S.ENGINE.MPM_GRID_RES,
-      mpm_invDx: S.ENGINE.MPM_GRID_RES / S.ENGINE.MPM_DOMAIN,
-      mpmGridRes: S.ENGINE.MPM_GRID_RES,
-      mpmGridCellSize: S.ENGINE.MPM_DOMAIN / S.ENGINE.MPM_GRID_RES,
+      mpm_dx: dx,
+      mpm_invDx: 1 / dx,
+      mpmGridRes: res,
+      mpmGridCellSize: dx,
       mpmParticleCount: this.mpmParticleCount,
       collectSpatialStats: this.collectSpatialStats ? 1 : 0,
     };
@@ -1009,6 +1108,31 @@ export class Physics {
     return new Promise((resolve) => {
       this.queryResolve = resolve;
     });
+  }
+
+  /** Solver więzów (iteracje × kolory) zakodowany w jednym passie compute. */
+  private encodeSolverPass(enc: GPUCommandEncoder) {
+    const program = this.runtime.programs.solveConstraints;
+    if (!program) return;
+    // Dzielnik MUSI zgadzać się z @workgroup_size shadera (override: debug Adreno).
+    const divisor = this.dispatchDivisorOverrides["solveConstraints"] ?? 64;
+    this.runtime.engine.encodeComputePass(
+      enc,
+      (pass) => {
+        for (let it = 0; it < this.params.constraintIterations; it++) {
+          for (let color = 0; color <= this.maxColor; color++) {
+            const count = this.constraintColorCounts[color]!;
+            if (count === 0) continue;
+            pass.run(
+              program,
+              { workgroups: [Math.max(1, Math.ceil(count / divisor))] },
+              { resources: { state_raw: this.simulationStateBuffers[color]! } },
+            );
+          }
+        }
+      },
+      { label: "pass_solveConstraints" },
+    );
   }
 
   private runCompute(enc: GPUCommandEncoder, entry: string) {
@@ -1117,6 +1241,9 @@ export class Physics {
       case "finalizeGridSnapRadix":
       case "clearMeshDeltas":
       case "applyMeshDeltas":
+      case "resolvePenetrations":
+      case "accumulateGroupCentroids":
+      case "solveColliders":
         return groups(this.particleCount);
 
       case "solveMpmXpbdCollisions":
@@ -1130,7 +1257,7 @@ export class Physics {
 
       case "mpmClearGrid":
       case "mpmGridSolve":
-        return groups(S.ENGINE.MPM_GRID_SIZE);
+        return groups(this.mpmGridRes * this.mpmGridRes);
 
       case "clearGrid":
       case "clearConstraintGrid":
@@ -1214,9 +1341,9 @@ export class Physics {
     }
     this.sensors = list.map((sensor) => {
       const copy = { ...sensor } as S.Sensor;
-      if (copy.kind !== "none") {
+      if (copy.kind !== "none") copy.count = 0;
+      if (copy.kind === "region_sensor" || copy.kind === "break_sensor") {
         copy.state = 0;
-        copy.count = 0;
         copy.triggered = false;
       }
       return copy;
@@ -1230,6 +1357,36 @@ export class Physics {
     }
     // Cały bufor, nie tylko aktywne sloty: reszta ma być tagiem none.
     this.device.queue.writeBuffer(this.buffers.sensorsBuffer, 0, this.sensorsCpuBuffer);
+  }
+
+  /**
+   * Zmienia jeden sensor (np. przestawia go za ruchomym obiektem) bez ruszania reszty zestawu
+   * i bez kasowania odczytów w drodze — processSensors i tak liczy stan od zera co krok.
+   * Odczyt (state/count/triggered) zostaje z ostatniego readbacku do następnego.
+   */
+  public updateSensor(index: number, patch: Partial<S.RegionSensor> | Partial<S.BreakSensor> | Partial<S.AbsorbSensor>) {
+    const own = this.sensors[index];
+    if (!own || own.kind === "none") return;
+    Object.assign(own, patch, { kind: own.kind });
+    if (!this.ready) return;
+    const staging = new ArrayBuffer(S.SIZEOF_Sensor);
+    S.serializeSensor(own, new DataView(staging), 0);
+    this.device.queue.writeBuffer(this.buffers.sensorsBuffer, index * S.SIZEOF_Sensor, staging);
+  }
+
+  /**
+   * Statyczne kształty kolizji (S.Collider) zamiast konturu ze statycznych cząstek — zastępuje
+   * cały zestaw. Działają na cząstki XPBD (solveColliders) i MPM (grid solve, G2P, rzutowanie
+   * cząstek). Do ENGINE.MAX_COLLIDERS; zmiana = ponowny upload `simulation`.
+   */
+  public setColliders(list: readonly S.Collider[]) {
+    if (list.length > ENGINE.MAX_COLLIDERS) {
+      throw new Error(`setColliders: ${list.length} colliders exceed ENGINE.MAX_COLLIDERS=${ENGINE.MAX_COLLIDERS}.`);
+    }
+    const slots = this.simulation.colliders;
+    for (let i = 0; i < slots.length; i++) slots[i] = i < list.length ? { ...list[i]! } : emptyCollider();
+    this.simulation.colliderCount = list.length;
+    this.markSimulationDirty();
   }
 
   public resetSensors() {
@@ -1255,8 +1412,9 @@ export class Physics {
         const fresh = S.deserializeSensor(view, i * S.SIZEOF_Sensor);
         const own = this.sensors[i];
         if (!own || own.kind === "none" || fresh.kind === "none" || fresh.kind !== own.kind) continue;
-        own.state = fresh.state;
         own.count = fresh.count;
+        if (own.kind === "absorb_sensor" || fresh.kind === "absorb_sensor") continue;
+        own.state = fresh.state;
         own.triggered = fresh.triggered;
       }
       this.onSensorsUpdated?.(this.sensors);
@@ -1308,6 +1466,7 @@ export class Physics {
     }
 
     const sourceFaces = mesh.faces ?? [];
+    assignSolidSides(mesh.particles, activeConstraints, sourceFaces, particleOffset);
 
     // Wszystkie warunki odrzucenia sprawdzamy przed zmianą CPU, GPU i kolorów grafu.
     if (this.particleCount + activeParticles.length > S.ENGINE.MAX_PARTICLES) {
@@ -1358,6 +1517,11 @@ export class Physics {
     );
 
     this.particles.push(...activeParticles);
+    const maxRadius = activeParticles.reduce((m, p) => Math.max(m, p.radius), 0);
+    if (maxRadius > this.simulation.params.maxParticleRadius) {
+      this.simulation.params.maxParticleRadius = maxRadius;
+      this.simulationDirty = true;
+    }
     this.particleCount += activeParticles.length;
 
     const activeFaces = sourceFaces.map((face) => ({
@@ -1473,6 +1637,73 @@ export class Physics {
     this.uploadConstraintColorOrder();
     this.simulationDirty = true;
     this.syncXpbdAllocatorCounts();
+  }
+
+  /** Pary grup kolizji, które się nie zderzają (bit min·256+max), kopia bufora collision_filter. */
+  private collisionFilter = new Uint32Array(2048);
+
+  /**
+   * Włącza/wyłącza kolizje (kontakt punkt–odcinek i rozplątywanie) między dwiema grupami kolizji,
+   * bez dotykania cząstek — np. przedmiot niesiony przez postać nie zderza się z nią. Grupa
+   * domyślnie = objectId bryły.
+   */
+  public setGroupsCollide(groupA: number, groupB: number, collide: boolean) {
+    if (!this.ready || groupA === groupB) return;
+    if (![groupA, groupB].every((g) => Number.isInteger(g) && g > 0 && g <= 255)) {
+      console.warn(`setGroupsCollide: groups must be in 1..255, got ${groupA}, ${groupB}`);
+      return;
+    }
+    const key = Math.min(groupA, groupB) * 256 + Math.max(groupA, groupB);
+    const word = key >> 5;
+    const bit = 1 << (key & 31);
+    const before = this.collisionFilter[word]!;
+    this.collisionFilter[word] = collide ? before & ~bit : before | bit;
+    if (this.collisionFilter[word] === before) return;
+    this.device.queue.writeBuffer(this.buffers.xpbdAccBuffer, FILTER_OFFSET + word * 4, this.collisionFilter, word, 1);
+  }
+
+  /** Grupy-duchy (bit g), kopia xpbd_acc.collisionGhost. */
+  private collisionGhost = new Uint32Array(8);
+
+  /**
+   * Grupa-duch koliduje tylko z nieruchomymi cząstkami/krawędziami (teren) — przechodzi przez
+   * ruchome bryły i płyn MPM, nie pchając ich (np. przedmiot niesiony przez postać). Rozplątywanie
+   * też pomija takie pary. Niezależne od setGroupsCollide.
+   */
+  public setGroupGhost(group: number, ghost: boolean) {
+    if (!this.ready || !Number.isInteger(group) || group <= 0 || group > 255) return;
+    const word = group >> 5;
+    const bit = 1 << (group & 31);
+    const before = this.collisionGhost[word]!;
+    this.collisionGhost[word] = ghost ? before | bit : before & ~bit;
+    if (this.collisionGhost[word] === before) return;
+    this.device.queue.writeBuffer(this.buffers.xpbdAccBuffer, GHOST_OFFSET + word * 4, this.collisionGhost, word, 1);
+  }
+
+  /** Napęd w kontakcie per grupa (po 4 × f32), kopia xpbd_acc.groupTraction. */
+  private groupTraction = new Float32Array(S.XPBD_ACCUMULATORS_GROUPTRACTION_LEN);
+
+  /**
+   * Napęd w kontakcie („tarcie stopy"): cząstka grupy dotykająca podłoża (normalna.y ≥ minNy) —
+   * krawędzi bryły albo kolidera — ciągnie swoją prędkość styczną WZGLĘDEM podłoża do `speed`
+   * (wu/s wzdłuż stycznej (n.y, −n.x); na płaskim + = w prawo) z siłą najwyżej `grip` × nacisk.
+   * Na takim podłożu zastępuje zwykłe tarcie (speed 0 = stoi na zboczu bez pełzania), reakcja idzie
+   * w podłoże (idąc po bryle, pcha się ją do tyłu). Bez kontaktu nic nie robi, więc postać nie musi
+   * na CPU zgadywać, czy stoi. Ściany (normalna.y < minNy) dalej mają zwykłe tarcie. null wyłącza.
+   */
+  public setGroupTraction(group: number, traction: { speed: number; grip: number; minNy?: number } | null) {
+    if (!this.ready || !Number.isInteger(group) || group <= 0 || group > 255) return;
+    const t = this.groupTraction;
+    const k = group * 4;
+    const next = traction ? [traction.speed, traction.grip, traction.minNy ?? 0.5, 1] : [0, 0, 0, 0];
+    if (next.every((v, j) => t[k + j] === Math.fround(v))) return;
+    t.set(next, k);
+    this.device.queue.writeBuffer(this.buffers.xpbdAccBuffer, TRACTION_OFFSET + k * 4, t, k, 4);
+  }
+
+  public groupsCollide(groupA: number, groupB: number): boolean {
+    const key = Math.min(groupA, groupB) * 256 + Math.max(groupA, groupB);
+    return (this.collisionFilter[key >> 5]! & (1 << (key & 31))) === 0;
   }
 
   public setParticleCollisionGroupId(index: number, collisionGroupId: number) {
@@ -2048,10 +2279,13 @@ export class Physics {
   }
 
   public async readMpmParticlesBack(): Promise<S.MpmParticle[]> {
-    if (this.mpmParticleCount === 0) return [];
+    // Liczba z chwili zlecenia kopii: spawnMpm w trakcie mapAsync (emiter w grze) podnosi
+    // mpmParticleCount ponad rozmiar stagingu.
+    const count = this.mpmParticleCount;
+    if (count === 0) return [];
     const staging = this.device.createBuffer({
       label: "mpm_staging_readback",
-      size: this.mpmParticleCount * S.SIZEOF_MpmParticle,
+      size: count * S.SIZEOF_MpmParticle,
       usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
     });
 
@@ -2061,14 +2295,14 @@ export class Physics {
       0,
       staging,
       0,
-      this.mpmParticleCount * S.SIZEOF_MpmParticle,
+      count * S.SIZEOF_MpmParticle,
     );
     this.device.queue.submit([enc.finish()]);
 
     await staging.mapAsync(GPUMapMode.READ);
     const view = new DataView(staging.getMappedRange());
     const list: S.MpmParticle[] = [];
-    for (let i = 0; i < this.mpmParticleCount; i++) {
+    for (let i = 0; i < count; i++) {
       list.push(S.deserializeMpmParticle(view, i * S.SIZEOF_MpmParticle));
     }
     staging.unmap();
@@ -2106,6 +2340,13 @@ export class Physics {
     this.simulation.absorbers.fill(none);
     this.simulation.heaters.fill(none);
     this.simulation.forces.fill(none);
+    this.simulation.colliders.forEach((_, i, a) => (a[i] = emptyCollider()));
+    this.simulation.colliderCount = 0;
+    this.simulation.params.maxParticleRadius = S.SimulationParamsDefaults.maxParticleRadius;
+    // reset() czyści cały xpbdAccBuffer — maski na GPU też są już puste.
+    this.collisionFilter.fill(0);
+    this.collisionGhost.fill(0);
+    this.groupTraction.fill(0);
     this.simulation.xpbd_particles = 0;
     this.particleColors.forEach((set) => set.clear());
     this.colorCounts.fill(0);

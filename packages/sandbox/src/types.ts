@@ -25,6 +25,8 @@ export type AbsorberComp = ZoneSdf & {
   enabled: boolean;
   /** Maska filtra gazu (bitfield materiałów MPM), opcjonalna. */
   filterGas?: number;
+  /** Licznik skasowanych cząstek (1..16) do odczytu AbsorbSensorem; 0/brak = nie liczy. */
+  tally?: number;
 };
 
 export type HeaterComp = ZoneSdf & {

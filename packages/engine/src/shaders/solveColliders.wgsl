@@ -1,0 +1,74 @@
+// Kolidery (Simulation.colliders) dla cząstek XPBD: wypchnięcie wzdłuż normalnej z odległości
+// ze znakiem i tarcie pozycyjne (przemieszczenie styczne w podkroku, najwyżej μ·głębokość —
+// jak tarcie kontaktu w XPBD). Napęd w kontakcie grupy (Physics.setGroupTraction) ciągnie poślizg
+// do zadanej prędkości zamiast do zera, jak w solveMeshCollisions. Każdy wątek pisze tylko swoją
+// cząstkę, więc bez akumulatorów. Woła się w każdej iteracji kolizji, po applyMeshDeltas.
+//
+// Półka a bryła z wielu cząstek: górne cząstki przeskakującej od dołu bryły są już nad półką,
+// a reszta pod nią — zatrzymane same wieszały bryłę na półce (a postać, której kula ma spód
+// niżej niż obręcz, stała na obręczy z kulą w półce). Cząstka bryły staje na półce tylko, gdy
+// nad półką jest cała bryła: jej najniższy punkt (xpbd_acc.groupLow z początku iteracji). Bryła
+// okrakiem przelatuje w obie strony, ląduje dopiero ta, która półkę minęła.
+// Kopia z solveMeshCollisions: x = prędkość poślizgu, y = przyczepność μ, z = najmniejsza normalna.y,
+// w = 1 gdy włączony.
+fn groupTraction(g: u32) -> vec4<f32> {
+    if (g == 0u || g > 255u) { return vec4<f32>(0.0); }
+    let k = g * 4u;
+    return vec4<f32>(
+        bitcast<f32>(xpbd_acc.groupTraction[k]),
+        bitcast<f32>(xpbd_acc.groupTraction[k + 1u]),
+        bitcast<f32>(xpbd_acc.groupTraction[k + 2u]),
+        bitcast<f32>(xpbd_acc.groupTraction[k + 3u]),
+    );
+}
+
+@compute @workgroup_size(64)
+fn solveColliders(@builtin(global_invocation_id) id: vec3<u32>) {
+    let i = id.x; if (i >= arrayLength(&particles)) { return; }
+    let count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
+    if (count == 0u) { return; }
+    var pi = unpack_particle(particles[i]);
+    if (invMassOfParticle(pi) == 0.0) { return; }
+    let g = min(pi.collisionGroupId, 255u);
+    let members = select(0u, atomicLoad(&xpbd_acc.groupCount[g]), g != 0u);
+    let body_x = f32(bitcast<i32>(atomicLoad(&xpbd_acc.groupSum[g].x))) / (GROUP_CENTROID_SCALE * f32(max(members, 1u)));
+    let body_low = GROUP_LOW_OFFSET - f32(atomicLoad(&xpbd_acc.groupLow[g])) / GROUP_CENTROID_SCALE;
+    let foot = groupTraction(pi.collisionGroupId);
+    var moved = false;
+    for (var k = 0u; k < count; k++) {
+        let c = simulation.colliders[k];
+        if (c.enabled == 0u) { continue; }
+        var n = vec2<f32>(0.0, 1.0);
+        var depth = 0.0;
+        if (c.oneWay != 0u) {
+            // Półka: tylko to, co na początku podkroku (prevPos) było nad nią CAŁE (z zapasem
+            // ONE_WAY_SLOP na ugięcie leżącej cząstki) — od dołu i z boku przelatuje. Przy „środek
+            // nad wierzchem" przelatująca od dołu duża kula dostawała wypchnięcie o resztę promienia
+            // w jednym podkroku (~70 wu/s) i wylatywała pod sufit.
+            let before = colliderShelf(c, pi.prevPos, pi.radius);
+            if (before.y == 0.0 || before.x < pi.radius - ONE_WAY_SLOP) { continue; }
+            if (members > 1u && colliderShelf(c, vec2<f32>(body_x, body_low), 0.0).x < -ONE_WAY_SLOP) { continue; }
+            let now = colliderShelf(c, pi.pos, pi.radius);
+            depth = pi.radius - now.x;
+            n = rotate(vec2<f32>(0.0, 1.0), c.rotation);
+        } else {
+            let s = colliderSdf(c, pi.pos);
+            depth = pi.radius - s.x;
+            n = s.yz;
+        }
+        if (depth <= 0.0) { continue; }
+        pi.pos += n * depth;
+        let tang = vec2<f32>(n.y, -n.x);
+        var mu = sqrt(max(pi.friction * c.friction, 0.0)) * simulation.params.contactFriction;
+        // Poślizg względem powierzchni kolidera (pas taśmociągu jedzie wzdłuż stycznej).
+        var slipGoal = c.surfaceSpeed * simulation.params.dt;
+        if (foot.w > 0.5 && n.y >= foot.z) {
+            mu = foot.y;
+            slipGoal += foot.x * simulation.params.dt;
+        }
+        let slip = dot(pi.pos - pi.prevPos, tang) - slipGoal;
+        pi.pos -= tang * clamp(slip, -mu * depth, mu * depth);
+        moved = true;
+    }
+    if (moved) { particles[i] = pack_particle(pi); }
+}

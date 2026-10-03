@@ -73,6 +73,8 @@ export interface DistanceOpts {
   /** Krawędź kolizyjna (punkt–odcinek); oneSided: bryła po lewej stronie A→B. */
   isBoundary?: boolean;
   oneSided?: boolean;
+  /** Strona bryły względem A→B: 1 = po lewej, 2 = po prawej (spawn z trójkątami liczy sam). */
+  solidSide?: number;
   /** Segment liny (dwustronny, z testem przejścia punktu przez segment). */
   isRope?: boolean;
 }
@@ -91,6 +93,7 @@ export function mkDistance(
     collidesWithMpm: true,
     isRope: o.isRope ?? false,
     oneSided: o.oneSided ?? false,
+    solidSide: o.solidSide ?? 0,
     minRatio: o.minRatio ?? 0,
     maxRatio: o.maxRatio ?? 0,
     restValue,
@@ -230,8 +233,96 @@ export function spawnMesh(
   p: Physics,
   particles: S.Particle[],
   constraints: S.Constraint[] = [],
+  faces: S.MeshFace[] = [],
 ): void {
-  p.spawnMeshObject({ particles, constraints, faces: [] } as S.MeshObject);
+  p.spawnMeshObject({ particles, constraints, faces } as S.MeshObject);
+}
+
+export interface GridMesh {
+  particles: S.Particle[];
+  constraints: S.Constraint[];
+  faces: S.MeshFace[];
+  /** Obwód (indeksy lokalne) w kolejności CCW — tylko dla prostokąta bez wyciętych komórek. */
+  outline: number[];
+}
+
+/**
+ * Bryła z siatki cząstek: komórki (nx × ny, bok `spacing`, lewy dolny róg `origin`), które
+ * przepuszcza `keep`, po dwa trójkąty. Krawędzie siatki i przekątne to więzy; krawędź jednej
+ * komórki (jeden trójkąt) jest brzegiem kolizyjnym. Stronę bryły brzegów liczy spawn.
+ */
+export function mkGridMesh(
+  origin: [number, number],
+  nx: number,
+  ny: number,
+  spacing: number,
+  o: ParticleOpts = {},
+  keep: (i: number, j: number) => boolean = () => true,
+): GridMesh {
+  const node = new Map<number, number>();
+  const particles: S.Particle[] = [];
+  const at = (i: number, j: number): number => {
+    const key = j * (nx + 1) + i;
+    let idx = node.get(key);
+    if (idx === undefined) {
+      idx = particles.length;
+      node.set(key, idx);
+      particles.push(mkParticle([origin[0] + i * spacing, origin[1] + j * spacing], o));
+    }
+    return idx;
+  };
+  const faces: S.MeshFace[] = [];
+  const edgeFaces = new Map<number, number>();
+  const edges: [number, number][] = [];
+  const addEdge = (a: number, b: number) => {
+    const key = Math.min(a, b) * 65536 + Math.max(a, b);
+    const n = edgeFaces.get(key);
+    if (n === undefined) edges.push([a, b]);
+    edgeFaces.set(key, (n ?? 0) + 1);
+  };
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) {
+      if (!keep(i, j)) continue;
+      const a = at(i, j);
+      const b = at(i + 1, j);
+      const c = at(i + 1, j + 1);
+      const d = at(i, j + 1);
+      faces.push({ idxA: a, idxB: b, idxC: c, objectId: 0, alive: true });
+      faces.push({ idxA: a, idxB: c, idxC: d, objectId: 0, alive: true });
+      addEdge(a, b);
+      addEdge(b, c);
+      addEdge(c, d);
+      addEdge(d, a);
+      // Przekątna należy do obu trójkątów komórki — dwa wpisy, więc nigdy nie jest brzegiem.
+      addEdge(a, c);
+      addEdge(a, c);
+    }
+  }
+  const constraints = edges.map(([a, b]) => {
+    const pa = particles[a]!.pos;
+    const pb = particles[b]!.pos;
+    const boundary = edgeFaces.get(Math.min(a, b) * 65536 + Math.max(a, b)) === 1;
+    return mkDistance(a, b, Math.hypot(pb[0] - pa[0], pb[1] - pa[1]), { isBoundary: boundary });
+  });
+  const outline: number[] = [];
+  for (let i = 0; i < nx; i++) outline.push(node.get(i)!);
+  for (let j = 0; j < ny; j++) outline.push(node.get(j * (nx + 1) + nx)!);
+  for (let i = nx; i > 0; i--) outline.push(node.get(ny * (nx + 1) + i)!);
+  for (let j = ny; j > 0; j--) outline.push(node.get(j * (nx + 1))!);
+  return { particles, constraints, faces, outline };
+}
+
+/** Punkt w wielokącie (parzystość przecięć). */
+export function pointInPolygon(pt: readonly number[], poly: readonly (readonly number[])[]): boolean {
+  let inside = false;
+  for (let i = 0, k = poly.length - 1; i < poly.length; k = i++) {
+    const a = poly[i]!;
+    const b = poly[k]!;
+    if (a[1]! > pt[1]! !== b[1]! > pt[1]! && pt[0]! < ((b[0]! - a[0]!) * (pt[1]! - a[1]!)) / (b[1]! - a[1]!) + a[0]!) {
+      inside = !inside;
+    }
+  }
+  return inside;
 }
 
 /** Ustawia globalną siłę (np. grawitację) obejmującą cały świat, tylko XPBD. */

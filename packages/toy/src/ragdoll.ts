@@ -223,6 +223,7 @@ export function buildRagdoll(opts: {
       collidesWithMpm: isBoundary,
       isRope: false,
       oneSided: false,
+      solidSide: 0,
       restValue: rest,
       compliance,
       breakThreshold: bt,
