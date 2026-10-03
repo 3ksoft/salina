@@ -40,6 +40,11 @@ fn groupCentroid(g: u32) -> vec2<f32> {
     return vec2<f32>(x, y) / (GROUP_CENTROID_SCALE * n);
 }
 
+// Komórka siatki krawędzi z krawędzią ruchomej bryły (bitmapa z buildConstraintGrid).
+fn cellHasDynamicEdge(key: u32) -> bool {
+    return (atomicLoad(&xpbd_acc.dynamicCells[key >> 5u]) & (1u << (key & 31u))) != 0u;
+}
+
 @compute @workgroup_size(64)
 fn resolvePenetrations(@builtin(global_invocation_id) id: vec3<u32>) {
     let j = id.x; if (j >= XPBD_ACCUMULATORS_INSIDE_LEN) { return; }
@@ -52,6 +57,10 @@ fn resolvePenetrations(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let wP = invMassOfParticle(pj);
     let posP = pj.pos;
+    // Nieruchoma cząstka (np. wierzchołek terenu) rozplątuje się tylko z ruchomą bryłą: przegląda
+    // wyłącznie komórki z krawędziami ruchomych brył. Cząstki terenu to zwykle większość wszystkich,
+    // a każda przeglądała 5×5 komórek pełnych krawędzi terenu w każdym substepie.
+    let staticP = wP <= 0.0;
 
     var slotGroup: array<u32, 4>;   // 0 = wolny
     var slotDist: array<f32, 4>;
@@ -76,6 +85,7 @@ fn resolvePenetrations(@builtin(global_invocation_id) id: vec3<u32>) {
             let cx = i32(cell.x) + dx;
             let cy = i32(cell.y) + dy;
             if (cx < 0 || cx >= i32(GRID_CELL_SIZE) || cy < 0 || cy >= i32(GRID_CELL_SIZE)) { continue; }
+            if (staticP && !cellHasDynamicEdge(u32(cx) + u32(cy) * GRID_CELL_SIZE)) { continue; }
             let range = atomicLoad(&spatials.constraint_grid[u32(cx) + u32(cy) * GRID_CELL_SIZE]);
             let start = select(range & 0xffffu, 0u, range == 0xffffffffu);
             let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);

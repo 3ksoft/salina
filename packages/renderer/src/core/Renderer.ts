@@ -13,18 +13,16 @@ import {
   type FieldTextureName,
   type RenderProgramName,
 } from "../render.layout";
-import {
-  RENDER_LAYER_ORDER,
-  type Renderable,
-  type RenderSpace,
-  type Rgba,
-  type Vec2,
-} from "./Renderable";
+import { RENDER_LAYER_ORDER, type Renderable, type RenderSpace } from "./Renderable";
 
 export type { Renderable, RenderAttach, RenderLayer, RenderSpace } from "./Renderable";
 
 /** Wierzchołek renderable bez przypięcia do cząstek (a < 0). */
 const NO_ATTACH = [-1, -1, 0] as const;
+/** Koło renderable: wachlarz z CIRCLE_SEGMENTS trójkątów, kąty policzone raz. */
+const CIRCLE_SEGMENTS = 32;
+const CIRCLE_COS = Float64Array.from({ length: CIRCLE_SEGMENTS + 1 }, (_, i) => Math.cos((i / CIRCLE_SEGMENTS) * Math.PI * 2));
+const CIRCLE_SIN = Float64Array.from({ length: CIRCLE_SEGMENTS + 1 }, (_, i) => Math.sin((i / CIRCLE_SEGMENTS) * Math.PI * 2));
 
 
 export const THEME_CLEAR_COLORS = {
@@ -67,6 +65,8 @@ export class Renderer {
   hideMeshParticles = false;
 
   private currentVp = new Float32Array(16);
+  /** Bufor CPU wierzchołków setRenderables, rośnie ×2 i zostaje między klatkami. */
+  private editorScratch = new Float32Array(EDITOR_VERTEX_FLOATS * 1024);
   private viewportWidth = 0;
   private viewportHeight = 0;
 
@@ -175,17 +175,38 @@ export class Renderer {
     this.device.queue.writeBuffer(this.objectColorsBuffer, 0, arr);
   }
 
-  /** Replaces the transient, renderer-owned editor scene. Pass [] to clear it. */
+  /** Replaces the transient, renderer-owned editor scene. Pass [] to clear it.
+   * Wierzchołki trafiają do bufora CPU reużywanego między klatkami. Wcześniej co klatkę powstawała
+   * tablica liczb z push(...spread) i jej kopia Float32Array: gra rysująca setkę kształtów (koło to
+   * 96 wierzchołków) traciła na tym kilka ms CPU na klatkę, a pełne GC co kilka sekund szarpało. */
   setRenderables(renderables: readonly Renderable[]) {
-    const floats: number[] = [];
-    let attach: readonly [number, number, number] = NO_ATTACH;
-    const push = (position: Vec2, color: Rgba, space: RenderSpace) => {
-      floats.push(position[0], position[1], ...color, space === "screen" ? 1 : 0, ...attach);
-    };
-    const triangle = (a: Vec2, b: Vec2, c: Vec2, color: Rgba, space: RenderSpace) => {
-      push(a, color, space);
-      push(b, color, space);
-      push(c, color, space);
+    let out = this.editorScratch;
+    let n = 0;
+    let cr = 0;
+    let cg = 0;
+    let cb = 0;
+    let ca = 0;
+    let screen = 0;
+    let attachA: number = NO_ATTACH[0];
+    let attachB: number = NO_ATTACH[1];
+    let attachRotate: number = NO_ATTACH[2];
+    const vertex = (x: number, y: number) => {
+      if (n + EDITOR_VERTEX_FLOATS > out.length) {
+        const next = new Float32Array(out.length * 2);
+        next.set(out);
+        out = this.editorScratch = next;
+      }
+      out[n] = x;
+      out[n + 1] = y;
+      out[n + 2] = cr;
+      out[n + 3] = cg;
+      out[n + 4] = cb;
+      out[n + 5] = ca;
+      out[n + 6] = screen;
+      out[n + 7] = attachA;
+      out[n + 8] = attachB;
+      out[n + 9] = attachRotate;
+      n += EDITOR_VERTEX_FLOATS;
     };
 
     const sorted = [...renderables].sort(
@@ -194,74 +215,88 @@ export class Renderer {
         RENDER_LAYER_ORDER[b.layer ?? "worldPreview"],
     );
     for (const item of sorted) {
-      const space = item.space ?? "world";
+      const space: RenderSpace = item.space ?? "world";
       const at = space === "world" ? item.attach : undefined;
-      attach = at ? [at.a, at.b, at.rotate ? 1 : 0] : NO_ATTACH;
+      cr = item.color[0];
+      cg = item.color[1];
+      cb = item.color[2];
+      ca = item.color[3];
+      screen = space === "screen" ? 1 : 0;
+      attachA = at ? at.a : NO_ATTACH[0];
+      attachB = at ? at.b : NO_ATTACH[1];
+      attachRotate = at ? (at.rotate ? 1 : 0) : NO_ATTACH[2];
       if (item.kind === "mesh") {
-        const indices = item.indices ?? item.vertices.map((_, i) => i);
-        for (let i = 0; i + 2 < indices.length; i += 3) {
-          const a = item.vertices[indices[i]!];
-          const b = item.vertices[indices[i + 1]!];
-          const c = item.vertices[indices[i + 2]!];
-          if (a && b && c) triangle(a, b, c, item.color, space);
+        const vertices = item.vertices;
+        const indices = item.indices;
+        const count = indices ? indices.length : vertices.length;
+        for (let i = 0; i + 2 < count; i += 3) {
+          const a = vertices[indices ? indices[i]! : i];
+          const b = vertices[indices ? indices[i + 1]! : i + 1];
+          const c = vertices[indices ? indices[i + 2]! : i + 2];
+          if (!a || !b || !c) continue;
+          vertex(a[0], a[1]);
+          vertex(b[0], b[1]);
+          vertex(c[0], c[1]);
         }
       } else if (item.kind === "line") {
-        const count = item.closed ? item.points.length : item.points.length - 1;
+        const points = item.points;
+        const count = item.closed ? points.length : points.length - 1;
+        const halfWidth = item.width * 0.5;
         for (let i = 0; i < count; i++) {
-          const a = item.points[i]!;
-          const b = item.points[(i + 1) % item.points.length]!;
+          const a = points[i]!;
+          const b = points[(i + 1) % points.length]!;
           const dx = b[0] - a[0];
           const dy = b[1] - a[1];
           const length = Math.hypot(dx, dy);
           if (length === 0) continue;
-          const nx = (-dy / length) * item.width * 0.5;
-          const ny = (dx / length) * item.width * 0.5;
-          const a0: Vec2 = [a[0] - nx, a[1] - ny];
-          const a1: Vec2 = [a[0] + nx, a[1] + ny];
-          const b0: Vec2 = [b[0] - nx, b[1] - ny];
-          const b1: Vec2 = [b[0] + nx, b[1] + ny];
-          triangle(a0, b0, a1, item.color, space);
-          triangle(a1, b0, b1, item.color, space);
+          const nx = (-dy / length) * halfWidth;
+          const ny = (dx / length) * halfWidth;
+          // (a0, b0, a1) i (a1, b0, b1): 0 = −normalna, 1 = +normalna.
+          vertex(a[0] - nx, a[1] - ny);
+          vertex(b[0] - nx, b[1] - ny);
+          vertex(a[0] + nx, a[1] + ny);
+          vertex(a[0] + nx, a[1] + ny);
+          vertex(b[0] - nx, b[1] - ny);
+          vertex(b[0] + nx, b[1] + ny);
         }
       } else if (item.shape === "circle") {
-        const segments = 32;
-        for (let i = 0; i < segments; i++) {
-          const a = (i / segments) * Math.PI * 2;
-          const b = ((i + 1) / segments) * Math.PI * 2;
-          triangle(
-            item.position,
-            [
-              item.position[0] + Math.cos(a) * item.size[0],
-              item.position[1] + Math.sin(a) * item.size[0],
-            ],
-            [
-              item.position[0] + Math.cos(b) * item.size[0],
-              item.position[1] + Math.sin(b) * item.size[0],
-            ],
-            item.color,
-            space,
-          );
+        const px = item.position[0];
+        const py = item.position[1];
+        const r = item.size[0];
+        for (let i = 0; i < CIRCLE_SEGMENTS; i++) {
+          vertex(px, py);
+          vertex(px + CIRCLE_COS[i]! * r, py + CIRCLE_SIN[i]! * r);
+          vertex(px + CIRCLE_COS[i + 1]! * r, py + CIRCLE_SIN[i + 1]! * r);
         }
       } else {
         const c = Math.cos(item.rotation ?? 0);
         const s = Math.sin(item.rotation ?? 0);
-        const corner = (x: number, y: number): Vec2 => [
-          item.position[0] + x * c - y * s,
-          item.position[1] + x * s + y * c,
-        ];
-        const a = corner(-item.size[0], -item.size[1]);
-        const b = corner(item.size[0], -item.size[1]);
-        const c0 = corner(item.size[0], item.size[1]);
-        const d = corner(-item.size[0], item.size[1]);
-        triangle(a, b, d, item.color, space);
-        triangle(d, b, c0, item.color, space);
+        const px = item.position[0];
+        const py = item.position[1];
+        const hx = item.size[0];
+        const hy = item.size[1];
+        // Narożniki (−hx,−hy), (hx,−hy), (hx,hy), (−hx,hy) obrócone wokół środka.
+        const ax = px - hx * c + hy * s;
+        const ay = py - hx * s - hy * c;
+        const bx = px + hx * c + hy * s;
+        const by = py + hx * s - hy * c;
+        const cx = px + hx * c - hy * s;
+        const cy = py + hx * s + hy * c;
+        const dx = px - hx * c - hy * s;
+        const dy = py - hx * s + hy * c;
+        vertex(ax, ay);
+        vertex(bx, by);
+        vertex(dx, dy);
+        vertex(dx, dy);
+        vertex(bx, by);
+        vertex(cx, cy);
       }
     }
 
-    this.editorVertexCount = floats.length / EDITOR_VERTEX_FLOATS;
+    this.editorVertexCount = n / EDITOR_VERTEX_FLOATS;
     if (this.editorVertexCount === 0) return;
     this.ensureEditorVertexCapacity(this.editorVertexCount);
-    this.device.queue.writeBuffer(this.editorVertexBuffer, 0, new Float32Array(floats));
+    this.device.queue.writeBuffer(this.editorVertexBuffer, 0, out, 0, n);
   }
 
   private ensureEditorVertexCapacity(vertexCount: number) {

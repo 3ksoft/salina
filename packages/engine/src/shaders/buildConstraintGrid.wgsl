@@ -1,7 +1,17 @@
 // Per-constraint: rejestruje boundary-distance constraint pod komórką jego punktu środkowego.
 // MPM-particle scan w mpmG2p szuka constraintów w 5×5 sąsiadujących komórkach (zob. NOTES.md #2).
-// Siatka obejmuje WSZYSTKIE brzegi (też collidesWithMpm=false) — czyta ją też resolvePenetrations;
-// przebiegi MPM odsiewają flagę same.
+// Siatka obejmuje WSZYSTKIE żywe brzegi (też collidesWithMpm=false) — czyta ją też
+// resolvePenetrations; przebiegi MPM odsiewają flagę same.
+//
+// Krawędź martwej cząstki (masa 0) nie trafia do siatki — jak martwa cząstka do siatki cząstek
+// (buildGridSnap). Gra „usuwa" bryłę zerując masę, a slot zwalnia dopiero kompaktowanie: martwe
+// krawędzie zbierały się w komórce, w której gra odkłada martwe cząstki, i każdy skan 5×5 obok
+// niej (rozplątywanie, kontakt i siatka MPM) przechodził je szeregowo w każdym substepie — w mniam
+// po kilku minutach kopania krok rósł z 13 do 30 ms. Woda odbijała się też od bryły zabitej
+// w miejscu, bo kontakt MPM nie sprawdzał masy. Test 5.25.
+//
+// Komórki z krawędzią, której koniec jest ruchomy, trafiają do xpbd_acc.dynamicCells — nieruchome
+// cząstki w resolvePenetrations przeglądają tylko je.
 @compute @workgroup_size(64)
 fn buildConstraintGrid(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x; if (i >= arrayLength(&constraints)) { return; }
@@ -10,10 +20,15 @@ fn buildConstraintGrid(@builtin(global_invocation_id) id: vec3<u32>) {
     if (get_constraint_tag(c) == ConstraintTag_DistanceConstraint) {
         let flags = unpack_constraint_as_distance_constraint(c);
         if (flags.isBoundary != 0u) {
-            let a = unpack_particle(particles[flags.idxA]).pos;
-            let b = unpack_particle(particles[flags.idxB]).pos;
-            let cellXY = getCellIDClamp((a + b) * 0.5);
-            key = cellXY.x + cellXY.y * GRID_CELL_SIZE;
+            let a = unpack_particle(particles[flags.idxA]);
+            let b = unpack_particle(particles[flags.idxB]);
+            if (a.mass > 0.0 && b.mass > 0.0) {
+                let cellXY = getCellIDClamp((a.pos + b.pos) * 0.5);
+                key = cellXY.x + cellXY.y * GRID_CELL_SIZE;
+                if (invMassOfParticle(a) > 0.0 || invMassOfParticle(b) > 0.0) {
+                    atomicOr(&xpbd_acc.dynamicCells[key >> 5u], 1u << (key & 31u));
+                }
+            }
         }
     }
     atomicStore(&spatial_sort.keys[i], key);

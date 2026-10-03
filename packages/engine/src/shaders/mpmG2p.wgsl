@@ -129,7 +129,20 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     let local_methane_density = local_methane_mass / (dx * dx);
 
     var blend = mat.blend;
+    let old_vel = pt.vel;
     pt.vel = vec2<f32>(new_vx, new_vy);
+    // Rzadkie sypkie — ziarna bez kontaktu z innymi — lecą balistycznie zamiast brać prędkość
+    // z siatki. Siatka rozmazuje masę cząstki na ~1.5 komórki, więc pojedyncze ziarna „czuły się"
+    // z daleka: wisiały na poduszce nad ziemią i jedno na drugim z odstępem rzędu jądra, jakby
+    // miały ciśnienie. Upakowanie (masa z jądra 3×3 / pole komórki · gęstość) samotnego ziarna to
+    // ~0.03, pełnej kupki ~1. Balistyczne ziarno nie ma też afinicznego C (ani zmian F i J z pola
+    // siatki); na krawędzi łapie je CCD w solveMpmXpbdCollisions z tarciem materiału. Test 5.30.
+    if (mat.phase == MaterialPhase_solid && mat.friction > 0.0) {
+        let packing = local_heavy_mass / (dx * dx * max(mat.density, 1e-6));
+        let keep = smoothstep(SPARSE_GRAIN_LO, SPARSE_GRAIN_HI, packing);
+        pt.vel = mix(old_vel, pt.vel, keep);
+        c00 *= keep; c01 *= keep; c10 *= keep; c11 *= keep;
+    }
 
     // Gaz i faza ciężka mają osobne kanały prędkości na gridzie, ale mogą zajmować
     // te same nody. Traktujemy lokalną masę heavy jako miękką barierę: usuwamy
@@ -245,6 +258,69 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         if (pt.pos.x - wall.x < skin || wall.z - pt.pos.x < skin) {
             pt.vel.y = sign(pt.vel.y) * max(abs(pt.vel.y) - dv, 0.0);
+        }
+        // To samo przy krawędziach XPBD (teren, bryły). Grid solve też robi przy nich tylko
+        // poślizg, a kontakt cząstki z krawędzią (solveMpmXpbdCollisions, tam jest tarcie)
+        // prawie nie zachodzi — siatka trzyma MPM ~komórkę od krawędzi. Żwir wysypany na teren
+        // rozlewał się w placek jak woda. Najbliższa krawędź w pasie kontaktowym (skórka gridu
+        // przy krawędzi to 1 komórka) hamuje prędkość styczną WZGLĘDEM niej. Test 5.28.
+        let edge_skin = 1.5 * dx + mpmRadius;
+        var edge_d = edge_skin;
+        var edge_n = vec2<f32>(0.0);
+        var edge_v = vec2<f32>(0.0);
+        let friction_cell = getCellIDClamp(pt.pos);
+        for (var dy_c = -2; dy_c <= 2; dy_c++) {
+            for (var dx_c = -2; dx_c <= 2; dx_c++) {
+                let cell_x = i32(friction_cell.x) + dx_c;
+                let cell_y = i32(friction_cell.y) + dy_c;
+                if (cell_x < 0 || cell_x >= i32(GRID_CELL_SIZE) || cell_y < 0 || cell_y >= i32(GRID_CELL_SIZE)) { continue; }
+                let range = atomicLoad(&spatials.constraint_grid[u32(cell_x) + u32(cell_y) * GRID_CELL_SIZE]);
+                let start = select(range & 0xffffu, 0u, range == 0xffffffffu);
+                let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);
+                for (var item = start; item < start + count; item++) {
+                    let raw_constraint = constraints[spatials.constraint_next[item]];
+                    if (get_constraint_tag(raw_constraint) != ConstraintTag_DistanceConstraint) { continue; }
+                    let edge = unpack_constraint_as_distance_constraint(raw_constraint);
+                    if (edge.isBoundary == 0u || edge.collidesWithMpm == 0u) { continue; }
+                    let idx_a = u32(edge.idxA);
+                    let idx_b = u32(edge.idxB);
+                    let pa = unpack_particle(particles[idx_a]);
+                    let pb = unpack_particle(particles[idx_b]);
+                    let ab = pb.pos - pa.pos;
+                    let ab_len_sq = dot(ab, ab);
+                    if (ab_len_sq <= 1e-8) { continue; }
+                    let edge_t = clamp(dot(pt.pos - pa.pos, ab) / ab_len_sq, 0.0, 1.0);
+                    let delta = pt.pos - mix(pa.pos, pb.pos, edge_t);
+                    let delta_len = length(delta);
+                    let edge_radius = max(mix(pa.radius, pb.radius, edge_t), MPM_EDGE_MIN_RADIUS_CELLS * dx);
+                    let d = delta_len - edge_radius;
+                    if (d >= edge_d || delta_len < 1e-6) { continue; }
+                    edge_d = d;
+                    edge_n = delta / delta_len;
+                    let vel_a = select((pa.pos - pa.prevPos) / max(state.dt, 1e-6), vec2<f32>(0.0), getInvMass(idx_a) == 0.0);
+                    let vel_b = select((pb.pos - pb.prevPos) / max(state.dt, 1e-6), vec2<f32>(0.0), getInvMass(idx_b) == 0.0);
+                    edge_v = mix(vel_a, vel_b, edge_t);
+                }
+            }
+        }
+        if (edge_d < edge_skin) {
+            var rel = pt.vel - edge_v;
+            let vn = dot(rel, edge_n);
+            var dvt = dv;
+            // Ziarno tuż przy krawędzi nie wjeżdża w nią. Balistyczne (rzadkie) nie ma poduszki
+            // siatki: przecinało linię krawędzi, a CCD wypychało je impulsem od pełnego promienia
+            // kontaktu, którego siatka już nie kasowała — wylatywało w górę. Samotne ziarno nie ma
+            // też ciśnienia kupki, więc tarcie Coulomba bierze z impulsu normalnego.
+            if (vn < 0.0 && edge_d < mpmRadius + 0.1 * dx) {
+                pt.vel -= edge_n * vn;
+                rel = pt.vel - edge_v;
+                dvt = max(dvt, mat.friction * -vn);
+            }
+            let tangent = rel - dot(rel, edge_n) * edge_n;
+            let tangent_speed = length(tangent);
+            if (tangent_speed > 1e-6) {
+                pt.vel -= tangent * (min(tangent_speed, dvt) / tangent_speed);
+            }
         }
     }
     pt.pos += pt.vel * state.dt;
@@ -386,7 +462,7 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         // uspokaja się (−200°C → ~0.5×, pomaga skraplaniu), gorący szaleje (1000°C → ~2×).
         let t_abs = max(pt.temp + 273.15, 1.0);
         let thermal = clamp(sqrt(t_abs / 293.15), 0.3, 2.5);
-        let jitter_strength = 2.5 * thermal;
+        let jitter_strength = simulation.params.mpmGasJitter * thermal;
         pt.vel += jitter_dir * (jitter_strength * sqrt(state.dt));
     }
 

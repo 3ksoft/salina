@@ -34,6 +34,8 @@ fn solveColliders(@builtin(global_invocation_id) id: vec3<u32>) {
     let body_x = f32(bitcast<i32>(atomicLoad(&xpbd_acc.groupSum[g].x))) / (GROUP_CENTROID_SCALE * f32(max(members, 1u)));
     let body_low = GROUP_LOW_OFFSET - f32(atomicLoad(&xpbd_acc.groupLow[g])) / GROUP_CENTROID_SCALE;
     let foot = groupTraction(pi.collisionGroupId);
+    // Grupa schodząca z półki (Physics.setGroupDropThrough) przelatuje przez wszystkie półki.
+    let dropThrough = g != 0u && (xpbd_acc.dropThrough[g >> 5u] & (1u << (g & 31u))) != 0u;
     var moved = false;
     for (var k = 0u; k < count; k++) {
         let c = simulation.colliders[k];
@@ -41,6 +43,7 @@ fn solveColliders(@builtin(global_invocation_id) id: vec3<u32>) {
         var n = vec2<f32>(0.0, 1.0);
         var depth = 0.0;
         if (c.oneWay != 0u) {
+            if (dropThrough) { continue; }
             // Półka: tylko to, co na początku podkroku (prevPos) było nad nią CAŁE (z zapasem
             // ONE_WAY_SLOP na ugięcie leżącej cząstki) — od dołu i z boku przelatuje. Przy „środek
             // nad wierzchem" przelatująca od dołu duża kula dostawała wypchnięcie o resztę promienia

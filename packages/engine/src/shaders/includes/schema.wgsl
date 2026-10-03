@@ -490,8 +490,10 @@ struct XpbdAccumulators {
 	groupCount: array<atomic<u32>, 256>,
 	groupLow: array<atomic<u32>, 256>,
 	tangled: array<atomic<u32>, 2048>,
+	dynamicCells: array<atomic<u32>, 128>,
 	groupTraction: array<u32, 1024>,
 	collisionGhost: array<u32, 8>,
+	dropThrough: array<u32, 8>,
 	collisionFilter: array<u32, 2048>,
 	inside: array<u32, 32768>,
 };
@@ -503,8 +505,10 @@ const XPBD_ACCUMULATORS_GROUPSUM_LEN: u32 = 256u;
 const XPBD_ACCUMULATORS_GROUPCOUNT_LEN: u32 = 256u;
 const XPBD_ACCUMULATORS_GROUPLOW_LEN: u32 = 256u;
 const XPBD_ACCUMULATORS_TANGLED_LEN: u32 = 2048u;
+const XPBD_ACCUMULATORS_DYNAMICCELLS_LEN: u32 = 128u;
 const XPBD_ACCUMULATORS_GROUPTRACTION_LEN: u32 = 1024u;
 const XPBD_ACCUMULATORS_COLLISIONGHOST_LEN: u32 = 8u;
+const XPBD_ACCUMULATORS_DROPTHROUGH_LEN: u32 = 8u;
 const XPBD_ACCUMULATORS_COLLISIONFILTER_LEN: u32 = 2048u;
 const XPBD_ACCUMULATORS_INSIDE_LEN: u32 = 32768u;
 
@@ -635,6 +639,7 @@ struct SimulationParams {
 	mpmDamping: f32,
 	mpmGasDamping: f32,
 	mpmDrag: f32,
+	mpmGasJitter: f32,
 	mpmFluidDiffusion: f32,
 	jMin: f32,
 	jMax: f32,

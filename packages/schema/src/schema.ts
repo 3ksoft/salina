@@ -392,6 +392,9 @@ export const $ = scope({
     mpmDamping: "f32",
     mpmGasDamping: "f32",
     mpmDrag: "f32",
+    // Siła ruchów termicznych gazu (losowy kop prędkości ∝ √T na substep, w wu/s·√s). Skala świata:
+    // gra w mniejszej skali niż sandbox (wu = mniej metrów) potrzebuje proporcjonalnie mniejszej.
+    mpmGasJitter: "f32",
     mpmFluidDiffusion: "f32",
     jMin: "f32",
     jMax: "f32",
@@ -558,7 +561,12 @@ export const $ = scope({
     // siedzi w drugiej. Kontakt dwustronny takiej pary milknie w obie strony (inaczej trzyma
     // bryłę w środku pustej jak worek), rozplątuje ją resolvePenetrations. Co substep od nowa.
     tangled: "au32[] == 2048",
-    // --- Trwałe (czyszczenie akumulatorów na początku substepu omija CZTERY ostatnie pola) ---
+    // Komórki siatki krawędzi (bit cx + cy·GRID_CELL_SIZE) z żywą krawędzią brzegową, której
+    // koniec jest ruchomy — buildConstraintGrid, po środku odcinka, raz na substep. Nieruchoma
+    // cząstka (teren) rozplątuje się tylko z ruchomą bryłą, więc resolvePenetrations przegląda dla
+    // niej tylko takie komórki (tysiące cząstek terenu skanowały po 5×5 komórek krawędzi terenu).
+    dynamicCells: `au32[] == ${ENGINE.COLLISION_GRID_SIZE / 32}`,
+    // --- Trwałe (czyszczenie akumulatorów na początku substepu omija PIĘĆ ostatnich pól) ---
     // Napęd w kontakcie per grupa kolizji (Physics.setGroupTraction), po 4 słowa (f32 przez
     // bitcast): prędkość poślizgu wzdłuż stycznej (wu/s, + = w prawo po podłodze), przyczepność μ,
     // najmniejsza normalna.y podłoża, flaga (1 = włączony). Kontakt cząstki takiej grupy z podłożem
@@ -567,13 +575,16 @@ export const $ = scope({
     // Grupy-duchy (bit g): kolidują tylko z nieruchomymi (teren), nie z ruchomymi bryłami ani
     // z MPM — np. przedmiot niesiony przez postać. Pisze CPU (Physics.setGroupGhost).
     collisionGhost: "u32[] == 8",
+    // Grupy przelatujące przez półki (bit g): Collider.oneWay ich nie łapie — np. postać schodzi
+    // z półki w dół. Pisze CPU (Physics.setGroupDropThrough), czyta solveColliders.
+    dropThrough: "u32[] == 8",
     // Pary grup kolizji, które się nie zderzają (bit min·256+max): pisze CPU
     // (Physics.setGroupsCollide), czytają solveMeshCollisions i resolvePenetrations.
     collisionFilter: "u32[] == 2048",
     // Grupy kolizji (do 4 × u8), z których brył cząstka właśnie wychodzi — zapisuje
     // resolvePenetrations w iteracji kolizji, czyta solveMeshCollisions (pomija te pary).
     // MUSI zostać ostatnim polem: resolvePenetrations pamięta wyjście z bryły między substepami.
-    // (groupTraction, collisionGhost i collisionFilter tuż przed nim — XPBD_ACC_PERSISTENT_OFFSET w Physics.)
+    // (groupTraction, collisionGhost, dropThrough i collisionFilter tuż przed nim — XPBD_ACC_PERSISTENT_OFFSET w Physics.)
     inside: `u32[] == ${ENGINE.MAX_PARTICLES}`,
   },
 
@@ -615,6 +626,7 @@ export const SimulationParamsDefaults = {
   mpmDamping: 0.99995,
   mpmGasDamping: 0.995,
   mpmDrag: 10,
+  mpmGasJitter: 2.5,
   mpmFluidDiffusion: 0,
   jMin: 0.1,
   jMax: 2,

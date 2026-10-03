@@ -23,6 +23,17 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     var hit_t = 0.0;
     var hit_normal = vec2<f32>(0.0);
     var hit_coll_r = 0.0;
+    // Najbliższa krawędź NIERUCHOMEJ bryły ze stroną (solidSide, np. teren) — do wypchnięcia
+    // cząstki, która mimo CCD znalazła się w środku. Teren jest pusty w środku: MPM, które tam
+    // trafi (szybki gaz przy ściance, ścisk w wąskiej szczelinie, dosypany grunt), zostawało na
+    // zawsze. Remis odległości (wspólny wierzchołek) rozstrzyga krawędź, na którą cząstka rzutuje
+    // bardziej prostopadle — jak w resolvePenetrations.
+    var solid_d = MPM_SOLID_SEARCH;
+    var solid_excess = 0.0;
+    var solid_q = vec2<f32>(0.0);
+    var solid_out = vec2<f32>(0.0);
+    var solid_r = 0.0;
+    var solid_found = false;
 
     let particleCell = getCellIDClamp(pt.pos);
     for (var dy_c = -2; dy_c <= 2; dy_c++) {
@@ -54,8 +65,8 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                 let ab_len_sq = dot(ab, ab);
                 if (ab_len_sq <= 1e-6) { continue; }
 
-                var t = dot(path_end - a, ab) / ab_len_sq;
-                t = clamp(t, 0.0, 1.0);
+                let t_raw = dot(path_end - a, ab) / ab_len_sq;
+                let t = clamp(t_raw, 0.0, 1.0);
                 let d_vec = path_end - (a + t * ab);
                 let dist = length(d_vec);
 
@@ -63,6 +74,20 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                 // szybka cząstka gazu może przeskoczyć całą strefę kontaktu w jednym substepie.
                 let edge_radius = max(mix(particleA.radius, particleB.radius, t), MPM_EDGE_MIN_RADIUS_CELLS * state.mpm_dx);
                 let coll_r = mpmRadius + edge_radius;
+
+                if (dc.solidSide != 0u && invMassOfParticle(particleA) == 0.0 && invMassOfParticle(particleB) == 0.0) {
+                    let excess = max(max(-t_raw, t_raw - 1.0), 0.0) * sqrt(ab_len_sq);
+                    if (dist < solid_d - 1e-5 || (dist <= solid_d + 1e-5 && excess < solid_excess)) {
+                        let n_left = vec2<f32>(-ab.y, ab.x) * inverseSqrt(ab_len_sq);
+                        solid_d = dist;
+                        solid_excess = excess;
+                        solid_q = a + t * ab;
+                        // Zewnątrz po prawej krawędzi, gdy bryła po lewej (solidSide 1), i odwrotnie.
+                        solid_out = select(n_left, -n_left, dc.solidSide == 1u);
+                        solid_r = coll_r;
+                        solid_found = true;
+                    }
+                }
 
                 // Przecięcie toru środka z odcinkiem. Zakres t z marginesem (1e-3 wu): tor przez
                 // wspólny wierzchołek dwóch krawędzi wypadał numerycznie tuż poza obie.
@@ -122,6 +147,14 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                 atomicAddFixedClamped(&xpbd_acc.thermal[idxB], deltaTempB, 1000.0);
             }
         }
+    }
+
+    // W środku nieruchomej bryły (a CCD w tym substepie nie złapało przejścia): tuż nad brzeg,
+    // bez prędkości w głąb. Cząstka, która przeszła brzeg w tym substepie, wraca przez CCD niżej.
+    if (solid_found && hit_fraction > 1.0 && dot(pt.pos - solid_q, solid_out) < 0.0) {
+        pt.pos = solid_q + solid_out * solid_r;
+        let vn = dot(pt.vel, solid_out);
+        if (vn < 0.0) { pt.vel -= solid_out * vn; }
     }
 
     if (hit_fraction <= 1.0) {

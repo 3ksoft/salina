@@ -20,3 +20,12 @@ const GROUP_CENTROID_SCALE: f32 = 1024.0;
 // xpbd_acc.groupLow: atomicMax z u32((GROUP_LOW_OFFSET − y) · GROUP_CENTROID_SCALE) — większa
 // wartość = niższy punkt, a 0 (po czyszczeniu) = brak cząstek. Świat musi być nad −OFFSET.
 const GROUP_LOW_OFFSET: f32 = 10000.0;
+
+// Zasięg szukania brzegu nieruchomej bryły dla MPM w jej środku (solveMpmXpbdCollisions). Skan ±2
+// komórek siatki krawędzi (1.6 wu) widzi środki odcinków do 3.2 wu — głębiej MPM zostaje w środku.
+const MPM_SOLID_SEARCH: f32 = 3.0;
+
+// Upakowanie sypkiego MPM (mpmG2p): poniżej LO ziarno leci balistycznie, powyżej HI bierze prędkość
+// z siatki jak kupka, pomiędzy — mieszanka.
+const SPARSE_GRAIN_LO: f32 = 0.15;
+const SPARSE_GRAIN_HI: f32 = 0.4;

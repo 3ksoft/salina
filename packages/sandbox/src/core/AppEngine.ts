@@ -16,6 +16,9 @@ function shouldEnableGpuQueries(): boolean {
   return true;
 }
 
+/** Tolerancja przyciągania czasu klatki do wielokrotności kroku fizyki (s). */
+const FRAME_SNAP = 0.002;
+
 // Orkiestrator sandboxa: tworzy canvas + WebGPU device, spina Physics (silnik) z Rendererem,
 // podłącza systemy ECS (Emitter/Zone) i prowadzi pętlę gry (fixed timestep). Odtworzony po
 // reorganizacji monorepo — importuje Physics/Renderer po ścieżkach względnych do pakietów.
@@ -136,14 +139,20 @@ export class AppEngine {
     this.accumulator = 0;
   }
 
-  private tick() {
+  private tick(now = performance.now()) {
     if (!this.alive) return;
-    requestAnimationFrame(() => this.tick());
+    requestAnimationFrame((time) => this.tick(time));
 
-    const now = performance.now();
+    // Czas klatki z rAF (chwila vsync, wspólna dla wszystkich callbacków klatki), nie
+    // performance.now() z wnętrza callbacku — ten pływa z obciążeniem wątku. Przy ekranie 60 Hz
+    // faza akumulatora siedziała przy granicy kroku i co chwilę wypadały 0 kroków w jednej klatce,
+    // a 2 w następnej: wszystko rysowane wprost z GPU szarpało. Klatka prawie równa wielokrotności
+    // kroku liczy się jako ta wielokrotność (ekran 59.94 Hz, drobne wahania).
     let frameDt = (now - this.lastTime) / 1000;
     if (frameDt > 0.25) frameDt = 0.25;
     this.lastTime = now;
+    const multiple = Math.round(frameDt / this.dt);
+    if (multiple >= 1 && Math.abs(frameDt - multiple * this.dt) < FRAME_SNAP) frameDt = multiple * this.dt;
     this.accumulator += frameDt * this.timeScale;
 
     this.fpsFrameCount++;
@@ -159,7 +168,9 @@ export class AppEngine {
     }
     let steps = 0;
     const maxInFlight = this.maxStepsInFlight > 0 ? this.maxStepsInFlight : Infinity;
-    while (this.accumulator >= this.dt && steps < 5 && this.stepsInFlight < maxInFlight) {
+    // Zapas na błąd zaokrąglenia: przy przyciągniętym czasie klatki akumulator rośnie dokładnie
+    // o krok, a reszta bliska zera nie może zjechać poniżej i zgubić kroku w klatce.
+    while (this.accumulator >= this.dt - 1e-6 && steps < 5 && this.stepsInFlight < maxInFlight) {
       this.physics.step(this.dt, this.isPaused);
       this.stepsInFlight++;
       void this.device.queue.onSubmittedWorkDone().then(() => this.stepsInFlight--);

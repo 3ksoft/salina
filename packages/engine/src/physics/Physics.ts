@@ -93,18 +93,26 @@ const createDefaultSimulation = (): S.Simulation => {
 
 /** UV tekstury bryły względem rogu bboxa (patrz ENGINE.PARTICLE_FLAG_UV). Stała skala w
  * świecie — wzór ma tę samą gęstość na każdej bryle i jedzie razem z nią. */
-/** Początek trwałych pól XpbdAccumulators (groupTraction, collisionGhost, collisionFilter, inside) — ostatnich w strukturze. */
+/** Początek trwałych pól XpbdAccumulators (groupTraction, collisionGhost, dropThrough, collisionFilter, inside) — ostatnich w strukturze. */
 const XPBD_ACC_PERSISTENT_OFFSET =
   S.SIZEOF_XpbdAccumulators -
   (S.XPBD_ACCUMULATORS_GROUPTRACTION_LEN +
     S.XPBD_ACCUMULATORS_COLLISIONGHOST_LEN +
+    S.XPBD_ACCUMULATORS_DROPTHROUGH_LEN +
     S.XPBD_ACCUMULATORS_COLLISIONFILTER_LEN +
     S.XPBD_ACCUMULATORS_INSIDE_LEN) *
     Uint32Array.BYTES_PER_ELEMENT;
-/** groupTraction otwiera trwałe pola, collisionGhost za nim, collisionFilter za collisionGhost. */
+/** groupTraction otwiera trwałe pola, za nim collisionGhost, dropThrough i collisionFilter. */
 const TRACTION_OFFSET = XPBD_ACC_PERSISTENT_OFFSET;
+
+/** Bity klucza sortowania, gdy kluczami są indeksy z [0, n) albo 0xffffffff (pusty slot): radix
+ * sortuje tylko tyle młodszych bitów (po 4 na przebieg), a pusty slot i tak ląduje na końcu. */
+const keyBitsFor = (n: number) => Math.ceil(Math.log2(n + 1));
+/** Klucze siatki kolizji (krawędzie, cząstki): komórka z COLLISION_GRID_SIZE — 4 przebiegi zamiast 8. */
+const GRID_KEY_BITS = keyBitsFor(S.ENGINE.COLLISION_GRID_SIZE);
 const GHOST_OFFSET = TRACTION_OFFSET + S.XPBD_ACCUMULATORS_GROUPTRACTION_LEN * Uint32Array.BYTES_PER_ELEMENT;
-const FILTER_OFFSET = GHOST_OFFSET + S.XPBD_ACCUMULATORS_COLLISIONGHOST_LEN * Uint32Array.BYTES_PER_ELEMENT;
+const DROP_OFFSET = GHOST_OFFSET + S.XPBD_ACCUMULATORS_COLLISIONGHOST_LEN * Uint32Array.BYTES_PER_ELEMENT;
+const FILTER_OFFSET = DROP_OFFSET + S.XPBD_ACCUMULATORS_DROPTHROUGH_LEN * Uint32Array.BYTES_PER_ELEMENT;
 
 function packMeshUvs(particles: S.Particle[]) {
   let minX = Infinity;
@@ -593,6 +601,15 @@ export class Physics {
       this.uploadStatesAndParams(subDt, subDt);
 
       for (let s = 0; s < substeps; s++) {
+        // xpbd_acc.forces MUSI być wyczyszczone PRZED solveMpmXpbdCollisions — inaczej reakcja
+        // MPM→XPBD (zapisywana w solveMpmXpbdCollisions) jest kasowana zanim integrate ją przeczyta,
+        // przez co XPBD wcinał się w MPM bez żadnego oporu. Teraz solveMpmXpbdCollisions i
+        // applyZonesXpbd akumulują do świeżego bufora, a integrate czyta ich sumę (i zeruje).
+        // Czyścimy na samym początku substepu, bo buildConstraintGrid pisze już dynamicCells.
+        // Bez trwałych pól na końcu (groupTraction, collisionGhost, dropThrough i collisionFilter
+        // z CPU, inside — resolvePenetrations pamięta między substepami, z których brył cząstka
+        // właśnie wychodzi).
+        enc.clearBuffer(this.buffers.xpbdAccBuffer, 0, XPBD_ACC_PERSISTENT_OFFSET);
         // MPM↔XPBD collision skanuje spatial constraint_grid. Odbudowujemy ją co
         // substep, bo constrainty XPBD mogły przesunąć się w poprzednim przebiegu.
         this.runCompute(enc, "clearConstraintGrid");
@@ -610,6 +627,7 @@ export class Physics {
             size: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
           },
           this.constraintCount,
+          GRID_KEY_BITS,
         );
         this.runCompute(enc, "finalizeConstraintGrid");
         this.runCompute(enc, "buildMpmSortKeys");
@@ -626,6 +644,7 @@ export class Physics {
             size: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
           },
           this.mpmParticleCount,
+          keyBitsFor(this.mpmGridRes * this.mpmGridRes),
         );
         enc.clearBuffer(
           this.buffers.spatialSortBuffer,
@@ -634,7 +653,9 @@ export class Physics {
             Uint32Array.BYTES_PER_ELEMENT,
         );
         this.runCompute(enc, "finalizeMpmSortRanges");
-        this.runCompute(enc, "compactMpmActiveCells");
+        // Lista niepustych komórek służy tylko diagnostyce (readMpmActiveCells) — żaden przebieg
+        // jej nie czyta, a jedna grupa robocza skanująca całą siatkę kosztowała ~0.5 ms na substep.
+        if (this.collectSpatialStats) this.runCompute(enc, "compactMpmActiveCells");
         // Tylko używana część gridu (rozdzielczość z mpmCellSize, bufor ma pojemność 512²).
         enc.clearBuffer(
           this.buffers.mpmGridBuffer,
@@ -642,13 +663,6 @@ export class Physics {
           S.SIZEOF_MpmGridNode * this.mpmGridRes * this.mpmGridRes,
         );
 
-        // xpbd_acc.forces MUSI być wyczyszczone PRZED solveMpmXpbdCollisions — inaczej reakcja
-        // MPM→XPBD (zapisywana w solveMpmXpbdCollisions) jest kasowana zanim integrate ją przeczyta,
-        // przez co XPBD wcinał się w MPM bez żadnego oporu. Teraz solveMpmXpbdCollisions i
-        // applyZonesXpbd akumulują do świeżego bufora, a integrate czyta ich sumę (i zeruje).
-        // Bez trwałych pól na końcu (groupTraction, collisionGhost i collisionFilter z CPU, inside —
-        // resolvePenetrations pamięta między substepami, z których brył cząstka właśnie wychodzi).
-        enc.clearBuffer(this.buffers.xpbdAccBuffer, 0, XPBD_ACC_PERSISTENT_OFFSET);
 
         this.runCompute(enc, "mpmP2g");
         this.runCompute(enc, "mpmGridSolve");
@@ -752,6 +766,7 @@ export class Physics {
                 size: S.ENGINE.MAX_PARTICLES * Uint32Array.BYTES_PER_ELEMENT,
               },
               this.particleCount,
+              GRID_KEY_BITS,
             );
             this.runCompute(enc, "finalizeGridSnapRadix");
           } else {
@@ -953,9 +968,9 @@ export class Physics {
     }
   }
 
-  /** Liczba niepustych komórek bazowych po ostatnim sortowaniu MPM. */
+  /** Liczba niepustych komórek bazowych po ostatnim sortowaniu MPM (tylko z collectSpatialStats). */
   public async readMpmActiveCellCount(): Promise<number> {
-    if (!this.ready) return 0;
+    if (!this.ready || !this.collectSpatialStats) return 0;
     const staging = this.device.createBuffer({
       label: "mpm_active_cell_count_readback",
       size: Uint32Array.BYTES_PER_ELEMENT,
@@ -979,9 +994,9 @@ export class Physics {
     }
   }
 
-  /** DEBUG/benchmark: uporządkowana lista niepustych komórek bazowych MPM. */
+  /** DEBUG/benchmark: uporządkowana lista niepustych komórek bazowych MPM (tylko z collectSpatialStats). */
   public async readMpmActiveCells(): Promise<number[]> {
-    if (!this.ready) return [];
+    if (!this.ready || !this.collectSpatialStats) return [];
     const words = S.ENGINE.MPM_MAX_PARTICLES + 1;
     const byteLength = words * Uint32Array.BYTES_PER_ELEMENT;
     const trailingStatsBytes = 3 * Uint32Array.BYTES_PER_ELEMENT;
@@ -1680,6 +1695,24 @@ export class Physics {
     this.device.queue.writeBuffer(this.buffers.xpbdAccBuffer, GHOST_OFFSET + word * 4, this.collisionGhost, word, 1);
   }
 
+  /** Grupy przelatujące przez półki (bit g), kopia xpbd_acc.dropThrough. */
+  private dropThrough = new Uint32Array(8);
+
+  /**
+   * Grupa przelatuje przez półki (Collider.oneWay) w obie strony — np. postać schodzi z półki
+   * w dół. Półka i tak nie łapie bryły, której spód jest już pod jej wierzchem, więc wystarczy
+   * włączyć to na chwilę, aż bryła zacznie spadać. Zwykłe kolidery i krawędzie bez zmian.
+   */
+  public setGroupDropThrough(group: number, drop: boolean) {
+    if (!this.ready || !Number.isInteger(group) || group <= 0 || group > 255) return;
+    const word = group >> 5;
+    const bit = 1 << (group & 31);
+    const before = this.dropThrough[word]!;
+    this.dropThrough[word] = drop ? before | bit : before & ~bit;
+    if (this.dropThrough[word] === before) return;
+    this.device.queue.writeBuffer(this.buffers.xpbdAccBuffer, DROP_OFFSET + word * 4, this.dropThrough, word, 1);
+  }
+
   /** Napęd w kontakcie per grupa (po 4 × f32), kopia xpbd_acc.groupTraction. */
   private groupTraction = new Float32Array(S.XPBD_ACCUMULATORS_GROUPTRACTION_LEN);
 
@@ -2346,6 +2379,7 @@ export class Physics {
     // reset() czyści cały xpbdAccBuffer — maski na GPU też są już puste.
     this.collisionFilter.fill(0);
     this.collisionGhost.fill(0);
+    this.dropThrough.fill(0);
     this.groupTraction.fill(0);
     this.simulation.xpbd_particles = 0;
     this.particleColors.forEach((set) => set.clear());

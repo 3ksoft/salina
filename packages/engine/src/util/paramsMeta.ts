@@ -69,6 +69,12 @@ const HINTS: Record<string, Hint> = {
   mpmDamping: f32("MPM", { min: 0, max: 1, step: 0.01 }),
   mpmGasDamping: f32("MPM", { min: 0, max: 1, step: 0.01 }),
   mpmDrag: f32("MPM", { min: 0, max: 5, step: 0.01 }),
+  mpmGasJitter: f32("MPM", {
+    min: 0,
+    max: 10,
+    step: 0.1,
+    description: "Thermal jitter of gas particles (random velocity kick ∝ √T per substep); scale with world size",
+  }),
   mpmFluidDiffusion: f32("MPM", {
     min: 0,
     max: 2,

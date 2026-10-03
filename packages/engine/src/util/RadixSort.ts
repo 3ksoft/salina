@@ -19,7 +19,15 @@ export class RadixSort {
 
   private uniformBindGroups: GPUBindGroup[] = [];
   private scanBindGroup!: GPUBindGroup;
-  private scatterBindGroups: GPUBindGroup[] = []; // [pass 0..7 ping/pong]
+  /** Bind groupy histogramu i scattera dla ostatnich wejść: [0] czyta wejście (zapis do
+   * ping-pongu), [1] ping-pong (zapis do wejścia). Każdy sorter pracuje na stałych wycinkach
+   * buforów, więc tworzenie ich od nowa w każdym przebiegu (po 16 na sort, kilka sortów na
+   * substep) było czystym kosztem CPU. */
+  private boundTo: { keys: GPUBufferBinding; values: GPUBufferBinding } | null = null;
+  private histogramBgs: [GPUBindGroup, GPUBindGroup] | null = null;
+  private scatterBgs: [GPUBindGroup, GPUBindGroup] | null = null;
+  /** count, dla którego parametry przebiegów są już w buforach uniform. */
+  private paramsCount = -1;
 
   constructor(device: GPUDevice, maxElements: number) {
     if (!Number.isSafeInteger(maxElements) || maxElements <= 0) {
@@ -179,12 +187,17 @@ export class RadixSort {
   }
 
   /** Sorts slices of larger storage buffers without staging copies. Offsets must
-   * satisfy the device's storage-buffer alignment (normally 256 bytes). */
+   * satisfy the device's storage-buffer alignment (normally 256 bytes).
+   *
+   * `keyBits`: only the low bits are sorted (4 per pass). Valid keys must stay below
+   * 2^keyBits − 1; 0xffffffff (unused slot) then still sorts last. The result is always back in
+   * `keysIn`/`valuesIn` — an odd pass count ends with a copy from the ping-pong buffers. */
   public encodeSortBindings(
     enc: GPUCommandEncoder,
     keysIn: GPUBufferBinding,
     valuesIn: GPUBufferBinding,
     count: number,
+    keyBits = 32,
   ): { keys: GPUBufferBinding; values: GPUBufferBinding } {
     if (!Number.isSafeInteger(count) || count < 0 || count > this.maxElements) {
       throw new RangeError(
@@ -198,43 +211,26 @@ export class RadixSort {
     this.validateBinding("keys", keysIn, count);
     this.validateBinding("values", valuesIn, count);
     const activeWg = Math.ceil(count / RadixSort.WORKGROUP_SIZE);
+    const passes = Math.min(RadixSort.PASS_COUNT, Math.max(1, Math.ceil(keyBits / RadixSort.RADIX_BITS)));
 
     // Count and active workgroup count vary per invocation, while bitShift is fixed
-    // per buffer. Writes are queued before the command buffer and remain pass-local.
-    for (let pass = 0; pass < RadixSort.PASS_COUNT; pass++) {
-      this.device.queue.writeBuffer(
-        this.sortParamsBuffers[pass]!,
-        0,
-        new Uint32Array([count, pass * RadixSort.RADIX_BITS, activeWg, 0]),
-      );
+    // per buffer. Writes are queued before the command buffer and remain pass-local
+    // (every call encoded before one submit must therefore use the same count).
+    if (count !== this.paramsCount) {
+      this.paramsCount = count;
+      for (let pass = 0; pass < RadixSort.PASS_COUNT; pass++) {
+        this.device.queue.writeBuffer(
+          this.sortParamsBuffers[pass]!,
+          0,
+          new Uint32Array([count, pass * RadixSort.RADIX_BITS, activeWg, 0]),
+        );
+      }
     }
+    const [histogramBgs, scatterBgs] = this.bindGroupsFor(keysIn, valuesIn);
 
-    // 8 passes for 32 bits (4 bits per pass)
-    let srcKeys = keysIn;
-    let srcValues = valuesIn;
-    let dstKeys: GPUBufferBinding = { buffer: this.pingPongKeysBuffer };
-    let dstValues: GPUBufferBinding = { buffer: this.pingPongValuesBuffer };
-
-    for (let pass = 0; pass < RadixSort.PASS_COUNT; pass++) {
-      // Create bind groups for histogram & scatter passes dynamically or cached
-      const histogramBg = this.device.createBindGroup({
-        layout: this.histogramPipeline.getBindGroupLayout(1),
-        entries: [
-          { binding: 0, resource: srcKeys },
-          { binding: 1, resource: { buffer: this.histogramsBuffer } },
-        ],
-      });
-
-      const scatterBg = this.device.createBindGroup({
-        layout: this.scatterPipeline.getBindGroupLayout(1),
-        entries: [
-          { binding: 0, resource: srcKeys },
-          { binding: 1, resource: srcValues },
-          { binding: 2, resource: { buffer: this.scannedOffsetsBuffer } },
-          { binding: 3, resource: dstKeys },
-          { binding: 4, resource: dstValues },
-        ],
-      });
+    for (let pass = 0; pass < passes; pass++) {
+      const histogramBg = histogramBgs[pass & 1]!;
+      const scatterBg = scatterBgs[pass & 1]!;
 
       // 1. Histogram pass
       const pass1 = enc.beginComputePass({ label: `radix_histogram_pass_${pass}` });
@@ -259,17 +255,51 @@ export class RadixSort {
       pass3.setBindGroup(1, scatterBg);
       pass3.dispatchWorkgroups(activeWg);
       pass3.end();
-
-      // Swap src and dst for next pass
-      const tmpK = srcKeys;
-      const tmpV = srcValues;
-      srcKeys = dstKeys;
-      srcValues = dstValues;
-      dstKeys = tmpK;
-      dstValues = tmpV;
     }
 
-    return { keys: srcKeys, values: srcValues };
+    if (passes % 2 === 1) {
+      // Wynik w ping-pongu — z powrotem do wejścia (wołający czytają posortowane w miejscu).
+      enc.copyBufferToBuffer(this.pingPongKeysBuffer, 0, keysIn.buffer, keysIn.offset ?? 0, count * 4);
+      enc.copyBufferToBuffer(this.pingPongValuesBuffer, 0, valuesIn.buffer, valuesIn.offset ?? 0, count * 4);
+    }
+    return { keys: keysIn, values: valuesIn };
+  }
+
+  private bindGroupsFor(
+    keysIn: GPUBufferBinding,
+    valuesIn: GPUBufferBinding,
+  ): [[GPUBindGroup, GPUBindGroup], [GPUBindGroup, GPUBindGroup]] {
+    const same = (a: GPUBufferBinding, b: GPUBufferBinding) =>
+      a.buffer === b.buffer && (a.offset ?? 0) === (b.offset ?? 0) && a.size === b.size;
+    const bound = this.boundTo;
+    if (bound && this.histogramBgs && this.scatterBgs && same(bound.keys, keysIn) && same(bound.values, valuesIn)) {
+      return [this.histogramBgs, this.scatterBgs];
+    }
+    const pingKeys: GPUBufferBinding = { buffer: this.pingPongKeysBuffer };
+    const pingValues: GPUBufferBinding = { buffer: this.pingPongValuesBuffer };
+    const histogram = (keys: GPUBufferBinding) =>
+      this.device.createBindGroup({
+        layout: this.histogramPipeline.getBindGroupLayout(1),
+        entries: [
+          { binding: 0, resource: keys },
+          { binding: 1, resource: { buffer: this.histogramsBuffer } },
+        ],
+      });
+    const scatter = (srcK: GPUBufferBinding, srcV: GPUBufferBinding, dstK: GPUBufferBinding, dstV: GPUBufferBinding) =>
+      this.device.createBindGroup({
+        layout: this.scatterPipeline.getBindGroupLayout(1),
+        entries: [
+          { binding: 0, resource: srcK },
+          { binding: 1, resource: srcV },
+          { binding: 2, resource: { buffer: this.scannedOffsetsBuffer } },
+          { binding: 3, resource: dstK },
+          { binding: 4, resource: dstV },
+        ],
+      });
+    this.boundTo = { keys: { ...keysIn }, values: { ...valuesIn } };
+    this.histogramBgs = [histogram(keysIn), histogram(pingKeys)];
+    this.scatterBgs = [scatter(keysIn, valuesIn, pingKeys, pingValues), scatter(pingKeys, pingValues, keysIn, valuesIn)];
+    return [this.histogramBgs, this.scatterBgs];
   }
 
   private validateBinding(label: string, binding: GPUBufferBinding, count: number) {

@@ -115,6 +115,51 @@ export const ALL_TESTS: UnitTest[] = [
     }
   }),
 
+  test("0.0b radix sort tylko młodszych bitów klucza: wynik w miejscu (też po nieparzystej liczbie przebiegów), puste sloty na końcu", async (p, device) => {
+    // Siatki kolizji i MPM mają klucze z ~13–18 bitów — sortowanie wszystkich 32 to puste przebiegi.
+    for (const bits of [13, 18]) {
+      const count = 700;
+      const limit = 2 ** bits - 1;
+      const keys = Uint32Array.from({ length: count }, (_, i) =>
+        i % 11 === 0 ? 0xffffffff : ((i * 2654435761) >>> 0) % limit,
+      );
+      for (let i = 100; i < 110; i++) keys[i] = 5;
+      const values = Uint32Array.from({ length: count }, (_, i) => i);
+      const expected = Array.from(keys, (key, index) => ({ key, index })).sort(
+        (a, b) => a.key - b.key || a.index - b.index,
+      );
+      const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
+      const keysBuffer = device.createBuffer({ label: "radix_bits_keys", size: keys.byteLength, usage });
+      const valuesBuffer = device.createBuffer({ label: "radix_bits_values", size: values.byteLength, usage });
+      const readback = device.createBuffer({
+        label: "radix_bits_readback",
+        size: keys.byteLength * 2,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      });
+      try {
+        device.queue.writeBuffer(keysBuffer, 0, keys);
+        device.queue.writeBuffer(valuesBuffer, 0, values);
+        const encoder = device.createCommandEncoder({ label: "radix_bits_encoder" });
+        p.radixSort.encodeSortBindings(encoder, { buffer: keysBuffer }, { buffer: valuesBuffer }, count, bits);
+        encoder.copyBufferToBuffer(keysBuffer, 0, readback, 0, keys.byteLength);
+        encoder.copyBufferToBuffer(valuesBuffer, 0, readback, keys.byteLength, values.byteLength);
+        device.queue.submit([encoder.finish()]);
+        await readback.mapAsync(GPUMapMode.READ);
+        const result = new Uint32Array(readback.getMappedRange());
+        for (let i = 0; i < count; i++) {
+          assert(result[i] === expected[i]!.key, `${bits} bitów: key[${i}] ${result[i]} != ${expected[i]!.key}`);
+          assert(result[count + i] === expected[i]!.index, `${bits} bitów: value[${i}] ${result[count + i]} != ${expected[i]!.index}`);
+        }
+        readback.unmap();
+      } finally {
+        if (readback.mapState === "mapped") readback.unmap();
+        keysBuffer.destroy();
+        valuesBuffer.destroy();
+        readback.destroy();
+      }
+    }
+  }),
+
   // === Poziom 0 — spawn/readback ===
   test("0.1 spawn 1 cząstki → count=1, pozycja == spawn", async (p) => {
     setParams(p);
@@ -1580,6 +1625,206 @@ export const ALL_TESTS: UnitTest[] = [
     assertFinite(rb, "5.24");
     assertApprox(velOf(rb[0]!, subDt)[0], 1.5, 0.1, "tarcie wiezie z prędkością pasa");
     assertApprox(velOf(rb[1]!, subDt)[0], 0.5, 0.1, "napęd −1 na pasie 1.5 → 0.5 względem ziemi");
+  }),
+
+  test("5.25 martwa bryła (masa 0) nie jest ścianą: woda przelatuje przez bryłę zabitą w miejscu", async (p, device) => {
+    // Gra „usuwa" bryłę, zerując masę (slot zwalnia dopiero kompaktowanie). Krawędzie takiej bryły
+    // zostawały w siatce krawędzi: kontakt MPM ich nie odsiewał (woda leżała na niewidzialnej
+    // płycie), a zebrane w jednej komórce spowalniały każdy skan obok niej (mniam: 13 → 30 ms/krok).
+    setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 4 });
+    setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+    const lid = mkGridMesh([-1.5, 1], 6, 1, 0.5, { isStatic: true, radius: 0.1 });
+    spawnMesh(p, lid.particles, lid.constraints, lid.faces);
+    const n = lid.particles.length;
+    const staging = new ArrayBuffer(n * S.SIZEOF_Particle);
+    const view = new DataView(staging);
+    for (let i = 0; i < n; i++) {
+      p.particles[i]!.mass = 0;
+      S.serializeParticle(p.particles[i]!, view, i * S.SIZEOF_Particle);
+    }
+    p.notifyXpbdWrite();
+    device.queue.writeBuffer(p.buffers.particlesBuffer, 0, staging);
+    const fluid: S.MpmParticle[] = [];
+    const sp = 0.1;
+    for (let x = -0.6; x <= 0.6; x += sp) {
+      for (let y = 2; y <= 2.6; y += sp) fluid.push(mkMpmParticle([x, y], { material: "water", mass: sp * sp, radius: sp / 2 }));
+    }
+    p.spawnMpm(fluid);
+    stepN(p, 200);
+    const water = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+    assertFinite(water, "5.25");
+    const held = water.filter((q) => q.pos[1] > 1.2).length;
+    assert(held < fluid.length * 0.05, `woda nie powinna leżeć na martwej płycie: ${held} z ${fluid.length} nad nią`);
+  }),
+
+  test("5.26 setGroupDropThrough: bryła schodzi z półki w dół, bez flagi znów ląduje na półce", async (p) => {
+    setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 4 });
+    setGlobalForce(p, [0, -9.81]);
+    // Półki z wierzchami na 3.0 i 1.0, podłoga z wierzchem na 0.
+    p.setColliders([
+      collider([0, 2.95], 1.5, 0.05, { oneWay: true }),
+      collider([0, 0.95], 1.5, 0.05, { oneWay: true }),
+      collider([0, -0.5], 5, 0.5),
+    ]);
+    const box = mkGridMesh([-0.375, 3.1], 3, 3, 0.25, { radius: 0.08 });
+    spawnMesh(p, box.particles, box.constraints, box.faces);
+    const group = p.particles[0]!.collisionGroupId;
+    const n = box.particles.length;
+    const centerY = async () => (await p.readParticlesBack()).slice(0, n).reduce((s, q) => s + q.pos[1], 0) / n;
+    stepN(p, 60);
+    const top = await centerY();
+    assert(top > 3.0, `bryła powinna stać na górnej półce, środek y=${top.toFixed(2)}`);
+    // Chwila z flagą: spód schodzi pod wierzch półki, a takiej bryły półka już nie łapie — spada
+    // na następną.
+    p.setGroupDropThrough(group, true);
+    stepN(p, 12);
+    p.setGroupDropThrough(group, false);
+    stepN(p, 120);
+    const mid = await centerY();
+    assert(mid > 1.0 && mid < 2.0, `po zejściu bryła powinna stać na dolnej półce, środek y=${mid.toFixed(2)}`);
+    // Flaga trzymana dłużej: przez wszystkie półki aż na podłogę (zwykły kolider dalej trzyma).
+    p.setGroupDropThrough(group, true);
+    stepN(p, 120);
+    const floor = await centerY();
+    assert(floor > 0 && floor < 0.8, `z włączoną flagą bryła powinna spaść na podłogę, środek y=${floor.toFixed(2)}`);
+  }),
+
+  test("5.27 nieruchoma cząstka w środku ruchomej bryły wypycha bryłę (skan tylko komórek z ruchomymi krawędziami)", async (p) => {
+    // Pojedyncza nieruchoma cząstka nie ma krawędzi — bryła jej nie widzi, rozplątuje ją tylko
+    // ścieżka nieruchomej cząstki w resolvePenetrations (jak wierzchołek terenu wbity w pierścień).
+    // Ta przegląda wyłącznie komórki siatki z krawędziami ruchomych brył (xpbd_acc.dynamicCells).
+    setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 4 });
+    setGlobalForce(p, [0, 0]);
+    spawnMesh(p, [mkParticle([0, 0.2], { isStatic: true, radius: 0.05 })]);
+    const box = mkGridMesh([-0.5, 0], 4, 4, 0.25, { radius: 0.05 });
+    spawnMesh(p, box.particles, box.constraints, box.faces);
+    stepN(p, 120);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.27");
+    const ys = rb.slice(1).map((q) => q.pos[1]);
+    const bottom = Math.min(...ys);
+    const speed = Math.max(...rb.slice(1).map((q) => Math.hypot(q.pos[0] - q.prevPos[0], q.pos[1] - q.prevPos[1]) / (0.016 / 4)));
+    assert(bottom > 0.25, `bryła powinna zejść z nieruchomej cząstki w górę (spód nad 0.25), spód y=${bottom.toFixed(3)}`);
+    // Bez grawitacji bryła dalej leci z prędkością wypychania — byle nie szybciej niż jej limit.
+    assert(speed <= p.params.depenetrationSpeed * 1.1, `wypchnięcie bez wystrzału (limit ${p.params.depenetrationSpeed} wu/s): ${speed.toFixed(2)} wu/s`);
+  }),
+
+  test("5.28 żwir na konturze terenu (krawędzie XPBD, drobna siatka MPM) usypuje się w kupkę, nie rozlewa w placek", async (p) => {
+    // Grid solve przy krawędziach XPBD robi tylko poślizg, a siatka trzyma MPM ~komórkę od nich:
+    // kontakt z tarciem (solveMpmXpbdCollisions) prawie nie zachodził i żwir na terenie gry
+    // (kontur bez trójkątów, komórka 0.25) rozjeżdżał się na ~7 wu i dalej płynął. Tarcie
+    // warstwy przyściennej w G2P działa teraz też przy krawędziach, nie tylko przy ścianach świata.
+    try {
+      p.mpmCellSize = 0.25;
+      setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 4 });
+      setForce(p, 0, { force: [0, -15], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+      const pts: S.Particle[] = [];
+      for (let x = -8; x <= 8 + 1e-6; x += 0.5) pts.push(mkParticle([x, 0], { isStatic: true, radius: 0.05 }));
+      // A→B w prawo, skała pod spodem (solidSide 2) — jak kontur terenu gry.
+      spawnMesh(p, pts, pts.slice(1).map((_, i) => mkDistance(i, i + 1, 0.5, { isBoundary: true, solidSide: 2 })));
+      // Wysyp jak w grze: blok 2 × 1.4 tuż nad konturem, ziarna z lekkim (deterministycznym) rozrzutem.
+      const sp = 0.08;
+      const column: S.MpmParticle[] = [];
+      let k = 0;
+      for (let x = -1; x <= 1; x += sp) {
+        for (let y = 0.15; y <= 1.55; y += sp) {
+          const jx = (((k * 7919) % 101) / 101 - 0.5) * sp * 0.3;
+          const jy = (((k * 104729) % 97) / 97 - 0.5) * sp * 0.3;
+          k++;
+          column.push(mkMpmParticle([x + jx, y + jy], { material: "gravel", mass: sp * sp * S.DEFAULT_FLUID_MATERIALS.gravel.density, radius: sp / 2 }));
+        }
+      }
+      p.spawnMpm(column);
+      stepN(p, 400);
+      const pile = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+      assertFinite(pile, "5.28");
+      const xs = pile.map((q) => q.pos[0]).sort((a, b) => a - b);
+      // Szerokość bez skrajnych 2% (pojedyncze ziarna odskakują przy zawaleniu).
+      const halfWidth = (xs[Math.floor(xs.length * 0.98)]! - xs[Math.floor(xs.length * 0.02)]!) / 2;
+      const top = Math.max(...pile.map((q) => q.pos[1]));
+      const speeds = pile.map((q) => Math.hypot(q.vel[0], q.vel[1])).sort((a, b) => a - b);
+      const median = speeds[speeds.length >> 1]!;
+      const info = `pół szerokości ${halfWidth.toFixed(2)}, wierzch ${top.toFixed(2)}, mediana prędkości ${median.toFixed(2)}`;
+      // Z tarciem o kontur: pół podstawy ≈ 1.6, wierzch ≈ 1.3. Bez niego ≈ 2.9 i 0.9 (w grze, z większą
+      // liczbą ziaren, rozjeżdżał się na ~7 wu).
+      assert(halfWidth < 2.2, `żwir rozlał się zamiast usypać: ${info}`);
+      assert(top > 1.1, `kupka za płaska: ${info}`);
+      assert(median < 0.2, `żwir dalej płynie: ${info}`);
+    } finally {
+      p.mpmCellSize = 0.5;
+    }
+  }),
+
+  test("5.29 MPM w środku nieruchomej bryły (kontur ze stroną, pusty w środku) wychodzi na brzeg — woda i para", async (p) => {
+    // Teren gier to kontur bez trójkątów: MPM, które trafiło do środka (szybki gaz przy ściance,
+    // ścisk, dosypany grunt), zostawało tam na zawsze. Teraz wychodzi najbliższym brzegiem.
+    setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 4 });
+    setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+    // Kwadrat 2.4 × 2.4 przeciwnie do zegara — bryła po lewej krawędzi (solidSide 1).
+    const corners: [number, number][] = [[-1.2, -1.2], [1.2, -1.2], [1.2, 1.2], [-1.2, 1.2]];
+    const pts: S.Particle[] = [];
+    for (let k = 0; k < 4; k++) {
+      const [ax, ay] = corners[k]!;
+      const [bx, by] = corners[(k + 1) % 4]!;
+      for (let j = 0; j < 6; j++) pts.push(mkParticle([ax + ((bx - ax) * j) / 6, ay + ((by - ay) * j) / 6], { isStatic: true, radius: 0.05 }));
+    }
+    const n = pts.length;
+    spawnMesh(p, pts, pts.map((_, i) => mkDistance(i, (i + 1) % n, 0.4, { isBoundary: true, solidSide: 1 })));
+    const sp = 0.1;
+    const inside: S.MpmParticle[] = [];
+    for (let x = -0.8; x <= 0.8; x += sp) {
+      for (let y = -0.8; y <= 0.8; y += sp) {
+        const steam = (Math.round(x / sp) + Math.round(y / sp)) % 2 === 0;
+        inside.push(
+          mkMpmParticle(
+            [x, y],
+            steam ? { material: "steam", mass: 0.6 * sp * sp, radius: sp / 2, temp: 150 } : { material: "water", mass: sp * sp, radius: sp / 2 },
+          ),
+        );
+      }
+    }
+    p.spawnMpm(inside);
+    stepN(p, 200);
+    const rb = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+    assertFinite(rb, "5.29");
+    const stuck = rb.filter((q) => Math.abs(q.pos[0]) < 1.15 && Math.abs(q.pos[1]) < 1.15);
+    const speed = Math.max(...rb.filter((q) => q.material === "water").map((q) => Math.hypot(q.vel[0], q.vel[1])));
+    assert(
+      stuck.length <= rb.length * 0.02,
+      `MPM zostało w środku bryły: ${stuck.length} z ${rb.length} (np. ${stuck[0]?.material} @ ${stuck[0]?.pos.map((v) => v.toFixed(2))})`,
+    );
+    assert(speed < 30, `wypchnięcie wystrzeliło wodę: ${speed.toFixed(1)} wu/s`);
+  }),
+
+  test("5.30 rzadkie ziarna żwiru spadają na podłoże i leżą na nim, nie wiszą nad nim ani nad sobą", async (p) => {
+    // Siatka MPM rozmazuje masę cząstki na ~1.5 komórki: samotne ziarna wisiały na poduszce nad
+    // ziemią, a ziarno zrzucone na inne zatrzymywało się nad nim w odstępie rzędu jądra. Rzadkie
+    // sypkie lecą teraz balistycznie i lądują na krawędzi (CCD z tarciem).
+    try {
+      p.mpmCellSize = 0.25;
+      setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 4 });
+      setForce(p, 0, { force: [0, -15], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+      const pts: S.Particle[] = [];
+      for (let x = -8; x <= 8 + 1e-6; x += 0.5) pts.push(mkParticle([x, 0], { isStatic: true, radius: 0.05 }));
+      spawnMesh(p, pts, pts.slice(1).map((_, i) => mkDistance(i, i + 1, 0.5, { isBoundary: true, solidSide: 2 })));
+      const sp = 0.08;
+      const grain = (x: number, y: number) => mkMpmParticle([x, y], { material: "gravel", mass: sp * sp * S.DEFAULT_FLUID_MATERIALS.gravel.density, radius: sp / 2 });
+      // Rząd ziaren co 0.4 wu i nad co drugim drugie, 1 wu wyżej.
+      const grains: S.MpmParticle[] = [];
+      for (let k = 0; k < 8; k++) grains.push(grain(-3 + k * 0.4, 0.6));
+      for (let k = 0; k < 8; k += 2) grains.push(grain(-3 + k * 0.4, 1.6));
+      p.spawnMpm(grains);
+      stepN(p, 240);
+      const rb = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+      assertFinite(rb, "5.30");
+      const heights = rb.map((q) => q.pos[1]).sort((a, b) => b - a);
+      const speed = Math.max(...rb.map((q) => Math.hypot(q.vel[0], q.vel[1])));
+      // Leżące ziarno: środek ~promień kontaktu nad konturem (0.05 + 0.04 + skórka) — nie 0.3+.
+      assert(heights[0]! < 0.25, `ziarno wisi nad podłożem albo nad innym: najwyżej y=${heights[0]!.toFixed(2)} [${heights.map((h) => h.toFixed(2)).join(" ")}]`);
+      assert(speed < 0.5, `ziarna się nie uspokoiły: ${speed.toFixed(2)} wu/s`);
+    } finally {
+      p.mpmCellSize = 0.5;
+    }
   }),
 
   // === Poziom 6 — queries (lupa/inspekcja) ===

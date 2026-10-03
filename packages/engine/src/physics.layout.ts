@@ -95,7 +95,7 @@ export const PHYSICS_PROGRAMS = {
   clearMeshDeltas: ["particles", "xpbd_acc"],
   applyMeshDeltas: ["particles", "xpbd_acc"],
   clearConstraintGrid: ["spatials"],
-  buildConstraintGrid: ["simulation", "state_raw", "particles", "constraints", "spatial_sort"],
+  buildConstraintGrid: ["simulation", "state_raw", "particles", "constraints", "xpbd_acc", "spatial_sort"],
   finalizeConstraintGrid: ["spatials", "xpbd_alloc", "spatial_sort"],
   buildMeshTopology: ["mesh_faces", "mesh_topology"],
   attachMeshTopologyConstraints: ["constraints", "mesh_topology"],
