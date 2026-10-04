@@ -1,0 +1,93 @@
+// Testy fizyki bez przeglądarki: bun bundluje suite do jednego pliku JS, Node odpala go na Dawnie
+// (npm `webgpu`). Bun sam nie może — patrz src/testing/node.ts.
+//
+// Użycie (z roota):
+//   bun run test                  wszystkie suite
+//   bun run test 5.1 "MPM sypkie" tylko testy, których nazwa zawiera którykolwiek fragment
+//   bun run test --suite engine   jedna suite (engine | sandbox)
+// Env: NODE_BIN (domyślnie `node` z PATH).
+import path from "node:path";
+import { gpuEnv } from "./gpuEnv";
+
+const REPO = path.resolve(import.meta.dir, "../../..");
+const SANDBOX_SRC = path.join(REPO, "packages/sandbox/src");
+// W node_modules silnika, bo stamtąd node rozwiąże zewnętrzny `webgpu` (natywny addon, nie do bundla).
+const OUT_DIR = path.resolve(import.meta.dir, "../node_modules/.cache/salina-tests");
+
+const SUITES: Record<string, string> = {
+  engine: path.join(REPO, "packages/engine/src/testing/physics.suite.ts"),
+  sandbox: path.join(SANDBOX_SRC, "testing/sandbox.suite.ts"),
+};
+
+const filters: string[] = [];
+let suiteNames = Object.keys(SUITES);
+for (let i = 2; i < process.argv.length; i++) {
+  const arg = process.argv[i]!;
+  if (arg === "--suite") {
+    const name = process.argv[++i] ?? "";
+    if (!SUITES[name]) throw new Error(`Nie ma suite '${name}' (są: ${Object.keys(SUITES).join(", ")})`);
+    suiteNames = [name];
+  } else {
+    filters.push(arg);
+  }
+}
+
+/** `?raw` jak w Vite (Physics bierze tak radixSort.wgsl, testy sandboxa — sceny .excalidraw). */
+const rawImports: Bun.BunPlugin = {
+  name: "vite-raw",
+  setup(build) {
+    build.onResolve({ filter: /\?raw$/ }, (args) => ({
+      path: path.resolve(path.dirname(args.importer), args.path.slice(0, -"?raw".length)),
+      namespace: "raw",
+    }));
+    build.onLoad({ filter: /.*/, namespace: "raw" }, async (args) => ({
+      contents: `export default ${JSON.stringify(await Bun.file(args.path).text())};`,
+      loader: "js",
+    }));
+  },
+};
+
+/** Alias `@/` sandboxa (tsconfig.app.json / vite.config.ts) — bundler bun go nie widzi przez references. */
+const sandboxAlias: Bun.BunPlugin = {
+  name: "sandbox-alias",
+  setup(build) {
+    build.onResolve({ filter: /^@\// }, (args) => {
+      const base = path.join(SANDBOX_SRC, args.path.slice(2));
+      for (const candidate of [base, `${base}.ts`, path.join(base, "index.ts")]) {
+        if (Bun.file(candidate).size > 0) return { path: candidate };
+      }
+      return undefined;
+    });
+  },
+};
+
+const env = { ...gpuEnv(), SALINA_TEST_FILTER: filters.join("\n") };
+const nodeBin = process.env.NODE_BIN ?? "node";
+let failed = false;
+
+for (const name of suiteNames) {
+  const built = await Bun.build({
+    entrypoints: [SUITES[name]!],
+    outdir: OUT_DIR,
+    naming: `${name}.[ext]`,
+    target: "node",
+    format: "esm",
+    external: ["webgpu"],
+    plugins: [rawImports, sandboxAlias],
+  });
+  if (!built.success) {
+    for (const log of built.logs) console.error(log);
+    process.exit(1);
+  }
+
+  console.log(`\n=== ${name} ===`);
+  // --test-force-exit: Dawn trzyma pętlę zdarzeń przy życiu po ostatnim teście.
+  const run = Bun.spawn([nodeBin, "--test-force-exit", built.outputs[0]!.path], {
+    env,
+    stdout: "inherit",
+    stderr: "inherit",
+  });
+  if ((await run.exited) !== 0) failed = true;
+}
+
+process.exit(failed ? 1 : 0);

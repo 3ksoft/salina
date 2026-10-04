@@ -9,8 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "format": "oxfmt . --write",
-    "typecheck": "vue-tsc --noEmit --project tsconfig.app.json",
-    "test:mpm": "bun scripts/mpm-e2e.ts"
+    "typecheck": "vue-tsc --noEmit --project tsconfig.app.json"
   },
   "dependencies": {
     "@excalidraw/excalidraw": "^0.18.1",

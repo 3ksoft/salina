@@ -69,13 +69,14 @@ function saveTestResultsPlugin(): Plugin {
 // NixOS chromium wywala się na sandboxie bez `--no-sandbox`, a `open`/xdg-open nie pozwala
 // przekazać flag. Dorzucamy też flagi WebGPU/Vulkan (nieszkodliwe, pomagają na Linuksie).
 // Nadpisania: BROWSER=<binarka> (domyślnie "chromium"), CHROMIUM_FLAGS="--foo --bar" (dodatkowe),
-// SANDBOX_OPEN_PATH=/sandbox/<scena> (domyślnie /sandbox/template). SANDBOX_NO_OPEN=1 wyłącza.
+// SANDBOX_OPEN_PATH=/sandbox/<scena> (domyślnie /sandbox/template). Domyślnie WYŁĄCZONY —
+// `bun run dev` stawia tylko serwer; SANDBOX_OPEN=1 włącza odpalanie przeglądarki.
 function openChromiumPlugin(): Plugin {
   return {
     name: "open-chromium",
     apply: "serve",
     configureServer(server) {
-      if (process.env.SANDBOX_NO_OPEN) return;
+      if (!process.env.SANDBOX_OPEN) return;
       server.httpServer?.once("listening", () => {
         const addr = server.httpServer?.address();
         if (!addr || typeof addr === "string") return;

@@ -7,6 +7,7 @@
     "build:artifact": "bun run scripts/build-artifact.ts",
     "check:shaders": "bun run scripts/validate-shaders.ts",
     "check:abi": "bun run scripts/check-abi.ts",
+    "test": "bun run scripts/test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

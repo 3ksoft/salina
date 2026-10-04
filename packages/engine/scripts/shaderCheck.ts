@@ -9,8 +9,10 @@
 // `createShaderModule` (std::system_error z natywnej strony), więc jeden wspólny proces
 // pokazywałby tylko pierwsze 2-3 błędy z kilkudziesięciu.
 //
-// Wymaga libvulkan na LD_LIBRARY_PATH — flake.nix repo to ustawia, więc odpalaj przez
-// `nix develop`, albo ręcznie LD_LIBRARY_PATH=/run/opengl-driver/lib:<vulkan-loader>/lib
+// Wymaga libvulkan na LD_LIBRARY_PATH — procesy-dzieci dostają je z gpuEnv() (nix develop
+// niepotrzebny).
+import { gpuEnv } from "./gpuEnv";
+
 interface ArtifactProgram {
   readonly label: string;
   readonly source: string;
@@ -43,10 +45,11 @@ export async function runShaderCheck(serialized: string, selfPath: string): Prom
   }
 
   const failures: string[] = [];
+  const env = gpuEnv();
   for (const program of artifact.programs) {
     const child = Bun.spawnSync([process.execPath, selfPath, program.label], {
       stderr: "pipe",
-      env: process.env,
+      env,
     });
     const out = child.stdout.toString().trim();
     if (child.exitCode === 0) {

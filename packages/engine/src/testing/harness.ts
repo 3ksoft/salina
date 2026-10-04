@@ -1,9 +1,8 @@
 // Spójny harness testów jednostkowych fizyki. Jedna architektura:
 //   - test = { name, fn(p: Physics) } gdzie fn RZUCA błąd przy failu (asercje niżej),
-//   - runTests() tworzy ŚWIEŻĄ Physics per test (izolacja), zwraca płaskie wyniki,
-//   - uruchamiane w przeglądarce (route /tests sandboxa, ta sama ścieżka WebGPU co AppEngine)
-//     i z CLI (scripts/run-tests.ts przez playwright czyta window.__testResults).
-// Bez zależności od starego test-app runnera.
+//   - jedna Physics na przebieg, pełny reset stanu (resetState) przed każdym testem,
+//   - uruchamiane z CLI bez przeglądarki (`bun run test` → Node + Dawn, patrz testing/node.ts)
+//     albo w przeglądarce (route /tests sandboxa, ta sama ścieżka WebGPU co AppEngine).
 
 import { Physics } from "../physics/Physics";
 import * as S from "../util";
@@ -18,9 +17,15 @@ export interface TestOutcome {
 export interface UnitTest {
   name: string;
   fn: (p: Physics, device: GPUDevice) => Promise<void> | void;
+  /** Test potrzebuje DOM (canvas, Image) — pod Node (`bun run test`) jest pomijany, leci tylko w /tests. */
+  needsDom?: boolean;
 }
 
-export const test = (name: string, fn: UnitTest["fn"]): UnitTest => ({ name, fn });
+export const test = (name: string, fn: UnitTest["fn"], opts: Pick<UnitTest, "needsDom"> = {}): UnitTest => ({
+  name,
+  fn,
+  ...opts,
+});
 
 export interface TestProgress {
   name: string;
@@ -79,7 +84,7 @@ export function assertFinite(positions: { pos: number[] }[], what: string): void
 // === Runner ===
 
 /** Pełny reset stanu do izolacji między testami (particles + strefy + params). */
-function resetState(p: Physics): void {
+export function resetState(p: Physics): void {
   p.reset();
   p.collectSpatialStats = false;
   const none = { kind: "none" } as unknown as S.GameObject;

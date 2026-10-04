@@ -608,7 +608,7 @@ export const CUSTOM_DATA_TESTS: UnitTest[] = [
     const dist = p.constraints.filter((c) => c.kind === "distance_constraint");
     const boundary = dist.filter((c: any) => c.isBoundary).length;
     assert(boundary > 0, `mesh z obrazka ma mieć krawędzie isBoundary (dist=${dist.length}, boundary=${boundary})`);
-  }),
+  }, { needsDom: true }),
 
   test("6.11b woda NIE przelatuje przez mesh z bitmapy (kolizja funkcjonalnie)", async (p) => {
     // Statyczny donut z bitmapy + woda lana z góry: pierścień musi zatrzymać wodę
@@ -663,7 +663,7 @@ export const CUSTOM_DATA_TESTS: UnitTest[] = [
       if (Math.hypot(q.pos[0], q.pos[1]) < 1.6) inHole++;
     }
     assert(inHole === 0, `woda nie może przeniknąć do dziury donuta (w dziurze: ${inHole})`);
-  }),
+  }, { needsDom: true }),
 
   test("6.10 loader fan (strzałka) tworzy Force z field=cone i zasięgiem z range", async (p) => {
     const world = new World<Entity>();

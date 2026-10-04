@@ -11,7 +11,8 @@ const testFilter = new URLSearchParams(window.location.search).get("test");
 const TESTS = testFilter ? ALL.filter((t) => t.name.includes(testFilter)) : ALL;
 
 // Harness testów fizyki. Ta sama ścieżka WebGPU co AppEngine (adapter→device), jeden runner.
-// Wynik wystawiony na window.__testResults (czytany przez scripts/run-tests.ts) + console + DOM.
+// Wynik wystawiony na window.__testResults + console + DOM. Z CLI te same testy lecą bez
+// przeglądarki: `bun run test` (Node + Dawn, engine/src/testing/node.ts).
 const results = ref<TestOutcome[]>([]);
 const status = ref("init WebGPU...");
 const startedAt = ref<number | null>(null);
