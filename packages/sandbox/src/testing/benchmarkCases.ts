@@ -101,8 +101,8 @@ export const BENCHMARK_TESTS: UnitTest[] = [
 
   test("7.5 benchmark MPM mierzy J, energię i zmianę objętości", () => {
     const initial = [
-      { pos: [0, 0], vel: [0, 0], C0: [0, 0], C1: [0, 0], F0: [1, 0], F1: [0, 1], mass: 1, radius: 1, temp: 20, J: 1, solidFraction: 0, material: "water", kind: "mpm_particle" },
-      { pos: [2, 2], vel: [0, 0], C0: [0, 0], C1: [0, 0], F0: [1, 0], F1: [0, 1], mass: 1, radius: 1, temp: 20, J: 1, solidFraction: 0, material: "water", kind: "mpm_particle" },
+      { pos: [0, 0], vel: [0, 0], C0: [0, 0], C1: [0, 0], F0: [1, 0], F1: [0, 1], mass: 1, radius: 1, temp: 20, J: 1, solidFraction: 0, idle: 0, material: "water", kind: "mpm_particle" },
+      { pos: [2, 2], vel: [0, 0], C0: [0, 0], C1: [0, 0], F0: [1, 0], F1: [0, 1], mass: 1, radius: 1, temp: 20, J: 1, solidFraction: 0, idle: 0, material: "water", kind: "mpm_particle" },
     ] as any;
     const current = [
       { ...initial[0], pos: [1, 0], vel: [3, 4], J: 0.8 },

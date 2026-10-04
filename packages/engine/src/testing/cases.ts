@@ -1,6 +1,7 @@
 // Case'y testów fizyki — patrz docs/physics-tests.md. Kolejność od podstaw.
 import { assert, assertApprox, assertFinite, assertPos, type UnitTest, test } from "./harness";
 import * as S from "../util";
+import { CONTACT_FLAGS, decodeGroupContacts } from "../physics/Physics";
 import {
   jointAngle,
   mkAnchor,
@@ -751,6 +752,186 @@ export const ALL_TESTS: UnitTest[] = [
     assert(avgShear < 0.14, `shear w F nie został skorygowany/projektowany, avg=${avgShear}`);
   }),
 
+  test("2.21 para stygnie do otoczenia (mpmAmbientCooling) i skrapla się w wodę; bez chłodzenia trzyma ciepło", async (p) => {
+    // Ciepło tylko krążyło między cząstkami i bryłami: para zamknięta w jaskini trzymała 150 °C bez
+    // końca i nigdy się nie skraplała. Stygnięcie Newtona do otoczenia ją studzi, zimna się skrapla.
+    setParams(p, { damping: 1, worldBounds: [-10, -10, 10, 10], substeps: 4 });
+    p.simulation.params.enableReactions = 1;
+    p.simulation.params.mpmAmbientTemp = 20;
+    p.simulation.params.mpmAmbientCooling = 0;
+    p.markSimulationDirty();
+    setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+    // Zamknięte pudło 4 × 4 przeciwnie do zegara — bryła na zewnątrz (solidSide 2).
+    const corners: [number, number][] = [[-2, -2], [2, -2], [2, 2], [-2, 2]];
+    const pts: S.Particle[] = [];
+    for (let k = 0; k < 4; k++) {
+      const [ax, ay] = corners[k]!;
+      const [bx, by] = corners[(k + 1) % 4]!;
+      for (let j = 0; j < 8; j++) pts.push(mkParticle([ax + ((bx - ax) * j) / 8, ay + ((by - ay) * j) / 8], { isStatic: true, radius: 0.05 }));
+    }
+    const n = pts.length;
+    spawnMesh(p, pts, pts.map((_, i) => mkDistance(i, (i + 1) % n, 0.5, { isBoundary: true, solidSide: 2 })));
+    const sp = 0.1;
+    const steam: S.MpmParticle[] = [];
+    for (let x = -1.2; x <= 1.2 + 1e-6; x += sp) {
+      for (let y = -1.5; y <= 0.5 + 1e-6; y += sp) steam.push(mkMpmParticle([x, y], { material: "steam", mass: 0.62 * sp * sp, radius: sp / 2, temp: 150 }));
+    }
+    p.spawnMpm(steam);
+    const avgTemp = (list: S.MpmParticle[]) => list.reduce((sum, q) => sum + q.temp, 0) / Math.max(1, list.length);
+    stepN(p, 120);
+    const hot = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+    assertFinite(hot, "2.21 bez chłodzenia");
+    const hotWater = hot.filter((q) => q.material === "water").length;
+    assert(avgTemp(hot) > 130, `bez chłodzenia para nie powinna stygnąć: ${avgTemp(hot).toFixed(0)} °C`);
+    assert(hotWater <= hot.length * 0.05, `bez chłodzenia gorąca para się skropliła: ${hotWater} z ${hot.length}`);
+    p.simulation.params.mpmAmbientCooling = 2;
+    p.markSimulationDirty();
+    stepN(p, 400);
+    const cooled = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+    assertFinite(cooled, "2.21 z chłodzeniem");
+    const water = cooled.filter((q) => q.material === "water");
+    assert(cooled.length === hot.length, `zgubione cząstki: ${hot.length} → ${cooled.length}`);
+    assert(
+      water.length >= cooled.length * 0.8,
+      `ostygła para powinna się skroplić: woda ${water.length} z ${cooled.length}, ${avgTemp(cooled).toFixed(0)} °C`,
+    );
+    assert(avgTemp(cooled) < 40, `para i woda nie ostygły do otoczenia: ${avgTemp(cooled).toFixed(0)} °C`);
+    // Skroplona woda spływa na dno (kałuża ~0.75 wu nad poduszką siatki) i stoi. Rzadka para dokrapla
+    // się jeszcze przez chwilę, więc pojedyncza kropla może akurat spadać — liczymy udział, nie maksimum.
+    const upper = water.filter((q) => q.pos[1] > 0).length;
+    const resting = water.filter((q) => Math.hypot(q.vel[0], q.vel[1]) < 1).length;
+    assert(upper <= water.length * 0.03, `skroplona woda wisi w górnej połowie pudła: ${upper} z ${water.length}`);
+    assert(resting >= water.length * 0.95, `skroplona woda się nie uspokoiła: stoi ${resting} z ${water.length}`);
+  }),
+
+  test("2.22 skroplona para nie wybija wody: w klatce przemiany cząstka zachowuje prędkość pary", async (p) => {
+    // Skraplanie ustawiało wodzie J = 0.8 — 20% ściśnięcia, czyli przy gamma 7 ciśnienie ~3.8·bulk.
+    // Świeża kropla i woda wokół dostawały po 10–90 wu/s, skroplona woda bryzgała jak dawniej para.
+    // Teraz kropla zaczyna bez ciśnienia (J = 1) i bez afinicznego pola prędkości gazu.
+    setParams(p, { damping: 1, worldBounds: [-10, -10, 10, 10], substeps: 4 });
+    p.simulation.params.enableReactions = 1;
+    p.simulation.params.mpmAmbientTemp = 20;
+    p.simulation.params.mpmAmbientCooling = 2;
+    p.markSimulationDirty();
+    setForce(p, 0, { field: "gravity", force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true, buoyancy: true });
+    const corners: [number, number][] = [[-2, -2], [2, -2], [2, 2], [-2, 2]];
+    const pts: S.Particle[] = [];
+    for (let k = 0; k < 4; k++) {
+      const [ax, ay] = corners[k]!;
+      const [bx, by] = corners[(k + 1) % 4]!;
+      for (let j = 0; j < 8; j++) pts.push(mkParticle([ax + ((bx - ax) * j) / 8, ay + ((by - ay) * j) / 8], { isStatic: true, radius: 0.05 }));
+    }
+    const n = pts.length;
+    spawnMesh(p, pts, pts.map((_, i) => mkDistance(i, (i + 1) % n, 0.5, { isBoundary: true, solidSide: 2 })));
+    const sp = 0.1;
+    const steam: S.MpmParticle[] = [];
+    for (let x = -1.2; x <= 1.2 + 1e-6; x += sp) {
+      for (let y = -1.5; y <= 0.5 + 1e-6; y += sp) steam.push(mkMpmParticle([x, y], { material: "steam", mass: 0.62 * sp * sp, radius: sp / 2, temp: 150 }));
+    }
+    p.spawnMpm(steam);
+    // Odczyt co klatkę: Δv cząstki, która w tej klatce była parą, a jest wodą (sama zmiana wyporu
+    // na grawitację to ~0.3 wu/s), i Δv wody, która już była wodą (sąsiedzi świeżej kropli).
+    let prev = await p.readMpmParticlesBack();
+    const kick: number[] = [];
+    const waterDv: number[] = [];
+    for (let f = 0; f < 320; f++) {
+      stepN(p, 1);
+      const rb = await p.readMpmParticlesBack();
+      for (let i = 0; i < rb.length; i++) {
+        const a = prev[i];
+        const b = rb[i]!;
+        if (!a || a.mass <= 0 || b.mass <= 0 || b.material !== "water") continue;
+        const dv = Math.hypot(b.vel[0] - a.vel[0], b.vel[1] - a.vel[1]);
+        if (a.material === "steam") kick.push(dv);
+        else if (a.material === "water") waterDv.push(dv);
+      }
+      prev = rb;
+    }
+    assertFinite(prev.filter((q) => q.mass > 0), "2.22");
+    const pct = (list: number[], k: number) => {
+      const s = [...list].sort((x, y) => x - y);
+      return s.length ? s[Math.min(s.length - 1, Math.floor(s.length * k))]! : 0;
+    };
+    assert(kick.length >= steam.length * 0.7, `para się nie skropliła: ${kick.length} z ${steam.length}`);
+    // Przed poprawką: p90 12.4, max 88, woda wokół p99.9 14 wu/s. Po: 1.6, 2.6 i 0.3.
+    assert(pct(kick, 0.9) < 4, `świeża kropla dostaje kopa: Δv p90 ${pct(kick, 0.9).toFixed(2)} wu/s`);
+    assert(pct(kick, 1) < 8, `świeża kropla dostaje kopa: Δv max ${pct(kick, 1).toFixed(2)} wu/s`);
+    assert(pct(waterDv, 0.999) < 2, `skraplanie rozpycha wodę wokół: Δv p99.9 ${pct(waterDv, 0.999).toFixed(2)} wu/s`);
+  }),
+
+  test("2.23 strefa siły z maską materiałów: ssanie tylko wody ciągnie wodę, żwiru nie rusza", async (p) => {
+    // Wąż w grze wsysał żwir i wylewał go jako wodę. Strefa (jak absorber) może dotyczyć tylko
+    // jednego materiału MPM.
+    setParams(p, { damping: 1, worldBounds: [-10, -10, 10, 10], substeps: 4 });
+    const mt = new DataView(new ArrayBuffer(1));
+    S.serializeMpmType("water", mt, 0);
+    const water = mt.getUint8(0);
+    const sp = 0.1;
+    const blob = (cx: number, material: "water" | "gravel") => {
+      const out: S.MpmParticle[] = [];
+      for (let x = cx - 0.3; x <= cx + 0.3 + 1e-6; x += sp) for (let y = -0.3; y <= 0.3 + 1e-6; y += sp) {
+        out.push(mkMpmParticle([x, y], { material, mass: sp * sp * (material === "water" ? 1 : S.DEFAULT_FLUID_MATERIALS.gravel.density), radius: sp / 2 }));
+      }
+      return out;
+    };
+    p.spawnMpm([...blob(-2, "water"), ...blob(2, "gravel")]);
+    setForce(p, 0, { field: "radial", shape: "circle", size: [4, 4, 0, 0], pos: [0, 0], force: [60, 0], affectMpm: true, affectXpbd: false, filterMaterials: 1 << water });
+    const meanX = (list: S.MpmParticle[], m: string) => {
+      const sel = list.filter((q) => q.mass > 0 && q.material === m);
+      return sel.reduce((s, q) => s + q.pos[0], 0) / Math.max(1, sel.length);
+    };
+    stepN(p, 30);
+    const rb = await p.readMpmParticlesBack();
+    assertFinite(rb, "2.23");
+    const wx = meanX(rb, "water");
+    const gx = meanX(rb, "gravel");
+    assert(wx > -1.4, `woda powinna płynąć do środka ssania: średnie x ${wx.toFixed(2)} (start -2)`);
+    assertApprox(gx, 2, 0.1, "żwir poza filtrem stoi");
+  }),
+
+  test("2.24 samotne krople i ziarna znikają po mpmIsolatedLifetime, zwarta woda zostaje; 0 = nic nie znika", async (p) => {
+    // Pojedyncze cząstki MPM (krople po chlapnięciu, ziarna obok utwardzonej kupki) leżały na ziemi
+    // na zawsze. Samotna (małe upakowanie w jądrze 3×3) po mpmIsolatedLifetime s znika.
+    const scene = (lifetime: number) => {
+      p.reset();
+      setParams(p, { damping: 1, worldBounds: [-10, -10, 10, 10], substeps: 4 });
+      setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+      p.simulation.params.mpmIsolatedLifetime = lifetime;
+      p.markSimulationDirty();
+      const pts: S.Particle[] = [];
+      for (let x = -8; x <= 8 + 1e-6; x += 0.5) pts.push(mkParticle([x, 0], { isStatic: true, radius: 0.05 }));
+      spawnMesh(p, pts, pts.slice(1).map((_, i) => mkDistance(i, i + 1, 0.5, { isBoundary: true, solidSide: 2 })));
+      const sp = 0.1;
+      const parts: S.MpmParticle[] = [];
+      // Zwarty blok wody.
+      for (let x = -4; x <= -2.8 + 1e-6; x += sp) for (let y = 0.4; y <= 1.0 + 1e-6; y += sp) parts.push(mkMpmParticle([x, y], { material: "water", mass: sp * sp, radius: sp / 2 }));
+      const block = parts.length;
+      // Samotne krople i ziarna, daleko od siebie.
+      for (const x of [1, 2.5, 4, 5.5]) parts.push(mkMpmParticle([x, 0.3], { material: "water", mass: sp * sp, radius: sp / 2 }));
+      for (const x of [-6, 7]) parts.push(mkMpmParticle([x, 0.3], { material: "gravel", mass: sp * sp * S.DEFAULT_FLUID_MATERIALS.gravel.density, radius: 0.08 }));
+      p.spawnMpm(parts);
+      return { block, lonely: parts.length - block };
+    };
+    // Po resecie bufor MPM zaczyna od zera: blok to pierwsze cząstki, samotne za nim (woda z bloku
+    // rozlewa się po podłodze, więc położenie nie mówi, skąd cząstka jest).
+    const alive = async (block: number) => {
+      const rb = await p.readMpmParticlesBack();
+      return {
+        total: rb.filter((q) => q.mass > 0).length,
+        inBlock: rb.slice(0, block).filter((q) => q.mass > 0).length,
+      };
+    };
+    const on = scene(1);
+    stepN(p, 120);
+    const a = await alive(on.block);
+    assert(a.inBlock === on.block, `zwarty blok wody nie powinien tracić cząstek: ${a.inBlock} z ${on.block}`);
+    assert(a.total === on.block, `samotne krople i ziarna powinny zniknąć: zostało ${a.total - a.inBlock} z ${on.lonely}`);
+    const off = scene(0);
+    stepN(p, 120);
+    const b = await alive(off.block);
+    assert(b.total === off.block + off.lonely, `przy 0 nic nie znika: ${b.total} z ${off.block + off.lonely}`);
+  }),
+
   // === Poziom 3 — dwie cząstki + distance constraint ===
   test("3.1 distance na rest w spoczynku → trzyma pozycję (próżnia)", async (p) => {
     setParams(p);
@@ -865,10 +1046,8 @@ export const ALL_TESTS: UnitTest[] = [
       [anchor, mkDistance(0, 1, 2)],
     );
     assert(p.maxColor >= 1, `anchor + distance powinny użyć 2 kolorów, maxColor=${p.maxColor}`);
-    assert(
-      p.constraints[0]?.color !== p.constraints[1]?.color,
-      `współdzielone constrainty dostały ten sam kolor ${p.constraints[0]?.color}`,
-    );
+    const [c0, c1] = p.constraints.slice(0, 2).map((c) => (c.kind === "none" ? undefined : c.color));
+    assert(c0 !== c1, `współdzielone constrainty dostały ten sam kolor ${c0}`);
   }),
 
   // === Poziom 4 — struktury (repro kolapsu meshu) ===
@@ -1827,6 +2006,449 @@ export const ALL_TESTS: UnitTest[] = [
     }
   }),
 
+  test("5.31 napęd z limitem przyspieszenia (accel): lądowanie z pędem na zboczu hamuje poślizgiem; strome zbocze (slopeNy) ma tarcie stopy zamiast lodu", async (p) => {
+    // Hamowanie stopy ograniczał tylko nacisk·μ, a przy lądowaniu nacisk jest ogromny: postać spadająca
+    // na zbocze z pędem stawała w jednym podkroku. Stromiej niż minNy nie było ani napędu, ani tarcia
+    // (cząstki postaci mają friction 0, żeby ściany nie zjadały skoków) — zjeżdżała jak po lodzie.
+    const g = 9.81;
+    const subDt = 0.016 / 4;
+    type Traction = { speed: number; grip: number; minNy?: number; accel?: number; slopeNy?: number };
+    const run = async (deg: number, at: number, drop: number, steps: number, traction: Traction) => {
+      p.reset();
+      setParams(p, { damping: 1, substeps: 4, collisionIterations: 3, worldBounds: [-30, -30, 30, 30] });
+      setGlobalForce(p, [0, -g]);
+      const ground = groundLine(p, deg, 7, 0.8);
+      const contact = ground.at(at, 0.2);
+      spawnMesh(p, [mkParticle([contact[0], contact[1] + drop], { radius: 0.2, friction: 0 })]);
+      p.setGroupTraction(p.particles[ground.count]!.collisionGroupId, traction);
+      stepN(p, steps);
+      const q = (await p.readParticlesBack())[ground.count]!;
+      assertFinite([q], "5.31");
+      const v = velOf(q, subDt);
+      // + = w dół zbocza (dir wskazuje pod górę).
+      return {
+        down: -(v[0] * ground.dir[0] + v[1] * ground.dir[1]),
+        slid: -((q.pos[0] - contact[0]) * ground.dir[0] + (q.pos[1] - contact[1]) * ground.dir[1]),
+      };
+    };
+    // Zrzut z 1 wu na zbocze 30°: ląduje po ~0.45 s (28 kroków) z ~2.2 wu/s w dół zbocza.
+    const oldEarly = await run(30, 2, 1, 32, { speed: 0, grip: 1 });
+    const newEarly = await run(30, 2, 1, 32, { speed: 0, grip: 1, accel: 12 });
+    const oldLate = await run(30, 2, 1, 120, { speed: 0, grip: 1 });
+    const newLate = await run(30, 2, 1, 120, { speed: 0, grip: 1, accel: 12 });
+    assert(oldEarly.down < 0.4, `bez limitu lądowanie zatrzymuje w miejscu, było ${oldEarly.down.toFixed(2)} wu/s`);
+    assert(newEarly.down > 0.8, `z limitem 12 wu/s² tuż po lądowaniu powinna jeszcze jechać w dół, było ${newEarly.down.toFixed(2)} wu/s`);
+    assert(Math.abs(newLate.down) < 0.15, `z limitem większym niż g·sin30° w końcu staje, było ${newLate.down.toFixed(2)} wu/s`);
+    assert(newLate.slid > oldLate.slid + 0.1, `z limitem powinna dojechać dalej: ${newLate.slid.toFixed(2)} vs ${oldLate.slid.toFixed(2)}`);
+    // Zbocze 65° (normalna.y 0.42 < minNy 0.5): bez pasa tarcia lód (g·sin65° = 8.9 wu/s²), z slopeNy
+    // tarcie stopy (g·(sin − μ·cos) = 4.7 wu/s²), a napęd pod górę nic tu nie robi.
+    const ice = await run(65, 3, 0, 30, { speed: 0, grip: 1 });
+    const rub = await run(65, 3, 0, 30, { speed: 0, grip: 1, slopeNy: 0.2 });
+    const climb = await run(65, 3, 0, 30, { speed: 3, grip: 1, slopeNy: 0.2 });
+    assert(ice.down > 3.6, `bez slopeNy na 65° zjeżdża jak po lodzie (~4.3 wu/s po 0.48 s), było ${ice.down.toFixed(2)}`);
+    assert(rub.down > 1 && rub.down < ice.down * 0.7, `ze slopeNy zjeżdża hamowana (~2.3 wu/s), było ${rub.down.toFixed(2)} (lód ${ice.down.toFixed(2)})`);
+    assert(Math.abs(climb.down - rub.down) < 0.4, `na zboczu stromszym niż minNy napęd nie działa: ${climb.down.toFixed(2)} vs ${rub.down.toFixed(2)}`);
+  }),
+
+  test("5.32 napęd: hamowanie przy nadmiernej prędkości (brake) — zbiegając ze zbocza stromszego niż brake/g przyspiesza, puszczona gałka dalej stoi", async (p) => {
+    // Napęd trzymał zadaną prędkość na każdym zboczu, więc zbieganie z 50° wyglądało jak spacer.
+    const g = 9.81;
+    const subDt = 0.016 / 4;
+    type Traction = { speed: number; grip: number; accel?: number; brake?: number };
+    const run = async (steps: number, traction: Traction) => {
+      p.reset();
+      setParams(p, { damping: 1, substeps: 4, collisionIterations: 3, worldBounds: [-30, -30, 30, 30] });
+      setGlobalForce(p, [0, -g]);
+      const ground = groundLine(p, 30, 7, 0.8);
+      const start = ground.at(4, 0.2);
+      spawnMesh(p, [mkParticle(start, { radius: 0.2, friction: 0 })]);
+      p.setGroupTraction(p.particles[ground.count]!.collisionGroupId, traction);
+      stepN(p, steps);
+      const q = (await p.readParticlesBack())[ground.count]!;
+      assertFinite([q], "5.32");
+      const v = velOf(q, subDt);
+      // + = w dół zbocza (dir i styczna napędu wskazują pod górę, więc bieg w dół to speed < 0).
+      return {
+        down: -(v[0] * ground.dir[0] + v[1] * ground.dir[1]),
+        slid: -((q.pos[0] - start[0]) * ground.dir[0] + (q.pos[1] - start[1]) * ground.dir[1]),
+      };
+    };
+    const hold = await run(70, { speed: -2, grip: 1, accel: 20 });
+    const free = await run(70, { speed: -2, grip: 1, accel: 20, brake: 2 });
+    const stop = await run(70, { speed: 0, grip: 1, accel: 20, brake: 2 });
+    assert(Math.abs(hold.down - 2) < 0.3, `bez brake bieg w dół trzyma zadane 2 wu/s, było ${hold.down.toFixed(2)}`);
+    // g·sin30° = 4.9 > brake 2: po dobiegnięciu do 2 wu/s przyspiesza o ~2.9 wu/s² (po 1.1 s ~4.8).
+    assert(free.down > 3.2, `z brake 2 wu/s² zbiegając z 30° powinna przyspieszać, było ${free.down.toFixed(2)} wu/s`);
+    assert(Math.abs(stop.down) < 0.15 && Math.abs(stop.slid) < 0.05, `puszczona gałka hamuje pełnym accel i stoi: v ${stop.down.toFixed(2)}, przesunięcie ${stop.slid.toFixed(3)}`);
+  }),
+
+  test("5.33 pole spin: kręci przypiętą bryłą wokół środka masy do zadanej ω bez siły wypadkowej, a koło z tarciem toczy się po podłożu", async (p) => {
+    // Silnik koła na GPU. Wir (vortex) kręci wokół punktu z CPU, a koło przy 4 wu/s ucieka z niego
+    // o ~0.07 wu w ciągu klatki — wychodziły fałszywe siły wypadkowe. Spin kręci wokół środka masy.
+    const subDt = 0.016 / 4;
+    const n = 12;
+    const R = 0.5;
+    const ring = (center: [number, number]) => {
+      const pts = Array.from({ length: n }, (_, i) =>
+        mkParticle([center[0] + Math.cos((2 * Math.PI * i) / n) * R, center[1] + Math.sin((2 * Math.PI * i) / n) * R], { radius: 0.1, friction: 0.8 }),
+      );
+      const chord = (k: number) => 2 * R * Math.sin((Math.PI * k) / n);
+      const cons: S.Constraint[] = [];
+      // Obwód przeciwnie do zegara — bryła po lewej (solidSide 1); średnice i co druga — sztywność.
+      for (let i = 0; i < n; i++) cons.push(mkDistance(i, (i + 1) % n, chord(1), { isBoundary: true, solidSide: 1 }));
+      for (let i = 0; i < n / 2; i++) cons.push(mkDistance(i, i + n / 2, 2 * R));
+      for (let i = 0; i < n; i++) cons.push(mkDistance(i, (i + 2) % n, chord(2)));
+      spawnMesh(p, pts, cons);
+    };
+    const motion = (rb: S.Particle[], start: number) => {
+      let cx = 0, cy = 0, vx = 0, vy = 0;
+      for (let k = 0; k < n; k++) {
+        const q = rb[start + k]!;
+        const v = velOf(q, subDt);
+        cx += q.pos[0] / n;
+        cy += q.pos[1] / n;
+        vx += v[0] / n;
+        vy += v[1] / n;
+      }
+      let L = 0, I = 0;
+      for (let k = 0; k < n; k++) {
+        const q = rb[start + k]!;
+        const v = velOf(q, subDt);
+        const rx = q.pos[0] - cx, ry = q.pos[1] - cy;
+        L += rx * (v[1] - vy) - ry * (v[0] - vx);
+        I += rx * rx + ry * ry;
+      }
+      return { c: [cx, cy], v: [vx, vy], w: L / I };
+    };
+    // 1. W próżni (bez grawitacji): ω dochodzi do zadanej 4 rad/s, a środek stoi w miejscu.
+    setParams(p, { damping: 1, substeps: 4, collisionIterations: 3, worldBounds: [-30, -30, 30, 30] });
+    ring([0, 0]);
+    setForce(p, 0, { field: "spin", force: [4, 0], size: [100, 100, 0, 0], objectId: p.particles[0]!.objectId, driveGain: 20 });
+    stepN(p, 60);
+    const rb1 = await p.readParticlesBack();
+    assertFinite(rb1, "5.33 próżnia");
+    const free = motion(rb1, 0);
+    assert(Math.abs(free.w - 4) < 0.4, `spin powinien rozkręcić pierścień do 4 rad/s, było ${free.w.toFixed(2)}`);
+    assert(
+      Math.hypot(free.v[0], free.v[1]) < 0.05 && Math.hypot(free.c[0], free.c[1]) < 0.05,
+      `spin nie może pchać bryły: v (${free.v.map((x) => x.toFixed(3))}), środek (${free.c.map((x) => x.toFixed(3))})`,
+    );
+    // 2. Na podłożu z tarciem: ω = −6 rad/s (zgodnie z zegarem) toczy w prawo z v ≈ |ω|·0.6 ≈ 3.6 wu/s.
+    p.reset();
+    setParams(p, { damping: 1, substeps: 4, collisionIterations: 3, worldBounds: [-30, -30, 30, 30] });
+    setGlobalForce(p, [0, -9.81]);
+    const ground = groundLine(p, 0, 8, 0.8);
+    ring(ground.at(-3, R + 0.1));
+    setForce(p, 1, { field: "spin", force: [-6, 0], size: [100, 100, 0, 0], objectId: p.particles[ground.count]!.objectId, driveGain: 20, driveMaxAccel: 60 });
+    stepN(p, 90);
+    const rb2 = await p.readParticlesBack();
+    assertFinite(rb2, "5.33 podłoże");
+    const roll = motion(rb2, ground.count);
+    assert(roll.v[0] > 2.4 && roll.v[0] < 4.2, `koło kręcone spinem powinno toczyć się w prawo ~3.6 wu/s, było ${roll.v[0].toFixed(2)}`);
+    assert(Math.abs(roll.w + 6) < 1, `na podłożu ω powinna trzymać się zadanej (−6), było ${roll.w.toFixed(2)}`);
+  }),
+
+  test("5.34 raport kontaktów grupy: podpora z normalną, ściana z boku, sufit, żwir i woda — tylko dla włączonych grup", async (p) => {
+    // Gra zgadywała kontakt sondami geometrii: ściana obok albo coś nad głową psuło „stoi" i skok,
+    // a żwiru (MPM) sondy nie widziały wcale. Salina zbiera prawdziwe kontakty grupy przez krok.
+    const n = 12;
+    const R = 0.5;
+    const ring = (center: [number, number]) => {
+      const pts = Array.from({ length: n }, (_, i) =>
+        mkParticle([center[0] + Math.cos((2 * Math.PI * i) / n) * R, center[1] + Math.sin((2 * Math.PI * i) / n) * R], { radius: 0.1, friction: 0.5 }),
+      );
+      const chord = (k: number) => 2 * R * Math.sin((Math.PI * k) / n);
+      const cons: S.Constraint[] = [];
+      for (let i = 0; i < n; i++) cons.push(mkDistance(i, (i + 1) % n, chord(1), { isBoundary: true, solidSide: 1 }));
+      for (let i = 0; i < n / 2; i++) cons.push(mkDistance(i, i + n / 2, 2 * R));
+      for (let i = 0; i < n; i++) cons.push(mkDistance(i, (i + 2) % n, chord(2)));
+      const start = p.particleCount;
+      spawnMesh(p, pts, cons);
+      return p.particles[start]!.collisionGroupId;
+    };
+    const line = (a: [number, number], b: [number, number], side: number) => {
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const k = Math.max(1, Math.round(len / 0.5));
+      const pts: S.Particle[] = [];
+      for (let i = 0; i <= k; i++) pts.push(mkParticle([a[0] + ((b[0] - a[0]) * i) / k, a[1] + ((b[1] - a[1]) * i) / k], { isStatic: true, radius: 0.1, friction: 0.8 }));
+      spawnMesh(p, pts, pts.slice(1).map((_, i) => mkDistance(i, i + 1, len / k, { isBoundary: true, solidSide: side })));
+    };
+    const scene = () => {
+      p.reset();
+      setParams(p, { damping: 1, substeps: 4, collisionIterations: 3, worldBounds: [-30, -30, 30, 30] });
+      setGlobalForce(p, [0, -9.81]);
+    };
+    // 1. Na podłodze: podpora w górę, bez boków i sufitu; grupa bez raportu — same zera.
+    scene();
+    line([-6, 0], [6, 0], 2);
+    const g1 = ring([0, R + 0.2 + 0.05]);
+    const g2 = ring([3, R + 0.2 + 0.05]);
+    p.setGroupContactReport(g1, true);
+    stepN(p, 60);
+    let words = await p.readContactReport();
+    const floor = decodeGroupContacts(words, g1);
+    const off = decodeGroupContacts(words, g2);
+    assert(floor.support.count > 0 && floor.support.ny > 0.95, `na podłodze podpora w górę: ${JSON.stringify(floor.support)}`);
+    assert(floor.left === 0 && floor.right === 0 && floor.ceiling === 0, `na podłodze bez boków i sufitu: ${JSON.stringify(floor)}`);
+    assert(floor.all.count > 0 && floor.all.ny > 0.95, `normalna wszystkich kontaktów na podłodze w górę: ${JSON.stringify(floor.all)}`);
+    assert((floor.flags & CONTACT_FLAGS.static) !== 0, `podłoga to nieruchoma krawędź: flagi ${floor.flags}`);
+    assert(off.support.count === 0 && off.flags === 0, `grupa bez raportu nic nie zbiera: ${JSON.stringify(off)}`);
+    // 2. Dociśnięte w prawo do ściany: kontakt z prawej, dalej podpora.
+    scene();
+    line([-6, 0], [6, 0], 2);
+    line([1.2, 0], [1.2, 3], 1);
+    const gw = ring([0.5, R + 0.2 + 0.05]);
+    p.setGroupContactReport(gw, true);
+    setForce(p, 1, { force: [8, 0], size: [100, 100, 0, 0], objectId: p.particles[p.particleCount - n]!.objectId });
+    stepN(p, 60);
+    words = await p.readContactReport();
+    const wall = decodeGroupContacts(words, gw);
+    assert(wall.right > 0 && wall.left === 0, `ściana z prawej: right ${wall.right}, left ${wall.left}`);
+    assert(wall.all.nx < -0.2, `normalna wszystkich kontaktów odchyla się od ściany (w lewo): ${JSON.stringify(wall.all)}`);
+    assert(wall.support.count > 0, `przy ścianie dalej stoi na podłodze: ${JSON.stringify(wall.support)}`);
+    // 3. Wypchnięte w górę pod sufit: sufit bez podpory.
+    scene();
+    line([6, 2], [-6, 2], 2);
+    const gc = ring([0, 2 - R - 0.2 - 0.05]);
+    p.setGroupContactReport(gc, true);
+    setForce(p, 1, { force: [0, 25], size: [100, 100, 0, 0], objectId: p.particles[p.particleCount - n]!.objectId });
+    stepN(p, 60);
+    words = await p.readContactReport();
+    const ceil = decodeGroupContacts(words, gc);
+    assert(ceil.ceiling > 0 && ceil.support.count === 0, `pod sufitem: ceiling ${ceil.ceiling}, podpora ${ceil.support.count}`);
+    assert(ceil.all.count > 0 && ceil.all.ny < -0.9, `normalna wszystkich kontaktów pod sufitem w dół: ${JSON.stringify(ceil.all)}`);
+    // 4. Na warstwie żwiru (nie dotyka podłogi XPBD): podpora z sypkiego MPM.
+    scene();
+    line([-6, 0], [6, 0], 2);
+    line([-3, 0], [-3, 2], 1);
+    line([3, 2], [3, 0], 1);
+    const sp = 0.25;
+    const grains: S.MpmParticle[] = [];
+    for (let x = -2.8; x <= 2.8; x += sp) for (let y = 0.35; y <= 0.9; y += sp) grains.push(mkMpmParticle([x, y], { material: "gravel", mass: sp * sp * S.DEFAULT_FLUID_MATERIALS.gravel.density, radius: 0.2 }));
+    p.spawnMpm(grains);
+    stepN(p, 30);
+    const gg = ring([0, 0.9 + 0.2 + R + 0.3]);
+    p.setGroupContactReport(gg, true);
+    stepN(p, 90);
+    words = await p.readContactReport();
+    const gravel = decodeGroupContacts(words, gg);
+    assert(gravel.mpmSupport > 0 && (gravel.flags & CONTACT_FLAGS.mpmSolid) !== 0, `na żwirze podpora z sypkiego MPM: ${JSON.stringify(gravel)}`);
+    assert(gravel.all.count > 0 && gravel.all.ny > 0.5, `żwir wchodzi do normalnej wszystkich kontaktów (w górę): ${JSON.stringify(gravel.all)}`);
+    assert(gravel.granular.count > 0 && gravel.granular.ny > 0.5, `kontakty z sypkim: średnia normalna w górę (leży na żwirze): ${JSON.stringify(gravel.granular)}`);
+    assertApprox(gravel.granular.density, S.DEFAULT_FLUID_MATERIALS.gravel.density, 0.05, "średnia gęstość sypkiego w raporcie (żwir)");
+    // 5. W wodzie: flaga płynu, bez podpory z MPM.
+    scene();
+    line([-6, 0], [6, 0], 2);
+    line([-2, 0], [-2, 3], 1);
+    line([2, 3], [2, 0], 1);
+    const drops: S.MpmParticle[] = [];
+    for (let x = -1.8; x <= 1.8; x += 0.2) for (let y = 0.2; y <= 2.2; y += 0.2) drops.push(mkMpmParticle([x, y], { material: "water", mass: 0.04, radius: 0.1 }));
+    p.spawnMpm(drops);
+    stepN(p, 30);
+    const gwet = ring([0, 1.4]);
+    p.setGroupContactReport(gwet, true);
+    stepN(p, 60);
+    words = await p.readContactReport();
+    const wet = decodeGroupContacts(words, gwet);
+    assert((wet.flags & CONTACT_FLAGS.mpmFluid) !== 0 && wet.mpmSupport === 0, `w wodzie flaga płynu bez podpory z MPM: ${JSON.stringify(wet)}`);
+  }),
+
+  test("5.36 raport kontaktów: płyn wokół ciała — liczba, średnia normalna (zanurzenie) i prąd", async (p) => {
+    // Gra nie wiedziała, jak głęboko ciało siedzi w wodzie (flaga płynu mówi tylko „dotyka").
+    // Normalne kontaktów z płynem: woda tylko pod spodem → średnia w górę, ciało całe w wodzie →
+    // znoszą się. Średnia prędkość płynu to prąd wokół ciała.
+    const n = 12;
+    const R = 0.5;
+    const ring = (center: [number, number]) => {
+      const pts = Array.from({ length: n }, (_, i) =>
+        mkParticle([center[0] + Math.cos((2 * Math.PI * i) / n) * R, center[1] + Math.sin((2 * Math.PI * i) / n) * R], { radius: 0.1, isStatic: true }),
+      );
+      const chord = 2 * R * Math.sin(Math.PI / n);
+      const start = p.particleCount;
+      spawnMesh(p, pts, pts.map((_, i) => mkDistance(i, (i + 1) % n, chord, { isBoundary: true, solidSide: 1 })));
+      const g = p.particles[start]!.collisionGroupId;
+      p.setGroupContactReport(g, true);
+      return g;
+    };
+    const line = (a: [number, number], b: [number, number], side: number) => {
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const k = Math.max(1, Math.round(len / 0.5));
+      const pts: S.Particle[] = [];
+      for (let i = 0; i <= k; i++) pts.push(mkParticle([a[0] + ((b[0] - a[0]) * i) / k, a[1] + ((b[1] - a[1]) * i) / k], { isStatic: true, radius: 0.1 }));
+      spawnMesh(p, pts, pts.slice(1).map((_, i) => mkDistance(i, i + 1, len / k, { isBoundary: true, solidSide: side })));
+    };
+    setParams(p, { damping: 1, substeps: 4, worldBounds: [-30, -30, 30, 30] });
+    setGlobalForce(p, [0, -9.81]);
+    // Zbiornik 6 wu szeroki, woda ~2.4 wu.
+    line([-4, 0], [4, 0], 2);
+    line([-3, 0], [-3, 4], 1);
+    line([3, 4], [3, 0], 1);
+    const sp = 0.1;
+    const water: S.MpmParticle[] = [];
+    for (let x = -2.8; x <= 2.8 + 1e-6; x += sp) for (let y = 0.3; y <= 2.6 + 1e-6; y += sp) water.push(mkMpmParticle([x, y], { material: "water", mass: sp * sp, radius: sp / 2 }));
+    p.spawnMpm(water);
+    stepN(p, 90);
+    const rb = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+    const ys = rb.map((q) => q.pos[1]).sort((a, b) => a - b);
+    const surface = ys[Math.floor(ys.length * 0.98)]!;
+    const deep = ring([-1.4, 1.1]);
+    const half = ring([1.4, surface]);
+    const dry = ring([10, 3]);
+    stepN(p, 60);
+    let words = await p.readContactReport();
+    const rDeep = decodeGroupContacts(words, deep).fluid;
+    const rHalf = decodeGroupContacts(words, half).fluid;
+    const rDry = decodeGroupContacts(words, dry).fluid;
+    const mag = (f: { nx: number; ny: number }) => Math.hypot(f.nx, f.ny);
+    console.log(`[TESTS] 5.36 powierzchnia ${surface.toFixed(2)} | głęboko ${JSON.stringify(rDeep)} |n| ${mag(rDeep).toFixed(2)} | na powierzchni ${JSON.stringify(rHalf)} |n| ${mag(rHalf).toFixed(2)}`);
+    assert(rDry.count === 0, `suchy pierścień bez kontaktów z płynem: ${JSON.stringify(rDry)}`);
+    assert(rDeep.count > 0 && mag(rDeep) < 0.3, `cały w wodzie: normalne powinny się znosić: ${JSON.stringify(rDeep)}`);
+    assert(rHalf.count > 0 && rHalf.ny > 0.45, `na powierzchni woda pod spodem — średnia normalna w górę: ${JSON.stringify(rHalf)}`);
+    // Prąd: woda pchana w prawo.
+    setForce(p, 1, { force: [25, 0], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: false });
+    stepN(p, 8);
+    words = await p.readContactReport();
+    const flow = decodeGroupContacts(words, deep).fluid;
+    console.log(`[TESTS] 5.36 prąd ${JSON.stringify(flow)}`);
+    assert(flow.vx > 0.5, `prąd w prawo wokół ciała: ${JSON.stringify(flow)}`);
+  }),
+
+  test("5.37 sprzężenie grupy z MPM: odsprzężona od płynu bryła tonie, ale wody nie przenika; od żwiru nie — stoi na nim", async (p) => {
+    // Siatka MPM trzyma wodę komórkę od krawędzi ciała: wypór był zawyżony, a pod ciałem na dnie
+    // wody nie było wcale (słup wody dociskał je do dna). Postać może z płynem nie wymieniać sił
+    // (pływanie liczy gra), a na żwirze dalej stać.
+    const n = 12;
+    const R = 0.5;
+    const ring = (center: [number, number]) => {
+      const pts = Array.from({ length: n }, (_, i) =>
+        mkParticle([center[0] + Math.cos((2 * Math.PI * i) / n) * R, center[1] + Math.sin((2 * Math.PI * i) / n) * R], { radius: 0.1, mass: 0.03 }),
+      );
+      const chord = (k: number) => 2 * R * Math.sin((Math.PI * k) / n);
+      const cons: S.Constraint[] = [];
+      for (let i = 0; i < n; i++) cons.push(mkDistance(i, (i + 1) % n, chord(1), { isBoundary: true, solidSide: 1 }));
+      for (let i = 0; i < n / 2; i++) cons.push(mkDistance(i, i + n / 2, 2 * R));
+      for (let i = 0; i < n; i++) cons.push(mkDistance(i, (i + 2) % n, chord(2)));
+      const start = p.particleCount;
+      spawnMesh(p, pts, cons);
+      return { start, group: p.particles[start]!.collisionGroupId };
+    };
+    const line = (a: [number, number], b: [number, number], side: number) => {
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const k = Math.max(1, Math.round(len / 0.5));
+      const pts: S.Particle[] = [];
+      for (let i = 0; i <= k; i++) pts.push(mkParticle([a[0] + ((b[0] - a[0]) * i) / k, a[1] + ((b[1] - a[1]) * i) / k], { isStatic: true, radius: 0.1 }));
+      spawnMesh(p, pts, pts.slice(1).map((_, i) => mkDistance(i, i + 1, len / k, { isBoundary: true, solidSide: side })));
+    };
+    const centerY = (rb: S.Particle[], start: number) => rb.slice(start, start + n).reduce((s, q) => s + q.pos[1], 0) / n;
+    const tank = (x0: number, material: "water" | "gravel", top: number) => {
+      line([x0 - 2.5, 0], [x0 + 2.5, 0], 2);
+      line([x0 - 2, 0], [x0 - 2, 4], 1);
+      line([x0 + 2, 4], [x0 + 2, 0], 1);
+      const sp = 0.1;
+      const parts: S.MpmParticle[] = [];
+      for (let x = x0 - 1.8; x <= x0 + 1.8 + 1e-6; x += sp) {
+        for (let y = 0.3; y <= top + 1e-6; y += sp) {
+          parts.push(
+            material === "water"
+              ? mkMpmParticle([x, y], { material: "water", mass: sp * sp, radius: sp / 2 })
+              : mkMpmParticle([x, y], { material: "gravel", mass: sp * sp * S.DEFAULT_FLUID_MATERIALS.gravel.density, radius: 0.08 }),
+          );
+        }
+      }
+      p.spawnMpm(parts);
+    };
+    setParams(p, { damping: 1, substeps: 4, collisionIterations: 3, worldBounds: [-30, -30, 30, 30] });
+    setGlobalForce(p, [0, -9.81]);
+    tank(-6, "water", 2.4);
+    tank(0, "water", 2.4);
+    tank(6, "gravel", 1.2);
+    tank(12, "gravel", 1.2);
+    tank(18, "water", 2.4);
+    stepN(p, 60);
+    const floats = ring([-6, 3.3]);
+    const sinks = ring([0, 3.3]);
+    const stands = ring([6, 2.2]);
+    const falls = ring([12, 2.2]);
+    const restored = ring([18, 3.3]);
+    p.setGroupMpmCoupling(sinks.group, { fluid: 0 });
+    p.setGroupMpmCoupling(stands.group, { fluid: 0 });
+    p.setGroupMpmCoupling(falls.group, { granular: 0 });
+    p.setGroupMpmCoupling(restored.group, { fluid: 0 });
+    // Zasypany: nieruchomy pierścień na dnie pustego zbiornika, żwir sypany na niego z góry (lekki
+    // pierścień zgniatał się pod żwirem o dno i wybijał go w górę).
+    line([21.5, 0], [26.5, 0], 2);
+    line([22, 0], [22, 4], 1);
+    line([26, 4], [26, 0], 1);
+    const buriedStart = p.particleCount;
+    {
+      const pts = Array.from({ length: n }, (_, i) =>
+        mkParticle([24 + Math.cos((2 * Math.PI * i) / n) * R, 0.7 + Math.sin((2 * Math.PI * i) / n) * R], { radius: 0.1, isStatic: true }),
+      );
+      const chord = 2 * R * Math.sin(Math.PI / n);
+      spawnMesh(p, pts, pts.map((_, i) => mkDistance(i, (i + 1) % n, chord, { isBoundary: true, solidSide: 1 })));
+    }
+    const buriedRing = { start: buriedStart, group: p.particles[buriedStart]!.collisionGroupId };
+    p.setGroupContactReport(buriedRing.group, true);
+    const pile: S.MpmParticle[] = [];
+    for (let x = 22.2; x <= 25.8 + 1e-6; x += 0.1) for (let y = 1.4; y <= 2.8 + 1e-6; y += 0.1) pile.push(mkMpmParticle([x, y], { material: "gravel", mass: 0.01 * S.DEFAULT_FLUID_MATERIALS.gravel.density, radius: 0.08 }));
+    p.spawnMpm(pile);
+    // Wpada do wody odsprzężony; w połowie głębokości (zanim siądzie na dnie — tam wody pod nim nie
+    // ma i nic go nie wypycha) null przywraca pełną reakcję.
+    stepN(p, 24);
+    const yMid = centerY(await p.readParticlesBack(), restored.start);
+    p.setGroupMpmCoupling(restored.group, null);
+    stepN(p, 126);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.37");
+    const yFloat = centerY(rb, floats.start);
+    const ySink = centerY(rb, sinks.start);
+    const yStand = centerY(rb, stands.start);
+    const yFall = centerY(rb, falls.start);
+    console.log(`[TESTS] 5.37 pływa ${yFloat.toFixed(2)} tonie ${ySink.toFixed(2)} na żwirze ${yStand.toFixed(2)} przez żwir ${yFall.toFixed(2)}`);
+    assert(yFloat > 2.0, `lekki pierścień z pełnym sprzężeniem pływa: środek na ${yFloat.toFixed(2)}`);
+    assert(ySink < 1.0, `odsprzężony od płynu tonie jak w powietrzu: środek na ${ySink.toFixed(2)}`);
+    assert(yStand > 1.2, `odsprzężony od płynu dalej stoi na żwirze: środek na ${yStand.toFixed(2)}`);
+    assert(yFall < 1.0, `odsprzężony od sypkiego przelatuje przez żwir: środek na ${yFall.toFixed(2)}`);
+    // Raport kontaktów: zasypany na dnie — żwir naciska z góry (średnia normalna od sypkiego w dół).
+    const buried = decodeGroupContacts(await p.readContactReport(), buriedRing.group).granular;
+    assert(buried.count > 0 && buried.ny < -0.15, `zasypany pierścień: żwir powinien naciskać z góry: ${JSON.stringify(buried)}`);
+    // Woda dalej widzi odsprzężony pierścień jako ścianę — nie wchodzi do środka.
+    const poly = rb.slice(sinks.start, sinks.start + n).map((q) => q.pos);
+    const water = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0 && q.material === "water");
+    const inside = water.filter((q) => pointInPolygon(q.pos, poly)).length;
+    assert(inside <= 3, `woda w środku odsprzężonego pierścienia: ${inside}`);
+    const back = centerY(rb, restored.start);
+    assert(yMid > 0.8 && yMid < 2.6, `pierścień do przywrócenia powinien być w połowie wody: ${yMid.toFixed(2)}`);
+    assert(back > 2.0, `po przywróceniu sprzężenia pierścień wypływa: z ${yMid.toFixed(2)} na ${back.toFixed(2)}`);
+  }),
+
+  test("5.35 zdarzenia zerwania więzów: przeciążony zrywalny więz zgłasza swój indeks raz (i broken w kopii CPU), niezrywalny nic", async (p) => {
+    // Gra nie wiedziała, że więz pękł na GPU (owoc oderwany od łodygi zostawał w logice na roślinie,
+    // zapis z CPU mógł więz „wskrzesić"). Salina zbiera indeksy zerwanych więzów w pierścieniu.
+    setParams(p, { damping: 1, substeps: 4, worldBounds: [-30, -30, 30, 30] });
+    setGlobalForce(p, [0, -9.81]);
+    // Dwie nieruchome kotwice z ciężarkami: lewy więz miękki i zrywalny (próg 1%), prawy sztywny bez progu.
+    const pts = [
+      mkParticle([-2, 2], { isStatic: true, radius: 0.1 }),
+      mkParticle([-2, 1], { radius: 0.1, mass: 5 }),
+      mkParticle([2, 2], { isStatic: true, radius: 0.1 }),
+      mkParticle([2, 1], { radius: 0.1, mass: 5 }),
+    ];
+    const first = p.constraintCount;
+    spawnMesh(p, pts, [mkDistance(0, 1, 1, { compliance: 1e-2, breakThreshold: 0.01 }), mkDistance(2, 3, 1, { compliance: 1e-4 })]);
+    stepN(p, 60);
+    const ids = await p.readConstraintBreaks();
+    assert(ids.length === 1 && ids[0] === first, `zgłoszony powinien być tylko zrywalny więz #${first}: [${ids.join(", ")}]`);
+    const c = p.constraints[first]!;
+    assert(c.kind === "distance_constraint" && c.broken, "kopia CPU zerwanego więzu ma broken = true");
+    const rb = await p.readParticlesBack();
+    assert(rb[1]!.pos[1] < 0, `ciężarek na zerwanym więzie powinien spaść, y=${rb[1]!.pos[1].toFixed(2)}`);
+    assert(Math.abs(rb[3]!.pos[1] - 1) < 0.3, `ciężarek na niezrywalnym wisi, y=${rb[3]!.pos[1].toFixed(2)}`);
+    stepN(p, 10);
+    const again = await p.readConstraintBreaks();
+    assert(again.length === 0, `zerwanie zgłasza się raz: drugi odczyt [${again.join(", ")}]`);
+  }),
+
   // === Poziom 6 — queries (lupa/inspekcja) ===
   // Broni czterech osobnych bugów rozjazdu, które zerowały cały tor query:
   //  1. tagi unii Query w shaderach vs kanoniczny codec,
@@ -1903,7 +2525,7 @@ export const ALL_TESTS: UnitTest[] = [
     }
 
     const telemetry = p.lastTelemetry;
-    assert(telemetry !== null, "telemetry query nie zwróciło wyniku");
+    if (!telemetry) throw new Error("telemetry query nie zwróciło wyniku");
     assertApprox(telemetry.mpmParticles, 1, 0, "liczba MPM w telemetrii");
     assertApprox(telemetry.xpbdParticles, 1, 0, "liczba XPBD w telemetrii");
     assertApprox(telemetry.xpbdConstraints, 0, 0, "liczba constraintów w telemetrii");

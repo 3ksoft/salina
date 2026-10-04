@@ -39,6 +39,8 @@ fn applyZonesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
         if (f.enabled == 0u || f.affectMpm == 0u) { continue; }
         // MPM nie ma objectId — strefa przypięta do obiektu XPBD go nie dotyczy.
         if (f.objectId != 0u) { continue; }
+        // Strefa tylko dla wybranych materiałów MPM (maska, np. ssanie wody).
+        if (f.filterMaterials != 0u && (f.filterMaterials & (1u << min(pt.material, 31u))) == 0u) { continue; }
         if (f.field == ForceField_drive) {
             if (sdfInside(pt.pos, f.pos, f.rotation, f.shape, f.size)) {
                 pt.vel += driveDeltaV(pt.vel, f, state.dt);

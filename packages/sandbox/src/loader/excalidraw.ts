@@ -84,6 +84,7 @@ const spawnFluidBox = (
         // Ujemna temperatura zadana jako warunek początkowy oznacza lód w równowadze.
         // Woda chłodzona już podczas symulacji przechodzi przez plateau latentHeat.
         solidFraction: opts.type === "water" && (opts.temp ?? 20) < 0 ? 1 : 0,
+        idle: 0,
         material: opts.type,
       });
     }
@@ -126,6 +127,7 @@ const spawnFluidCircle = (
           temp: opts.temp ?? 20,
           J: 1,
           solidFraction: opts.type === "water" && (opts.temp ?? 20) < 0 ? 1 : 0,
+          idle: 0,
           material: opts.type,
         });
       }

@@ -386,13 +386,16 @@ export const DEFAULT_GAS_MATERIALS: Record<
     friction: 0,
   },
   steam: {
-    // Para wodna
+    // Para wodna. Ciśnienie jak metan: z pełnym rozprężaniem (gasExpansion 1) i bez podciśnienia
+    // para wypełniała otwartą przestrzeń jak próżnię — chmura rozlatywała się w sekundę na
+    // pojedyncze cząstki, za rzadkie, żeby skroplić się nawet zimne. Podciśnienie trzyma ją w kłębach;
+    // gorąca dalej rozpręża się od temperatury.
     phase: "gas",
-    gasExpansion: 1,
+    gasExpansion: 0.4,
     blend: 0.85,
-    bulkModulus: 40,      // Lekki gaz — nieco wyższy stiffness dla marginesu przy damp 0.995
+    bulkModulus: 60,      // Jak metan — wyższy stiffness, by nie rozdmuchiwała się przy damp 0.995
     gamma: 1.33,
-    negativePressureScale: 0.0,
+    negativePressureScale: 5.0,
     pressureMultMax: 2,
     density: 0.62,           // Gorąca, lekka para wodna
     conductivity: 0.02,

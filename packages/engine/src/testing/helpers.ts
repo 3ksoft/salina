@@ -61,6 +61,7 @@ export function mkMpmParticle(pos: [number, number], o: MpmParticleOpts = {}): S
     temp: o.temp ?? 20,
     J: o.J ?? 1,
     solidFraction: o.solidFraction ?? 0,
+    idle: 0,
   };
 }
 
@@ -344,6 +345,7 @@ export interface ForceOpts {
   objectId?: number;
   driveGain?: number;
   driveMaxAccel?: number;
+  filterMaterials?: number;
 }
 
 /** Ustawia pojedynczy slot force-zone w Simulation. */
@@ -363,6 +365,7 @@ export function setForce(p: Physics, slot: number, o: ForceOpts): void {
     objectId: o.objectId ?? 0,
     driveGain: o.driveGain ?? 0,
     driveMaxAccel: o.driveMaxAccel ?? 0,
+    filterMaterials: o.filterMaterials ?? 0,
   };
   p.markSimulationDirty();
 }

@@ -1,3 +1,44 @@
+// Raport kontaktów grupy krawędzi (Physics.setGroupContactReport) od MPM: `n` od MPM do ciała.
+// Sypkie od spodu liczy się jako podpora (słowo 6) i wchodzi do normalnej wszystkich kontaktów.
+// Płyn ma własne sumy (słowa 11–15): liczbę kontaktów, normalne — z nich gra ocenia zanurzenie
+// (woda tylko pod spodem: średnia normalna w górę, ciało całe w wodzie: znoszą się) — i prędkość
+// cząstek, czyli prąd wokół ciała. Sypkie tak samo liczbę i normalne (16–18): zasypanie, a w 19
+// sumę gęstości (lekkie trociny łatwiej rozgarnąć niż żwir). Gaz tylko jako flaga.
+fn reportMpmContact(g: u32, n: vec2<f32>, phase: u32, vel: vec2<f32>, density: f32) {
+    if (g == 0u || g > 255u || (xpbd_acc.contactReport[g >> 5u] & (1u << (g & 31u))) == 0u) { return; }
+    let k = g * CONTACT_WORDS;
+    var kind = CONTACT_MPM_FLUID;
+    if (phase == MaterialPhase_solid) {
+        kind = CONTACT_MPM_SOLID;
+        if (n.y > CONTACT_SUPPORT_NY) { atomicAdd(&xpbd_acc.groupContacts[k + 6u], 1u); }
+        // Sypkie jest powierzchnią jak każda inna (normalna do odbicia z wszystkich kontaktów).
+        atomicAdd(&xpbd_acc.groupContacts[k + 8u], bitcast<u32>(i32(round(n.x * CONTACT_NORMAL_SCALE))));
+        atomicAdd(&xpbd_acc.groupContacts[k + 9u], bitcast<u32>(i32(round(n.y * CONTACT_NORMAL_SCALE))));
+        atomicAdd(&xpbd_acc.groupContacts[k + 10u], 1u);
+        atomicAdd(&xpbd_acc.groupContacts[k + 16u], 1u);
+        atomicAdd(&xpbd_acc.groupContacts[k + 17u], bitcast<u32>(i32(round(n.x * CONTACT_NORMAL_SCALE))));
+        atomicAdd(&xpbd_acc.groupContacts[k + 18u], bitcast<u32>(i32(round(n.y * CONTACT_NORMAL_SCALE))));
+        atomicAdd(&xpbd_acc.groupContacts[k + 19u], u32(round(clamp(density, 0.0, 100.0) * CONTACT_DENSITY_SCALE)));
+    } else if (phase == MaterialPhase_gas) {
+        kind = CONTACT_MPM_GAS;
+    } else {
+        atomicAdd(&xpbd_acc.groupContacts[k + 11u], 1u);
+        atomicAdd(&xpbd_acc.groupContacts[k + 12u], bitcast<u32>(i32(round(n.x * CONTACT_NORMAL_SCALE))));
+        atomicAdd(&xpbd_acc.groupContacts[k + 13u], bitcast<u32>(i32(round(n.y * CONTACT_NORMAL_SCALE))));
+        let v = clamp(vel, vec2<f32>(-1000.0), vec2<f32>(1000.0));
+        atomicAdd(&xpbd_acc.groupContacts[k + 14u], bitcast<u32>(i32(round(v.x * CONTACT_VELOCITY_SCALE))));
+        atomicAdd(&xpbd_acc.groupContacts[k + 15u], bitcast<u32>(i32(round(v.y * CONTACT_VELOCITY_SCALE))));
+    }
+    atomicOr(&xpbd_acc.groupContacts[k + 7u], kind);
+}
+
+// Odsprzężenie grupy kolizji od MPM (Physics.setGroupMpmCoupling): (od płynu z gazem, od sypkiego),
+// 0 = pełna reakcja na bryłę, 1 = żadna.
+fn mpmDecoupling(g: u32) -> vec2<f32> {
+    if (g == 0u || g > 255u) { return vec2<f32>(0.0); }
+    return vec2<f32>(bitcast<f32>(xpbd_acc.groupMpmCoupling[g * 2u]), bitcast<f32>(xpbd_acc.groupMpmCoupling[g * 2u + 1u]));
+}
+
 @compute @workgroup_size(64)
 fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     let state = unpack_words_to_simulation_state(state_raw);
@@ -109,6 +150,12 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                     }
                 }
 
+                // Raport kontaktów: MPM w pasie, w którym siatka trzyma je przy krawędzi (~1.5 komórki
+                // poza zasięgiem kontaktu) — ciało leżące na żwirze podpiera głównie siatka, nie CCD.
+                if (dist < coll_r + 1.5 * state.mpm_dx && dist > 1e-5) {
+                    reportMpmContact(particleA.collisionGroupId, -d_vec / dist, mat.phase, pt.vel, mat.density);
+                }
+
                 // Zwykły kontakt rozwiązuje grid MPM (widzi go APIC C i J); tu zostaje tylko
                 // wymiana ciepła z krawędzią w zasięgu kontaktu.
                 if (dist >= coll_r || dist <= 1e-5) { continue; }
@@ -218,7 +265,10 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
 
         pt.vel += impulse * inv_mass_mpm;
 
-        let force_vec = -impulse / max(state.dt, 1e-6);
+        // Bryła odsprzężona od tej fazy (Physics.setGroupMpmCoupling) reakcji nie dostaje.
+        let decouple = mpmDecoupling(particleA.collisionGroupId);
+        let reaction_scale = 1.0 - select(decouple.x, decouple.y, mat.phase == MaterialPhase_solid);
+        let force_vec = -impulse * (reaction_scale / max(state.dt, 1e-6));
         let fA = force_vec * (1.0 - hit_t);
         let fB = force_vec * hit_t;
         if (hit_a < XPBD_ACCUMULATORS_FORCES_LEN) {

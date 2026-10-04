@@ -9,17 +9,48 @@
 // niżej niż obręcz, stała na obręczy z kulą w półce). Cząstka bryły staje na półce tylko, gdy
 // nad półką jest cała bryła: jej najniższy punkt (xpbd_acc.groupLow z początku iteracji). Bryła
 // okrakiem przelatuje w obie strony, ląduje dopiero ta, która półkę minęła.
-// Kopia z solveMeshCollisions: x = prędkość poślizgu, y = przyczepność μ, z = najmniejsza normalna.y,
-// w = 1 gdy włączony.
-fn groupTraction(g: u32) -> vec4<f32> {
-    if (g == 0u || g > 255u) { return vec4<f32>(0.0); }
-    let k = g * 4u;
-    return vec4<f32>(
+// Kopia z solveMeshCollisions: prędkość poślizgu, przyczepność μ, najmniejsza normalna.y podłoża
+// z napędem, flaga, limit przyspieszenia stopy (0 = bez), najmniejsza normalna.y zbocza z samym tarciem,
+// hamowanie przy nadmiernej prędkości w zadanym kierunku (0 = jak accel).
+struct Foot { speed: f32, grip: f32, minNy: f32, on: f32, accel: f32, slopeNy: f32, brake: f32 }
+
+fn groupFoot(g: u32) -> Foot {
+    if (g == 0u || g > 255u) { return Foot(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0); }
+    let k = g * 8u;
+    return Foot(
         bitcast<f32>(xpbd_acc.groupTraction[k]),
         bitcast<f32>(xpbd_acc.groupTraction[k + 1u]),
         bitcast<f32>(xpbd_acc.groupTraction[k + 2u]),
         bitcast<f32>(xpbd_acc.groupTraction[k + 3u]),
+        bitcast<f32>(xpbd_acc.groupTraction[k + 4u]),
+        bitcast<f32>(xpbd_acc.groupTraction[k + 5u]),
+        bitcast<f32>(xpbd_acc.groupTraction[k + 6u]),
     );
+}
+
+// Kopia z solveMeshCollisions: jadąc w zadanym kierunku szybciej niż zadano, stopa hamuje najwyżej
+// `brake`, w pozostałych przypadkach `accel` (0 = bez limitu).
+fn footAccelLimit(f: Foot, along: f32, goal: f32) -> f32 {
+    if (f.brake > 0.0 && along * goal > 0.0 && abs(along) > abs(goal)) { return f.brake; }
+    return f.accel;
+}
+
+// Kopia z solveMeshCollisions: raport kontaktów grupy, `n` od powierzchni do ciała.
+fn reportContact(g: u32, n: vec2<f32>, kind: u32) {
+    if (g == 0u || g > 255u || (xpbd_acc.contactReport[g >> 5u] & (1u << (g & 31u))) == 0u) { return; }
+    let k = g * CONTACT_WORDS;
+    atomicAdd(&xpbd_acc.groupContacts[k + 8u], bitcast<u32>(i32(round(n.x * CONTACT_NORMAL_SCALE))));
+    atomicAdd(&xpbd_acc.groupContacts[k + 9u], bitcast<u32>(i32(round(n.y * CONTACT_NORMAL_SCALE))));
+    atomicAdd(&xpbd_acc.groupContacts[k + 10u], 1u);
+    if (n.y > CONTACT_SUPPORT_NY) {
+        atomicAdd(&xpbd_acc.groupContacts[k], bitcast<u32>(i32(round(n.x * CONTACT_NORMAL_SCALE))));
+        atomicAdd(&xpbd_acc.groupContacts[k + 1u], bitcast<u32>(i32(round(n.y * CONTACT_NORMAL_SCALE))));
+        atomicAdd(&xpbd_acc.groupContacts[k + 2u], 1u);
+    }
+    if (n.x > 0.5) { atomicAdd(&xpbd_acc.groupContacts[k + 3u], 1u); }
+    if (n.x < -0.5) { atomicAdd(&xpbd_acc.groupContacts[k + 4u], 1u); }
+    if (n.y < -0.5) { atomicAdd(&xpbd_acc.groupContacts[k + 5u], 1u); }
+    atomicOr(&xpbd_acc.groupContacts[k + 7u], kind);
 }
 
 @compute @workgroup_size(64)
@@ -33,7 +64,7 @@ fn solveColliders(@builtin(global_invocation_id) id: vec3<u32>) {
     let members = select(0u, atomicLoad(&xpbd_acc.groupCount[g]), g != 0u);
     let body_x = f32(bitcast<i32>(atomicLoad(&xpbd_acc.groupSum[g].x))) / (GROUP_CENTROID_SCALE * f32(max(members, 1u)));
     let body_low = GROUP_LOW_OFFSET - f32(atomicLoad(&xpbd_acc.groupLow[g])) / GROUP_CENTROID_SCALE;
-    let foot = groupTraction(pi.collisionGroupId);
+    let foot = groupFoot(pi.collisionGroupId);
     // Grupa schodząca z półki (Physics.setGroupDropThrough) przelatuje przez wszystkie półki.
     let dropThrough = g != 0u && (xpbd_acc.dropThrough[g >> 5u] & (1u << (g & 31u))) != 0u;
     var moved = false;
@@ -60,17 +91,28 @@ fn solveColliders(@builtin(global_invocation_id) id: vec3<u32>) {
             n = s.yz;
         }
         if (depth <= 0.0) { continue; }
+        reportContact(pi.collisionGroupId, n, CONTACT_COLLIDER);
         pi.pos += n * depth;
         let tang = vec2<f32>(n.y, -n.x);
         var mu = sqrt(max(pi.friction * c.friction, 0.0)) * simulation.params.contactFriction;
         // Poślizg względem powierzchni kolidera (pas taśmociągu jedzie wzdłuż stycznej).
-        var slipGoal = c.surfaceSpeed * simulation.params.dt;
-        if (foot.w > 0.5 && n.y >= foot.z) {
-            mu = foot.y;
-            slipGoal += foot.x * simulation.params.dt;
+        let surface = c.surfaceSpeed * simulation.params.dt;
+        var slipGoal = surface;
+        var limit = mu * depth;
+        if (foot.on > 0.5 && n.y >= min(foot.minNy, foot.slopeNy)) {
+            mu = foot.grip;
+            limit = mu * depth;
+            // Napęd tylko na podłożu; stromiej samo tarcie stopy. Noga ma skończoną siłę (jak
+            // w solveMeshCollisions): poślizg zmienia się najwyżej o accel·dt na substep.
+            if (n.y >= foot.minNy) { slipGoal += foot.speed * simulation.params.dt; }
+            let accel = footAccelLimit(foot, dot(pi.pos - pi.prevPos, tang) - surface, slipGoal - surface);
+            if (accel > 0.0) {
+                let dt = simulation.params.dt;
+                limit = min(limit, accel * dt * dt / f32(max(simulation.params.collisionIterations, 1u)));
+            }
         }
         let slip = dot(pi.pos - pi.prevPos, tang) - slipGoal;
-        pi.pos -= tang * clamp(slip, -mu * depth, mu * depth);
+        pi.pos -= tang * clamp(slip, -limit, limit);
         moved = true;
     }
     if (moved) { particles[i] = pack_particle(pi); }

@@ -122,7 +122,12 @@ fn react_condensation(
         (*pt).material = MpmType_water;
         (*pt).solidFraction = 0.0;
         (*pt).temp += 10.0;
-        (*pt).J = 0.8;
+        // Kropla zaczyna bez ciśnienia i bez afinicznego pola prędkości gazu (rozprężanie pary).
+        // Dawne J = 0.8 to 20% ściśnięcia wody — przy gamma 7 ciśnienie ~3.8·bulk wybijało świeżą
+        // kroplę i wodę wokół z prędkością 10–90 wu/s (test 2.22).
+        (*pt).J = 1.0;
+        (*pt).C0 = vec2<f32>(0.0);
+        (*pt).C1 = vec2<f32>(0.0);
     }
 }
 

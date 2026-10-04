@@ -1,3 +1,10 @@
+// Zerwanie więzu (materiałowe) — indeks do pierścienia zdarzeń, który Physics zbiera co klatkę
+// (takeConstraintBreaks). Nadmiar ponad pojemność w jednej klatce przepada.
+fn reportBreak(i: u32) {
+    let slot = atomicAdd(&constraintBreaks.cursor, 1u);
+    if (slot < CONSTRAINT_BREAKS_IDS_LEN) { constraintBreaks.ids[slot] = i; }
+}
+
 @compute @workgroup_size(64)
 fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
     let state = unpack_words_to_simulation_state(state_raw);
@@ -73,6 +80,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
                               - select(fracture.w * fractureStepDt(), 0.0, overload > 0.0), 0.0, 1.0);
             if (bc.damage >= 1.0) {
                 bc.broken = 1u;
+                reportBreak(i);
             } else if (abs(diff) > eff_thresh * matScales.z) {
                 bc.restValue += diff * matScales.w * simulation.params.dt;
             }
@@ -126,6 +134,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
                               - select(fracture.w * fractureStepDt(), 0.0, overload > 0.0 || propagated > 0.0), 0.0, 1.0);
             if (ac.damage >= 1.0) {
                 ac.broken = 1u;
+                reportBreak(i);
             } else if (abs(C_val) * inv_orig > eff_thresh * matScales.z) {
                 ac.restValue += C_val * matScales.w * simulation.params.dt;
             }
@@ -196,6 +205,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
                               - select(fracture.w * fractureStepDt(), 0.0, overload > 0.0), 0.0, 1.0);
             if (dc.damage >= 1.0) {
                 dc.broken = 1u;
+                reportBreak(i);
                 constraints[i] = pack_constraint_from_distance_constraint(dc);
                 pA.damage = 255u;
                 pB.damage = 255u;

@@ -25,6 +25,9 @@ export const $ = scope({
     oxygen: "au32",
     methane: "au32",
     co: "au32",
+    // Masa sypkiego MPM w węźle (część `mass`) — reakcję na bryłę dzieli się na płyn i sypkie
+    // (Physics.setGroupMpmCoupling).
+    granular: "au32",
   },
 
   none: {
@@ -212,7 +215,11 @@ export const $ = scope({
   // cząstka na GPU z jej bieżącej prędkości, więc nadaje się do sterowania postacią: regulator
   // na CPU widzi stan z opóźnieniem readbacku (pod obciążeniem GPU nawet kilkadziesiąt kroków)
   // i przy takim opóźnieniu wpada w oscylacje. Tempo: driveGain, limit: driveMaxAccel.
-  ForceField: "'cone' | 'drive' | 'force' | 'gravity' | 'radial' | 'vortex'",
+  // spin: serwo OBROTU obiektu (tylko strefa przypięta, objectId > 0) wokół jego środka masy —
+  // `force.x` to docelowa prędkość kątowa (rad/s, + = przeciwnie do zegara). Prędkość styczna
+  // cząstki względem środka dąży do ω·r (driveGain, driveMaxAccel), bez siły wypadkowej — silnik
+  // koła: kręci bryłą, a tarcie o podłoże ją toczy. Środek liczy accumulateGroupMotion.
+  ForceField: "'cone' | 'drive' | 'force' | 'gravity' | 'radial' | 'spin' | 'vortex'",
 
   Force: {
     "...": "Sdf",
@@ -229,10 +236,13 @@ export const $ = scope({
     // (strefa „przypięta" do obiektu: postać, silnik rakiety — nie rusza podłoża pod nim).
     // MPM nie ma objectId, więc strefa z objectId > 0 go pomija.
     objectId: "u32 = 0",
-    // Tylko field=drive: Δv = (v_cel − v)·(1 − e^(−driveGain·dt)) na substep (1/s),
-    // |Δv| ≤ driveMaxAccel·dt (wu/s², 0 = bez limitu).
+    // Tylko field=drive i spin: Δv = (v_cel − v)·(1 − e^(−driveGain·dt)) na substep (1/s),
+    // |Δv| ≤ driveMaxAccel·dt (wu/s², 0 = bez limitu; przy spin — styczne przyspieszenie cząstki).
     driveGain: "f32 = 0",
     driveMaxAccel: "f32 = 0",
+    // Tylko cząstki MPM tych materiałów: maska bitów 1 << MpmType, 0 = każdy — np. ssanie węża
+    // tylko wody (żwiru nie ciągnie) albo pług tylko dla sypkich.
+    filterMaterials: "u32 = 0",
   },
 
   MeshFace: {
@@ -382,6 +392,8 @@ export const $ = scope({
     temp: "f32 = 20",
     J: "f32 = 1",
     solidFraction: "f32 = 0",
+    // Ile sekund cząstka jest samotna (mało MPM wokół) — po mpmIsolatedLifetime znika (mpmG2p).
+    idle: "f32 = 0",
   },
 
   SimulationParams: {
@@ -395,6 +407,18 @@ export const $ = scope({
     // Siła ruchów termicznych gazu (losowy kop prędkości ∝ √T na substep, w wu/s·√s). Skala świata:
     // gra w mniejszej skali niż sandbox (wu = mniej metrów) potrzebuje proporcjonalnie mniejszej.
     mpmGasJitter: "f32",
+    // Stygnięcie MPM do otoczenia (prawo Newtona): temperatura dąży do mpmAmbientTemp (°C) w tempie
+    // mpmAmbientCooling / (gęstość · ciepło właściwe) na sekundę — lekka para traci ciepło szybciej
+    // niż woda, lawa wolno. 0 = wyłączone: ciepło tylko krąży między cząstkami i bryłami, więc para
+    // zamknięta w jaskini nigdy nie stygnie ani się nie skrapla.
+    mpmAmbientTemp: "f32",
+    mpmAmbientCooling: "f32",
+    // Sprzątanie samotnych cząstek: płyn albo sypkie, wokół którego upakowanie INNYCH cząstek MPM
+    // (ich masa w jądrze 3×3 / pole komórki · gęstość; jeden sąsiad to ~0.015–0.03) jest poniżej
+    // mpmIsolatedPacking, znika po mpmIsolatedLifetime s samotności — pojedyncze krople i ziarna
+    // zostawały na ziemi na zawsze. Gaz pomija. 0 = wyłączone.
+    mpmIsolatedLifetime: "f32",
+    mpmIsolatedPacking: "f32",
     mpmFluidDiffusion: "f32",
     jMin: "f32",
     jMax: "f32",
@@ -557,6 +581,12 @@ export const $ = scope({
     // w fixed-point — 0 po czyszczeniu znaczy „brak". Półki (Collider.oneWay) łapią bryłę dopiero,
     // gdy cała jest nad nimi. Liczone raz na substep, razem z groupSum.
     groupLow: "au32[] == 256",
+    // Ruch brył pod polem „spin": Σ m (fixed-point GROUP_MOTION_SCALE), Σ m·pozycja i Σ m·prędkość
+    // per grupa kolizji, tylko dla obiektów z włączoną strefą spin. accumulateGroupMotion przed
+    // applyZonesXpbd, co substep od nowa.
+    groupMotionMass: "au32[] == 256",
+    groupMotionPos: "AtomicVec2i[] == 256",
+    groupMotionVel: "AtomicVec2i[] == 256",
     // Bitmapa par grup kolizji (min·256+max), w których jakaś cząstka jednej dynamicznej bryły
     // siedzi w drugiej. Kontakt dwustronny takiej pary milknie w obie strony (inaczej trzyma
     // bryłę w środku pustej jak worek), rozplątuje ją resolvePenetrations. Co substep od nowa.
@@ -566,12 +596,28 @@ export const $ = scope({
     // cząstka (teren) rozplątuje się tylko z ruchomą bryłą, więc resolvePenetrations przegląda dla
     // niej tylko takie komórki (tysiące cząstek terenu skanowały po 5×5 komórek krawędzi terenu).
     dynamicCells: `au32[] == ${ENGINE.COLLISION_GRID_SIZE / 32}`,
-    // --- Trwałe (czyszczenie akumulatorów na początku substepu omija PIĘĆ ostatnich pól) ---
-    // Napęd w kontakcie per grupa kolizji (Physics.setGroupTraction), po 4 słowa (f32 przez
+    // --- Trwałe (czyszczenie akumulatorów na początku substepu omija SIEDEM ostatnich pól) ---
+    // Raport kontaktów grupy kolizji (Physics.setGroupContactReport, bit w contactReport) — zbierany
+    // przez cały krok (Physics czyści go na początku kroku, nie substepu); gra czyta go z lustrem.
+    // Po 20 słów na grupę (CONTACT_* w shaderach): Σ n.x, Σ n.y (i32 · CONTACT_NORMAL_SCALE) i liczba
+    // kontaktów podporowych (normalna od powierzchni do ciała, n.y > CONTACT_SUPPORT_NY), liczby
+    // kontaktów z lewej (n.x > 0.5), z prawej (n.x < −0.5) i od sufitu (n.y < −0.5), podpór z sypkiego
+    // MPM, flagi (teren, bryła, kolider, MPM sypkie/płyn/gaz), Σ n.x, Σ n.y i liczba WSZYSTKICH
+    // kontaktów (każdy kierunek, z sypkim MPM — np. odbicie od ściany czy sufitu), liczba kontaktów
+    // z płynem MPM, Σ n.x, Σ n.y od płynu do ciała (zanurzenie: pełne = normalne się znoszą), Σ v.x,
+    // Σ v.y płynu (i32 · CONTACT_VELOCITY_SCALE — prąd wokół ciała), liczba kontaktów z sypkim MPM,
+    // Σ n.x, Σ n.y od sypkiego do ciała (zasypanie: żwir dookoła = normalne się znoszą) i Σ gęstości
+    // sypkiego (· CONTACT_DENSITY_SCALE — lekkie trociny czy ciężki żwir).
+    groupContacts: "au32[] == 5120",
+    contactReport: "u32[] == 8",
+    // Napęd w kontakcie per grupa kolizji (Physics.setGroupTraction), po 8 słów (f32 przez
     // bitcast): prędkość poślizgu wzdłuż stycznej (wu/s, + = w prawo po podłodze), przyczepność μ,
-    // najmniejsza normalna.y podłoża, flaga (1 = włączony). Kontakt cząstki takiej grupy z podłożem
-    // ściąga względną prędkość styczną do zadanej zamiast do zera — chód postaci jako tarcie stopy.
-    groupTraction: "u32[] == 1024",
+    // najmniejsza normalna.y podłoża, flaga (1 = włączony), limit przyspieszenia stopy (wu/s²,
+    // 0 = bez), najmniejsza normalna.y zbocza z samym tarciem stopy (≥ minNy = brak), hamowanie
+    // przy nadmiernej prędkości w zadanym kierunku (wu/s², 0 = jak limit przyspieszenia), 1 wolne.
+    // Kontakt cząstki takiej grupy z podłożem ściąga względną prędkość styczną do zadanej zamiast
+    // do zera — chód postaci jako tarcie stopy.
+    groupTraction: "u32[] == 2048",
     // Grupy-duchy (bit g): kolidują tylko z nieruchomymi (teren), nie z ruchomymi bryłami ani
     // z MPM — np. przedmiot niesiony przez postać. Pisze CPU (Physics.setGroupGhost).
     collisionGhost: "u32[] == 8",
@@ -581,10 +627,16 @@ export const $ = scope({
     // Pary grup kolizji, które się nie zderzają (bit min·256+max): pisze CPU
     // (Physics.setGroupsCollide), czytają solveMeshCollisions i resolvePenetrations.
     collisionFilter: "u32[] == 2048",
+    // Odsprzężenie grupy kolizji od MPM (Physics.setGroupMpmCoupling), po 2 słowa (f32 przez bitcast):
+    // od płynu (z gazem) i od sypkiego. 0 = pełna reakcja (domyślnie), 1 = bryła nie czuje tej fazy —
+    // MPM dalej widzi ją jako ścianę (wypiera, chlapie), ale siła nie wraca do bryły. Postać pływa
+    // według gry zamiast zawyżonego wyporu siatki, a na żwirze dalej stoi.
+    groupMpmCoupling: "u32[] == 512",
     // Grupy kolizji (do 4 × u8), z których brył cząstka właśnie wychodzi — zapisuje
     // resolvePenetrations w iteracji kolizji, czyta solveMeshCollisions (pomija te pary).
     // MUSI zostać ostatnim polem: resolvePenetrations pamięta wyjście z bryły między substepami.
-    // (groupTraction, collisionGhost, dropThrough i collisionFilter tuż przed nim — XPBD_ACC_PERSISTENT_OFFSET w Physics.)
+    // (groupContacts, contactReport, groupTraction, collisionGhost, dropThrough, collisionFilter
+    // i groupMpmCoupling tuż przed nim — XPBD_ACC_PERSISTENT_OFFSET w Physics.)
     inside: `u32[] == ${ENGINE.MAX_PARTICLES}`,
   },
 
@@ -614,6 +666,14 @@ export const $ = scope({
     cursor: "au32",
     impacts: "AudioImpact[] == 32",
   },
+
+  // Zerwane więzy (materiałowo, w solveConstraints) od ostatniego odczytu: GPU dopisuje indeks pod
+  // atomowym kursorem (nadmiar ponad pojemność przepada), Physics kopiuje i czyści co klatkę, gdy
+  // gra włączy zdarzenia (Physics.constraintBreakEvents, takeConstraintBreaks).
+  ConstraintBreaks: {
+    cursor: "au32",
+    ids: "u32[] == 256",
+  },
 });
 
 export const schema = $.export();
@@ -627,6 +687,10 @@ export const SimulationParamsDefaults = {
   mpmGasDamping: 0.995,
   mpmDrag: 10,
   mpmGasJitter: 2.5,
+  mpmAmbientTemp: 20,
+  mpmAmbientCooling: 0,
+  mpmIsolatedLifetime: 0,
+  mpmIsolatedPacking: 0.01,
   mpmFluidDiffusion: 0,
   jMin: 0.1,
   jMax: 2,
@@ -649,7 +713,7 @@ export const SimulationParamsDefaults = {
   depenetrationSpeed: 5,
   maxParticleRadius: 0.5,
   contactFriction: 1,
-} satisfies typeof $.SimulationParams.infer;
+} satisfies typeof schema.SimulationParams.infer;
 
 export const SimulationStateDefaults = {
   worldBounds: [0, 0, 0, 0] as [number, number, number, number],
@@ -667,4 +731,4 @@ export const SimulationStateDefaults = {
   mpmParticleCount: 0,
   collectSpatialStats: 0,
   dt: 0,
-} satisfies typeof $.SimulationState.infer;
+} satisfies typeof schema.SimulationState.infer;

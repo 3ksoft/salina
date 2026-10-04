@@ -48,6 +48,7 @@ export const PHYSICS_BUFFERS = {
   spawnRequest: { group: 3, type: "SpawnRequest" },
   audioSignals: { group: 3, type: "AudioSignals" },
   sensors: { group: 3, type: "Sensor", count: ENGINE.MAX_SENSORS },
+  constraintBreaks: { group: 3, type: "ConstraintBreaks" },
 } as const satisfies Record<string, PhysicsBufferSpec>;
 
 export interface PhysicsBufferSpec {
@@ -67,7 +68,7 @@ export type PhysicsBufferName = keyof typeof PHYSICS_BUFFERS;
 export const PHYSICS_PROGRAMS = {
   integrate: ["simulation", "state_raw", "spatials", "particles", "particles_snap", "xpbd_acc", "audioSignals"],
   countConstraintRefs: ["constraints", "xpbd_acc", "structural_degree"],
-  solveConstraints: ["simulation", "state_raw", "spatials", "particles", "constraints", "constraint_order"],
+  solveConstraints: ["simulation", "state_raw", "spatials", "particles", "constraints", "constraint_order", "constraintBreaks"],
   applyZonesXpbd: ["simulation", "state_raw", "spatials", "particles", "xpbd_acc"],
   solveXpbdHeatConduction: ["simulation", "state_raw", "spatials", "particles", "constraints", "xpbd_acc"],
   solveMpmXpbdCollisions: ["simulation", "state_raw", "spatials", "particles", "constraints", "xpbd_acc", "mpm_particles"],
@@ -89,6 +90,7 @@ export const PHYSICS_PROGRAMS = {
   scatterGridSnap: ["spatials", "spatial_sort"],
   finalizeGridSnapRadix: ["spatials", "xpbd_alloc", "spatial_sort"],
   accumulateGroupCentroids: ["particles_snap", "xpbd_acc"],
+  accumulateGroupMotion: ["simulation", "state_raw", "particles", "xpbd_acc"],
   resolvePenetrations: ["simulation", "state_raw", "spatials", "particles", "particles_snap", "constraints", "xpbd_acc"],
   solveMeshCollisions: ["simulation", "state_raw", "spatials", "particles", "particles_snap", "constraints", "xpbd_acc", "audioSignals"],
   solveColliders: ["simulation", "state_raw", "particles", "xpbd_acc"],

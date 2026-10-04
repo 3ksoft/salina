@@ -47,15 +47,16 @@ const SMB_rubber: u32 = 42u;
 const SMB_solid: u32 = 43u;
 const SMB_spawn_mesh_object: u32 = 44u;
 const SMB_spawn_mpm: u32 = 45u;
-const SMB_splinter: u32 = 46u;
-const SMB_steam: u32 = 47u;
-const SMB_styrofoam: u32 = 48u;
-const SMB_telemetry_result: u32 = 49u;
-const SMB_vortex: u32 = 50u;
-const SMB_water: u32 = 51u;
-const SMB_wood: u32 = 52u;
-const SMB_xpbd: u32 = 53u;
-const SMB_xpbd_result: u32 = 54u;
+const SMB_spin: u32 = 46u;
+const SMB_splinter: u32 = 47u;
+const SMB_steam: u32 = 48u;
+const SMB_styrofoam: u32 = 49u;
+const SMB_telemetry_result: u32 = 50u;
+const SMB_vortex: u32 = 51u;
+const SMB_water: u32 = 52u;
+const SMB_wood: u32 = 53u;
+const SMB_xpbd: u32 = 54u;
+const SMB_xpbd_result: u32 = 55u;
 
 alias QueryTag = u32;
 const QueryTag_none: QueryTag = 0u;
@@ -185,6 +186,7 @@ struct MpmGridNode {
 	oxygen: atomic<u32>,
 	methane: atomic<u32>,
 	co: atomic<u32>,
+	granular: atomic<u32>,
 };
 
 
@@ -398,7 +400,8 @@ const ForceField_drive: ForceField = 1u;
 const ForceField_force: ForceField = 2u;
 const ForceField_gravity: ForceField = 3u;
 const ForceField_radial: ForceField = 4u;
-const ForceField_vortex: ForceField = 5u;
+const ForceField_spin: ForceField = 5u;
+const ForceField_vortex: ForceField = 6u;
 
 alias ForceKind = u32;
 const ForceKind_force: ForceKind = 0u;
@@ -415,6 +418,7 @@ struct Force {
 	objectId: u32,
 	driveGain: f32,
 	driveMaxAccel: f32,
+	filterMaterials: u32,
 	kind: ForceKind,
 	field: ForceField,
 	shape: SdfShape,
@@ -489,12 +493,18 @@ struct XpbdAccumulators {
 	groupSum: array<AtomicVec2i, 256>,
 	groupCount: array<atomic<u32>, 256>,
 	groupLow: array<atomic<u32>, 256>,
+	groupMotionMass: array<atomic<u32>, 256>,
+	groupMotionPos: array<AtomicVec2i, 256>,
+	groupMotionVel: array<AtomicVec2i, 256>,
 	tangled: array<atomic<u32>, 2048>,
 	dynamicCells: array<atomic<u32>, 128>,
-	groupTraction: array<u32, 1024>,
+	groupContacts: array<atomic<u32>, 5120>,
+	contactReport: array<u32, 8>,
+	groupTraction: array<u32, 2048>,
 	collisionGhost: array<u32, 8>,
 	dropThrough: array<u32, 8>,
 	collisionFilter: array<u32, 2048>,
+	groupMpmCoupling: array<u32, 512>,
 	inside: array<u32, 32768>,
 };
 
@@ -504,12 +514,18 @@ const XPBD_ACCUMULATORS_THERMAL_LEN: u32 = 32768u;
 const XPBD_ACCUMULATORS_GROUPSUM_LEN: u32 = 256u;
 const XPBD_ACCUMULATORS_GROUPCOUNT_LEN: u32 = 256u;
 const XPBD_ACCUMULATORS_GROUPLOW_LEN: u32 = 256u;
+const XPBD_ACCUMULATORS_GROUPMOTIONMASS_LEN: u32 = 256u;
+const XPBD_ACCUMULATORS_GROUPMOTIONPOS_LEN: u32 = 256u;
+const XPBD_ACCUMULATORS_GROUPMOTIONVEL_LEN: u32 = 256u;
 const XPBD_ACCUMULATORS_TANGLED_LEN: u32 = 2048u;
 const XPBD_ACCUMULATORS_DYNAMICCELLS_LEN: u32 = 128u;
-const XPBD_ACCUMULATORS_GROUPTRACTION_LEN: u32 = 1024u;
+const XPBD_ACCUMULATORS_GROUPCONTACTS_LEN: u32 = 5120u;
+const XPBD_ACCUMULATORS_CONTACTREPORT_LEN: u32 = 8u;
+const XPBD_ACCUMULATORS_GROUPTRACTION_LEN: u32 = 2048u;
 const XPBD_ACCUMULATORS_COLLISIONGHOST_LEN: u32 = 8u;
 const XPBD_ACCUMULATORS_DROPTHROUGH_LEN: u32 = 8u;
 const XPBD_ACCUMULATORS_COLLISIONFILTER_LEN: u32 = 2048u;
+const XPBD_ACCUMULATORS_GROUPMPMCOUPLING_LEN: u32 = 512u;
 const XPBD_ACCUMULATORS_INSIDE_LEN: u32 = 32768u;
 
 struct XpbdWorkspace {
@@ -619,6 +635,7 @@ struct MpmParticle {
 	temp: f32,
 	J: f32,
 	solidFraction: f32,
+	idle: f32,
 	kind: MpmParticleKind,
 	material: MpmType,
 };
@@ -640,6 +657,10 @@ struct SimulationParams {
 	mpmGasDamping: f32,
 	mpmDrag: f32,
 	mpmGasJitter: f32,
+	mpmAmbientTemp: f32,
+	mpmAmbientCooling: f32,
+	mpmIsolatedLifetime: f32,
+	mpmIsolatedPacking: f32,
 	mpmFluidDiffusion: f32,
 	jMin: f32,
 	jMax: f32,
@@ -790,7 +811,7 @@ const SPAWN_MPM_ITEMS_LEN: u32 = 512u;
 
 alias SpawnRequest = array<u32, 16388>;
 
-alias Query = array<u32, 160>;
+alias Query = array<u32, 176>;
 
 struct Spatials {
 	collision_grid: array<atomic<u32>, 4096>,
@@ -850,4 +871,11 @@ struct AudioSignals {
 };
 
 const AUDIO_SIGNALS_IMPACTS_LEN: u32 = 32u;
+
+struct ConstraintBreaks {
+	cursor: atomic<u32>,
+	ids: array<u32, 256>,
+};
+
+const CONSTRAINT_BREAKS_IDS_LEN: u32 = 256u;
 

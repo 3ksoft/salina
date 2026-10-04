@@ -75,6 +75,30 @@ const HINTS: Record<string, Hint> = {
     step: 0.1,
     description: "Thermal jitter of gas particles (random velocity kick ∝ √T per substep); scale with world size",
   }),
+  mpmAmbientTemp: f32("MPM", {
+    min: -100,
+    max: 200,
+    step: 1,
+    description: "Ambient temperature (°C) that MPM relaxes to when ambient cooling is on",
+  }),
+  mpmAmbientCooling: f32("MPM", {
+    min: 0,
+    max: 5,
+    step: 0.05,
+    description: "Newton cooling to ambient: rate = value / (density × specific heat) per second; 0 = off (steam never cools on its own)",
+  }),
+  mpmIsolatedLifetime: f32("MPM", {
+    min: 0,
+    max: 30,
+    step: 0.5,
+    description: "Seconds a lone fluid or granular particle (local packing below mpmIsolatedPacking) survives before it is removed; 0 = never",
+  }),
+  mpmIsolatedPacking: f32("MPM", {
+    min: 0,
+    max: 1,
+    step: 0.01,
+    description: "Packing of OTHER MPM particles around a particle (3×3 kernel mass minus its own / cell area · density; one neighbour ≈ 0.015–0.03) below which it counts as isolated",
+  }),
   mpmFluidDiffusion: f32("MPM", {
     min: 0,
     max: 2,

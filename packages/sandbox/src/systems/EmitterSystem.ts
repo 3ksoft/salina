@@ -37,6 +37,7 @@ export class EmitterSystem extends BaseSystem {
           material: e.emitter.material,
           J: 1,
           solidFraction: 0,
+          idle: 0,
           temp: e.emitter.temp ?? 20,
         });
       }

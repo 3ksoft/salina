@@ -93,17 +93,106 @@ const createDefaultSimulation = (): S.Simulation => {
 
 /** UV tekstury bryły względem rogu bboxa (patrz ENGINE.PARTICLE_FLAG_UV). Stała skala w
  * świecie — wzór ma tę samą gęstość na każdej bryle i jedzie razem z nią. */
-/** Początek trwałych pól XpbdAccumulators (groupTraction, collisionGhost, dropThrough, collisionFilter, inside) — ostatnich w strukturze. */
+/** Początek trwałych pól XpbdAccumulators (groupContacts, contactReport, groupTraction, collisionGhost,
+ * dropThrough, collisionFilter, groupMpmCoupling, inside) — ostatnich w strukturze. */
 const XPBD_ACC_PERSISTENT_OFFSET =
   S.SIZEOF_XpbdAccumulators -
-  (S.XPBD_ACCUMULATORS_GROUPTRACTION_LEN +
+  (S.XPBD_ACCUMULATORS_GROUPCONTACTS_LEN +
+    S.XPBD_ACCUMULATORS_CONTACTREPORT_LEN +
+    S.XPBD_ACCUMULATORS_GROUPTRACTION_LEN +
     S.XPBD_ACCUMULATORS_COLLISIONGHOST_LEN +
     S.XPBD_ACCUMULATORS_DROPTHROUGH_LEN +
     S.XPBD_ACCUMULATORS_COLLISIONFILTER_LEN +
+    S.XPBD_ACCUMULATORS_GROUPMPMCOUPLING_LEN +
     S.XPBD_ACCUMULATORS_INSIDE_LEN) *
     Uint32Array.BYTES_PER_ELEMENT;
-/** groupTraction otwiera trwałe pola, za nim collisionGhost, dropThrough i collisionFilter. */
-const TRACTION_OFFSET = XPBD_ACC_PERSISTENT_OFFSET;
+/** groupContacts otwiera trwałe pola (czyszczony co krok), za nim contactReport, groupTraction,
+ * collisionGhost, dropThrough i collisionFilter. */
+const CONTACTS_OFFSET = XPBD_ACC_PERSISTENT_OFFSET;
+const CONTACTS_BYTES = S.XPBD_ACCUMULATORS_GROUPCONTACTS_LEN * Uint32Array.BYTES_PER_ELEMENT;
+const REPORT_OFFSET = CONTACTS_OFFSET + CONTACTS_BYTES;
+const TRACTION_OFFSET = REPORT_OFFSET + S.XPBD_ACCUMULATORS_CONTACTREPORT_LEN * Uint32Array.BYTES_PER_ELEMENT;
+/** Słowa raportu kontaktów na grupę (256 grup) — patrz GroupContacts / decodeGroupContacts. */
+export const CONTACT_WORDS = S.XPBD_ACCUMULATORS_GROUPCONTACTS_LEN / 256;
+/** Skala fixed-point sum normalnych w raporcie kontaktów (CONTACT_NORMAL_SCALE w shaderach). */
+const CONTACT_NORMAL_SCALE = 1024;
+/** Skala fixed-point sum prędkości płynu w raporcie kontaktów (CONTACT_VELOCITY_SCALE w shaderach). */
+const CONTACT_VELOCITY_SCALE = 256;
+/** Skala fixed-point sumy gęstości sypkiego w raporcie kontaktów (CONTACT_DENSITY_SCALE w shaderach). */
+const CONTACT_DENSITY_SCALE = 64;
+/** Flagi raportu kontaktów (słowo 7): z czym grupa się stykała w kroku. */
+export const CONTACT_FLAGS = { static: 1, dynamic: 2, collider: 4, mpmSolid: 8, mpmFluid: 16, mpmGas: 32 } as const;
+
+/** Kontakty grupy w jednym kroku: podpora (średnia normalna od powierzchni do ciała z n.y >
+ * CONTACT_SUPPORT_NY i liczba takich kontaktów), boki, sufit, podpora z sypkiego MPM, flagi,
+ * średnia normalna wszystkich kontaktów (każdy kierunek — ściana, sufit, róg) i płyn MPM wokół
+ * ciała: liczba kontaktów, średnia ich normalnych (NIE jednostkowa: |n| ≈ 1, gdy woda dotyka z jednej
+ * strony, ≈ 0, gdy otacza ciało — zanurzenie) i średnia prędkość płynu (prąd); to samo bez prędkości
+ * dla sypkiego MPM (zasypanie). */
+export interface GroupContacts {
+  support: { nx: number; ny: number; count: number };
+  left: number;
+  right: number;
+  ceiling: number;
+  mpmSupport: number;
+  flags: number;
+  all: { nx: number; ny: number; count: number };
+  fluid: { count: number; nx: number; ny: number; vx: number; vy: number };
+  granular: { count: number; nx: number; ny: number; density: number };
+}
+
+/** Średnia normalna z sum fixed-point (zero sum → domyślna pion). */
+const meanNormal = (sx: number, sy: number, count: number) => {
+  const x = (sx | 0) / CONTACT_NORMAL_SCALE;
+  const y = (sy | 0) / CONTACT_NORMAL_SCALE;
+  const l = Math.hypot(x, y);
+  return { nx: l > 1e-6 ? x / l : 0, ny: l > 1e-6 ? y / l : 1, count };
+};
+
+/** Rozkodowuje raport kontaktów grupy ze słów xpbd_acc.groupContacts (np. kopii z lustra). */
+export function decodeGroupContacts(words: Uint32Array, group: number): GroupContacts {
+  const k = group * CONTACT_WORDS;
+  return {
+    support: meanNormal(words[k] ?? 0, words[k + 1] ?? 0, words[k + 2] ?? 0),
+    left: words[k + 3] ?? 0,
+    right: words[k + 4] ?? 0,
+    ceiling: words[k + 5] ?? 0,
+    mpmSupport: words[k + 6] ?? 0,
+    flags: words[k + 7] ?? 0,
+    all: meanNormal(words[k + 8] ?? 0, words[k + 9] ?? 0, words[k + 10] ?? 0),
+    fluid: meanFluid(words, k + 11),
+    granular: meanGranular(words, k + 16),
+  };
+}
+
+/** Sypkie w raporcie (słowa 16–19): liczba kontaktów, średnia ich normalnych i średnia gęstość
+ * (bez kontaktów zera). */
+function meanGranular(words: Uint32Array, k: number): GroupContacts["granular"] {
+  const count = words[k] ?? 0;
+  if (count === 0) return { count: 0, nx: 0, ny: 0, density: 0 };
+  return {
+    count,
+    nx: ((words[k + 1] ?? 0) | 0) / (CONTACT_NORMAL_SCALE * count),
+    ny: ((words[k + 2] ?? 0) | 0) / (CONTACT_NORMAL_SCALE * count),
+    density: (words[k + 3] ?? 0) / (CONTACT_DENSITY_SCALE * count),
+  };
+}
+
+/** Płyn w raporcie (słowa 11–15): liczba kontaktów, średnia normalnych i prędkości (bez kontaktów zera). */
+function meanFluid(words: Uint32Array, k: number): GroupContacts["fluid"] {
+  const count = words[k] ?? 0;
+  if (count === 0) return { count: 0, nx: 0, ny: 0, vx: 0, vy: 0 };
+  const sum = (w: number, scale: number) => ((words[w] ?? 0) | 0) / (scale * count);
+  return {
+    count,
+    nx: sum(k + 1, CONTACT_NORMAL_SCALE),
+    ny: sum(k + 2, CONTACT_NORMAL_SCALE),
+    vx: sum(k + 3, CONTACT_VELOCITY_SCALE),
+    vy: sum(k + 4, CONTACT_VELOCITY_SCALE),
+  };
+}
+/** Słowa napędu na grupę (256 grup): prędkość, μ, minNy, flaga, accel, slopeNy, brake, 1 wolne. */
+const TRACTION_WORDS = S.XPBD_ACCUMULATORS_GROUPTRACTION_LEN / 256;
 
 /** Bity klucza sortowania, gdy kluczami są indeksy z [0, n) albo 0xffffffff (pusty slot): radix
  * sortuje tylko tyle młodszych bitów (po 4 na przebieg), a pusty slot i tak ląduje na końcu. */
@@ -113,6 +202,7 @@ const GRID_KEY_BITS = keyBitsFor(S.ENGINE.COLLISION_GRID_SIZE);
 const GHOST_OFFSET = TRACTION_OFFSET + S.XPBD_ACCUMULATORS_GROUPTRACTION_LEN * Uint32Array.BYTES_PER_ELEMENT;
 const DROP_OFFSET = GHOST_OFFSET + S.XPBD_ACCUMULATORS_COLLISIONGHOST_LEN * Uint32Array.BYTES_PER_ELEMENT;
 const FILTER_OFFSET = DROP_OFFSET + S.XPBD_ACCUMULATORS_DROPTHROUGH_LEN * Uint32Array.BYTES_PER_ELEMENT;
+const COUPLING_OFFSET = FILTER_OFFSET + S.XPBD_ACCUMULATORS_COLLISIONFILTER_LEN * Uint32Array.BYTES_PER_ELEMENT;
 
 function packMeshUvs(particles: S.Particle[]) {
   let minX = Infinity;
@@ -245,6 +335,16 @@ export class Physics {
   private audioReadbackSlots: AudioReadbackSlot[] = [];
   private audioReadbackEpoch = 0;
   private audioGroupCooldown = new Map<number, number>();
+  /**
+   * Zdarzenia zerwania więzów: gdy włączone, krok kopiuje i czyści pierścień constraintBreaks
+   * (solveConstraints dopisuje tam indeks każdego materiałowo zerwanego więzu), a indeksy trafiają
+   * do kolejki (takeConstraintBreaks) z opóźnieniem readbacku 1–3 klatek. Kopia CPU zerwanego
+   * więzu dostaje broken = true — późniejszy zapis z CPU go nie „wskrzesi". Kompaktowanie
+   * przepina kolejkę, a odczyty w locie z poprzedniego układu idą do kosza.
+   */
+  public constraintBreakEvents = false;
+  private breakReadbackSlots: AudioReadbackSlot[] = [];
+  private breakQueue: number[] = [];
   private xpbdConversionInProgress = false;
   private orphanScanPending = false;
   private physicsPaused = false;
@@ -352,6 +452,14 @@ export class Physics {
       buffer: this.device.createBuffer({
         label: `sensors_staging_${i}`,
         size: S.SIZEOF_Sensor * ENGINE.MAX_SENSORS,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      }),
+      pending: false,
+    }));
+    this.breakReadbackSlots = Array.from({ length: 3 }, (_, i) => ({
+      buffer: this.device.createBuffer({
+        label: `constraint_breaks_staging_${i}`,
+        size: S.SIZEOF_ConstraintBreaks,
         usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
       }),
       pending: false,
@@ -599,6 +707,10 @@ export class Physics {
       const subDt = stepSubDt;
 
       this.uploadStatesAndParams(subDt, subDt);
+      // Raport kontaktów grup zbiera cały krok (wszystkie substepy) — czyścimy go raz, tu.
+      enc.clearBuffer(this.buffers.xpbdAccBuffer, CONTACTS_OFFSET, CONTACTS_BYTES);
+      // Strefy spin (silnik koła) potrzebują środka masy obiektu — przebieg tylko, gdy jakaś działa.
+      const spinZones = this.simulation.forces.some((f) => f.kind === "force" && f.enabled && f.affectXpbd && f.field === "spin");
 
       for (let s = 0; s < substeps; s++) {
         // xpbd_acc.forces MUSI być wyczyszczone PRZED solveMpmXpbdCollisions — inaczej reakcja
@@ -606,8 +718,8 @@ export class Physics {
         // przez co XPBD wcinał się w MPM bez żadnego oporu. Teraz solveMpmXpbdCollisions i
         // applyZonesXpbd akumulują do świeżego bufora, a integrate czyta ich sumę (i zeruje).
         // Czyścimy na samym początku substepu, bo buildConstraintGrid pisze już dynamicCells.
-        // Bez trwałych pól na końcu (groupTraction, collisionGhost, dropThrough i collisionFilter
-        // z CPU, inside — resolvePenetrations pamięta między substepami, z których brył cząstka
+        // Bez trwałych pól na końcu (groupTraction, collisionGhost, dropThrough, collisionFilter
+        // i groupMpmCoupling z CPU, inside — resolvePenetrations pamięta między substepami, z których brył cząstka
         // właśnie wychodzi).
         enc.clearBuffer(this.buffers.xpbdAccBuffer, 0, XPBD_ACC_PERSISTENT_OFFSET);
         // MPM↔XPBD collision skanuje spatial constraint_grid. Odbudowujemy ją co
@@ -670,6 +782,8 @@ export class Physics {
         this.runCompute(enc, "solveMpmXpbdCollisions");
         this.runCompute(enc, "applyZonesMpm");
 
+        // Środek masy i prędkość brył pod polem spin (applyZonesXpbd czyta je w tym substepie).
+        if (spinZones) this.runCompute(enc, "accumulateGroupMotion");
         // applyZonesXpbd MUSI być PRZED integrate — akumuluje siły do xpbd_acc, które integrate
         // czyta (i zeruje przez atomicExchange). Wcześniej było po integrate → siła zawsze
         // czyszczona zanim integrate ją zobaczył (grawitacja/force zones nie działały).
@@ -858,8 +972,21 @@ export class Physics {
       }
     }
 
+    // Zerwane więzy z tego kroku: kopia przed wyczyszczeniem (kolejna klatka liczy od zera). Bez
+    // wolnego slotu pierścień zbiera dalej i trafi do następnej kopii.
+    let breakReadback: AudioReadbackSlot | undefined;
+    if (this.constraintBreakEvents && !isPaused) {
+      breakReadback = this.breakReadbackSlots.find((slot) => !slot.pending);
+      if (breakReadback) {
+        breakReadback.pending = true;
+        enc.copyBufferToBuffer(this.buffers.constraintBreaksBuffer, 0, breakReadback.buffer, 0, S.SIZEOF_ConstraintBreaks);
+        enc.clearBuffer(this.buffers.constraintBreaksBuffer, 0, S.SIZEOF_ConstraintBreaks);
+      }
+    }
+
     dev.queue.submit([enc.finish()]);
     if (audioReadback) void this.readAudioImpacts(audioReadback, this.audioReadbackEpoch);
+    if (breakReadback) void this.readBreaks(breakReadback, this.xpbdLayoutEpoch);
     if (sensorReadback) {
       void this.readSensors(sensorReadback, this.sensorReadbackEpoch, this.sensorCount);
     }
@@ -873,6 +1000,57 @@ export class Physics {
       this.activeQueriesCount = 0;
       this.readQueriesResultsBack(countToRead);
     }
+  }
+
+  /** Indeksy zerwanych więzów z kopii pierścienia; kopia CPU każdego dostaje broken = true. */
+  private ingestBreaks(raw: ArrayBuffer): number[] {
+    const snap = S.deserializeConstraintBreaks(new DataView(raw), 0);
+    const count = Math.min(snap.cursor >>> 0, snap.ids.length);
+    const out: number[] = [];
+    for (let k = 0; k < count; k++) {
+      const id = snap.ids[k]! >>> 0;
+      const c = this.constraints[id];
+      if (c && c.kind !== "none" && "broken" in c) c.broken = true;
+      out.push(id);
+    }
+    return out;
+  }
+
+  private async readBreaks(slot: AudioReadbackSlot, epoch: number) {
+    try {
+      await slot.buffer.mapAsync(GPUMapMode.READ);
+      const copy = slot.buffer.getMappedRange().slice(0);
+      slot.buffer.unmap();
+      // Kompaktowanie albo reset w międzyczasie: indeksy opisują nieistniejący układ.
+      if (epoch !== this.xpbdLayoutEpoch) return;
+      this.breakQueue.push(...this.ingestBreaks(copy));
+    } catch {
+      // Urządzenie zniknęło albo bufor zniszczony przy resecie — nic do zrobienia.
+    } finally {
+      slot.pending = false;
+    }
+  }
+
+  /** Zerwane więzy od poprzedniego wywołania (constraintBreakEvents musi być włączone). */
+  public takeConstraintBreaks(): number[] {
+    if (this.breakQueue.length === 0) return [];
+    const out = this.breakQueue;
+    this.breakQueue = [];
+    return out;
+  }
+
+  /** Testy i narzędzia: od razu kopiuje, czyści i zwraca pierścień zerwań (bez kolejki klatek). */
+  public async readConstraintBreaks(): Promise<number[]> {
+    const staging = this.device.createBuffer({ size: S.SIZEOF_ConstraintBreaks, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(this.buffers.constraintBreaksBuffer, 0, staging, 0, S.SIZEOF_ConstraintBreaks);
+    enc.clearBuffer(this.buffers.constraintBreaksBuffer, 0, S.SIZEOF_ConstraintBreaks);
+    this.device.queue.submit([enc.finish()]);
+    await staging.mapAsync(GPUMapMode.READ);
+    const out = this.ingestBreaks(staging.getMappedRange().slice(0));
+    staging.unmap();
+    staging.destroy();
+    return out;
   }
 
   private async readAudioImpacts(slot: AudioReadbackSlot, epoch: number) {
@@ -1258,6 +1436,7 @@ export class Physics {
       case "applyMeshDeltas":
       case "resolvePenetrations":
       case "accumulateGroupCentroids":
+      case "accumulateGroupMotion":
       case "solveColliders":
         return groups(this.particleCount);
 
@@ -1713,7 +1892,45 @@ export class Physics {
     this.device.queue.writeBuffer(this.buffers.xpbdAccBuffer, DROP_OFFSET + word * 4, this.dropThrough, word, 1);
   }
 
-  /** Napęd w kontakcie per grupa (po 4 × f32), kopia xpbd_acc.groupTraction. */
+  /** Grupy z raportem kontaktów (bit g), kopia xpbd_acc.contactReport. */
+  private contactReport = new Uint32Array(8);
+
+  /**
+   * Raport kontaktów grupy: shadery kontaktu (krawędzie, kolidery, MPM) zbierają przez cały krok,
+   * gdzie i czym grupa jest podparta, czy dotyka ścian z boku albo sufitu (decodeGroupContacts).
+   * Gra czyta to razem z pozycjami (kopia `contactReportRange` z xpbdAccBuffer) zamiast zgadywać
+   * kontakt sondami geometrii. Tylko dla włączonych grup — atomiki dla każdej bryły byłyby drogie.
+   */
+  public setGroupContactReport(group: number, on: boolean) {
+    if (!this.ready || !Number.isInteger(group) || group <= 0 || group > 255) return;
+    const word = group >> 5;
+    const bit = 1 << (group & 31);
+    const before = this.contactReport[word]!;
+    this.contactReport[word] = on ? before | bit : before & ~bit;
+    if (this.contactReport[word] === before) return;
+    this.device.queue.writeBuffer(this.buffers.xpbdAccBuffer, REPORT_OFFSET + word * 4, this.contactReport, word, 1);
+  }
+
+  /** Bajty raportu kontaktów w xpbdAccBuffer (do skopiowania np. razem z lustrem cząstek). */
+  public get contactReportRange(): { offset: number; size: number } {
+    return { offset: CONTACTS_OFFSET, size: CONTACTS_BYTES };
+  }
+
+  /** Odczyt raportu kontaktów ostatniego kroku (wszystkie grupy; decodeGroupContacts) — do testów
+   * i gier bez własnego lustra. */
+  public async readContactReport(): Promise<Uint32Array> {
+    const staging = this.device.createBuffer({ size: CONTACTS_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(this.buffers.xpbdAccBuffer, CONTACTS_OFFSET, staging, 0, CONTACTS_BYTES);
+    this.device.queue.submit([enc.finish()]);
+    await staging.mapAsync(GPUMapMode.READ);
+    const out = new Uint32Array(staging.getMappedRange().slice(0));
+    staging.unmap();
+    staging.destroy();
+    return out;
+  }
+
+  /** Napęd w kontakcie per grupa (po TRACTION_WORDS × f32), kopia xpbd_acc.groupTraction. */
   private groupTraction = new Float32Array(S.XPBD_ACCUMULATORS_GROUPTRACTION_LEN);
 
   /**
@@ -1723,15 +1940,54 @@ export class Physics {
    * Na takim podłożu zastępuje zwykłe tarcie (speed 0 = stoi na zboczu bez pełzania), reakcja idzie
    * w podłoże (idąc po bryle, pcha się ją do tyłu). Bez kontaktu nic nie robi, więc postać nie musi
    * na CPU zgadywać, czy stoi. Ściany (normalna.y < minNy) dalej mają zwykłe tarcie. null wyłącza.
+   *
+   * `accel` (wu/s², 0 = bez limitu): noga ma skończoną siłę — zmiana względnej prędkości stycznej
+   * najwyżej accel·dt na substep. Bez niego hamowanie ogranicza tylko μ·nacisk, a przy lądowaniu
+   * nacisk jest ogromny: postać spadająca na zbocze z pędem stawała w jednym podkroku.
+   * `slopeNy` (< minNy): zbocze stromsze niż podłoże, ale z normalną.y ≥ slopeNy, ma samo tarcie
+   * stopy (μ = grip, bez napędu) — zjeżdża się po nim hamowanym poślizgiem, a nie jak po lodzie
+   * (cząstki postaci zwykle mają tarcie 0, żeby ściany nie zjadały skoków). Domyślnie = minNy (brak).
+   * `brake` (wu/s², 0 = jak accel): stopa jadąca w zadanym kierunku szybciej niż `speed` hamuje
+   * najwyżej tyle — zbiegając po zboczu stromszym niż brake/g, postać przyspiesza, zamiast iść
+   * spacerem. Puszczona gałka (speed 0) i bieg w przeciwną stronę dalej hamują pełnym accel.
    */
-  public setGroupTraction(group: number, traction: { speed: number; grip: number; minNy?: number } | null) {
+  public setGroupTraction(
+    group: number,
+    traction: { speed: number; grip: number; minNy?: number; accel?: number; slopeNy?: number; brake?: number } | null,
+  ) {
     if (!this.ready || !Number.isInteger(group) || group <= 0 || group > 255) return;
     const t = this.groupTraction;
-    const k = group * 4;
-    const next = traction ? [traction.speed, traction.grip, traction.minNy ?? 0.5, 1] : [0, 0, 0, 0];
+    const k = group * TRACTION_WORDS;
+    const minNy = traction?.minNy ?? 0.5;
+    const next = traction
+      ? [traction.speed, traction.grip, minNy, 1, traction.accel ?? 0, traction.slopeNy ?? minNy, traction.brake ?? 0, 0]
+      : [0, 0, 0, 0, 0, 0, 0, 0];
     if (next.every((v, j) => t[k + j] === Math.fround(v))) return;
     t.set(next, k);
-    this.device.queue.writeBuffer(this.buffers.xpbdAccBuffer, TRACTION_OFFSET + k * 4, t, k, 4);
+    this.device.queue.writeBuffer(this.buffers.xpbdAccBuffer, TRACTION_OFFSET + k * 4, t, k, TRACTION_WORDS);
+  }
+
+  /** Odsprzężenie grup od MPM (po 2 × f32: od płynu, od sypkiego), kopia xpbd_acc.groupMpmCoupling. */
+  private groupMpmCoupling = new Float32Array(S.XPBD_ACCUMULATORS_GROUPMPMCOUPLING_LEN);
+
+  /**
+   * Ile reakcji MPM wraca do bryły grupy, osobno od płynu (z gazem) i od sypkiego: 1 = pełna
+   * (domyślnie), 0 = żadna. MPM dalej widzi bryłę jako ścianę — wypiera je, chlapie, sypkie się
+   * o nią opiera — ale siła nie wraca. Siatka MPM trzyma płyn komórkę od krawędzi ciała, więc wypór
+   * jest zawyżony (bryła wypiera wodę z większego obrysu), a pod ciałem leżącym na dnie wody nie ma
+   * wcale — słup wody dociska je do dna. Postać gry może z płynem nie wymieniać sił (pływanie liczy
+   * sama), a na sypkim dalej stać. null przywraca pełną reakcję.
+   */
+  public setGroupMpmCoupling(group: number, coupling: { fluid?: number; granular?: number } | null) {
+    if (!this.ready || !Number.isInteger(group) || group <= 0 || group > 255) return;
+    const c = this.groupMpmCoupling;
+    const k = group * 2;
+    const fluid = 1 - Math.min(1, Math.max(0, coupling?.fluid ?? 1));
+    const granular = 1 - Math.min(1, Math.max(0, coupling?.granular ?? 1));
+    if (c[k] === Math.fround(fluid) && c[k + 1] === Math.fround(granular)) return;
+    c[k] = fluid;
+    c[k + 1] = granular;
+    this.device.queue.writeBuffer(this.buffers.xpbdAccBuffer, COUPLING_OFFSET + k * 4, c, k, 2);
   }
 
   public groupsCollide(groupA: number, groupB: number): boolean {
@@ -1962,6 +2218,7 @@ export class Physics {
         temp: p.temp,
         J: 1,
         solidFraction: 1,
+        idle: 0,
       }));
 
       const remap = new Int32Array(gpuParticles.length).fill(-1);
@@ -2064,6 +2321,9 @@ export class Physics {
       // Indeksy sprzed kompaktowania nic już nie znaczą: odczyty alokatora w locie idą do kosza,
       // a host dostaje mapę stary → nowy, żeby przepiąć trzymane indeksy.
       this.xpbdLayoutEpoch++;
+      // Zdarzenia zerwań: kolejka na nowe indeksy, pierścień na GPU (stare indeksy) od zera.
+      this.breakQueue = this.breakQueue.map((i) => constraintRemap[i] ?? -1).filter((i) => i >= 0);
+      this.device.queue.writeBuffer(this.buffers.constraintBreaksBuffer, 0, new Uint8Array(S.SIZEOF_ConstraintBreaks));
       try {
         this.onXpbdCompacted?.(remap, constraintRemap);
       } catch (error) {
@@ -2347,6 +2607,8 @@ export class Physics {
     const none = { kind: "none" } as S.none;
     // Odczyty alokatora w locie opisują świat sprzed resetu — nie mogą przywrócić jego liczników.
     this.xpbdLayoutEpoch++;
+    this.breakQueue = [];
+    this.device.queue.writeBuffer(this.buffers.constraintBreaksBuffer, 0, new Uint8Array(S.SIZEOF_ConstraintBreaks));
     this.lastTelemetry = null;
     this.particleCount = 0;
     this.constraintCount = 0;
@@ -2380,7 +2642,9 @@ export class Physics {
     this.collisionFilter.fill(0);
     this.collisionGhost.fill(0);
     this.dropThrough.fill(0);
+    this.contactReport.fill(0);
     this.groupTraction.fill(0);
+    this.groupMpmCoupling.fill(0);
     this.simulation.xpbd_particles = 0;
     this.particleColors.forEach((set) => set.clear());
     this.colorCounts.fill(0);

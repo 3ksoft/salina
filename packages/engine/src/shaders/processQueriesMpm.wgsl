@@ -24,9 +24,11 @@ fn set_mpm_result_particle(result: ptr<function, MpmResult>, idx: u32, mp: MpmPa
 }
 
 fn write_mpm_result_to_query(q_idx: u32, unpacked: MpmResult) {
-    let tmp = pack_mpm_result_to_words(unpacked);
+    // Typ jawnie: gdy rozmiar MpmResult się zmieni (np. nowe pole w MpmParticle), shader się nie
+    // skompiluje, zamiast po cichu kopiować za mało słów — liczniki za cząstkami czytały się jako 0.
+    let tmp: array<u32, 174> = pack_mpm_result_to_words(unpacked);
     queries[q_idx][0u] = 0u;
-    for (var w = 0u; w < 158u; w++) {
+    for (var w = 0u; w < 174u; w++) {
         queries[q_idx][w + 2u] = tmp[w];
     }
     queries[q_idx][0u] = insertBits(0u, 1u, 0u, 8u);

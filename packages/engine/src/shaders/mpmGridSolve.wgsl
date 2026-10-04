@@ -1,3 +1,10 @@
+// Odsprzężenie grupy kolizji od MPM (Physics.setGroupMpmCoupling): (od płynu z gazem, od sypkiego),
+// 0 = pełna reakcja na bryłę, 1 = żadna.
+fn mpmDecoupling(g: u32) -> vec2<f32> {
+    if (g == 0u || g > 255u) { return vec2<f32>(0.0); }
+    return vec2<f32>(bitcast<f32>(xpbd_acc.groupMpmCoupling[g * 2u]), bitcast<f32>(xpbd_acc.groupMpmCoupling[g * 2u + 1u]));
+}
+
 @compute @workgroup_size(64)
 fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     let state = unpack_words_to_simulation_state(state_raw);
@@ -86,6 +93,7 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     var boundary_idx_b = 0u;
     var boundary_t = 0.0;
     var boundary_is_xpbd = false;
+    var boundary_group = 0u;
     let grid_pos = vec2<f32>(gx, gy);
 
     let wall = mpm_wall_bounds(state.worldBounds, state.mpm_dx);
@@ -165,6 +173,7 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
                     boundary_idx_b = idx_b;
                     boundary_t = edge_t;
                     boundary_is_xpbd = true;
+                    boundary_group = pa.collisionGroupId;
                 }
             }
         }
@@ -221,8 +230,16 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     // Equal-and-opposite momentum exchange for a dynamic XPBD owner. Multiple grid
     // nodes may hit one edge, hence the existing saturating fixed-point accumulator.
     if (boundary_is_xpbd && minD <= 0.0) {
-        let delta_momentum = (vec2<f32>(vx_heavy, vy_heavy) - heavy_before) * m_heavy
-            + (vec2<f32>(vx_gas, vy_gas) - gas_before) * m_gas;
+        // Odsprzężona grupa (Physics.setGroupMpmCoupling): sypka część masy heavy liczy się jak
+        // sypkie, reszta jak płyn, gaz jak płyn. Płyn i tak dostaje warunek brzegowy — bryła go
+        // wypiera, tylko reakcja nie wraca.
+        let decouple = mpmDecoupling(boundary_group);
+        let m_gran = clamp(bitcast<f32>(atomicLoad(&mpm_grid[idx].granular)), 0.0, m_heavy);
+        let granular_fraction = select(0.0, m_gran / m_heavy, m_heavy > 1e-6);
+        let heavy_scale = 1.0 - mix(decouple.x, decouple.y, granular_fraction);
+        let gas_scale = 1.0 - decouple.x;
+        let delta_momentum = (vec2<f32>(vx_heavy, vy_heavy) - heavy_before) * (m_heavy * heavy_scale)
+            + (vec2<f32>(vx_gas, vy_gas) - gas_before) * (m_gas * gas_scale);
         let reaction_force = -delta_momentum / max(state.dt, 1e-6);
         let force_a = reaction_force * (1.0 - boundary_t);
         let force_b = reaction_force * boundary_t;

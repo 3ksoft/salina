@@ -20,6 +20,26 @@ const GROUP_CENTROID_SCALE: f32 = 1024.0;
 // xpbd_acc.groupLow: atomicMax z u32((GROUP_LOW_OFFSET − y) · GROUP_CENTROID_SCALE) — większa
 // wartość = niższy punkt, a 0 (po czyszczeniu) = brak cząstek. Świat musi być nad −OFFSET.
 const GROUP_LOW_OFFSET: f32 = 10000.0;
+// Skala fixed-point sum masy, m·pozycji i m·prędkości w xpbd_acc.groupMotion* (accumulateGroupMotion).
+// i32 mieści |Σ m·x| < 5e5 — wystarcza na kilkadziesiąt lekkich cząstek koła; ciężka, wielka bryła
+// pod polem spin by się przepełniła.
+const GROUP_MOTION_SCALE: f32 = 4096.0;
+// Raport kontaktów grup (xpbd_acc.groupContacts, Physics.setGroupContactReport, 8 słów na grupę):
+// skala sum normalnych, próg podpory (normalna od powierzchni do ciała, n.y powyżej ≈ 80° od pionu)
+// i flagi słowa 7 (z czym grupa się stykała w kroku).
+const CONTACT_WORDS: u32 = 20u;
+const CONTACT_NORMAL_SCALE: f32 = 1024.0;
+const CONTACT_SUPPORT_NY: f32 = 0.17;
+// Fixed-point sum prędkości płynu w raporcie kontaktów (wu/s · skala, i32).
+const CONTACT_VELOCITY_SCALE: f32 = 256.0;
+// Fixed-point sumy gęstości sypkiego w raporcie kontaktów.
+const CONTACT_DENSITY_SCALE: f32 = 64.0;
+const CONTACT_STATIC: u32 = 1u;
+const CONTACT_DYNAMIC: u32 = 2u;
+const CONTACT_COLLIDER: u32 = 4u;
+const CONTACT_MPM_SOLID: u32 = 8u;
+const CONTACT_MPM_FLUID: u32 = 16u;
+const CONTACT_MPM_GAS: u32 = 32u;
 
 // Zasięg szukania brzegu nieruchomej bryły dla MPM w jej środku (solveMpmXpbdCollisions). Skan ±2
 // komórek siatki krawędzi (1.6 wu) widzi środki odcinków do 3.2 wu — głębiej MPM zostaje w środku.

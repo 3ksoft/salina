@@ -162,7 +162,15 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
 
-    let thermal_target = mix(pt.temp, new_temp, clamp(state.dt * mat.conductivity * 10.0, 0.0, 1.0));
+    var thermal_target = mix(pt.temp, new_temp, clamp(state.dt * mat.conductivity * 10.0, 0.0, 1.0));
+    // Stygnięcie do otoczenia (prawo Newtona). Bez niego ciepło tylko krąży między cząstkami
+    // i bryłami — para zamknięta w jaskini trzymała 150 °C bez końca i nigdy się nie skraplała.
+    // Tempo / (ρ·c): lekka para traci ciepło szybciej niż woda. Przed przemianą fazy, żeby woda
+    // stygnąca poniżej zera zamarzała z ciepłem utajonym.
+    let ambient_rate = simulation.params.mpmAmbientCooling / max(mat.density * mat.specificHeat, 1e-3);
+    if (ambient_rate > 0.0) {
+        thermal_target = mix(thermal_target, simulation.params.mpmAmbientTemp, 1.0 - exp(-ambient_rate * state.dt));
+    }
     if (pt.material == MpmType_water && mat.latentHeat > 0.0) {
         let phase_state = apply_freezing_enthalpy(pt.temp, pt.solidFraction, thermal_target, mat.specificHeat, mat.latentHeat, 0.0);
         pt.temp = phase_state.x;
@@ -440,6 +448,23 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
                 let confidence = smoothstep(1.0 * dx, 2.0 * dx, boundary_dist);
                 pt.J = mix(pt.J, measured_target, anchor_relaxation * confidence);
             }
+        }
+    }
+
+    // Samotna cząstka płynu albo sypkiego (pojedyncza kropla, ziarno) po mpmIsolatedLifetime s znika:
+    // zostawały na ziemi na zawsze. Liczy się masa INNYCH cząstek w jądrze 3×3 — całe upakowanie
+    // myliło cienką warstwę rozlanej wody z samotną kroplą i zżerało brzegi kałuż. Własny wkład
+    // cząstki w zebraną masę to m·Σw² (ta sama waga przy rozsyłaniu i zbieraniu). Gaz pomija.
+    if (simulation.params.mpmIsolatedLifetime > 0.0 && !is_gas) {
+        let self_w = (wx[0] * wx[0] + wx[1] * wx[1] + wx[2] * wx[2]) * (wy[0] * wy[0] + wy[1] * wy[1] + wy[2] * wy[2]);
+        let others = max(local_heavy_mass - pt.mass * self_w, 0.0) / (dx * dx * max(mat.density, 1e-6));
+        pt.idle = select(0.0, pt.idle + state.dt, others < simulation.params.mpmIsolatedPacking);
+        if (pt.idle > simulation.params.mpmIsolatedLifetime) {
+            pt.mass = 0.0;
+            pt.vel = vec2<f32>(0.0);
+            pt.J = 1.0;
+            mpm_particles[p] = pack_mpm_particle(pt);
+            return;
         }
     }
 

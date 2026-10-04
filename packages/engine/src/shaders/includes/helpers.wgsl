@@ -123,8 +123,8 @@ fn driveDeltaV(vel: vec2<f32>, f: Force, dt: f32) -> vec2<f32> {
 
 fn applyForceField(pos: vec2<f32>, f: Force) -> vec2<f32> {
     let state = unpack_words_to_simulation_state(state_raw);
-    // drive potrzebuje prędkości cząstki — obsługuje go wołający przez driveDeltaV.
-    if (f.field == ForceField_drive) { return vec2<f32>(0.0); }
+    // drive i spin potrzebują prędkości cząstki (spin też środka bryły) — obsługuje je wołający.
+    if (f.field == ForceField_drive || f.field == ForceField_spin) { return vec2<f32>(0.0); }
     let f_len = length(f.force);
     if (f_len < 1e-5) { return vec2<f32>(0.0); }
 

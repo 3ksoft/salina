@@ -21,18 +21,57 @@ fn isGhost(g: u32) -> bool {
     return g != 0u && (xpbd_acc.collisionGhost[g >> 5u] & (1u << (g & 31u))) != 0u;
 }
 
-// Napęd w kontakcie grupy (Physics.setGroupTraction): x = prędkość poślizgu (wu/s), y = przyczepność μ,
-// z = najmniejsza normalna.y podłoża, w = 1 gdy włączony. Kopia w solveColliders — wspólny include
-// nie wchodzi w grę, większość pipeline'ów nie ma bindingu xpbd_acc.
-fn groupTraction(g: u32) -> vec4<f32> {
-    if (g == 0u || g > 255u) { return vec4<f32>(0.0); }
-    let k = g * 4u;
-    return vec4<f32>(
+// Napęd w kontakcie grupy (Physics.setGroupTraction): prędkość poślizgu (wu/s), przyczepność μ,
+// najmniejsza normalna.y podłoża z napędem, flaga (1 = włączony), limit przyspieszenia stopy
+// (wu/s², 0 = bez), najmniejsza normalna.y zbocza z samym tarciem stopy (≥ minNy = brak),
+// hamowanie przy nadmiernej prędkości w zadanym kierunku (0 = jak accel). Kopia w solveColliders —
+// wspólny include nie wchodzi w grę, większość pipeline'ów nie ma bindingu xpbd_acc.
+struct Foot { speed: f32, grip: f32, minNy: f32, on: f32, accel: f32, slopeNy: f32, brake: f32 }
+
+fn groupFoot(g: u32) -> Foot {
+    if (g == 0u || g > 255u) { return Foot(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0); }
+    let k = g * 8u;
+    return Foot(
         bitcast<f32>(xpbd_acc.groupTraction[k]),
         bitcast<f32>(xpbd_acc.groupTraction[k + 1u]),
         bitcast<f32>(xpbd_acc.groupTraction[k + 2u]),
         bitcast<f32>(xpbd_acc.groupTraction[k + 3u]),
+        bitcast<f32>(xpbd_acc.groupTraction[k + 4u]),
+        bitcast<f32>(xpbd_acc.groupTraction[k + 5u]),
+        bitcast<f32>(xpbd_acc.groupTraction[k + 6u]),
     );
+}
+
+// Stopa dotyka podłoża (z napędem) albo zbocza z samym tarciem: up = normalna.y od strony stopy.
+fn footTouches(f: Foot, up: f32) -> bool {
+    return f.on > 0.5 && up >= min(f.minNy, f.slopeNy);
+}
+
+// Limit przyspieszenia stopy w tym kontakcie: `along` = względne przemieszczenie styczne w podkroku,
+// `goal` = zadane. Jadąc w zadanym kierunku szybciej niż zadano, stopa hamuje najwyżej `brake`
+// (zbiegając ze zbocza, postać przyspiesza); w pozostałych przypadkach `accel`. 0 = bez limitu.
+fn footAccelLimit(f: Foot, along: f32, goal: f32) -> f32 {
+    if (f.brake > 0.0 && along * goal > 0.0 && abs(along) > abs(goal)) { return f.brake; }
+    return f.accel;
+}
+
+// Raport kontaktów grupy (Physics.setGroupContactReport): `n` od powierzchni do ciała grupy.
+// Kopia w solveColliders (wspólny include nie ma bindingu xpbd_acc).
+fn reportContact(g: u32, n: vec2<f32>, kind: u32) {
+    if (g == 0u || g > 255u || (xpbd_acc.contactReport[g >> 5u] & (1u << (g & 31u))) == 0u) { return; }
+    let k = g * CONTACT_WORDS;
+    atomicAdd(&xpbd_acc.groupContacts[k + 8u], bitcast<u32>(i32(round(n.x * CONTACT_NORMAL_SCALE))));
+    atomicAdd(&xpbd_acc.groupContacts[k + 9u], bitcast<u32>(i32(round(n.y * CONTACT_NORMAL_SCALE))));
+    atomicAdd(&xpbd_acc.groupContacts[k + 10u], 1u);
+    if (n.y > CONTACT_SUPPORT_NY) {
+        atomicAdd(&xpbd_acc.groupContacts[k], bitcast<u32>(i32(round(n.x * CONTACT_NORMAL_SCALE))));
+        atomicAdd(&xpbd_acc.groupContacts[k + 1u], bitcast<u32>(i32(round(n.y * CONTACT_NORMAL_SCALE))));
+        atomicAdd(&xpbd_acc.groupContacts[k + 2u], 1u);
+    }
+    if (n.x > 0.5) { atomicAdd(&xpbd_acc.groupContacts[k + 3u], 1u); }
+    if (n.x < -0.5) { atomicAdd(&xpbd_acc.groupContacts[k + 4u], 1u); }
+    if (n.y < -0.5) { atomicAdd(&xpbd_acc.groupContacts[k + 5u], 1u); }
+    atomicOr(&xpbd_acc.groupContacts[k + 7u], kind);
 }
 
 // Para dynamicznych brył przepleciona w tym substepie (bitmapa z resolvePenetrations).
@@ -158,6 +197,10 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                             emit_audio_impact(closest, pj.mass * impactSpeed * impactSpeed, pj.material, lo * 257u + hi);
                         }
                         let lambda = penetration / denom * 0.4; // relaksacja 0.4
+                        // Raport kontaktów: P widzi powierzchnię krawędzi (normalna n do niego),
+                        // krawędź — cząstkę P (normalna −n).
+                        reportContact(pj.collisionGroupId, n, select(CONTACT_DYNAMIC, CONTACT_STATIC, edgeStatic));
+                        reportContact(pA.collisionGroupId, -n, select(CONTACT_DYNAMIC, CONTACT_STATIC, pj.isStatic != 0u));
 
                         // Tarcie Coulomba, pozycyjne (jak kontakt w XPBD): przesunięcie styczne P
                         // względem krawędzi w tym podkroku ściągamy do zera, najwyżej μ·korekta
@@ -169,17 +212,33 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                         let tang = vec2<f32>(n.y, -n.x);
                         var mu = sqrt(max(pj.friction * mix(pA.friction, pB.friction, t), 0.0)) * simulation.params.contactFriction;
                         var slipGoal = 0.0;
-                        let footP = groupTraction(pj.collisionGroupId);
-                        let footE = groupTraction(pA.collisionGroupId);
-                        if (footP.w > 0.5 && n.y >= footP.z) {
-                            mu = footP.y;
-                            slipGoal = footP.x * simulation.params.dt;
-                        } else if (footE.w > 0.5 && -n.y >= footE.z) {
-                            mu = footE.y;
-                            slipGoal = footE.x * simulation.params.dt;
+                        var limitT = mu * lambda;
+                        let footP = groupFoot(pj.collisionGroupId);
+                        let footE = groupFoot(pA.collisionGroupId);
+                        var foot = footP;
+                        var up = n.y;
+                        if (!footTouches(footP, n.y)) {
+                            foot = footE;
+                            up = -n.y;
+                        }
+                        if (footTouches(foot, up)) {
+                            mu = foot.grip;
+                            limitT = mu * lambda;
+                            // Napęd tylko na podłożu; stromsze zbocze ma samo tarcie stopy (zjeżdża się
+                            // hamowanym poślizgiem, nie po lodzie).
+                            if (up >= foot.minNy) { slipGoal = foot.speed * simulation.params.dt; }
+                            // Noga ma skończoną siłę: względna prędkość styczna zmienia się najwyżej
+                            // o accel·dt na substep (rozłożone na iteracje kolizji; λT·denom to zmiana
+                            // względnego przemieszczenia). Lądowanie z pędem hamuje poślizgiem.
+                            let accel = footAccelLimit(foot, dot(relativeVel, tang), slipGoal);
+                            if (accel > 0.0) {
+                                let iters = f32(max(simulation.params.collisionIterations, 1u));
+                                let dt = simulation.params.dt;
+                                limitT = min(limitT, accel * dt * dt / (denom * iters));
+                            }
                         }
                         let slip = dot(relativeVel, tang) - slipGoal;
-                        let lambdaT = clamp(slip / denom * 0.4, -mu * lambda, mu * lambda);
+                        let lambdaT = clamp(slip / denom * 0.4, -limitT, limitT);
                         // Korekta P na jednostkę wP; końce krawędzi dostają ją z przeciwnym znakiem.
                         let corr = n * lambda - tang * lambdaT;
 

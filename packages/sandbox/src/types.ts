@@ -40,8 +40,9 @@ export type HeaterComp = ZoneSdf & {
 /** Pole siłowe. `field` idzie 1:1 do GameObject Force; semantykę rozróżnia GPU (applyForceField). */
 export type ForceComp = ZoneSdf & {
   enabled: boolean;
-  field: "cone" | "drive" | "force" | "gravity" | "radial" | "vortex";
-  /** Dla field="drive" prędkość DOCELOWA (wu/s), dla pozostałych przyspieszenie. */
+  field: "cone" | "drive" | "force" | "gravity" | "radial" | "spin" | "vortex";
+  /** Dla field="drive" prędkość DOCELOWA (wu/s), dla "spin" docelowa prędkość kątowa w x (rad/s,
+   * + = przeciwnie do zegara; tylko z objectId), dla pozostałych przyspieszenie. */
   force: Vec2;
   affectMpm: boolean;
   affectXpbd: boolean;
@@ -52,6 +53,8 @@ export type ForceComp = ZoneSdf & {
   /** field="drive": tempo dążenia do prędkości docelowej (1/s) i limit przyspieszenia (0 = brak). */
   driveGain?: number;
   driveMaxAccel?: number;
+  /** Tylko MPM tych materiałów: maska bitów 1 << MpmType; brak/0 = każdy. */
+  filterMaterials?: number;
 };
 
 export type EmitterComp = {

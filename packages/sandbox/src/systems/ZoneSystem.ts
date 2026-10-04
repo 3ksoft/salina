@@ -78,6 +78,8 @@ export class ZoneSystem extends BaseSystem {
         objectId: f.objectId ?? 0,
         driveGain: f.driveGain ?? 0,
         driveMaxAccel: f.driveMaxAccel ?? 0,
+        // Maska materiałów MPM (1 << MpmType), brak = każdy.
+        filterMaterials: f.filterMaterials ?? 0,
       };
     }
 
