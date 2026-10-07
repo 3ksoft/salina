@@ -323,6 +323,9 @@ export const $ = scope({
     rotation: "f32 = 0",
     enabled: "boolean = false",
     oneWay: "boolean = false",
+    // Kratka: MPM (woda, żwir, para) przez nią przelatuje — siatka MPM i cząstki MPM jej nie
+    // widzą; cząstki XPBD zderzają się z nią jak zwykle.
+    passMpm: "boolean = false",
     friction: "f32 = 0.5",
     // Prędkość powierzchni (wu/s) wzdłuż obrysu, + = zgodnie z zegarem (wierzch w prawo, spód
     // w lewo) — pas taśmociągu. Tarcie i napęd w kontakcie (setGroupTraction) liczą poślizg

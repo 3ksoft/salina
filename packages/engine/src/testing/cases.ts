@@ -50,6 +50,7 @@ const collider = (pos: [number, number], hx: number, hy: number, o: Partial<S.Co
   rotation: 0,
   enabled: true,
   oneWay: false,
+  passMpm: false,
   friction: 0.5,
   surfaceSpeed: 0,
   ...o,
@@ -1619,6 +1620,39 @@ export const ALL_TESTS: UnitTest[] = [
       onShelf > fluid.length * 0.9,
       `woda powinna zostać na półce: ${onShelf} z ${fluid.length} (y ${ys[0]!.toFixed(2)}…${ys[ys.length >> 1]!.toFixed(2)}…${ys[ys.length - 1]!.toFixed(2)}, x ${xs[0]!.toFixed(2)}…${xs[xs.length - 1]!.toFixed(2)})`,
     );
+  }),
+
+  test("5.38 kolider passMpm (kratka): woda i żwir przelatują na dno, cząstka XPBD leży na kratce", async (p) => {
+    setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 4 });
+    setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+    // Kubek: dno y∈[−0.25, 0.25], ściany x=±2; kratka w poprzek na y≈1.5.
+    p.setColliders([
+      collider([0, 0], 2.25, 0.25),
+      collider([-2, 2], 0.25, 2),
+      collider([2, 2], 0.25, 2),
+      collider([0, 1.5], 1.75, 0.1, { passMpm: true }),
+    ]);
+    spawnMesh(p, [mkParticle([0.8, 2.5], { radius: 0.2 })]);
+    const sp = 0.1;
+    const water: S.MpmParticle[] = [];
+    const gravel: S.MpmParticle[] = [];
+    for (let x = -1.2; x <= -0.2; x += sp) {
+      for (let y = 2.2; y <= 2.8; y += sp) water.push(mkMpmParticle([x, y], { material: "water", mass: sp * sp, radius: sp / 2 }));
+    }
+    for (let x = 0.2; x <= 1.2; x += sp) {
+      for (let y = 3.0; y <= 3.5; y += sp) gravel.push(mkMpmParticle([x, y], { material: "gravel", mass: sp * sp * 2.7, radius: sp / 2 }));
+    }
+    p.spawnMpm([...water, ...gravel]);
+    stepN(p, 400);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.38");
+    const y = rb[0]!.pos[1];
+    assert(Math.abs(y - 1.8) < 0.05, `cząstka XPBD powinna leżeć na kratce (y≈1.8), y=${y.toFixed(3)}`);
+    const mpm = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+    assertFinite(mpm, "5.38 MPM");
+    const above = mpm.filter((q) => q.pos[1] > 1.4).length;
+    assert(mpm.length === water.length + gravel.length, `MPM zginęło: ${mpm.length} z ${water.length + gravel.length}`);
+    assert(above === 0, `MPM powinno przelecieć przez kratkę na dno: ${above} z ${mpm.length} zostało nad nią`);
   }),
 
   test("5.19 półka a bryła z wielu cząstek: okrakiem (środek pod półką) przelatuje, cała nad nią — staje", async (p) => {

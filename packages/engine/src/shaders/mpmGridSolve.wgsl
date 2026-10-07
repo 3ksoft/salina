@@ -186,7 +186,8 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     let collider_count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
     for (var k = 0u; k < collider_count; k++) {
         let c = simulation.colliders[k];
-        if (c.enabled == 0u) { continue; }
+        // Kratka (passMpm) zatrzymuje tylko XPBD — dla MPM jej nie ma.
+        if (c.enabled == 0u || c.passMpm != 0u) { continue; }
         var cd = 0.0;
         var cn = vec2<f32>(0.0, 1.0);
         if (c.oneWay != 0u) {

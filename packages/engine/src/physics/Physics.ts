@@ -38,6 +38,7 @@ const emptyCollider = (): S.Collider => ({
   rotation: 0,
   enabled: false,
   oneWay: false,
+  passMpm: false,
   friction: 0.5,
   surfaceSpeed: 0,
 });

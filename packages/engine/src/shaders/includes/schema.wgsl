@@ -564,6 +564,7 @@ struct Collider {
 	rotation: f32,
 	enabled: u32,
 	oneWay: u32,
+	passMpm: u32,
 	friction: f32,
 	surfaceSpeed: f32,
 	shape: SdfShape,

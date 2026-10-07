@@ -417,7 +417,8 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         let collider_count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
         for (var k = 0u; k < collider_count; k++) {
             let c = simulation.colliders[k];
-            if (c.enabled == 0u) { continue; }
+            // Kratka (passMpm) zatrzymuje tylko XPBD — dla MPM jej nie ma.
+            if (c.enabled == 0u || c.passMpm != 0u) { continue; }
             if (c.oneWay != 0u) {
                 let shelf = colliderShelf(c, pt.pos, 0.0);
                 if (shelf.y != 0.0 && shelf.x >= 0.0) { collider_boundary_dist = min(collider_boundary_dist, shelf.x); }

@@ -857,26 +857,27 @@ fn pack_game_object_from_none(unpacked: none) -> array<u32, 24> {
 	return out;
 }
 
-fn unpack_words_to_collider(raw: array<u32, 12>) -> Collider {
+fn unpack_words_to_collider(raw: array<u32, 16>) -> Collider {
 	var out: Collider;
 	out.size = vec4<f32>(bitcast<f32>(raw[0u + 0u]), bitcast<f32>(raw[0u + 1u]), bitcast<f32>(raw[0u + 2u]), bitcast<f32>(raw[0u + 3u]));
 	out.pos = vec2<f32>(bitcast<f32>(raw[4u + 0u]), bitcast<f32>(raw[4u + 1u]));
 	out.rotation = bitcast<f32>(raw[6u]);
 	out.enabled = bitcast<u32>(raw[7u]);
 	out.oneWay = bitcast<u32>(raw[8u]);
-	out.friction = bitcast<f32>(raw[9u]);
-	out.surfaceSpeed = bitcast<f32>(raw[10u]);
-	out.shape = SdfShape(extractBits(raw[11u], 0u, 8u));
+	out.passMpm = bitcast<u32>(raw[9u]);
+	out.friction = bitcast<f32>(raw[10u]);
+	out.surfaceSpeed = bitcast<f32>(raw[11u]);
+	out.shape = SdfShape(extractBits(raw[12u], 0u, 8u));
 	return out;
 }
 
-fn unpack_collider(raw: array<u32, 12>) -> Collider {
+fn unpack_collider(raw: array<u32, 16>) -> Collider {
 	return unpack_words_to_collider(raw);
 }
 
-fn pack_collider_to_words(unpacked: Collider) -> array<u32, 12> {
-	var out: array<u32, 12>;
-	for (var w = 0u; w < 12u; w++) { out[w] = 0u; }
+fn pack_collider_to_words(unpacked: Collider) -> array<u32, 16> {
+	var out: array<u32, 16>;
+	for (var w = 0u; w < 16u; w++) { out[w] = 0u; }
 	out[0u + 0u] = bitcast<u32>(unpacked.size.x);
 		out[0u + 1u] = bitcast<u32>(unpacked.size.y);
 		out[0u + 2u] = bitcast<u32>(unpacked.size.z);
@@ -886,13 +887,14 @@ fn pack_collider_to_words(unpacked: Collider) -> array<u32, 12> {
 			out[6u] = bitcast<u32>(unpacked.rotation);
 	out[7u] = bitcast<u32>(unpacked.enabled);
 	out[8u] = bitcast<u32>(unpacked.oneWay);
-	out[9u] = bitcast<u32>(unpacked.friction);
-	out[10u] = bitcast<u32>(unpacked.surfaceSpeed);
-	out[11u] = insertBits(out[11u], u32(unpacked.shape), 0u, 8u);
+	out[9u] = bitcast<u32>(unpacked.passMpm);
+	out[10u] = bitcast<u32>(unpacked.friction);
+	out[11u] = bitcast<u32>(unpacked.surfaceSpeed);
+	out[12u] = insertBits(out[12u], u32(unpacked.shape), 0u, 8u);
 	return out;
 }
 
-fn pack_collider(unpacked: Collider) -> array<u32, 12> {
+fn pack_collider(unpacked: Collider) -> array<u32, 16> {
 	return pack_collider_to_words(unpacked);
 }
 
@@ -1273,7 +1275,7 @@ fn pack_simulation_state(unpacked: SimulationState) -> array<u32, 20> {
 	return pack_simulation_state_to_words(unpacked);
 }
 
-fn unpack_words_to_simulation(raw: array<u32, 3416>) -> Simulation {
+fn unpack_words_to_simulation(raw: array<u32, 3928>) -> Simulation {
 	var out: Simulation;
 	for (var i_0 = 0u; i_0 < 16u; i_0++) {
 		for (var j_1 = 0u; j_1 < 24u; j_1++) { out.absorbers[i_0][j_1] = raw[0u + (i_0 * 24u) + j_1]; }
@@ -1286,42 +1288,42 @@ fn unpack_words_to_simulation(raw: array<u32, 3416>) -> Simulation {
 	}
 	for (var i_0 = 0u; i_0 < 128u; i_0++) {
 		{
-		var tmp: array<u32, 12>;
-		for (var j_1 = 0u; j_1 < 12u; j_1++) { tmp[j_1] = raw[1536u + (i_0 * 12u) + j_1]; }
+		var tmp: array<u32, 16>;
+		for (var j_1 = 0u; j_1 < 16u; j_1++) { tmp[j_1] = raw[1536u + (i_0 * 16u) + j_1]; }
 		out.colliders[i_0] = unpack_words_to_collider(tmp);
 	}
 	}
 	{
 		var tmp: array<u32, 40>;
-		for (var j_0 = 0u; j_0 < 40u; j_0++) { tmp[j_0] = raw[3072u + j_0]; }
+		for (var j_0 = 0u; j_0 < 40u; j_0++) { tmp[j_0] = raw[3584u + j_0]; }
 		out.params = unpack_words_to_simulation_params(tmp);
 	}
-	out.colliderCount = bitcast<u32>(raw[3112u]);
+	out.colliderCount = bitcast<u32>(raw[3624u]);
 	for (var i_0 = 0u; i_0 < 11u; i_0++) {
 		{
 		var tmp: array<u32, 16>;
-		for (var j_1 = 0u; j_1 < 16u; j_1++) { tmp[j_1] = raw[3113u + (i_0 * 16u) + j_1]; }
+		for (var j_1 = 0u; j_1 < 16u; j_1++) { tmp[j_1] = raw[3625u + (i_0 * 16u) + j_1]; }
 		out.materials[i_0] = unpack_words_to_mpm_material(tmp);
 	}
 	}
 	for (var i_0 = 0u; i_0 < 9u; i_0++) {
 		{
 		var tmp: array<u32, 14>;
-		for (var j_1 = 0u; j_1 < 14u; j_1++) { tmp[j_1] = raw[3289u + (i_0 * 14u) + j_1]; }
+		for (var j_1 = 0u; j_1 < 14u; j_1++) { tmp[j_1] = raw[3801u + (i_0 * 14u) + j_1]; }
 		out.xpbd_materials[i_0] = unpack_words_to_xpbd_material(tmp);
 	}
 	}
-	out.xpbd_particles = bitcast<u32>(raw[3415u]);
+	out.xpbd_particles = bitcast<u32>(raw[3927u]);
 	return out;
 }
 
-fn unpack_simulation(raw: array<u32, 3416>) -> Simulation {
+fn unpack_simulation(raw: array<u32, 3928>) -> Simulation {
 	return unpack_words_to_simulation(raw);
 }
 
-fn pack_simulation_to_words(unpacked: Simulation) -> array<u32, 3416> {
-	var out: array<u32, 3416>;
-	for (var w = 0u; w < 3416u; w++) { out[w] = 0u; }
+fn pack_simulation_to_words(unpacked: Simulation) -> array<u32, 3928> {
+	var out: array<u32, 3928>;
+	for (var w = 0u; w < 3928u; w++) { out[w] = 0u; }
 	for (var i_0 = 0u; i_0 < 16u; i_0++) {
 			for (var j_1 = 0u; j_1 < 24u; j_1++) { out[0u + (i_0 * 24u) + j_1] = unpacked.absorbers[i_0][j_1]; }
 		}
@@ -1334,31 +1336,31 @@ fn pack_simulation_to_words(unpacked: Simulation) -> array<u32, 3416> {
 	for (var i_0 = 0u; i_0 < 128u; i_0++) {
 			{
 		let tmp = pack_collider_to_words(unpacked.colliders[i_0]);
-		for (var j_1 = 0u; j_1 < 12u; j_1++) { out[1536u + (i_0 * 12u) + j_1] = tmp[j_1]; }
+		for (var j_1 = 0u; j_1 < 16u; j_1++) { out[1536u + (i_0 * 16u) + j_1] = tmp[j_1]; }
 	}
 		}
 	{
 		let tmp = pack_simulation_params_to_words(unpacked.params);
-		for (var j_0 = 0u; j_0 < 40u; j_0++) { out[3072u + j_0] = tmp[j_0]; }
+		for (var j_0 = 0u; j_0 < 40u; j_0++) { out[3584u + j_0] = tmp[j_0]; }
 	}
-	out[3112u] = bitcast<u32>(unpacked.colliderCount);
+	out[3624u] = bitcast<u32>(unpacked.colliderCount);
 	for (var i_0 = 0u; i_0 < 11u; i_0++) {
 			{
 		let tmp = pack_mpm_material_to_words(unpacked.materials[i_0]);
-		for (var j_1 = 0u; j_1 < 16u; j_1++) { out[3113u + (i_0 * 16u) + j_1] = tmp[j_1]; }
+		for (var j_1 = 0u; j_1 < 16u; j_1++) { out[3625u + (i_0 * 16u) + j_1] = tmp[j_1]; }
 	}
 		}
 	for (var i_0 = 0u; i_0 < 9u; i_0++) {
 			{
 		let tmp = pack_xpbd_material_to_words(unpacked.xpbd_materials[i_0]);
-		for (var j_1 = 0u; j_1 < 14u; j_1++) { out[3289u + (i_0 * 14u) + j_1] = tmp[j_1]; }
+		for (var j_1 = 0u; j_1 < 14u; j_1++) { out[3801u + (i_0 * 14u) + j_1] = tmp[j_1]; }
 	}
 		}
-	out[3415u] = bitcast<u32>(unpacked.xpbd_particles);
+	out[3927u] = bitcast<u32>(unpacked.xpbd_particles);
 	return out;
 }
 
-fn pack_simulation(unpacked: Simulation) -> array<u32, 3416> {
+fn pack_simulation(unpacked: Simulation) -> array<u32, 3928> {
 	return pack_simulation_to_words(unpacked);
 }
 
