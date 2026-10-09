@@ -819,14 +819,14 @@ struct Spatials {
 	collision_next: array<u32, 32768>,
 	constraint_grid: array<atomic<u32>, 4096>,
 	constraint_next: array<u32, 65536>,
-	absorbed: array<atomic<u32>, 16>,
+	absorbed: array<atomic<u32>, 64>,
 };
 
 const SPATIALS_COLLISION_GRID_LEN: u32 = 4096u;
 const SPATIALS_COLLISION_NEXT_LEN: u32 = 32768u;
 const SPATIALS_CONSTRAINT_GRID_LEN: u32 = 4096u;
 const SPATIALS_CONSTRAINT_NEXT_LEN: u32 = 65536u;
-const SPATIALS_ABSORBED_LEN: u32 = 16u;
+const SPATIALS_ABSORBED_LEN: u32 = 64u;
 
 struct SpatialSortWorkspace {
 	keys: array<atomic<u32>, 65536>,

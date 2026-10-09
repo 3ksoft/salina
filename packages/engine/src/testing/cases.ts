@@ -2927,17 +2927,21 @@ export const ALL_TESTS: UnitTest[] = [
     p.simulation.absorbers[0] = absorber([0.5, 0.5], 2);
     p.simulation.absorbers[1] = absorber([4.5, 0.5], 0);
     p.simulation.absorbers[2] = absorber([8.5, 0.5], 2);
+    // Ostatni licznik (SPATIALS_ABSORBED_LEN = 64, dawniej 16).
+    p.simulation.absorbers[3] = absorber([2.5, 3.5], 64);
     p.markSimulationDirty();
     p.spawnMpm([
       mkMpmParticle([0.4, 0.5]), mkMpmParticle([0.6, 0.5]), mkMpmParticle([0.5, 0.7]), // tally 2
       mkMpmParticle([4.4, 0.5]), mkMpmParticle([4.6, 0.5]), // bez licznika
       mkMpmParticle([8.5, 0.5]), // tally 2, drugi absorber
+      mkMpmParticle([2.5, 3.5]), // tally 64
       mkMpmParticle([-6, 6]), // poza absorberami
     ]);
     p.setSensors([
       S.Sensor.assert({ kind: "absorb_sensor", tally: 2 }),
       S.Sensor.assert({ kind: "absorb_sensor", tally: 1 }),
       S.Sensor.assert({ kind: "absorb_sensor", tally: 2, enabled: false }),
+      S.Sensor.assert({ kind: "absorb_sensor", tally: 64 }),
     ]);
     const counts = async () =>
       (await readSensorsOnce(p)).map((sensor, i) => {
@@ -2948,6 +2952,7 @@ export const ALL_TESTS: UnitTest[] = [
     assert(first[0] === 4, `tally 2: 4 skasowane (dwa absorbery), było ${first[0]}`);
     assert(first[1] === 0, `tally 1 nikt nie nabija, było ${first[1]}`);
     assert(first[2] === 0, `wyłączony sensor czyta 0, było ${first[2]}`);
+    assert(first[3] === 1, `tally 64 (ostatni licznik): 1 skasowana, było ${first[3]}`);
     const later = await counts();
     assert(later[0] === 4, `licznik narastający, nie liczy martwych drugi raz: ${later[0]}`);
     const rb = await p.readMpmParticlesBack();

@@ -246,12 +246,12 @@ export const SIZEOF_SpawnMpm = 40968;
 export const SPAWN_MPM_ITEMS_LEN = 512;
 export const SIZEOF_SpawnRequest = 65552;
 export const SIZEOF_Query = 704;
-export const SIZEOF_Spatials = 426048;
+export const SIZEOF_Spatials = 426240;
 export const SPATIALS_COLLISION_GRID_LEN = 4096;
 export const SPATIALS_COLLISION_NEXT_LEN = 32768;
 export const SPATIALS_CONSTRAINT_GRID_LEN = 4096;
 export const SPATIALS_CONSTRAINT_NEXT_LEN = 65536;
-export const SPATIALS_ABSORBED_LEN = 16;
+export const SPATIALS_ABSORBED_LEN = 64;
 export const SIZEOF_SpatialSortWorkspace = 1835024;
 export const SPATIAL_SORT_WORKSPACE_KEYS_LEN = 65536;
 export const SPATIAL_SORT_WORKSPACE_VALUES_LEN = 65536;
@@ -4434,8 +4434,8 @@ export function deserializeSpatials(view: DataView, offset: number, outObj?: any
 		for (let i = 0, _off_constraint_next = offset + 163840; i < 65536; i++, _off_constraint_next += 4) {
 			_arr_constraint_next[i] = view.getUint32(_off_constraint_next, true);
 		}
-		const _arr_absorbed = new Array(16);
-		for (let i = 0, _off_absorbed = offset + 425984; i < 16; i++, _off_absorbed += 4) {
+		const _arr_absorbed = new Array(64);
+		for (let i = 0, _off_absorbed = offset + 425984; i < 64; i++, _off_absorbed += 4) {
 			_arr_absorbed[i] = view.getUint32(_off_absorbed, true);
 		}
 		return {
@@ -4462,8 +4462,8 @@ export function deserializeSpatials(view: DataView, offset: number, outObj?: any
 	for (let i = 0, _off_constraint_next = offset + 163840; i < 65536; i++, _off_constraint_next += 4) {
 		_arr_constraint_next[i] = view.getUint32(_off_constraint_next, true);
 	}
-	const _arr_absorbed = new Array(16);
-	for (let i = 0, _off_absorbed = offset + 425984; i < 16; i++, _off_absorbed += 4) {
+	const _arr_absorbed = new Array(64);
+	for (let i = 0, _off_absorbed = offset + 425984; i < 64; i++, _off_absorbed += 4) {
 		_arr_absorbed[i] = view.getUint32(_off_absorbed, true);
 	}
 	outObj.collision_grid = _arr_collision_grid;
@@ -4479,7 +4479,7 @@ export function serializeSpatials(val: Spatials, view: DataView, offset: number)
 	{ for (let i = 0, __o = offset + 16384; i < 32768; i++, __o += 4) { const __e = val.collision_next[i]!; view.setUint32(__o, __e, true); } }
 	{ for (let i = 0, __o = offset + 147456; i < 4096; i++, __o += 4) { const __e = val.constraint_grid[i]!; view.setUint32(__o, __e, true); } }
 	{ for (let i = 0, __o = offset + 163840; i < 65536; i++, __o += 4) { const __e = val.constraint_next[i]!; view.setUint32(__o, __e, true); } }
-	{ view.setUint32(offset + 425984, val.absorbed[0]!, true); view.setUint32(offset + 425988, val.absorbed[1]!, true); view.setUint32(offset + 425992, val.absorbed[2]!, true); view.setUint32(offset + 425996, val.absorbed[3]!, true); view.setUint32(offset + 426000, val.absorbed[4]!, true); view.setUint32(offset + 426004, val.absorbed[5]!, true); view.setUint32(offset + 426008, val.absorbed[6]!, true); view.setUint32(offset + 426012, val.absorbed[7]!, true); view.setUint32(offset + 426016, val.absorbed[8]!, true); view.setUint32(offset + 426020, val.absorbed[9]!, true); view.setUint32(offset + 426024, val.absorbed[10]!, true); view.setUint32(offset + 426028, val.absorbed[11]!, true); view.setUint32(offset + 426032, val.absorbed[12]!, true); view.setUint32(offset + 426036, val.absorbed[13]!, true); view.setUint32(offset + 426040, val.absorbed[14]!, true); view.setUint32(offset + 426044, val.absorbed[15]!, true); }
+	{ for (let i = 0, __o = offset + 425984; i < 64; i++, __o += 4) { const __e = val.absorbed[i]!; view.setUint32(__o, __e, true); } }
 }
 
 export function patchSpatials(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -4502,7 +4502,7 @@ export function patchSpatials(path: (string | number)[], pathIdx: number, val: a
 			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 163840; i < 65536; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 163840 + (idx * 4), val, true); }
 			break;
 		case "absorbed":
-			if (pathIdx + 1 >= path.length) { { view.setUint32(offset + 425984, val[0]!, true); view.setUint32(offset + 425988, val[1]!, true); view.setUint32(offset + 425992, val[2]!, true); view.setUint32(offset + 425996, val[3]!, true); view.setUint32(offset + 426000, val[4]!, true); view.setUint32(offset + 426004, val[5]!, true); view.setUint32(offset + 426008, val[6]!, true); view.setUint32(offset + 426012, val[7]!, true); view.setUint32(offset + 426016, val[8]!, true); view.setUint32(offset + 426020, val[9]!, true); view.setUint32(offset + 426024, val[10]!, true); view.setUint32(offset + 426028, val[11]!, true); view.setUint32(offset + 426032, val[12]!, true); view.setUint32(offset + 426036, val[13]!, true); view.setUint32(offset + 426040, val[14]!, true); view.setUint32(offset + 426044, val[15]!, true); } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 425984 + (idx * 4), val, true); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 425984; i < 64; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 425984 + (idx * 4), val, true); }
 			break;
 		default: break;
 	}

@@ -558,7 +558,7 @@ export const $ = scope({
     constraint_next: `u32[] == ${ENGINE.MAX_CONSTRAINTS}`,
     // Liczniki Absorber.tally (applyZonesMpm dodaje, processSensors czyta). Czyści je tylko
     // reset świata.
-    absorbed: "au32[] == 16",
+    absorbed: "au32[] == 64",
   },
 
   SpatialSortWorkspace: {
