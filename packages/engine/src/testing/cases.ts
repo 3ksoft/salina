@@ -1655,6 +1655,37 @@ export const ALL_TESTS: UnitTest[] = [
     assert(above === 0, `MPM powinno przelecieć przez kratkę na dno: ${above} z ${mpm.length} zostało nad nią`);
   }),
 
+  test("5.39 kolider cieńszy niż krawędź bryły: bryła nie nadziewa się na słupek (kontakt krawędź–róg), na płaskim leży jak dawniej", async (p) => {
+    setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 4 });
+    setGlobalForce(p, [0, -9.81]);
+    // Grunt (wierzch y=0) i słupki 0.08 wu do y=1.5 (ostry box i zaokrąglony). Bryła 3×3 komórki
+    // po 0.4 wu, cząstki r 0.05: szpara między cząstkami brzegu 0.3 wu. Dawniej z koliderów
+    // pchały się tylko cząstki — słupek przechodził między nimi i bryła zsuwała się po nim na grunt.
+    p.setColliders([
+      collider([0, -0.25], 6, 0.25),
+      collider([-2, 0.75], 0.04, 0.75),
+      collider([2, 0.75], 0.04, 0.75, { shape: "rounded_box", size: [0.04, 0.75, 0.04, 0] }),
+    ]);
+    const meshes = [mkGridMesh([-2.6, 2.0], 3, 3, 0.4, { radius: 0.05 }), mkGridMesh([1.4, 2.0], 3, 3, 0.4, { radius: 0.05 }), mkGridMesh([-0.6, 1.0], 3, 3, 0.4, { radius: 0.05 })];
+    for (const m of meshes) spawnMesh(p, m.particles, m.constraints, m.faces);
+    stepN(p, 300);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.39");
+    let from = 0;
+    const span = meshes.map((m) => {
+      const qs = rb.slice(from, (from += m.particles.length));
+      return { x0: Math.min(...qs.map((q) => q.pos[0])), x1: Math.max(...qs.map((q) => q.pos[0])), y0: Math.min(...qs.map((q) => q.pos[1])) };
+    });
+    for (const [k, post] of [[0, -2], [1, 2]] as const) {
+      const s = span[k]!;
+      // Nadziana = okrakiem na słupku i spodem niżej niż jego czubek.
+      const impaled = s.x0 < post && s.x1 > post && s.y0 < 1.5;
+      assert(!impaled, `bryła ${k} nadziana na słupek x=${post}: x ${s.x0.toFixed(2)}…${s.x1.toFixed(2)}, spód y=${s.y0.toFixed(2)}`);
+    }
+    // Na płaskim gruncie rogi nic nie dokładają: spód na r = 0.05 nad wierzchem.
+    assert(Math.abs(span[2]!.y0 - 0.05) < 0.03, `bryła na gruncie powinna leżeć spodem na y≈0.05, y=${span[2]!.y0.toFixed(3)}`);
+  }),
+
   test("5.19 półka a bryła z wielu cząstek: okrakiem (środek pod półką) przelatuje, cała nad nią — staje", async (p) => {
     setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 4 });
     setGlobalForce(p, [0, -9.81]);

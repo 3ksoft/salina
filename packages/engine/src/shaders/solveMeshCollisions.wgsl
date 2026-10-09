@@ -81,6 +81,78 @@ fn pairTangled(a: u32, b: u32) -> bool {
     return (atomicLoad(&xpbd_acc.tangled[key >> 5u]) & (1u << (key & 31u))) != 0u;
 }
 
+// Kolidery (Simulation.colliders) kontra KRAWĘDŹ brzegowa. solveColliders pcha z kolidera tylko
+// cząstki, więc kolider cieńszy niż (rozciągnięta) krawędź przechodził między dwiema cząstkami
+// obręczy — róg ścianki 0.15 wu wchodził w puszkę dociśniętą kotwicami niesienia i bryła zostawała
+// na nim nadziana. Róg to nieruchoma „cząstka" o promieniu zaokrąglenia (rounded_box: size.z,
+// box: 0; circle: jeden „róg" w środku o promieniu koła); kontakt punkt–odcinek jak w pętli
+// głównej, z wP = 0. Na płaskiej ścianie nic nie robi: krawędź leżąca na boku jest o r + R od
+// środka rogu, czyli akurat w styku. Półki (oneWay) pomijamy — krawędź przelatuje przez nie od dołu.
+fn solveColliderCorners(pA: Particle, pB: Particle, idxA: u32, idxB: u32, wA: f32, wB: f32) {
+    let count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
+    let ab = pB.pos - pA.pos;
+    let ab_len_sq = dot(ab, ab);
+    if (ab_len_sq <= 1e-8) { return; }
+    let thickMax = max(pA.radius, pB.radius);
+    for (var k = 0u; k < count; k++) {
+        let c = simulation.colliders[k];
+        if (c.enabled == 0u || c.oneWay != 0u) { continue; }
+        // Szybkie odrzucenie: środek kolidera dalej od odcinka niż jego zasięg.
+        let tc = clamp(dot(c.pos - pA.pos, ab) / ab_len_sq, 0.0, 1.0);
+        if (length(c.pos - (pA.pos + tc * ab)) > length(c.size.xy) + thickMax) { continue; }
+        var rc = 0.0;
+        var corners = 4u;
+        if (c.shape == SdfShape_circle) {
+            rc = c.size.x;
+            corners = 1u;
+        } else if (c.shape == SdfShape_rounded_box) {
+            rc = clamp(c.size.z, 0.0, min(c.size.x, c.size.y));
+        }
+        let ext = c.size.xy - vec2<f32>(rc);
+        for (var q = 0u; q < corners; q++) {
+            var lp = vec2<f32>(0.0);
+            if (corners == 4u) {
+                lp = vec2<f32>(select(-ext.x, ext.x, (q & 1u) != 0u), select(-ext.y, ext.y, (q & 2u) != 0u));
+            }
+            let center = c.pos + rotate(lp, c.rotation);
+            let t = clamp(dot(center - pA.pos, ab) / ab_len_sq, 0.0, 1.0);
+            let closest = pA.pos + t * ab;
+            let d_vec = closest - center;
+            let dist = length(d_vec);
+            let minDist = rc + mix(pA.radius, pB.radius, t);
+            if (dist >= minDist) { continue; }
+            // Róg na samej krawędzi: prostopadle, na stronę, z której krawędź przyszła (prevPos).
+            var n = d_vec / max(dist, 1e-6);
+            if (dist < 1e-5) {
+                n = vec2<f32>(-ab.y, ab.x) * inverseSqrt(ab_len_sq);
+                if (dot(mix(pA.prevPos, pB.prevPos, t) - center, n) < 0.0) { n = -n; }
+            }
+            let u = 1.0 - t;
+            let v = t;
+            let denom = u * u * wA + v * v * wB;
+            if (denom <= 1e-8) { continue; }
+            let lambda = (minDist - dist) / denom * 0.4;
+            reportContact(pA.collisionGroupId, n, CONTACT_COLLIDER);
+            // Tarcie Coulomba pozycyjne jak w kontakcie punkt–odcinek (kolider stoi).
+            let tang = vec2<f32>(n.y, -n.x);
+            let edgeMove = mix(pA.pos - pA.prevPos, pB.pos - pB.prevPos, t);
+            let mu = sqrt(max(mix(pA.friction, pB.friction, t) * c.friction, 0.0)) * simulation.params.contactFriction;
+            let lambdaT = clamp(dot(edgeMove, tang) / denom * 0.4, -mu * lambda, mu * lambda);
+            let corr = n * lambda - tang * lambdaT;
+            if (wA > 0.0) {
+                let dA = corr * (wA * u);
+                atomicAdd(&xpbd_acc.deltas[idxA].x, bitcast<u32>(i32(dA.x * MPM_FP_SCALE)));
+                atomicAdd(&xpbd_acc.deltas[idxA].y, bitcast<u32>(i32(dA.y * MPM_FP_SCALE)));
+            }
+            if (wB > 0.0) {
+                let dB = corr * (wB * v);
+                atomicAdd(&xpbd_acc.deltas[idxB].x, bitcast<u32>(i32(dB.x * MPM_FP_SCALE)));
+                atomicAdd(&xpbd_acc.deltas[idxB].y, bitcast<u32>(i32(dB.y * MPM_FP_SCALE)));
+            }
+        }
+    }
+}
+
 @compute @workgroup_size(64)
 fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x; if (i >= arrayLength(&constraints)) { return; }
@@ -114,7 +186,8 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     // Z lokalnych kopii (snap) — mass/isStatic nie zmieniają się w obrębie solve.
     let wA = invMassOfParticle(pA);
     let wB = invMassOfParticle(pB);
-    
+    if (wA + wB > 0.0) { solveColliderCorners(pA, pB, idxA, idxB, wA, wB); }
+
     for (var cy = cellMin.y; cy <= cellMax.y; cy++) {
         for (var cx = cellMin.x; cx <= cellMax.x; cx++) {
             let ncell = cx + cy * GRID_CELL_SIZE;
