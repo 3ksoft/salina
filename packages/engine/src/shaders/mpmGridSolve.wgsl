@@ -152,7 +152,7 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
                 // Grid contact must cover the transfer support, not only the visible
                 // XPBD particle radius. One grid cell keeps the centre-side stencil
                 // constrained while CCD still handles a true one-step crossing.
-                let edge_dist = delta_len - edge_radius - state.mpm_dx;
+                let edge_dist = delta_len - edge_radius - simulation.params.mpmEdgeSkin * state.mpm_dx;
                 if (edge_dist < minD) {
                     minD = edge_dist;
                     // Exactly on an edge there is no radial direction. Boundary rings
@@ -186,8 +186,8 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     let collider_count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
     for (var k = 0u; k < collider_count; k++) {
         let c = simulation.colliders[k];
-        // Kratka (passMpm) zatrzymuje tylko XPBD — dla MPM jej nie ma.
-        if (c.enabled == 0u || c.passMpm != 0u) { continue; }
+        // Kratka (passMpm / passMask) — siatka jej nie widzi; zatrzymane materiały odbija rzut cząstek.
+        if (c.enabled == 0u || colliderGridBlind(c)) { continue; }
         var cd = 0.0;
         var cn = vec2<f32>(0.0, 1.0);
         if (c.oneWay != 0u) {
@@ -217,6 +217,16 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
             let vn = dot(relative, bestN);
             if (vn < 0.0) {
                 vx_heavy -= vn * bestN.x; vy_heavy -= vn * bestN.y;
+            }
+            // Opór płynu przy ścianie (mpmWallDrag): prędkość styczna względem brzegu maleje z czasem,
+            // tylko płynna część masy węzła (sypkie ma własne tarcie na cząstkach).
+            let drag = simulation.params.mpmWallDrag;
+            if (drag > 0.0) {
+                let m_gran = clamp(bitcast<f32>(atomicLoad(&mpm_grid[idx].granular)), 0.0, m_heavy);
+                let rel = vec2<f32>(vx_heavy, vy_heavy) - boundary_vel;
+                let vt = rel - dot(rel, bestN) * bestN;
+                let k = (1.0 - exp(-drag * state.dt)) * (1.0 - m_gran / m_heavy);
+                vx_heavy -= vt.x * k; vy_heavy -= vt.y * k;
             }
         }
         if (m_gas > 1e-6) {

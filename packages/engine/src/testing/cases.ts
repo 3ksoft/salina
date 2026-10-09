@@ -1686,6 +1686,82 @@ export const ALL_TESTS: UnitTest[] = [
     assert(Math.abs(span[2]!.y0 - 0.05) < 0.03, `bryła na gruncie powinna leżeć spodem na y≈0.05, y=${span[2]!.y0.toFixed(3)}`);
   }),
 
+  test("5.40 kolider passMask (kratka z filtrem): przelatuje tylko woda, olej i żwir zostają na kratce", async (p) => {
+    setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 4 });
+    setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+    const index = (m: S.MpmType) => {
+      const v = new DataView(new ArrayBuffer(1));
+      S.serializeMpmType(m, v, 0);
+      return v.getUint8(0);
+    };
+    // Kubek jak w 5.38, kratka na y≈1.5 przepuszcza tylko wodę.
+    p.setColliders([
+      collider([0, 0], 2.25, 0.25),
+      collider([-2, 2], 0.25, 2),
+      collider([2, 2], 0.25, 2),
+      collider([0, 1.5], 1.75, 0.1, { passMask: 1 << index("water") }),
+    ]);
+    const sp = 0.1;
+    const water: S.MpmParticle[] = [];
+    const gravel: S.MpmParticle[] = [];
+    for (let x = -1.2; x <= -0.2; x += sp) {
+      for (let y = 2.2; y <= 2.8; y += sp) water.push(mkMpmParticle([x, y], { material: "water", mass: sp * sp, radius: sp / 2 }));
+    }
+    for (let x = 0.2; x <= 1.2; x += sp) {
+      for (let y = 2.2; y <= 2.7; y += sp) gravel.push(mkMpmParticle([x, y], { material: "gravel", mass: sp * sp * 2.7, radius: sp / 2 }));
+    }
+    // Olej po drugiej stronie kubka, nad żwirem.
+    const oil: S.MpmParticle[] = [];
+    for (let x = 0.2; x <= 1.2; x += sp) {
+      for (let y = 3.0; y <= 3.4; y += sp) oil.push(mkMpmParticle([x, y], { material: "oil", mass: sp * sp * 0.9, radius: sp / 2 }));
+    }
+    p.spawnMpm([...water, ...gravel, ...oil]);
+    stepN(p, 400);
+    const mpm = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+    assertFinite(mpm, "5.40");
+    const oilAbove = mpm.filter((q) => q.material === "oil" && q.pos[1] > 1.4).length;
+    const waterAbove = mpm.filter((q) => q.material === "water" && q.pos[1] > 1.4).length;
+    const gravelAbove = mpm.filter((q) => q.material === "gravel" && q.pos[1] > 1.4).length;
+    assert(waterAbove === 0, `woda powinna przelecieć przez kratkę: ${waterAbove} z ${water.length} nad nią`);
+    assert(mpm.length === water.length + gravel.length + oil.length, `MPM zginęło: ${mpm.length} z ${water.length + gravel.length + oil.length}`);
+    assert(oilAbove > oil.length * 0.9, `olej powinien zostać nad kratką: ${oilAbove} z ${oil.length}`);
+    assert(gravelAbove > gravel.length * 0.9, `żwir powinien zostać na kratce: ${gravelAbove} z ${gravel.length}`);
+  }),
+
+  test("5.41 mpmWallDrag: cienka warstwa wody na zboczu (kontur jak teren) spływa wolniej niż bez oporu", async (p) => {
+    // Woda ma friction 0, a Coulomb i tak ledwo hamuje warstwę, która prawie nie naciska — bez oporu
+    // przy ścianie tafla zjeżdżała po zboczu jak po lodzie.
+    const slide = async (drag: number) => {
+      p.reset();
+      setParams(p, { damping: 1, substeps: 4, worldBounds: [-10, -8, 10, 10] });
+      setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+      p.simulation.params.mpmWallDrag = drag;
+      p.markSimulationDirty();
+      // Zbocze 20° w dół w prawo, grunt pod nim (A→B w prawo — bryła po prawej, jak w 5.14).
+      const k = Math.tan((20 * Math.PI) / 180);
+      const yAt = (x: number) => 3 - (x + 7) * k;
+      const pts: S.Particle[] = [];
+      for (let x = -7; x <= 7 + 1e-6; x += 0.25) pts.push(mkParticle([x, yAt(x)], { isStatic: true, radius: 0.05 }));
+      const step = Math.hypot(0.25, 0.25 * k);
+      spawnMesh(p, pts, pts.slice(1).map((_, i) => mkDistance(i, i + 1, step, { isBoundary: true, solidSide: 2 })));
+      const sp = 0.1;
+      const water: S.MpmParticle[] = [];
+      for (let x = -5; x <= -3.5 + 1e-6; x += sp) {
+        for (let r = 0; r < 2; r++) water.push(mkMpmParticle([x, yAt(x) + 0.12 + r * sp], { material: "water", mass: sp * sp, radius: sp / 2 }));
+      }
+      p.spawnMpm(water);
+      stepN(p, 60);
+      const mpm = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+      assertFinite(mpm, "5.41");
+      return mpm.reduce((a, q) => a + q.pos[0], 0) / mpm.length - -4.25;
+    };
+    const free = await slide(0);
+    const dragged = await slide(30);
+    assert(free > 0.5, `bez oporu woda powinna spłynąć: Δx=${free.toFixed(2)}`);
+    assert(dragged < free * 0.6, `z oporem przy ścianie woda powinna spływać wolniej: Δx=${dragged.toFixed(2)} vs ${free.toFixed(2)}`);
+    assert(dragged > 0.02, `z oporem dalej spływa (to nie klej): Δx=${dragged.toFixed(2)}`);
+  }),
+
   test("5.19 półka a bryła z wielu cząstek: okrakiem (środek pod półką) przelatuje, cała nad nią — staje", async (p) => {
     setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 4 });
     setGlobalForce(p, [0, -9.81]);

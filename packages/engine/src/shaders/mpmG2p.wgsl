@@ -16,6 +16,52 @@ fn apply_freezing_enthalpy(temp: f32, solid_fraction: f32, target_temp: f32, cp:
     return vec2<f32>(freezing_point, clamp(-next_h / safe_latent, 0.0, 1.0));
 }
 
+// Najbliższa krawędź brzegowa XPBD w zasięgu skin od punktu: odległość od jej powierzchni (skin —
+// brak), normalna od krawędzi i prędkość krawędzi w tym miejscu.
+struct MpmEdgeHit { d: f32, n: vec2<f32>, v: vec2<f32> }
+
+fn nearest_mpm_edge(pos: vec2<f32>, skin: f32, dx: f32, dt: f32) -> MpmEdgeHit {
+    var edge_d = skin;
+    var edge_n = vec2<f32>(0.0);
+    var edge_v = vec2<f32>(0.0);
+    let friction_cell = getCellIDClamp(pos);
+    for (var dy_c = -2; dy_c <= 2; dy_c++) {
+        for (var dx_c = -2; dx_c <= 2; dx_c++) {
+            let cell_x = i32(friction_cell.x) + dx_c;
+            let cell_y = i32(friction_cell.y) + dy_c;
+            if (cell_x < 0 || cell_x >= i32(GRID_CELL_SIZE) || cell_y < 0 || cell_y >= i32(GRID_CELL_SIZE)) { continue; }
+            let range = atomicLoad(&spatials.constraint_grid[u32(cell_x) + u32(cell_y) * GRID_CELL_SIZE]);
+            let start = select(range & 0xffffu, 0u, range == 0xffffffffu);
+            let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);
+            for (var item = start; item < start + count; item++) {
+                let raw_constraint = constraints[spatials.constraint_next[item]];
+                if (get_constraint_tag(raw_constraint) != ConstraintTag_DistanceConstraint) { continue; }
+                let edge = unpack_constraint_as_distance_constraint(raw_constraint);
+                if (edge.isBoundary == 0u || edge.collidesWithMpm == 0u) { continue; }
+                let idx_a = u32(edge.idxA);
+                let idx_b = u32(edge.idxB);
+                let pa = unpack_particle(particles[idx_a]);
+                let pb = unpack_particle(particles[idx_b]);
+                let ab = pb.pos - pa.pos;
+                let ab_len_sq = dot(ab, ab);
+                if (ab_len_sq <= 1e-8) { continue; }
+                let edge_t = clamp(dot(pos - pa.pos, ab) / ab_len_sq, 0.0, 1.0);
+                let delta = pos - mix(pa.pos, pb.pos, edge_t);
+                let delta_len = length(delta);
+                let edge_radius = max(mix(pa.radius, pb.radius, edge_t), MPM_EDGE_MIN_RADIUS_CELLS * dx);
+                let d = delta_len - edge_radius;
+                if (d >= edge_d || delta_len < 1e-6) { continue; }
+                edge_d = d;
+                edge_n = delta / delta_len;
+                let vel_a = select((pa.pos - pa.prevPos) / max(dt, 1e-6), vec2<f32>(0.0), getInvMass(idx_a) == 0.0);
+                let vel_b = select((pb.pos - pb.prevPos) / max(dt, 1e-6), vec2<f32>(0.0), getInvMass(idx_b) == 0.0);
+                edge_v = mix(vel_a, vel_b, edge_t);
+            }
+        }
+    }
+    return MpmEdgeHit(edge_d, edge_n, edge_v);
+}
+
 @compute @workgroup_size(64)
 fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     let state = unpack_words_to_simulation_state(state_raw);
@@ -140,6 +186,17 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     if (mat.phase == MaterialPhase_solid && mat.friction > 0.0) {
         let packing = local_heavy_mass / (dx * dx * max(mat.density, 1e-6));
         let keep = smoothstep(SPARSE_GRAIN_LO, SPARSE_GRAIN_HI, packing);
+        pt.vel = mix(old_vel, pt.vel, keep);
+        c00 *= keep; c01 *= keep; c10 *= keep; c11 *= keep;
+    }
+    // Rzadki płyn — samotne krople — tak samo (mpmSparseFluid): siatka rozmazuje kroplę na ~1.5
+    // komórki i ciśnienie z gęstości trzymało ją na poduszce nad taflą i nad ziemią.
+    let sparse_fluid = simulation.params.mpmSparseFluid;
+    var fluid_ballistic = 0.0;
+    if (mat.phase == MaterialPhase_fluid && sparse_fluid > 0.0) {
+        let packing = local_heavy_mass / (dx * dx * max(mat.density, 1e-6));
+        let keep = smoothstep(sparse_fluid * 0.4, sparse_fluid, packing);
+        fluid_ballistic = 1.0 - keep;
         pt.vel = mix(old_vel, pt.vel, keep);
         c00 *= keep; c01 *= keep; c10 *= keep; c11 *= keep;
     }
@@ -273,44 +330,10 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         // rozlewał się w placek jak woda. Najbliższa krawędź w pasie kontaktowym (skórka gridu
         // przy krawędzi to 1 komórka) hamuje prędkość styczną WZGLĘDEM niej. Test 5.28.
         let edge_skin = 1.5 * dx + mpmRadius;
-        var edge_d = edge_skin;
-        var edge_n = vec2<f32>(0.0);
-        var edge_v = vec2<f32>(0.0);
-        let friction_cell = getCellIDClamp(pt.pos);
-        for (var dy_c = -2; dy_c <= 2; dy_c++) {
-            for (var dx_c = -2; dx_c <= 2; dx_c++) {
-                let cell_x = i32(friction_cell.x) + dx_c;
-                let cell_y = i32(friction_cell.y) + dy_c;
-                if (cell_x < 0 || cell_x >= i32(GRID_CELL_SIZE) || cell_y < 0 || cell_y >= i32(GRID_CELL_SIZE)) { continue; }
-                let range = atomicLoad(&spatials.constraint_grid[u32(cell_x) + u32(cell_y) * GRID_CELL_SIZE]);
-                let start = select(range & 0xffffu, 0u, range == 0xffffffffu);
-                let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);
-                for (var item = start; item < start + count; item++) {
-                    let raw_constraint = constraints[spatials.constraint_next[item]];
-                    if (get_constraint_tag(raw_constraint) != ConstraintTag_DistanceConstraint) { continue; }
-                    let edge = unpack_constraint_as_distance_constraint(raw_constraint);
-                    if (edge.isBoundary == 0u || edge.collidesWithMpm == 0u) { continue; }
-                    let idx_a = u32(edge.idxA);
-                    let idx_b = u32(edge.idxB);
-                    let pa = unpack_particle(particles[idx_a]);
-                    let pb = unpack_particle(particles[idx_b]);
-                    let ab = pb.pos - pa.pos;
-                    let ab_len_sq = dot(ab, ab);
-                    if (ab_len_sq <= 1e-8) { continue; }
-                    let edge_t = clamp(dot(pt.pos - pa.pos, ab) / ab_len_sq, 0.0, 1.0);
-                    let delta = pt.pos - mix(pa.pos, pb.pos, edge_t);
-                    let delta_len = length(delta);
-                    let edge_radius = max(mix(pa.radius, pb.radius, edge_t), MPM_EDGE_MIN_RADIUS_CELLS * dx);
-                    let d = delta_len - edge_radius;
-                    if (d >= edge_d || delta_len < 1e-6) { continue; }
-                    edge_d = d;
-                    edge_n = delta / delta_len;
-                    let vel_a = select((pa.pos - pa.prevPos) / max(state.dt, 1e-6), vec2<f32>(0.0), getInvMass(idx_a) == 0.0);
-                    let vel_b = select((pb.pos - pb.prevPos) / max(state.dt, 1e-6), vec2<f32>(0.0), getInvMass(idx_b) == 0.0);
-                    edge_v = mix(vel_a, vel_b, edge_t);
-                }
-            }
-        }
+        let near_edge = nearest_mpm_edge(pt.pos, edge_skin, dx, state.dt);
+        let edge_d = near_edge.d;
+        let edge_n = near_edge.n;
+        let edge_v = near_edge.v;
         if (edge_d < edge_skin) {
             var rel = pt.vel - edge_v;
             let vn = dot(rel, edge_n);
@@ -329,6 +352,18 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
             if (tangent_speed > 1e-6) {
                 pt.vel -= tangent * (min(tangent_speed, dvt) / tangent_speed);
             }
+        }
+    }
+    // Balistyczna kropla nie ma poduszki siatki — jak rzadkie ziarno: przy krawędzi traci prędkość
+    // w jej głąb, zanim w nią wjedzie (najwyżej do skraju promienia kontaktu w tym kroku). Inaczej
+    // przecinała linię kontaktu, a CCD w solveMpmXpbdCollisions wypychało ją impulsem od pełnego
+    // promienia — kropla podskakiwała.
+    if (fluid_ballistic > 0.0) {
+        let e = nearest_mpm_edge(pt.pos, mpmRadius + 1.5 * dx, dx, state.dt);
+        if (e.d < mpmRadius + 1.5 * dx) {
+            let vn = dot(pt.vel - e.v, e.n);
+            let allowed = max(e.d - mpmRadius - 0.05 * dx, 0.0) / max(state.dt, 1e-6);
+            if (vn < -allowed) { pt.vel -= e.n * (vn + allowed); }
         }
     }
     pt.pos += pt.vel * state.dt;
@@ -417,8 +452,8 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         let collider_count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
         for (var k = 0u; k < collider_count; k++) {
             let c = simulation.colliders[k];
-            // Kratka (passMpm) zatrzymuje tylko XPBD — dla MPM jej nie ma.
-            if (c.enabled == 0u || c.passMpm != 0u) { continue; }
+            // Kratka (passMpm / passMask) przepuszcza swoje materiały.
+            if (c.enabled == 0u || colliderPassesMpm(c, pt.material)) { continue; }
             if (c.oneWay != 0u) {
                 let shelf = colliderShelf(c, pt.pos, 0.0);
                 if (shelf.y != 0.0 && shelf.x >= 0.0) { collider_boundary_dist = min(collider_boundary_dist, shelf.x); }

@@ -143,6 +143,24 @@ const HINTS: Record<string, Hint> = {
     step: 0.05,
     description: "Penetration recovery scale for gas contacts",
   }),
+  mpmSparseFluid: f32("MPM", {
+    min: 0,
+    max: 1,
+    step: 0.01,
+    description: "Packing below which a liquid particle (lone drop) moves ballistically instead of taking grid velocity (fades in from 0.4× this value); stops drops hovering on a pressure cushion above other liquid; 0 = off",
+  }),
+  mpmEdgeSkin: f32("MPM ↔ XPBD", {
+    min: 0,
+    max: 2,
+    step: 0.05,
+    description: "Grid contact skin around XPBD boundary edges, in MPM cells beyond the edge radius; 1 = default stand-off (~1 cell), smaller lets fluid rest closer to edges",
+  }),
+  mpmWallDrag: f32("MPM ↔ XPBD", {
+    min: 0,
+    max: 60,
+    step: 0.5,
+    description: "Liquid drag along walls (XPBD edges, colliders): tangential velocity in contact decays as exp(-value·dt), independent of contact pressure; 0 = free slip",
+  }),
   mpmXpbdFluidResponse: f32("MPM ↔ XPBD", {
     min: 0,
     max: 5,

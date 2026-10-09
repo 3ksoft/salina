@@ -262,6 +262,14 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
             let tangent_impulse = min(tangent_speed / max(effective_inv_mass, 1e-8), contact_friction * normal_impulse);
             impulse -= (tangent_vel / tangent_speed) * tangent_impulse;
         }
+        // Opór płynu przy ścianie: prędkość styczna po tarciu maleje z czasem kontaktu (lepkość przy
+        // brzegu). W impulsie — reakcja trafia też do krawędzi.
+        let wall_drag = simulation.params.mpmWallDrag * (1.0 - contact_solid_fraction);
+        if (wall_drag > 0.0 && mat.phase == MaterialPhase_fluid) {
+            let rel_after = relative_vel + impulse * inv_mass_mpm;
+            let vt_after = rel_after - dot(rel_after, n) * n;
+            impulse -= vt_after * ((1.0 - exp(-wall_drag * state.dt)) / max(effective_inv_mass, 1e-8));
+        }
 
         pt.vel += impulse * inv_mass_mpm;
 
@@ -286,8 +294,8 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     let collider_count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
     for (var k = 0u; k < collider_count; k++) {
         let c = simulation.colliders[k];
-        // Kratka (passMpm) zatrzymuje tylko XPBD — dla MPM jej nie ma.
-        if (c.enabled == 0u || c.passMpm != 0u) { continue; }
+        // Kratka (passMpm / passMask) przepuszcza swoje materiały.
+        if (c.enabled == 0u || colliderPassesMpm(c, pt.material)) { continue; }
         var n = vec2<f32>(0.0, 1.0);
         var depth = 0.0;
         if (c.oneWay != 0u) {
@@ -308,6 +316,12 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
             let mu = mix(mat.friction, max(mat.friction, 0.15), clamp(pt.solidFraction, 0.0, 1.0)) * c.friction;
             let vt = length(pt.vel);
             if (mu > 0.0 && vt > 1e-6) { pt.vel *= max(0.0, 1.0 - mu * -vn / vt); }
+        }
+        // Opór płynu przy ścianie (jak przy krawędziach).
+        let drag = simulation.params.mpmWallDrag * (1.0 - clamp(pt.solidFraction, 0.0, 1.0));
+        if (drag > 0.0 && mat.phase == MaterialPhase_fluid) {
+            let vt = pt.vel - dot(pt.vel, n) * n;
+            pt.vel -= vt * (1.0 - exp(-drag * state.dt));
         }
     }
 

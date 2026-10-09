@@ -865,9 +865,10 @@ fn unpack_words_to_collider(raw: array<u32, 16>) -> Collider {
 	out.enabled = bitcast<u32>(raw[7u]);
 	out.oneWay = bitcast<u32>(raw[8u]);
 	out.passMpm = bitcast<u32>(raw[9u]);
-	out.friction = bitcast<f32>(raw[10u]);
-	out.surfaceSpeed = bitcast<f32>(raw[11u]);
-	out.shape = SdfShape(extractBits(raw[12u], 0u, 8u));
+	out.passMask = bitcast<u32>(raw[10u]);
+	out.friction = bitcast<f32>(raw[11u]);
+	out.surfaceSpeed = bitcast<f32>(raw[12u]);
+	out.shape = SdfShape(extractBits(raw[13u], 0u, 8u));
 	return out;
 }
 
@@ -888,9 +889,10 @@ fn pack_collider_to_words(unpacked: Collider) -> array<u32, 16> {
 	out[7u] = bitcast<u32>(unpacked.enabled);
 	out[8u] = bitcast<u32>(unpacked.oneWay);
 	out[9u] = bitcast<u32>(unpacked.passMpm);
-	out[10u] = bitcast<u32>(unpacked.friction);
-	out[11u] = bitcast<u32>(unpacked.surfaceSpeed);
-	out[12u] = insertBits(out[12u], u32(unpacked.shape), 0u, 8u);
+	out[10u] = bitcast<u32>(unpacked.passMask);
+	out[11u] = bitcast<u32>(unpacked.friction);
+	out[12u] = bitcast<u32>(unpacked.surfaceSpeed);
+	out[13u] = insertBits(out[13u], u32(unpacked.shape), 0u, 8u);
 	return out;
 }
 
@@ -1155,18 +1157,21 @@ fn unpack_words_to_simulation_params(raw: array<u32, 40>) -> SimulationParams {
 	out.mpmXpbdGasResponse = bitcast<f32>(raw[22u]);
 	out.mpmXpbdFluidResponse = bitcast<f32>(raw[23u]);
 	out.mpmXpbdSolidResponse = bitcast<f32>(raw[24u]);
-	out.enableReactions = bitcast<u32>(raw[25u]);
-	out.enableDistanceConstraints = bitcast<u32>(raw[26u]);
-	out.enableBendingConstraints = bitcast<u32>(raw[27u]);
-	out.enableAreaConstraints = bitcast<u32>(raw[28u]);
-	out.enableAnchorConstraints = bitcast<u32>(raw[29u]);
-	out.enableAngleConstraints = bitcast<u32>(raw[30u]);
-	out.isPaused = bitcast<u32>(raw[31u]);
-	out.phase = bitcast<u32>(raw[32u]);
-	out.dt = bitcast<f32>(raw[33u]);
-	out.depenetrationSpeed = bitcast<f32>(raw[34u]);
-	out.maxParticleRadius = bitcast<f32>(raw[35u]);
-	out.contactFriction = bitcast<f32>(raw[36u]);
+	out.mpmWallDrag = bitcast<f32>(raw[25u]);
+	out.mpmEdgeSkin = bitcast<f32>(raw[26u]);
+	out.mpmSparseFluid = bitcast<f32>(raw[27u]);
+	out.enableReactions = bitcast<u32>(raw[28u]);
+	out.enableDistanceConstraints = bitcast<u32>(raw[29u]);
+	out.enableBendingConstraints = bitcast<u32>(raw[30u]);
+	out.enableAreaConstraints = bitcast<u32>(raw[31u]);
+	out.enableAnchorConstraints = bitcast<u32>(raw[32u]);
+	out.enableAngleConstraints = bitcast<u32>(raw[33u]);
+	out.isPaused = bitcast<u32>(raw[34u]);
+	out.phase = bitcast<u32>(raw[35u]);
+	out.dt = bitcast<f32>(raw[36u]);
+	out.depenetrationSpeed = bitcast<f32>(raw[37u]);
+	out.maxParticleRadius = bitcast<f32>(raw[38u]);
+	out.contactFriction = bitcast<f32>(raw[39u]);
 	return out;
 }
 
@@ -1202,18 +1207,21 @@ fn pack_simulation_params_to_words(unpacked: SimulationParams) -> array<u32, 40>
 	out[22u] = bitcast<u32>(unpacked.mpmXpbdGasResponse);
 	out[23u] = bitcast<u32>(unpacked.mpmXpbdFluidResponse);
 	out[24u] = bitcast<u32>(unpacked.mpmXpbdSolidResponse);
-	out[25u] = bitcast<u32>(unpacked.enableReactions);
-	out[26u] = bitcast<u32>(unpacked.enableDistanceConstraints);
-	out[27u] = bitcast<u32>(unpacked.enableBendingConstraints);
-	out[28u] = bitcast<u32>(unpacked.enableAreaConstraints);
-	out[29u] = bitcast<u32>(unpacked.enableAnchorConstraints);
-	out[30u] = bitcast<u32>(unpacked.enableAngleConstraints);
-	out[31u] = bitcast<u32>(unpacked.isPaused);
-	out[32u] = bitcast<u32>(unpacked.phase);
-	out[33u] = bitcast<u32>(unpacked.dt);
-	out[34u] = bitcast<u32>(unpacked.depenetrationSpeed);
-	out[35u] = bitcast<u32>(unpacked.maxParticleRadius);
-	out[36u] = bitcast<u32>(unpacked.contactFriction);
+	out[25u] = bitcast<u32>(unpacked.mpmWallDrag);
+	out[26u] = bitcast<u32>(unpacked.mpmEdgeSkin);
+	out[27u] = bitcast<u32>(unpacked.mpmSparseFluid);
+	out[28u] = bitcast<u32>(unpacked.enableReactions);
+	out[29u] = bitcast<u32>(unpacked.enableDistanceConstraints);
+	out[30u] = bitcast<u32>(unpacked.enableBendingConstraints);
+	out[31u] = bitcast<u32>(unpacked.enableAreaConstraints);
+	out[32u] = bitcast<u32>(unpacked.enableAnchorConstraints);
+	out[33u] = bitcast<u32>(unpacked.enableAngleConstraints);
+	out[34u] = bitcast<u32>(unpacked.isPaused);
+	out[35u] = bitcast<u32>(unpacked.phase);
+	out[36u] = bitcast<u32>(unpacked.dt);
+	out[37u] = bitcast<u32>(unpacked.depenetrationSpeed);
+	out[38u] = bitcast<u32>(unpacked.maxParticleRadius);
+	out[39u] = bitcast<u32>(unpacked.contactFriction);
 	return out;
 }
 

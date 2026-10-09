@@ -63,6 +63,11 @@ export class Renderer {
   // Sandbox zostaje przy widoku debugowym (oba false).
   showOutline = false;
   hideMeshParticles = false;
+  /** Składanie płynów (metaballs) w scenie. false — splat i blur dalej się liczą, a pole gęstości
+   * (fluidField) składa gra sama, np. na własnej warstwie, która zna teren. */
+  compositeFluids = true;
+  /** Pole z ostatniego render() jest aktualne (były cząstki płynów, widok domyślny). */
+  private fluidFieldFresh = false;
 
   private currentVp = new Float32Array(16);
   /** Bufor CPU wierzchołków setRenderables, rośnie ×2 i zostaje między klatkami. */
@@ -389,6 +394,13 @@ export class Renderer {
     ) as Record<FieldTextureName, GPUTextureView>;
   }
 
+  /** Rozmyte pole gęstości płynów z ostatniego render() (połowa rozdzielczości kanwy, rgba16float:
+   * rgb = kolor·waga, a = suma wag; próg izolinii płynu ≈ 0.55) albo null, gdy płynów nie było.
+   * Tekstura zmienia się przy zmianie rozmiaru kanwy — trzymaj bind groupy po obiekcie. */
+  get fluidField(): GPUTexture | null {
+    return this.fluidFieldFresh ? this.fields.fluidBlur.gpu : null;
+  }
+
   render() {
     if (!this.context)
       throw new Error("Could not get wbgpu context. Does your browser support WebGPU?");
@@ -398,6 +410,7 @@ export class Renderer {
     // Płyny MPM przez metaballs tylko w widoku domyślnym — overlaye pokazują surowe cząstki.
     const wantFluid = this.overlayMode === 0 && this.physics.mpmParticleCount > 0;
     if (wantFluid) this.ensureFluidTarget();
+    this.fluidFieldFresh = wantFluid;
     const view = this.context.getCurrentTexture().createView();
     const clear = THEME_CLEAR_COLORS[this.theme] || THEME_CLEAR_COLORS.dark;
 
@@ -454,8 +467,10 @@ export class Renderer {
           if (wantFluid) {
             pass.setPipeline(this.programs.gasComposite);
             pass.draw(3, 1, 0, 0);
-            pass.setPipeline(this.programs.fluidComposite);
-            pass.draw(3, 1, 0, 0);
+            if (this.compositeFluids) {
+              pass.setPipeline(this.programs.fluidComposite);
+              pass.draw(3, 1, 0, 0);
+            }
           }
           // Filled meshe pod constraintami i particlami. mesh_faces jest kanoniczną,
           // przepisywaną na GPU topologią renderu; area constraints należą wyłącznie do

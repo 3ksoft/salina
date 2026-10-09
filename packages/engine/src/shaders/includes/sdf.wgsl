@@ -55,6 +55,16 @@ fn colliderSdf(c: Collider, worldP: vec2<f32>) -> vec3<f32> {
     return vec3<f32>(d, rotate(n, c.rotation));
 }
 
+// Kratka: przepuszcza cząstkę MPM materiału `material` (passMpm = każdą, passMask — wybrane).
+fn colliderPassesMpm(c: Collider, material: u32) -> bool {
+    return c.passMpm != 0u || ((c.passMask >> min(material, 31u)) & 1u) != 0u;
+}
+
+// Siatka MPM nie widzi kratki, przez którą cokolwiek przelatuje (węzeł miesza materiały).
+fn colliderGridBlind(c: Collider) -> bool {
+    return c.passMpm != 0u || c.passMask != 0u;
+}
+
 // Półka (oneWay): ile punkt jest nad górną krawędzią (lokalne +y) i czy leży w jej zakresie
 // w poprzek (|x| ≤ połówka + zapas). Zwraca (wysokość nad krawędzią, 1 = w zakresie).
 fn colliderShelf(c: Collider, worldP: vec2<f32>, margin: f32) -> vec2<f32> {

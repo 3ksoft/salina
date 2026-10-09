@@ -326,6 +326,10 @@ export const $ = scope({
     // Kratka: MPM (woda, żwir, para) przez nią przelatuje — siatka MPM i cząstki MPM jej nie
     // widzą; cząstki XPBD zderzają się z nią jak zwykle.
     passMpm: "boolean = false",
+    // Kratka z filtrem: maska bitów 1 << MpmType materiałów, które przez nią przelatują (0 = żaden;
+    // passMpm = wszystkie). Siatka MPM jej nie widzi (węzeł miesza materiały) — zatrzymane materiały
+    // odbija rzut cząstek (mpmG2p, solveMpmXpbdCollisions).
+    passMask: "u32 = 0",
     friction: "f32 = 0.5",
     // Prędkość powierzchni (wu/s) wzdłuż obrysu, + = zgodnie z zegarem (wierzch w prawo, spód
     // w lewo) — pas taśmociągu. Tarcie i napęd w kontakcie (setGroupTraction) liczą poślizg
@@ -431,6 +435,18 @@ export const $ = scope({
     mpmXpbdGasResponse: "f32",
     mpmXpbdFluidResponse: "f32",
     mpmXpbdSolidResponse: "f32",
+    // Opór płynu przy ścianie (krawędzie XPBD, kolidery): prędkość styczna w kontakcie maleje jak
+    // exp(−mpmWallDrag·dt), niezależnie od nacisku — tarcie Coulomba (friction · impuls normalny)
+    // ledwo hamuje cienką warstwę na zboczu, która prawie nie naciska. 0 = poślizg jak dotąd.
+    mpmWallDrag: "f32",
+    // Grubość warstwy siatki MPM przy krawędziach XPBD (w komórkach, ponad promień krawędzi): węzły
+    // bliżej dostają warunek brzegowy. 1 = jak dotąd (pokrywa nośnik transferu, płyn stoi ~komórkę
+    // od krawędzi); mniej — płyn siada bliżej, CCD cząstek dalej łapie przejścia.
+    mpmEdgeSkin: "f32",
+    // Rzadki płyn (samotne krople) leci balistycznie jak rzadkie sypkie: poniżej 0.4× tego progu
+    // upakowania (masa z jądra 3×3 / pole komórki · gęstość; samotna cząstka wody ~0.1) nie bierze
+    // prędkości z siatki — siatka trzymała kroplę na poduszce ciśnienia nad taflą. 0 = wyłączone.
+    mpmSparseFluid: "f32",
     enableReactions: "u32",
     enableDistanceConstraints: "u32",
     enableBendingConstraints: "u32",
@@ -703,6 +719,9 @@ export const SimulationParamsDefaults = {
   mpmXpbdGasResponse: 0.2,
   mpmXpbdFluidResponse: 1,
   mpmXpbdSolidResponse: 2,
+  mpmWallDrag: 0,
+  mpmEdgeSkin: 1,
+  mpmSparseFluid: 0,
   enableReactions: 1,
   enableDistanceConstraints: 1,
   enableBendingConstraints: 1,
