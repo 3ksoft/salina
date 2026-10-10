@@ -675,6 +675,7 @@ struct SimulationParams {
 	mpmWallDrag: f32,
 	mpmEdgeSkin: f32,
 	mpmSparseFluid: f32,
+	mpmFluidJitter: f32,
 	enableReactions: u32,
 	enableDistanceConstraints: u32,
 	enableBendingConstraints: u32,

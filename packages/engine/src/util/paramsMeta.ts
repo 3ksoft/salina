@@ -149,6 +149,12 @@ const HINTS: Record<string, Hint> = {
     step: 0.01,
     description: "Packing below which a liquid particle (lone drop) moves ballistically instead of taking grid velocity (fades in from 0.4× this value); stops drops hovering on a pressure cushion above other liquid; 0 = off",
   }),
+  mpmFluidJitter: f32("MPM", {
+    min: 0,
+    max: 5,
+    step: 0.05,
+    description: "Brownian jitter of liquid particles (random velocity kick ∝ √dt per substep); the grid averages it out in bulk, it breaks up clumps and beads on the surface; 0 = off",
+  }),
   mpmEdgeSkin: f32("MPM ↔ XPBD", {
     min: 0,
     max: 2,

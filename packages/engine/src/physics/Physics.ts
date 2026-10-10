@@ -2313,9 +2313,12 @@ export class Physics {
       this.meshFaces = meshFaces;
       this.meshFaceCount = meshFaces.length;
       this.meshTopologyDirty = true;
-      this.hasBreakableMeshConstraints = constraints.some(
-        (c) => c.kind === "distance_constraint" && !c.isRope && c.breakThreshold > 0,
-      );
+      // Kompaktowanie może maszynerię pękania tylko wyłączyć. Włącza ją spawn bryły ze ściankami i
+      // zrywalnymi krawędziami; zrywalny więz bez ścianek (addConstraints, np. łodyga) jej nie
+      // włącza — liczona od nowa z samych więzów zrywała takie więzy i rozszczepiała obręcze (5.42).
+      this.hasBreakableMeshConstraints =
+        this.hasBreakableMeshConstraints &&
+        constraints.some((c) => c.kind === "distance_constraint" && !c.isRope && c.breakThreshold > 0);
       this.simulation.xpbd_particles = particles.length;
       this.simulationDirty = true;
       this.syncXpbdAllocatorCounts();

@@ -447,6 +447,9 @@ export const $ = scope({
     // upakowania (masa z jądra 3×3 / pole komórki · gęstość; samotna cząstka wody ~0.1) nie bierze
     // prędkości z siatki — siatka trzymała kroplę na poduszce ciśnienia nad taflą. 0 = wyłączone.
     mpmSparseFluid: "f32",
+    // Szum Browna płynu: losowy kopniak prędkości ∝ √dt jak mpmGasJitter. W pełnej tafli siatka go
+    // uśrednia, a rozbija zbite grudki i kropelki przyklejone do powierzchni. 0 = wyłączone.
+    mpmFluidJitter: "f32",
     enableReactions: "u32",
     enableDistanceConstraints: "u32",
     enableBendingConstraints: "u32",
@@ -722,6 +725,7 @@ export const SimulationParamsDefaults = {
   mpmWallDrag: 0,
   mpmEdgeSkin: 1,
   mpmSparseFluid: 0,
+  mpmFluidJitter: 0,
   enableReactions: 1,
   enableDistanceConstraints: 1,
   enableBendingConstraints: 1,

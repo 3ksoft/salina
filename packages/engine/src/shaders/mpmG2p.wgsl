@@ -527,5 +527,13 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         pt.vel += jitter_dir * (jitter_strength * sqrt(state.dt));
     }
 
+    // Szum Browna płynu (mpmFluidJitter): w pełnej tafli siatka uśrednia kopniaki wielu cząstek
+    // i G2P je kasuje, a pojedyncze kropelki i grudki na powierzchni się rozpływają.
+    if (mat.phase == MaterialPhase_fluid && simulation.params.mpmFluidJitter > 0.0) {
+        let seed = hash(bitcast<u32>(pt.pos.x) ^ (bitcast<u32>(pt.pos.y) * 0x9e3779b9u) ^ p);
+        let jitter = simulation.params.mpmFluidJitter * (1.0 - pt.solidFraction);
+        pt.vel += rand_vec2(seed) * (jitter * sqrt(state.dt));
+    }
+
     mpm_particles[p] = pack_mpm_particle(pt);
 }

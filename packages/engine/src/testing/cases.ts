@@ -2590,6 +2590,38 @@ export const ALL_TESTS: UnitTest[] = [
     assert(again.length === 0, `zerwanie zgłasza się raz: drugi odczyt [${again.join(", ")}]`);
   }),
 
+  test("5.42 kompaktowanie nie włącza maszynerii pękania: zrywalny więz bez ścianek (łodyga) trzyma bryłę ze ściankami", async (p) => {
+    // mniam: owoc (obręcz ze ściankami do renderu, więzy niezrywalne) wisi na zrywalnym więzie
+    // dodanym addConstraints do statycznej kotwicy. Spawn włącza markDeadFaces/vertex split tylko
+    // dla bryły ze ściankami i zrywalnymi krawędziami; kompaktowanie liczyło flagę od nowa z samych
+    // więzów, łodyga ją włączała i po pierwszym GC maszyneria zrywała łodygi (broken bez damage)
+    // i rozszczepiała obręcze.
+    setParams(p, { damping: 1, substeps: 4, worldBounds: [-30, -30, 30, 30] });
+    setGlobalForce(p, [0, -9.81]);
+    spawnMesh(p, [mkParticle([0, 2], { isStatic: true, radius: 0.05 })]);
+    const body = mkGridMesh([-0.25, 0.5], 2, 2, 0.25, { radius: 0.05, mass: 0.05 });
+    const bodyStart = p.particleCount;
+    spawnMesh(p, body.particles, body.constraints, body.faces);
+    const top = bodyStart + body.outline.find((i) => body.particles[i]!.pos[1] === 1 && body.particles[i]!.pos[0] === 0)!;
+    spawnMesh(p, [mkParticle([10, 10], { isStatic: true, radius: 0.05 })]);
+    const victim = p.particleCount - 1;
+    const link = p.constraintCount;
+    p.addConstraints([mkDistance(0, top, 1, { compliance: 1e-7, breakThreshold: 0.01 })]);
+    stepN(p, 60);
+    let linkNow = -1;
+    p.onXpbdCompacted = (_particles, constraints) => {
+      linkNow = constraints[link]!;
+    };
+    assert(await p.degradeXpbdParticles([victim]), "kompaktowanie cząstki-ofiary");
+    assert(linkNow >= 0, `łodyga zgubiona przy kompaktowaniu (remap ${linkNow})`);
+    stepN(p, 120);
+    const c = (await p.readConstraintsBack(p.constraintCount))[linkNow]!;
+    assert(c.kind === "distance_constraint" && !c.broken, `łodyga po kompaktowaniu zerwana (broken=${(c as S.DistanceConstraint).broken})`);
+    // Ofiara była za bryłą — indeksy bryły bez zmian.
+    const y = (await p.readParticlesBack())[top]!.pos[1];
+    assert(Math.abs(y - 1) < 0.1, `bryła wisi na łodydze, szczyt y=${y.toFixed(2)}`);
+  }),
+
   // === Poziom 6 — queries (lupa/inspekcja) ===
   // Broni czterech osobnych bugów rozjazdu, które zerowały cały tor query:
   //  1. tagi unii Query w shaderach vs kanoniczny codec,
