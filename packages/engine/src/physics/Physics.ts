@@ -131,6 +131,52 @@ export const CONTACT_FLAGS = { static: 1, dynamic: 2, collider: 4, mpmSolid: 8, 
  * ciała: liczba kontaktów, średnia ich normalnych (NIE jednostkowa: |n| ≈ 1, gdy woda dotyka z jednej
  * strony, ≈ 0, gdy otacza ciało — zanurzenie) i średnia prędkość płynu (prąd); to samo bez prędkości
  * dla sypkiego MPM (zasypanie). */
+/**
+ * Stan XPBD do zapisu gry (exportXpbd / importXpbd): cząstki, więzy i ścianki pod tymi samymi
+ * indeksami (host trzyma indeksy), tabele grup i flagi CPU. Rekordy po nazwach pól, nie bajty —
+ * import uzupełnia brakujące pola domyślnymi ze schematu, a rekord nie do odczytania (np. usunięty
+ * rodzaj więzu) zamienia w pusty slot, więc zapis przeżywa zmiany układu buforów.
+ */
+export interface XpbdSnapshot {
+  version: 1;
+  particles: Record<string, unknown>[];
+  constraints: Record<string, unknown>[];
+  faces: Record<string, unknown>[];
+  groups: {
+    filter: number[];
+    ghost: number[];
+    drop: number[];
+    report: number[];
+    traction: number[];
+    coupling: number[];
+  };
+  breakable: boolean;
+  nextObjectId: number;
+  maxParticleRadius: number;
+}
+
+/** Żywe cząstki MPM do zapisu (exportMpm / importMpm) — indeksy MPM nikt nie trzyma, wczytanie je
+ * upakowuje od zera. */
+export interface MpmSnapshot {
+  version: 1;
+  particles: Record<string, unknown>[];
+}
+
+/** Pola bez wartości domyślnej w schemacie — zapas, gdy w starym zapisie ich brak. */
+const PARTICLE_FALLBACK = { kind: "particle", friction: 0.5, radius: 0.05, material: "rock", objectId: 0, collisionGroupId: 0 };
+const CONSTRAINT_FALLBACK = { idxA: 0, idxB: 0, idxC: 0, color: 0 };
+const FACE_FALLBACK = { idxA: 0, idxB: 0, idxC: 0, objectId: 0 };
+const MPM_FALLBACK = { kind: "mpm_particle", material: "water" };
+
+/** Rekord z zapisu → struktura schematu (brakujące pola domyślne), null gdy się nie da. */
+function restoreRecord<T>(type: { assert(v: unknown): T }, record: unknown, fallback: object): T | null {
+  try {
+    return type.assert({ ...fallback, ...(record as object) });
+  } catch {
+    return null;
+  }
+}
+
 export interface GroupContacts {
   support: { nx: number; ny: number; count: number };
   left: number;
@@ -2606,6 +2652,175 @@ export class Physics {
     staging.unmap();
     staging.destroy();
     return list;
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Zapis i wczytanie stanu (save/load gry)
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Stan XPBD z GPU (jak kompaktowanie: krok wstrzymany na czas odczytu). null, gdy trwa
+   * kompaktowanie albo inny eksport. Host nie powinien w tym czasie pisać do XPBD (spawn, więzy).
+   */
+  public async exportXpbd(): Promise<XpbdSnapshot | null> {
+    if (!this.ready || this.xpbdConversionInProgress) return null;
+    this.xpbdConversionInProgress = true;
+    try {
+      const alloc = await this.readXpbdAllocatorBack();
+      const [particles, constraints, faces, faceAlive] = await Promise.all([
+        this.readParticlesBack(alloc.particleCount),
+        this.readConstraintsBack(alloc.constraintCount),
+        this.readMeshFacesBack(alloc.faceCount),
+        this.readMeshFaceAliveBack(alloc.faceCount),
+      ]);
+      return {
+        version: 1,
+        particles: particles as unknown as Record<string, unknown>[],
+        constraints: constraints as unknown as Record<string, unknown>[],
+        // Ścianka martwa w topologii (markDeadFaces) też martwa w zapisie.
+        faces: faces.map((f, i) => ({ ...f, alive: f.alive && (faceAlive[i] ?? 1) !== 0 })),
+        groups: {
+          filter: Array.from(this.collisionFilter),
+          ghost: Array.from(this.collisionGhost),
+          drop: Array.from(this.dropThrough),
+          report: Array.from(this.contactReport),
+          traction: Array.from(this.groupTraction),
+          coupling: Array.from(this.groupMpmCoupling),
+        },
+        breakable: this.hasBreakableMeshConstraints,
+        nextObjectId: this.nextObjectId,
+        maxParticleRadius: this.simulation.params.maxParticleRadius,
+      };
+    } finally {
+      this.xpbdConversionInProgress = false;
+    }
+  }
+
+  /**
+   * Wczytuje stan XPBD z exportXpbd: zastępuje wszystkie cząstki, więzy i ścianki (te same indeksy),
+   * tabele grup i flagi. Pochodne (kolory więzów, topologia, siatki) liczone od nowa. Strefy, kolidery,
+   * sensory i MPM zostają — to osobny stan (ECS hosta, importMpm).
+   */
+  public importXpbd(snap: XpbdSnapshot) {
+    if (!this.ready) throw new Error("importXpbd: physics not ready");
+    if (this.xpbdConversionInProgress) throw new Error("importXpbd: compaction or export in progress");
+    const dead = (): S.Particle => S.Particle.assert({ ...PARTICLE_FALLBACK, mass: 0 }) as S.Particle;
+    const particles = snap.particles.map((r) => restoreRecord<S.Particle>(S.Particle, r, PARTICLE_FALLBACK) ?? dead());
+    const n = particles.length;
+    const inRange = (i: number) => Number.isInteger(i) && i >= 0 && i < n;
+    const constraints = snap.constraints.map((r): S.Constraint => {
+      const c = restoreRecord<S.Constraint>(S.Constraint, r, CONSTRAINT_FALLBACK);
+      if (!c || c.kind === "none") return { kind: "none" } as S.none;
+      const ids = [c.idxA, "idxB" in c ? c.idxB : 0, "idxC" in c ? c.idxC : 0];
+      return ids.every(inRange) ? c : ({ kind: "none" } as S.none);
+    });
+    const faces = snap.faces.map((r) => {
+      const f = restoreRecord<S.MeshFace>(S.MeshFace, r, FACE_FALLBACK);
+      if (!f || ![f.idxA, f.idxB, f.idxC].every(inRange)) return S.MeshFace.assert({ ...FACE_FALLBACK, alive: false }) as S.MeshFace;
+      return f;
+    });
+    if (n > S.ENGINE.MAX_PARTICLES || constraints.length > S.ENGINE.MAX_CONSTRAINTS || faces.length > S.ENGINE.MAX_CONSTRAINTS) {
+      throw new Error("importXpbd: snapshot larger than engine buffers");
+    }
+
+    // Kolory więzów od nowa, w kolejności indeksów (jak kompaktowanie).
+    this.particleColors.forEach((set) => set.clear());
+    this.colorCounts.fill(0);
+    this.maxColor = 0;
+    for (const c of constraints) {
+      if (c.kind === "distance_constraint") c.color = this.assignColor(c.idxA, c.idxB);
+      else if (c.kind === "area_constraint" || c.kind === "bending_constraint" || c.kind === "angle_constraint")
+        c.color = this.assignColor(c.idxA, c.idxB, c.idxC);
+      else if (c.kind === "anchor_constraint") c.color = this.assignColor(c.idxA, -1, -1);
+    }
+
+    // Bufory W MIEJSCU (renderer trzyma na nich bind-groupy). xpbdAcc w całości — trwałe maski
+    // wgrywamy niżej, a pamięć `inside` (indeksowana cząstkami) nie może przejść ze starego świata.
+    const enc = this.device.createCommandEncoder();
+    enc.clearBuffer(this.buffers.particlesBuffer);
+    enc.clearBuffer(this.buffers.constraintsBuffer);
+    enc.clearBuffer(this.buffers.meshFacesBuffer);
+    enc.clearBuffer(this.buffers.meshTopologyBuffer);
+    enc.clearBuffer(this.buffers.structuralDegreeBuffer);
+    enc.clearBuffer(this.buffers.structuralDegreeSnapshotBuffer);
+    enc.clearBuffer(this.buffers.particlesSnapBuffer);
+    enc.clearBuffer(this.buffers.xpbdAccBuffer);
+    this.device.queue.submit([enc.finish()]);
+    const upload = <T>(buffer: GPUBuffer, list: T[], size: number, write: (v: T, view: DataView, at: number) => void) => {
+      if (list.length === 0) return;
+      const raw = new ArrayBuffer(list.length * size);
+      const view = new DataView(raw);
+      list.forEach((v, i) => write(v, view, i * size));
+      this.device.queue.writeBuffer(buffer, 0, raw);
+    };
+    upload(this.buffers.particlesBuffer, particles, S.SIZEOF_Particle, S.serializeParticle);
+    upload(this.buffers.constraintsBuffer, constraints, S.SIZEOF_Constraint, S.serializeConstraint);
+    upload(this.buffers.meshFacesBuffer, faces, S.SIZEOF_MeshFace, S.serializeMeshFace);
+
+    const g = snap.groups;
+    const fill = (dst: Uint32Array | Float32Array, src: number[] | undefined) => {
+      dst.fill(0);
+      if (src) dst.set(src.slice(0, dst.length));
+    };
+    fill(this.collisionFilter, g?.filter);
+    fill(this.collisionGhost, g?.ghost);
+    fill(this.dropThrough, g?.drop);
+    fill(this.contactReport, g?.report);
+    fill(this.groupTraction, g?.traction);
+    fill(this.groupMpmCoupling, g?.coupling);
+    const acc = this.buffers.xpbdAccBuffer;
+    this.device.queue.writeBuffer(acc, REPORT_OFFSET, this.contactReport);
+    this.device.queue.writeBuffer(acc, TRACTION_OFFSET, this.groupTraction);
+    this.device.queue.writeBuffer(acc, GHOST_OFFSET, this.collisionGhost);
+    this.device.queue.writeBuffer(acc, DROP_OFFSET, this.dropThrough);
+    this.device.queue.writeBuffer(acc, FILTER_OFFSET, this.collisionFilter);
+    this.device.queue.writeBuffer(acc, COUPLING_OFFSET, this.groupMpmCoupling);
+
+    this.particles = particles;
+    this.particleCount = n;
+    this.constraints = constraints;
+    this.constraintCount = constraints.length;
+    this.uploadConstraintColorOrder();
+    this.meshFaces = faces;
+    this.meshFaceCount = faces.length;
+    this.meshTopologyDirty = true;
+    this.faceComponentPhase = 0;
+    this.splitAllocatorReadbackPending = false;
+    this.hasBreakableMeshConstraints = !!snap.breakable;
+    this.nextObjectId = snap.nextObjectId ?? 1;
+    const maxR = particles.reduce((m, q) => (q.mass > 0 ? Math.max(m, q.radius) : m), 0);
+    this.simulation.params.maxParticleRadius = Math.max(snap.maxParticleRadius ?? 0, maxR, S.SimulationParamsDefaults.maxParticleRadius);
+    this.simulation.xpbd_particles = n;
+    this.simulationDirty = true;
+    this.syncXpbdAllocatorCounts();
+    // Odczyty w locie (alokator, zerwania, sieroty) opisują stary świat.
+    this.xpbdLayoutEpoch++;
+    this.xpbdCpuWrites++;
+    this.orphanScanEpoch++;
+    this.breakQueue = [];
+    this.device.queue.writeBuffer(this.buffers.constraintBreaksBuffer, 0, new Uint8Array(S.SIZEOF_ConstraintBreaks));
+  }
+
+  /** Żywe cząstki MPM (masa > 0) do zapisu. */
+  public async exportMpm(): Promise<MpmSnapshot> {
+    const list = await this.readMpmParticlesBack();
+    return { version: 1, particles: list.filter((q) => q.mass > 0) as unknown as Record<string, unknown>[] };
+  }
+
+  /** Zastępuje wszystkie cząstki MPM zapisanymi (upakowane od slotu 0). */
+  public importMpm(snap: MpmSnapshot) {
+    if (!this.ready) throw new Error("importMpm: physics not ready");
+    const enc = this.device.createCommandEncoder();
+    enc.clearBuffer(this.buffers.mpmParticlesBuffer);
+    this.device.queue.submit([enc.finish()]);
+    this.mpmParticleCount = 0;
+    this.mpmWriteCursor = 0;
+    const list: S.MpmParticle[] = [];
+    for (const r of snap.particles) {
+      const q = restoreRecord<S.MpmParticle>(S.MpmParticle, r, MPM_FALLBACK);
+      if (q && q.mass > 0) list.push(q);
+    }
+    this.spawnMpm(list);
   }
 
   public reset() {

@@ -2622,6 +2622,67 @@ export const ALL_TESTS: UnitTest[] = [
     assert(Math.abs(y - 1) < 0.1, `bryła wisi na łodydze, szczyt y=${y.toFixed(2)}`);
   }),
 
+  test("5.43 zapis i wczytanie stanu: exportXpbd/importXpbd (te same indeksy, maski grup) i exportMpm/importMpm", async (p) => {
+    // Save/load gry: stan po nazwach pól, wczytany pod tymi samymi indeksami. Bryła ze ściankami na
+    // łodydze (zrywalny więz do statycznej kotwicy), grupa-duch, para bez kolizji, krople wody.
+    setParams(p, { damping: 1, substeps: 4, worldBounds: [-30, -30, 30, 30] });
+    setGlobalForce(p, [0, -9.81]);
+    spawnMesh(p, [mkParticle([0, 2], { isStatic: true, radius: 0.05 })]);
+    const body = mkGridMesh([-0.25, 0.5], 2, 2, 0.25, { radius: 0.05, mass: 0.05 });
+    const bodyStart = p.particleCount;
+    spawnMesh(p, body.particles, body.constraints, body.faces);
+    const top = bodyStart + body.outline.find((i) => body.particles[i]!.pos[1] === 1 && body.particles[i]!.pos[0] === 0)!;
+    const link = p.constraintCount;
+    p.addConstraints([mkDistance(0, top, 1, { compliance: 1e-7, breakThreshold: 0.01 })]);
+    const bodyGroup = p.particles[bodyStart]!.collisionGroupId;
+    p.setGroupGhost(bodyGroup, true);
+    p.setGroupsCollide(bodyGroup, 1, false);
+    p.spawnMpm(Array.from({ length: 20 }, (_, i) => mkMpmParticle([-2 + (i % 5) * 0.1, -1 + Math.floor(i / 5) * 0.1], { material: "water" })));
+    stepN(p, 60);
+
+    const xs = await p.exportXpbd();
+    assert(xs !== null, "eksport XPBD");
+    const ms = await p.exportMpm();
+    assert(ms.particles.length > 0, "eksport MPM: żywe krople");
+    // Zapis przechodzi przez JSON (tak go trzyma gra); stary zapis bez pola i z nieznanym rodzajem więzu.
+    const snap = JSON.parse(JSON.stringify(xs)) as typeof xs & object;
+    delete (snap.particles[top] as Record<string, unknown>).temp;
+    (snap.particles[top] as Record<string, unknown>).bogus = 7;
+    const extra = snap.constraints.length;
+    snap.constraints.push({ kind: "teleport_constraint", idxA: 0, idxB: top });
+    const mpm = JSON.parse(JSON.stringify(ms));
+    const before = await p.readParticlesBack();
+
+    // Inny świat w międzyczasie (reset + coś innego), potem wczytanie.
+    p.reset();
+    setParams(p, { damping: 1, substeps: 4, worldBounds: [-30, -30, 30, 30] });
+    setGlobalForce(p, [0, -9.81]);
+    spawnMesh(p, [mkParticle([5, 5], { radius: 0.05, mass: 0.1 })]);
+    stepN(p, 5);
+    p.importXpbd(snap);
+    p.importMpm(mpm);
+
+    assert(p.particleCount === before.length, `liczba cząstek ${p.particleCount} vs ${before.length}`);
+    const after = await p.readParticlesBack();
+    for (let i = 0; i < before.length; i++) {
+      assert(distance2(after[i]!.pos, before[i]!.pos) < 1e-6, `cząstka ${i} w tym samym miejscu`);
+    }
+    assertApprox(after[top]!.temp, 20, 1e-3, "brakujące pole → domyślne ze schematu");
+    const cs = await p.readConstraintsBack(p.constraintCount);
+    assert(cs[link]!.kind === "distance_constraint", "łodyga pod tym samym indeksem");
+    assert(cs[extra]!.kind === "none", "nieznany rodzaj więzu → pusty slot");
+    assert(!p.groupsCollide(bodyGroup, 1), "para bez kolizji przywrócona");
+    assert(p.mpmParticleCount === ms.particles.length, `krople MPM ${p.mpmParticleCount} vs ${ms.particles.length}`);
+
+    // Po wczytaniu świat żyje dalej: bryła wisi na łodydze, nic nie wybucha.
+    stepN(p, 120);
+    const live = await p.readParticlesBack();
+    assertFinite(live.slice(bodyStart, bodyStart + body.particles.length), "bryła po wczytaniu");
+    assert(Math.abs(live[top]!.pos[1] - 1) < 0.1, `bryła wisi na łodydze po wczytaniu, szczyt y=${live[top]!.pos[1].toFixed(2)}`);
+    const c = (await p.readConstraintsBack(p.constraintCount))[link]!;
+    assert(c.kind === "distance_constraint" && !c.broken, "łodyga cała po wczytaniu");
+  }),
+
   // === Poziom 6 — queries (lupa/inspekcja) ===
   // Broni czterech osobnych bugów rozjazdu, które zerowały cały tor query:
   //  1. tagi unii Query w shaderach vs kanoniczny codec,
