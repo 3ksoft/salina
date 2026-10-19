@@ -426,6 +426,11 @@ export const $ = scope({
     // zostawały na ziemi na zawsze. Gaz pomija. 0 = wyłączone.
     mpmIsolatedLifetime: "f32",
     mpmIsolatedPacking: "f32",
+    // Parowanie poniżej wrzenia: cząstka wody na górnej krawędzi tafli (masa sąsiadów rośnie w dół —
+    // nie ściana, nie dno) z prawdopodobieństwem mpmEvaporationRate · dt na krok zamienia się w ciepłą
+    // parę (mpmEvaporationTemp °C — unosi się, stygnie i skrapla pod stropem). 0 = wyłączone.
+    mpmEvaporationRate: "f32",
+    mpmEvaporationTemp: "f32",
     mpmFluidDiffusion: "f32",
     jMin: "f32",
     jMax: "f32",
@@ -713,6 +718,8 @@ export const SimulationParamsDefaults = {
   mpmAmbientCooling: 0,
   mpmIsolatedLifetime: 0,
   mpmIsolatedPacking: 0.01,
+  mpmEvaporationRate: 0,
+  mpmEvaporationTemp: 70,
   mpmFluidDiffusion: 0,
   jMin: 0.1,
   jMax: 2,

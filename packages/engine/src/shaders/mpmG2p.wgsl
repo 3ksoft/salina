@@ -504,6 +504,26 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
 
+    // Parowanie z wierzchu tafli (mpmEvaporationRate): woda poniżej wrzenia, której upakowanie rośnie
+    // w dół (gradient masy sąsiadów skierowany w dół i stromy względem niej — górna krawędź tafli, nie
+    // ściana ani dno), z prawdopodobieństwem rate·dt zamienia się w ciepłą parę. Losowanie z pozycji
+    // i prędkości (woda stale drga), bez licznika klatek.
+    if (simulation.params.mpmEvaporationRate > 0.0 && pt.material == MpmType_water && pt.solidFraction < 0.5) {
+        let g_len = length(local_heavy_gradient);
+        if (g_len > 1e-8 && local_heavy_mass > 1e-8 && g_len * dx / local_heavy_mass > 0.3 && -local_heavy_gradient.y > 0.7 * g_len) {
+            let seed = bitcast<u32>(pt.pos.x) ^ (bitcast<u32>(pt.pos.y) * 3u) ^ (bitcast<u32>(pt.vel.x) * 7u) ^ (bitcast<u32>(pt.vel.y) * 13u) ^ (p * 2654435761u);
+            let r = f32(hash(seed) & 0xFFFFu) / 65535.0;
+            if (r < simulation.params.mpmEvaporationRate * state.dt) {
+                pt.material = GasType_steam;
+                pt.solidFraction = 0.0;
+                pt.temp = max(pt.temp, simulation.params.mpmEvaporationTemp);
+                pt.J = 1.0;
+                pt.C0 = vec2<f32>(0.0);
+                pt.C1 = vec2<f32>(0.0);
+            }
+        }
+    }
+
     if (simulation.params.enableReactions != 0u) {
         let center_grid_idx = (base_y + 1) * gridRes + (base_x + 1);
         handle_thermodynamics_and_reactions(
