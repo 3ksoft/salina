@@ -524,6 +524,20 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
 
+    // Wsiąkanie (mpmSeepageRate): woda poniżej mpmSeepageTop znika z prawdopodobieństwem
+    // rate · głębokość · dt. Losowanie 24-bitowe — rate·dt na podkrok bywa ~1e-5, poniżej kroku 16 bitów.
+    if (simulation.params.mpmSeepageRate > 0.0 && pt.material == MpmType_water && pt.pos.y < simulation.params.mpmSeepageTop) {
+        let seed = bitcast<u32>(pt.pos.x) ^ (bitcast<u32>(pt.pos.y) * 5u) ^ (bitcast<u32>(pt.vel.x) * 11u) ^ (bitcast<u32>(pt.vel.y) * 17u) ^ (p * 2246822519u);
+        let r = f32(hash(seed) >> 8u) / 16777216.0;
+        if (r < simulation.params.mpmSeepageRate * (simulation.params.mpmSeepageTop - pt.pos.y) * state.dt) {
+            pt.mass = 0.0;
+            pt.vel = vec2<f32>(0.0);
+            pt.J = 1.0;
+            mpm_particles[p] = pack_mpm_particle(pt);
+            return;
+        }
+    }
+
     if (simulation.params.enableReactions != 0u) {
         let center_grid_idx = (base_y + 1) * gridRes + (base_x + 1);
         handle_thermodynamics_and_reactions(
