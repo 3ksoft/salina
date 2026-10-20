@@ -35,6 +35,7 @@ fn applyZonesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // 3. Forces
     for (var i = 0u; i < SIMULATION_FORCES_LEN; i++) {
+        if (get_game_object_tag(simulation.forces[i]) != GameObjectTag_Force) { continue; }
         let f = unpack_game_object_as_force(simulation.forces[i]);
         if (f.enabled == 0u || f.affectMpm == 0u) { continue; }
         // MPM nie ma objectId — strefa przypięta do obiektu XPBD go nie dotyczy.

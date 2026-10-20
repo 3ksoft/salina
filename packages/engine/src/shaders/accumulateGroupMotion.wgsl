@@ -11,6 +11,7 @@ fn accumulateGroupMotion(@builtin(global_invocation_id) id: vec3<u32>) {
     if (p.mass <= 0.0 || invMassOfParticle(p) <= 0.0 || p.collisionGroupId == 0u || p.objectId == 0u) { return; }
     var spun = false;
     for (var k = 0u; k < SIMULATION_FORCES_LEN; k++) {
+        if (get_game_object_tag(simulation.forces[k]) != GameObjectTag_Force) { continue; }
         let f = unpack_game_object_as_force(simulation.forces[k]);
         if (f.enabled != 0u && f.affectXpbd != 0u && f.field == ForceField_spin && f.objectId == p.objectId) {
             spun = true;

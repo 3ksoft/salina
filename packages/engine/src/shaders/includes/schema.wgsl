@@ -722,7 +722,7 @@ const SIMULATION_STATE_ERASEPOS_LEN: u32 = 2u;
 struct Simulation {
 	absorbers: array<GameObject, 16>,
 	heaters: array<GameObject, 16>,
-	forces: array<GameObject, 32>,
+	forces: array<GameObject, 64>,
 	colliders: array<Collider, 128>,
 	params: SimulationParams,
 	colliderCount: u32,
@@ -733,7 +733,7 @@ struct Simulation {
 
 const SIMULATION_ABSORBERS_LEN: u32 = 16u;
 const SIMULATION_HEATERS_LEN: u32 = 16u;
-const SIMULATION_FORCES_LEN: u32 = 32u;
+const SIMULATION_FORCES_LEN: u32 = 64u;
 const SIMULATION_COLLIDERS_LEN: u32 = 128u;
 const SIMULATION_MATERIALS_LEN: u32 = 11u;
 const SIMULATION_XPBD_MATERIALS_LEN: u32 = 9u;

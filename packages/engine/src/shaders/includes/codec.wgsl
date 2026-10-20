@@ -1295,7 +1295,7 @@ fn pack_simulation_state(unpacked: SimulationState) -> array<u32, 20> {
 	return pack_simulation_state_to_words(unpacked);
 }
 
-fn unpack_words_to_simulation(raw: array<u32, 3936>) -> Simulation {
+fn unpack_words_to_simulation(raw: array<u32, 4704>) -> Simulation {
 	var out: Simulation;
 	for (var i_0 = 0u; i_0 < 16u; i_0++) {
 		for (var j_1 = 0u; j_1 < 24u; j_1++) { out.absorbers[i_0][j_1] = raw[0u + (i_0 * 24u) + j_1]; }
@@ -1303,84 +1303,84 @@ fn unpack_words_to_simulation(raw: array<u32, 3936>) -> Simulation {
 	for (var i_0 = 0u; i_0 < 16u; i_0++) {
 		for (var j_1 = 0u; j_1 < 24u; j_1++) { out.heaters[i_0][j_1] = raw[384u + (i_0 * 24u) + j_1]; }
 	}
-	for (var i_0 = 0u; i_0 < 32u; i_0++) {
+	for (var i_0 = 0u; i_0 < 64u; i_0++) {
 		for (var j_1 = 0u; j_1 < 24u; j_1++) { out.forces[i_0][j_1] = raw[768u + (i_0 * 24u) + j_1]; }
 	}
 	for (var i_0 = 0u; i_0 < 128u; i_0++) {
 		{
 		var tmp: array<u32, 16>;
-		for (var j_1 = 0u; j_1 < 16u; j_1++) { tmp[j_1] = raw[1536u + (i_0 * 16u) + j_1]; }
+		for (var j_1 = 0u; j_1 < 16u; j_1++) { tmp[j_1] = raw[2304u + (i_0 * 16u) + j_1]; }
 		out.colliders[i_0] = unpack_words_to_collider(tmp);
 	}
 	}
 	{
 		var tmp: array<u32, 48>;
-		for (var j_0 = 0u; j_0 < 48u; j_0++) { tmp[j_0] = raw[3584u + j_0]; }
+		for (var j_0 = 0u; j_0 < 48u; j_0++) { tmp[j_0] = raw[4352u + j_0]; }
 		out.params = unpack_words_to_simulation_params(tmp);
 	}
-	out.colliderCount = bitcast<u32>(raw[3632u]);
+	out.colliderCount = bitcast<u32>(raw[4400u]);
 	for (var i_0 = 0u; i_0 < 11u; i_0++) {
 		{
 		var tmp: array<u32, 16>;
-		for (var j_1 = 0u; j_1 < 16u; j_1++) { tmp[j_1] = raw[3633u + (i_0 * 16u) + j_1]; }
+		for (var j_1 = 0u; j_1 < 16u; j_1++) { tmp[j_1] = raw[4401u + (i_0 * 16u) + j_1]; }
 		out.materials[i_0] = unpack_words_to_mpm_material(tmp);
 	}
 	}
 	for (var i_0 = 0u; i_0 < 9u; i_0++) {
 		{
 		var tmp: array<u32, 14>;
-		for (var j_1 = 0u; j_1 < 14u; j_1++) { tmp[j_1] = raw[3809u + (i_0 * 14u) + j_1]; }
+		for (var j_1 = 0u; j_1 < 14u; j_1++) { tmp[j_1] = raw[4577u + (i_0 * 14u) + j_1]; }
 		out.xpbd_materials[i_0] = unpack_words_to_xpbd_material(tmp);
 	}
 	}
-	out.xpbd_particles = bitcast<u32>(raw[3935u]);
+	out.xpbd_particles = bitcast<u32>(raw[4703u]);
 	return out;
 }
 
-fn unpack_simulation(raw: array<u32, 3936>) -> Simulation {
+fn unpack_simulation(raw: array<u32, 4704>) -> Simulation {
 	return unpack_words_to_simulation(raw);
 }
 
-fn pack_simulation_to_words(unpacked: Simulation) -> array<u32, 3936> {
-	var out: array<u32, 3936>;
-	for (var w = 0u; w < 3936u; w++) { out[w] = 0u; }
+fn pack_simulation_to_words(unpacked: Simulation) -> array<u32, 4704> {
+	var out: array<u32, 4704>;
+	for (var w = 0u; w < 4704u; w++) { out[w] = 0u; }
 	for (var i_0 = 0u; i_0 < 16u; i_0++) {
 			for (var j_1 = 0u; j_1 < 24u; j_1++) { out[0u + (i_0 * 24u) + j_1] = unpacked.absorbers[i_0][j_1]; }
 		}
 	for (var i_0 = 0u; i_0 < 16u; i_0++) {
 			for (var j_1 = 0u; j_1 < 24u; j_1++) { out[384u + (i_0 * 24u) + j_1] = unpacked.heaters[i_0][j_1]; }
 		}
-	for (var i_0 = 0u; i_0 < 32u; i_0++) {
+	for (var i_0 = 0u; i_0 < 64u; i_0++) {
 			for (var j_1 = 0u; j_1 < 24u; j_1++) { out[768u + (i_0 * 24u) + j_1] = unpacked.forces[i_0][j_1]; }
 		}
 	for (var i_0 = 0u; i_0 < 128u; i_0++) {
 			{
 		let tmp = pack_collider_to_words(unpacked.colliders[i_0]);
-		for (var j_1 = 0u; j_1 < 16u; j_1++) { out[1536u + (i_0 * 16u) + j_1] = tmp[j_1]; }
+		for (var j_1 = 0u; j_1 < 16u; j_1++) { out[2304u + (i_0 * 16u) + j_1] = tmp[j_1]; }
 	}
 		}
 	{
 		let tmp = pack_simulation_params_to_words(unpacked.params);
-		for (var j_0 = 0u; j_0 < 48u; j_0++) { out[3584u + j_0] = tmp[j_0]; }
+		for (var j_0 = 0u; j_0 < 48u; j_0++) { out[4352u + j_0] = tmp[j_0]; }
 	}
-	out[3632u] = bitcast<u32>(unpacked.colliderCount);
+	out[4400u] = bitcast<u32>(unpacked.colliderCount);
 	for (var i_0 = 0u; i_0 < 11u; i_0++) {
 			{
 		let tmp = pack_mpm_material_to_words(unpacked.materials[i_0]);
-		for (var j_1 = 0u; j_1 < 16u; j_1++) { out[3633u + (i_0 * 16u) + j_1] = tmp[j_1]; }
+		for (var j_1 = 0u; j_1 < 16u; j_1++) { out[4401u + (i_0 * 16u) + j_1] = tmp[j_1]; }
 	}
 		}
 	for (var i_0 = 0u; i_0 < 9u; i_0++) {
 			{
 		let tmp = pack_xpbd_material_to_words(unpacked.xpbd_materials[i_0]);
-		for (var j_1 = 0u; j_1 < 14u; j_1++) { out[3809u + (i_0 * 14u) + j_1] = tmp[j_1]; }
+		for (var j_1 = 0u; j_1 < 14u; j_1++) { out[4577u + (i_0 * 14u) + j_1] = tmp[j_1]; }
 	}
 		}
-	out[3935u] = bitcast<u32>(unpacked.xpbd_particles);
+	out[4703u] = bitcast<u32>(unpacked.xpbd_particles);
 	return out;
 }
 
-fn pack_simulation(unpacked: Simulation) -> array<u32, 3936> {
+fn pack_simulation(unpacked: Simulation) -> array<u32, 4704> {
 	return pack_simulation_to_words(unpacked);
 }
 

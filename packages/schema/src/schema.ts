@@ -510,8 +510,9 @@ export const $ = scope({
     absorbers: "GameObject[] == 16",
     heaters: "GameObject[] == 16",
     // Sloty stref siły: gry przypinają je do obiektów (postać: push + drive, impulsy, napędy,
-    // taśmociągi), więc 16 szybko się kończyło. Pętle w applyZones* idą po całej tablicy.
-    forces: "GameObject[] == 32",
+    // taśmociągi), więc 16, a potem 32 szybko się kończyło (stworki w mniam). Pętle w applyZones*
+    // idą po całej tablicy; puste sloty odpadają po samym tagu, bez rozpakowania strefy.
+    forces: "GameObject[] == 64",
     // Kolidery (Physics.setColliders) — shadery idą po pierwszych colliderCount.
     colliders: `Collider[] == ${ENGINE.MAX_COLLIDERS}`,
     colliderCount: "u32 = 0",
