@@ -2476,8 +2476,11 @@ export class Physics {
     return result;
   }
 
+  /** Flagi „żywa" ścian z topologii (markDeadFaces). Bez maszynerii pękania topologia się nie
+   * buduje (bufor wyzerowany przy resecie i imporcie) i ściany nie umierają — wszystkie żywe. */
   private async readMeshFaceAliveBack(count = this.meshFaceCount): Promise<Uint32Array> {
     if (count === 0) return new Uint32Array();
+    if (this.disableFractureMachinery) return new Uint32Array(count).fill(1);
     const bytes = count * Uint32Array.BYTES_PER_ELEMENT;
     const faceAliveOffset =
       S.ENGINE.TOPOLOGY_EDGE_SLOTS * S.SIZEOF_MeshTopologyEdge +
