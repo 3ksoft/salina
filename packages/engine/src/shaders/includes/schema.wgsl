@@ -665,6 +665,7 @@ struct SimulationParams {
 	mpmIsolatedPacking: f32,
 	mpmEvaporationRate: f32,
 	mpmEvaporationTemp: f32,
+	mpmEvaporationThin: f32,
 	mpmSeepageRate: f32,
 	mpmSeepageTop: f32,
 	mpmFluidDiffusion: f32,

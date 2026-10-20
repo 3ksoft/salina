@@ -3494,33 +3494,34 @@ export function deserializeSimulationParams(view: DataView, offset: number, outO
 			mpmIsolatedPacking: view.getFloat32(offset + 60, true),
 			mpmEvaporationRate: view.getFloat32(offset + 64, true),
 			mpmEvaporationTemp: view.getFloat32(offset + 68, true),
-			mpmSeepageRate: view.getFloat32(offset + 72, true),
-			mpmSeepageTop: view.getFloat32(offset + 76, true),
-			mpmFluidDiffusion: view.getFloat32(offset + 80, true),
-			jMin: view.getFloat32(offset + 84, true),
-			jMax: view.getFloat32(offset + 88, true),
-			jRelaxationRate: view.getFloat32(offset + 92, true),
-			mpmXpbdStiffness: view.getFloat32(offset + 96, true),
-			mpmXpbdMaxForce: view.getFloat32(offset + 100, true),
-			mpmXpbdGasResponse: view.getFloat32(offset + 104, true),
-			mpmXpbdFluidResponse: view.getFloat32(offset + 108, true),
-			mpmXpbdSolidResponse: view.getFloat32(offset + 112, true),
-			mpmWallDrag: view.getFloat32(offset + 116, true),
-			mpmEdgeSkin: view.getFloat32(offset + 120, true),
-			mpmSparseFluid: view.getFloat32(offset + 124, true),
-			mpmFluidJitter: view.getFloat32(offset + 128, true),
-			enableReactions: view.getUint32(offset + 132, true),
-			enableDistanceConstraints: view.getUint32(offset + 136, true),
-			enableBendingConstraints: view.getUint32(offset + 140, true),
-			enableAreaConstraints: view.getUint32(offset + 144, true),
-			enableAnchorConstraints: view.getUint32(offset + 148, true),
-			enableAngleConstraints: view.getUint32(offset + 152, true),
-			isPaused: view.getUint32(offset + 156, true),
-			phase: view.getUint32(offset + 160, true),
-			dt: view.getFloat32(offset + 164, true),
-			depenetrationSpeed: view.getFloat32(offset + 168, true),
-			maxParticleRadius: view.getFloat32(offset + 172, true),
-			contactFriction: view.getFloat32(offset + 176, true),
+			mpmEvaporationThin: view.getFloat32(offset + 72, true),
+			mpmSeepageRate: view.getFloat32(offset + 76, true),
+			mpmSeepageTop: view.getFloat32(offset + 80, true),
+			mpmFluidDiffusion: view.getFloat32(offset + 84, true),
+			jMin: view.getFloat32(offset + 88, true),
+			jMax: view.getFloat32(offset + 92, true),
+			jRelaxationRate: view.getFloat32(offset + 96, true),
+			mpmXpbdStiffness: view.getFloat32(offset + 100, true),
+			mpmXpbdMaxForce: view.getFloat32(offset + 104, true),
+			mpmXpbdGasResponse: view.getFloat32(offset + 108, true),
+			mpmXpbdFluidResponse: view.getFloat32(offset + 112, true),
+			mpmXpbdSolidResponse: view.getFloat32(offset + 116, true),
+			mpmWallDrag: view.getFloat32(offset + 120, true),
+			mpmEdgeSkin: view.getFloat32(offset + 124, true),
+			mpmSparseFluid: view.getFloat32(offset + 128, true),
+			mpmFluidJitter: view.getFloat32(offset + 132, true),
+			enableReactions: view.getUint32(offset + 136, true),
+			enableDistanceConstraints: view.getUint32(offset + 140, true),
+			enableBendingConstraints: view.getUint32(offset + 144, true),
+			enableAreaConstraints: view.getUint32(offset + 148, true),
+			enableAnchorConstraints: view.getUint32(offset + 152, true),
+			enableAngleConstraints: view.getUint32(offset + 156, true),
+			isPaused: view.getUint32(offset + 160, true),
+			phase: view.getUint32(offset + 164, true),
+			dt: view.getFloat32(offset + 168, true),
+			depenetrationSpeed: view.getFloat32(offset + 172, true),
+			maxParticleRadius: view.getFloat32(offset + 176, true),
+			contactFriction: view.getFloat32(offset + 180, true),
 		} as any;
 	}
 	const _arr_worldBounds = new Array(4);
@@ -3542,33 +3543,34 @@ export function deserializeSimulationParams(view: DataView, offset: number, outO
 	outObj.mpmIsolatedPacking = view.getFloat32(offset + 60, true);
 	outObj.mpmEvaporationRate = view.getFloat32(offset + 64, true);
 	outObj.mpmEvaporationTemp = view.getFloat32(offset + 68, true);
-	outObj.mpmSeepageRate = view.getFloat32(offset + 72, true);
-	outObj.mpmSeepageTop = view.getFloat32(offset + 76, true);
-	outObj.mpmFluidDiffusion = view.getFloat32(offset + 80, true);
-	outObj.jMin = view.getFloat32(offset + 84, true);
-	outObj.jMax = view.getFloat32(offset + 88, true);
-	outObj.jRelaxationRate = view.getFloat32(offset + 92, true);
-	outObj.mpmXpbdStiffness = view.getFloat32(offset + 96, true);
-	outObj.mpmXpbdMaxForce = view.getFloat32(offset + 100, true);
-	outObj.mpmXpbdGasResponse = view.getFloat32(offset + 104, true);
-	outObj.mpmXpbdFluidResponse = view.getFloat32(offset + 108, true);
-	outObj.mpmXpbdSolidResponse = view.getFloat32(offset + 112, true);
-	outObj.mpmWallDrag = view.getFloat32(offset + 116, true);
-	outObj.mpmEdgeSkin = view.getFloat32(offset + 120, true);
-	outObj.mpmSparseFluid = view.getFloat32(offset + 124, true);
-	outObj.mpmFluidJitter = view.getFloat32(offset + 128, true);
-	outObj.enableReactions = view.getUint32(offset + 132, true);
-	outObj.enableDistanceConstraints = view.getUint32(offset + 136, true);
-	outObj.enableBendingConstraints = view.getUint32(offset + 140, true);
-	outObj.enableAreaConstraints = view.getUint32(offset + 144, true);
-	outObj.enableAnchorConstraints = view.getUint32(offset + 148, true);
-	outObj.enableAngleConstraints = view.getUint32(offset + 152, true);
-	outObj.isPaused = view.getUint32(offset + 156, true);
-	outObj.phase = view.getUint32(offset + 160, true);
-	outObj.dt = view.getFloat32(offset + 164, true);
-	outObj.depenetrationSpeed = view.getFloat32(offset + 168, true);
-	outObj.maxParticleRadius = view.getFloat32(offset + 172, true);
-	outObj.contactFriction = view.getFloat32(offset + 176, true);
+	outObj.mpmEvaporationThin = view.getFloat32(offset + 72, true);
+	outObj.mpmSeepageRate = view.getFloat32(offset + 76, true);
+	outObj.mpmSeepageTop = view.getFloat32(offset + 80, true);
+	outObj.mpmFluidDiffusion = view.getFloat32(offset + 84, true);
+	outObj.jMin = view.getFloat32(offset + 88, true);
+	outObj.jMax = view.getFloat32(offset + 92, true);
+	outObj.jRelaxationRate = view.getFloat32(offset + 96, true);
+	outObj.mpmXpbdStiffness = view.getFloat32(offset + 100, true);
+	outObj.mpmXpbdMaxForce = view.getFloat32(offset + 104, true);
+	outObj.mpmXpbdGasResponse = view.getFloat32(offset + 108, true);
+	outObj.mpmXpbdFluidResponse = view.getFloat32(offset + 112, true);
+	outObj.mpmXpbdSolidResponse = view.getFloat32(offset + 116, true);
+	outObj.mpmWallDrag = view.getFloat32(offset + 120, true);
+	outObj.mpmEdgeSkin = view.getFloat32(offset + 124, true);
+	outObj.mpmSparseFluid = view.getFloat32(offset + 128, true);
+	outObj.mpmFluidJitter = view.getFloat32(offset + 132, true);
+	outObj.enableReactions = view.getUint32(offset + 136, true);
+	outObj.enableDistanceConstraints = view.getUint32(offset + 140, true);
+	outObj.enableBendingConstraints = view.getUint32(offset + 144, true);
+	outObj.enableAreaConstraints = view.getUint32(offset + 148, true);
+	outObj.enableAnchorConstraints = view.getUint32(offset + 152, true);
+	outObj.enableAngleConstraints = view.getUint32(offset + 156, true);
+	outObj.isPaused = view.getUint32(offset + 160, true);
+	outObj.phase = view.getUint32(offset + 164, true);
+	outObj.dt = view.getFloat32(offset + 168, true);
+	outObj.depenetrationSpeed = view.getFloat32(offset + 172, true);
+	outObj.maxParticleRadius = view.getFloat32(offset + 176, true);
+	outObj.contactFriction = view.getFloat32(offset + 180, true);
 	return outObj;
 }
 
@@ -3588,33 +3590,34 @@ export function serializeSimulationParams(val: SimulationParams, view: DataView,
 	view.setFloat32(offset + 60, val.mpmIsolatedPacking, true);
 	view.setFloat32(offset + 64, val.mpmEvaporationRate, true);
 	view.setFloat32(offset + 68, val.mpmEvaporationTemp, true);
-	view.setFloat32(offset + 72, val.mpmSeepageRate, true);
-	view.setFloat32(offset + 76, val.mpmSeepageTop, true);
-	view.setFloat32(offset + 80, val.mpmFluidDiffusion, true);
-	view.setFloat32(offset + 84, val.jMin, true);
-	view.setFloat32(offset + 88, val.jMax, true);
-	view.setFloat32(offset + 92, val.jRelaxationRate, true);
-	view.setFloat32(offset + 96, val.mpmXpbdStiffness, true);
-	view.setFloat32(offset + 100, val.mpmXpbdMaxForce, true);
-	view.setFloat32(offset + 104, val.mpmXpbdGasResponse, true);
-	view.setFloat32(offset + 108, val.mpmXpbdFluidResponse, true);
-	view.setFloat32(offset + 112, val.mpmXpbdSolidResponse, true);
-	view.setFloat32(offset + 116, val.mpmWallDrag, true);
-	view.setFloat32(offset + 120, val.mpmEdgeSkin, true);
-	view.setFloat32(offset + 124, val.mpmSparseFluid, true);
-	view.setFloat32(offset + 128, val.mpmFluidJitter, true);
-	view.setUint32(offset + 132, val.enableReactions, true);
-	view.setUint32(offset + 136, val.enableDistanceConstraints, true);
-	view.setUint32(offset + 140, val.enableBendingConstraints, true);
-	view.setUint32(offset + 144, val.enableAreaConstraints, true);
-	view.setUint32(offset + 148, val.enableAnchorConstraints, true);
-	view.setUint32(offset + 152, val.enableAngleConstraints, true);
-	view.setUint32(offset + 156, val.isPaused, true);
-	view.setUint32(offset + 160, val.phase, true);
-	view.setFloat32(offset + 164, val.dt, true);
-	view.setFloat32(offset + 168, val.depenetrationSpeed, true);
-	view.setFloat32(offset + 172, val.maxParticleRadius, true);
-	view.setFloat32(offset + 176, val.contactFriction, true);
+	view.setFloat32(offset + 72, val.mpmEvaporationThin, true);
+	view.setFloat32(offset + 76, val.mpmSeepageRate, true);
+	view.setFloat32(offset + 80, val.mpmSeepageTop, true);
+	view.setFloat32(offset + 84, val.mpmFluidDiffusion, true);
+	view.setFloat32(offset + 88, val.jMin, true);
+	view.setFloat32(offset + 92, val.jMax, true);
+	view.setFloat32(offset + 96, val.jRelaxationRate, true);
+	view.setFloat32(offset + 100, val.mpmXpbdStiffness, true);
+	view.setFloat32(offset + 104, val.mpmXpbdMaxForce, true);
+	view.setFloat32(offset + 108, val.mpmXpbdGasResponse, true);
+	view.setFloat32(offset + 112, val.mpmXpbdFluidResponse, true);
+	view.setFloat32(offset + 116, val.mpmXpbdSolidResponse, true);
+	view.setFloat32(offset + 120, val.mpmWallDrag, true);
+	view.setFloat32(offset + 124, val.mpmEdgeSkin, true);
+	view.setFloat32(offset + 128, val.mpmSparseFluid, true);
+	view.setFloat32(offset + 132, val.mpmFluidJitter, true);
+	view.setUint32(offset + 136, val.enableReactions, true);
+	view.setUint32(offset + 140, val.enableDistanceConstraints, true);
+	view.setUint32(offset + 144, val.enableBendingConstraints, true);
+	view.setUint32(offset + 148, val.enableAreaConstraints, true);
+	view.setUint32(offset + 152, val.enableAnchorConstraints, true);
+	view.setUint32(offset + 156, val.enableAngleConstraints, true);
+	view.setUint32(offset + 160, val.isPaused, true);
+	view.setUint32(offset + 164, val.phase, true);
+	view.setFloat32(offset + 168, val.dt, true);
+	view.setFloat32(offset + 172, val.depenetrationSpeed, true);
+	view.setFloat32(offset + 176, val.maxParticleRadius, true);
+	view.setFloat32(offset + 180, val.contactFriction, true);
 }
 
 export function patchSimulationParams(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -3669,86 +3672,89 @@ export function patchSimulationParams(path: (string | number)[], pathIdx: number
 		case "mpmEvaporationTemp":
 			view.setFloat32(offset + 68, val, true);
 			break;
-		case "mpmSeepageRate":
+		case "mpmEvaporationThin":
 			view.setFloat32(offset + 72, val, true);
 			break;
-		case "mpmSeepageTop":
+		case "mpmSeepageRate":
 			view.setFloat32(offset + 76, val, true);
 			break;
-		case "mpmFluidDiffusion":
+		case "mpmSeepageTop":
 			view.setFloat32(offset + 80, val, true);
 			break;
-		case "jMin":
+		case "mpmFluidDiffusion":
 			view.setFloat32(offset + 84, val, true);
 			break;
-		case "jMax":
+		case "jMin":
 			view.setFloat32(offset + 88, val, true);
 			break;
-		case "jRelaxationRate":
+		case "jMax":
 			view.setFloat32(offset + 92, val, true);
 			break;
-		case "mpmXpbdStiffness":
+		case "jRelaxationRate":
 			view.setFloat32(offset + 96, val, true);
 			break;
-		case "mpmXpbdMaxForce":
+		case "mpmXpbdStiffness":
 			view.setFloat32(offset + 100, val, true);
 			break;
-		case "mpmXpbdGasResponse":
+		case "mpmXpbdMaxForce":
 			view.setFloat32(offset + 104, val, true);
 			break;
-		case "mpmXpbdFluidResponse":
+		case "mpmXpbdGasResponse":
 			view.setFloat32(offset + 108, val, true);
 			break;
-		case "mpmXpbdSolidResponse":
+		case "mpmXpbdFluidResponse":
 			view.setFloat32(offset + 112, val, true);
 			break;
-		case "mpmWallDrag":
+		case "mpmXpbdSolidResponse":
 			view.setFloat32(offset + 116, val, true);
 			break;
-		case "mpmEdgeSkin":
+		case "mpmWallDrag":
 			view.setFloat32(offset + 120, val, true);
 			break;
-		case "mpmSparseFluid":
+		case "mpmEdgeSkin":
 			view.setFloat32(offset + 124, val, true);
 			break;
-		case "mpmFluidJitter":
+		case "mpmSparseFluid":
 			view.setFloat32(offset + 128, val, true);
 			break;
-		case "enableReactions":
-			view.setUint32(offset + 132, val, true);
+		case "mpmFluidJitter":
+			view.setFloat32(offset + 132, val, true);
 			break;
-		case "enableDistanceConstraints":
+		case "enableReactions":
 			view.setUint32(offset + 136, val, true);
 			break;
-		case "enableBendingConstraints":
+		case "enableDistanceConstraints":
 			view.setUint32(offset + 140, val, true);
 			break;
-		case "enableAreaConstraints":
+		case "enableBendingConstraints":
 			view.setUint32(offset + 144, val, true);
 			break;
-		case "enableAnchorConstraints":
+		case "enableAreaConstraints":
 			view.setUint32(offset + 148, val, true);
 			break;
-		case "enableAngleConstraints":
+		case "enableAnchorConstraints":
 			view.setUint32(offset + 152, val, true);
 			break;
-		case "isPaused":
+		case "enableAngleConstraints":
 			view.setUint32(offset + 156, val, true);
 			break;
-		case "phase":
+		case "isPaused":
 			view.setUint32(offset + 160, val, true);
 			break;
-		case "dt":
-			view.setFloat32(offset + 164, val, true);
+		case "phase":
+			view.setUint32(offset + 164, val, true);
 			break;
-		case "depenetrationSpeed":
+		case "dt":
 			view.setFloat32(offset + 168, val, true);
 			break;
-		case "maxParticleRadius":
+		case "depenetrationSpeed":
 			view.setFloat32(offset + 172, val, true);
 			break;
-		case "contactFriction":
+		case "maxParticleRadius":
 			view.setFloat32(offset + 176, val, true);
+			break;
+		case "contactFriction":
+			view.setFloat32(offset + 180, val, true);
 			break;
 		default: break;
 	}

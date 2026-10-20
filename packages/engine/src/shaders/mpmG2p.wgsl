@@ -1,3 +1,6 @@
+// Parowanie: wierzch tafli, gdy masa siatki komórkę nad cząstką < tego ułamka masy w jej miejscu.
+const EVAPORATION_ABOVE: f32 = 0.5;
+
 // Zwraca (temperature, solidFraction) po doprowadzeniu próbki do temperatury target.
 // Entalpia względem ciekłej fazy w punkcie zamarzania:
 // H = cp * (T - Tf) - L * solidFraction.
@@ -504,16 +507,28 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
 
-    // Parowanie z wierzchu tafli (mpmEvaporationRate): woda poniżej wrzenia, której upakowanie rośnie
-    // w dół (gradient masy sąsiadów skierowany w dół i stromy względem niej — górna krawędź tafli, nie
-    // ściana ani dno), z prawdopodobieństwem rate·dt zamienia się w ciepłą parę. Losowanie z pozycji
-    // i prędkości (woda stale drga), bez licznika klatek.
-    if (simulation.params.mpmEvaporationRate > 0.0 && pt.material == MpmType_water && pt.solidFraction < 0.5) {
-        let g_len = length(local_heavy_gradient);
-        if (g_len > 1e-8 && local_heavy_mass > 1e-8 && g_len * dx / local_heavy_mass > 0.3 && -local_heavy_gradient.y > 0.7 * g_len) {
+    // Parowanie z wierzchu tafli (mpmEvaporationRate): woda poniżej wrzenia, nad którą jest pusto,
+    // z prawdopodobieństwem rate·dt zamienia się w ciepłą parę. „Pusto" = masa siatki próbkowana
+    // komórkę wyżej (te same wagi, wiersze przesunięte o 1) to mniej niż EVAPORATION_ABOVE masy
+    // w miejscu cząstki: wierzch kałuży i cienka warstwa na półce tak, środek i dno nie, przy ścianie
+    // tylko wierzchnia warstwa. Dawny test (gradient masy w dół) pomijał warstwę na bryle XPBD — pod
+    // nią nie ma MPM, więc gradient wychodził poziomy i woda na półkach nie parowała nigdy.
+    // Losowanie 24-bitowe z pozycji i prędkości (woda stale drga), bez licznika klatek.
+    if (simulation.params.mpmEvaporationRate > 0.0 && pt.material == MpmType_water && pt.solidFraction < 0.5 && local_heavy_mass > 1e-8) {
+        var mass_above = 0.0;
+        let row_top = min(base_y + 3, gridRes - 1);
+        for (var i = 0; i < 3; i++) {
+            for (var j = 0; j < 3; j++) {
+                let grid_idx = min(base_y + j + 1, row_top) * gridRes + (base_x + i);
+                mass_above += wx[i] * wy[j] * loadGridFixed(&mpm_grid[grid_idx].mass);
+            }
+        }
+        if (mass_above < EVAPORATION_ABOVE * local_heavy_mass) {
             let seed = bitcast<u32>(pt.pos.x) ^ (bitcast<u32>(pt.pos.y) * 3u) ^ (bitcast<u32>(pt.vel.x) * 7u) ^ (bitcast<u32>(pt.vel.y) * 13u) ^ (p * 2654435761u);
-            let r = f32(hash(seed) & 0xFFFFu) / 65535.0;
-            if (r < simulation.params.mpmEvaporationRate * state.dt) {
+            let r = f32(hash(seed) >> 8u) / 16777216.0;
+            let packing = clamp(local_heavy_mass / (dx * dx * max(mat.density, 1e-6)), 0.0, 1.0);
+            let thin = 1.0 + simulation.params.mpmEvaporationThin * (1.0 - packing);
+            if (r < simulation.params.mpmEvaporationRate * thin * state.dt) {
                 pt.material = GasType_steam;
                 pt.solidFraction = 0.0;
                 pt.temp = max(pt.temp, simulation.params.mpmEvaporationTemp);

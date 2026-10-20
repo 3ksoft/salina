@@ -431,6 +431,10 @@ export const $ = scope({
     // parę (mpmEvaporationTemp °C — unosi się, stygnie i skrapla pod stropem). 0 = wyłączone.
     mpmEvaporationRate: "f32",
     mpmEvaporationTemp: "f32",
+    // Cienka warstwa paruje szybciej: tempo × (1 + mpmEvaporationThin · (1 − upakowanie)), gdzie
+    // upakowanie to masa MPM wokół cząstki względem pełnej wody (1 w głębi, mniej w rzadkiej
+    // warstwie). 0 = jak gruba tafla.
+    mpmEvaporationThin: "f32",
     // Wsiąkanie w grunt: cząstka wody poniżej mpmSeepageTop (y) z prawdopodobieństwem
     // mpmSeepageRate · (mpmSeepageTop − y) · dt na krok znika — im głębiej, tym szybciej (woda nie
     // zbiera się w jeziora w głębi jaskiń, skąd nie ma jak wyparować). 0 = wyłączone.
@@ -725,6 +729,7 @@ export const SimulationParamsDefaults = {
   mpmIsolatedPacking: 0.01,
   mpmEvaporationRate: 0,
   mpmEvaporationTemp: 70,
+  mpmEvaporationThin: 0,
   mpmSeepageRate: 0,
   mpmSeepageTop: 0,
   mpmFluidDiffusion: 0,
