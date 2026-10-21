@@ -540,6 +540,17 @@ export const ALL_TESTS: UnitTest[] = [
     assert(speed(o) > 30, `olej bez limitu leci dalej (${speed(o).toFixed(2)} wu/s)`);
   }),
 
+  test("2.6c samotne ziarno sypkiego wraca do J = 1 (nie trzyma dawnego ściśnięcia)", async (p) => {
+    // Ziarno raz ściśnięte (J 0.2) bez sąsiadów: dawniej J zostawało, a EOS wystrzeliwał je przy
+    // następnym kontakcie. jRelaxationRate 2/s → po 2 s zostaje ~e^−4 różnicy.
+    setParams(p, { substeps: 1, worldBounds: [-10, -10, 10, 10] });
+    p.spawnMpm([mkMpmParticle([0, 0], { material: "gravel", J: 0.2, mass: 0.027, radius: 0.15 })]);
+    stepN(p, 120);
+    const rb = await p.readMpmParticlesBack();
+    assertFinite(rb, "2.6c");
+    assert(rb[0]!.J > 0.9, `J po 2 s: ${rb[0]!.J.toFixed(3)} (ma wrócić do ~1)`);
+  }),
+
   test("2.7 MPM force zone porusza fluid w pionie", async (p) => {
     setParams(p, { substeps: 1, worldBounds: [-10, -10, 10, 10] });
     setForce(p, 0, {

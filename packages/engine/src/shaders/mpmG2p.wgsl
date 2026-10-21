@@ -401,6 +401,12 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         if (local_heavy_density > mat.density) {
             let compacted_target = clamp(mat.density / max(local_heavy_density, 1e-6), simulation.params.jMin, 1.0);
             pt.J = mix(pt.J, compacted_target, relaxation);
+        } else {
+            // Nieprzepakowane ziarno wraca do J = 1 tym samym tempem. Bez tego ziarno raz ściśnięte
+            // (wsypane w ziarna, zgniecione w szczelinie) trzymało J ~0.1–0.2 także po rozsypaniu
+            // się — ciśnienie EOS przy następnym kontakcie (J^−γ przycięte do bulk·pressureMultMax)
+            // wystrzeliwało je, a przy dłuższym podkroku kupka wybuchała łańcuchowo.
+            pt.J = mix(pt.J, 1.0, relaxation);
         }
     } else if (mat.phase == MaterialPhase_gas) {
         pt.J = mix(pt.J, 1.0, relaxation);
