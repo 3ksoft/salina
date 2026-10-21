@@ -60,9 +60,9 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         pA.pos.x += wA * dLambda * g_ix; pA.pos.y += wA * dLambda * g_iy;
         pC.pos.x += wC * dLambda * g_kx; pC.pos.y += wC * dLambda * g_ky;
         pB.pos.x += wB * dLambda * g_jx; pB.pos.y += wB * dLambda * g_jy;
-        particles[ia] = pack_particle(pA);
-        particles[ib] = pack_particle(pB);
-        particles[ic] = pack_particle(pC);
+        particles_set_pos(ia, pA.pos);
+        particles_set_pos(ib, pB.pos);
+        particles_set_pos(ic, pC.pos);
 
         let effBreakThreshold = bc.breakThreshold * matScales.y;
         if (effBreakThreshold > 0.0) {
@@ -85,7 +85,12 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
                 bc.restValue += diff * matScales.w * simulation.params.dt;
             }
         }
-        constraints[i] = pack_constraint_from_bending_constraint(bc);
+        constraints_set_bending_constraint_lambda(i, bc.lambda);
+        if (effBreakThreshold > 0.0) {
+            constraints_set_bending_constraint_damage(i, bc.damage);
+            constraints_set_bending_constraint_broken(i, bc.broken);
+            constraints_set_bending_constraint_restValue(i, bc.restValue);
+        }
 
     } else if (tag == ConstraintTag_AreaConstraint) {
         // AreaConstraint
@@ -115,9 +120,9 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         pA.pos += wA * dLambda * gradA;
         pB.pos += wB * dLambda * gradB;
         pC.pos += wC * dLambda * gradC;
-        particles[ia] = pack_particle(pA);
-        particles[ib] = pack_particle(pB);
-        particles[ic] = pack_particle(pC);
+        particles_set_pos(ia, pA.pos);
+        particles_set_pos(ib, pB.pos);
+        particles_set_pos(ic, pC.pos);
 
         let effBreakThreshold = ac.breakThreshold * matScales.y;
         if (effBreakThreshold > 0.0) {
@@ -139,7 +144,12 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
                 ac.restValue += C_val * matScales.w * simulation.params.dt;
             }
         }
-        constraints[i] = pack_constraint_from_area_constraint(ac);
+        constraints_set_area_constraint_lambda(i, ac.lambda);
+        if (effBreakThreshold > 0.0) {
+            constraints_set_area_constraint_damage(i, ac.damage);
+            constraints_set_area_constraint_broken(i, ac.broken);
+            constraints_set_area_constraint_restValue(i, ac.restValue);
+        }
 
     } else if (tag == ConstraintTag_DistanceConstraint) {
         // DistanceConstraint
@@ -169,8 +179,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
             } else if (dist < lo) {
                 goal = lo;
             } else {
-                dc.lambda = 0.0;
-                constraints[i] = pack_constraint_from_distance_constraint(dc);
+                constraints_set_distance_constraint_lambda(i, 0.0);
                 return;
             }
         }
@@ -183,8 +192,8 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         dc.lambda += dLambda;
         pA.pos += n * (dLambda * wA);
         pB.pos -= n * (dLambda * wB);
-        particles[ia] = pack_particle(pA);
-        particles[ib] = pack_particle(pB);
+        particles_set_pos(ia, pA.pos);
+        particles_set_pos(ib, pB.pos);
 
         let effBreakThreshold = dc.breakThreshold * matScales.y;
         if (effBreakThreshold > 0.0) {
@@ -206,11 +215,11 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
             if (dc.damage >= 1.0) {
                 dc.broken = 1u;
                 reportBreak(i);
-                constraints[i] = pack_constraint_from_distance_constraint(dc);
-                pA.damage = 255u;
-                pB.damage = 255u;
-                particles[ia] = pack_particle(pA);
-                particles[ib] = pack_particle(pB);
+                constraints_set_distance_constraint_lambda(i, dc.lambda);
+                constraints_set_distance_constraint_damage(i, dc.damage);
+                constraints_set_distance_constraint_broken(i, dc.broken);
+                particles_set_damage(ia, 255u);
+                particles_set_damage(ib, 255u);
                 return;
             }
             if (C_val > 0.0) {
@@ -224,7 +233,12 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
                 }
             }
         }
-        constraints[i] = pack_constraint_from_distance_constraint(dc);
+        constraints_set_distance_constraint_lambda(i, dc.lambda);
+        if (effBreakThreshold > 0.0) {
+            constraints_set_distance_constraint_damage(i, dc.damage);
+            constraints_set_distance_constraint_broken(i, dc.broken);
+            constraints_set_distance_constraint_restValue(i, dc.restValue);
+        }
 
     } else if (tag == ConstraintTag_AnchorConstraint) {
         // AnchorConstraint
@@ -253,8 +267,8 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         ac.lambda += dLambda;
         pA.pos += n * dLambda * wA;
-        particles[ia] = pack_particle(pA);
-        constraints[i] = pack_constraint_from_anchor_constraint(ac);
+        particles_set_pos(ia, pA.pos);
+        constraints_set_anchor_constraint_lambda(i, ac.lambda);
 
     } else if (tag == ConstraintTag_AngleConstraint) {
         // AngleConstraint — staw A→B(wierzchołek)→C, kąt tym samym atan2 co bending. Dwa
@@ -317,10 +331,11 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
             pA.pos.x += wA * dl * g_ix; pA.pos.y += wA * dl * g_iy;
             pC.pos.x += wC * dl * g_kx; pC.pos.y += wC * dl * g_ky;
             pB.pos.x += wB * dl * g_jx; pB.pos.y += wB * dl * g_jy;
-            particles[ia] = pack_particle(pA);
-            particles[ib] = pack_particle(pB);
-            particles[ic] = pack_particle(pC);
+            particles_set_pos(ia, pA.pos);
+            particles_set_pos(ib, pB.pos);
+            particles_set_pos(ic, pC.pos);
         }
-        constraints[i] = pack_constraint_from_angle_constraint(jc);
+        constraints_set_angle_constraint_lambda(i, jc.lambda);
+        constraints_set_angle_constraint_motorLambda(i, jc.motorLambda);
     }
 }

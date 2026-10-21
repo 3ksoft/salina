@@ -115,5 +115,5 @@ fn solveColliders(@builtin(global_invocation_id) id: vec3<u32>) {
         pi.pos -= tang * clamp(slip, -limit, limit);
         moved = true;
     }
-    if (moved) { particles[i] = pack_particle(pi); }
+    if (moved) { particles_set_pos(i, pi.pos); }
 }

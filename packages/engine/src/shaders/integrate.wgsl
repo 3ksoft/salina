@@ -21,8 +21,9 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
     pi.temp += thermalDelta;
     let w = invMassOfParticle(pi);
     if (w <= 0.0) {
-        particles[i] = pack_particle(pi);
-        particles_snap[i] = pack_particle(pi);
+        // Statyczne (np. teren): zmienia się tylko temperatura.
+        particles_set_temp(i, pi.temp);
+        particles_snap[i] = particles[i];
         atomicStore(&xpbd_acc.forces[i].x, 0u);
         atomicStore(&xpbd_acc.forces[i].y, 0u);
         return;
@@ -80,5 +81,7 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
     } else {
         pi.pos = clamped;
     }
-    particles[i] = pack_particle(pi);
+    particles_set_pos(i, pi.pos);
+    particles_set_prevPos(i, pi.prevPos);
+    particles_set_temp(i, pi.temp);
 }

@@ -62,5 +62,5 @@ fn applyZonesXpbd(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
 
-    particles[i] = pack_particle(p);
+    particles_set_temp(i, p.temp);
 }
