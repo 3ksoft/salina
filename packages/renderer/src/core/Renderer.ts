@@ -6,8 +6,8 @@ import { renderArtifact } from "../render.artifact.generated";
 import {
   ADOPTED_FROM_PHYSICS,
   CANVAS_FORMAT,
-  EDITOR_VERTEX_BYTES,
-  EDITOR_VERTEX_FLOATS,
+  SHAPE_INSTANCE_BYTES,
+  SHAPE_INSTANCE_WORDS,
   FIELD_TEXTURES,
   RENDER_PROGRAM_NAMES,
   type FieldTextureName,
@@ -17,12 +17,22 @@ import { RENDER_LAYER_ORDER, type Renderable, type RenderSpace } from "./Rendera
 
 export type { Renderable, RenderAttach, RenderLayer, RenderSpace } from "./Renderable";
 
-/** Wierzchołek renderable bez przypięcia do cząstek (a < 0). */
-const NO_ATTACH = [-1, -1, 0] as const;
-/** Koło renderable: wachlarz z CIRCLE_SEGMENTS trójkątów, kąty policzone raz. */
-const CIRCLE_SEGMENTS = 32;
-const CIRCLE_COS = Float64Array.from({ length: CIRCLE_SEGMENTS + 1 }, (_, i) => Math.cos((i / CIRCLE_SEGMENTS) * Math.PI * 2));
-const CIRCLE_SIN = Float64Array.from({ length: CIRCLE_SEGMENTS + 1 }, (_, i) => Math.sin((i / CIRCLE_SEGMENTS) * Math.PI * 2));
+// Instancja kształtu — te same stałe co SHAPE_* w render.include.wgsl.
+const SHAPE_CIRCLE = 0;
+const SHAPE_BOX = 1;
+const SHAPE_ELLIPSE = 2;
+const SHAPE_SEGMENT = 3;
+const SHAPE_TRIANGLE = 4;
+const SHAPE_ROTATE = 16;
+const SHAPE_SCREEN = 32;
+const SHAPE_CHAIN = 64;
+const NO_PARTICLE = 0xffffffff;
+
+/** rgba 0..1 → rgba8 (unpack4x8unorm w shaderze). */
+function packColor(c: readonly number[]): number {
+  const b = (v: number | undefined) => Math.max(0, Math.min(255, Math.round((v ?? 0) * 255)));
+  return (b(c[0]) | (b(c[1]) << 8) | (b(c[2]) << 16) | (b(c[3]) << 24)) >>> 0;
+}
 
 
 export const THEME_CLEAR_COLORS = {
@@ -70,8 +80,9 @@ export class Renderer {
   private fluidFieldFresh = false;
 
   private currentVp = new Float32Array(16);
-  /** Bufor CPU wierzchołków setRenderables, rośnie ×2 i zostaje między klatkami. */
-  private editorScratch = new Float32Array(EDITOR_VERTEX_FLOATS * 1024);
+  /** Bufor CPU instancji setRenderables (słowa nagłówka i liczby na jednym ArrayBuffer), rośnie ×2. */
+  private shapeWords = new Uint32Array(SHAPE_INSTANCE_WORDS * 256);
+  private shapeFloats = new Float32Array(this.shapeWords.buffer);
   private viewportWidth = 0;
   private viewportHeight = 0;
 
@@ -83,9 +94,9 @@ export class Renderer {
   private fields!: Record<FieldTextureName, TextureResource>;
   private fieldViews!: Record<FieldTextureName, GPUTextureView>;
 
-  private editorVertexBuffer!: GPUBuffer;
-  private editorVertexCapacity = 0;
-  private editorVertexCount = 0;
+  private shapeBuffer!: GPUBuffer;
+  private shapeCapacity = 0;
+  private shapeCount = 0;
   private renderParamsBuffer!: GPUBuffer;
   private objectColorsBuffer!: GPUBuffer;
   private physics!: Physics;
@@ -143,7 +154,7 @@ export class Renderer {
     this.renderParamsBuffer = this.engine.resource("renderParams").gpu;
     this.objectColorsBuffer = this.engine.resource("object_colors").gpu;
 
-    this.ensureEditorVertexCapacity(1);
+    this.ensureShapeCapacity(1);
     this.ensureFluidTarget();
     this.updateCamera(this.cameraPos, this.cameraZoom);
   }
@@ -181,37 +192,48 @@ export class Renderer {
   }
 
   /** Replaces the transient, renderer-owned editor scene. Pass [] to clear it.
-   * Wierzchołki trafiają do bufora CPU reużywanego między klatkami. Wcześniej co klatkę powstawała
-   * tablica liczb z push(...spread) i jej kopia Float32Array: gra rysująca setkę kształtów (koło to
-   * 96 wierzchołków) traciła na tym kilka ms CPU na klatkę, a pełne GC co kilka sekund szarpało. */
+   * Każdy kształt to jedna instancja (SHAPE_INSTANCE_BYTES) w buforze CPU reużywanym między klatkami:
+   * koło, pudełko, elipsa i odcinek linii to SDF liczone na GPU, siatka idzie trójkątami. Dawniej
+   * koło było wachlarzem 96 wierzchołków składanym tutaj co klatkę. Kolejność instancji = kolejność
+   * rysowania (warstwy, potem kolejność na liście). */
   setRenderables(renderables: readonly Renderable[]) {
-    let out = this.editorScratch;
+    let words = this.shapeWords;
+    let floats = this.shapeFloats;
     let n = 0;
-    let cr = 0;
-    let cg = 0;
-    let cb = 0;
-    let ca = 0;
-    let screen = 0;
-    let attachA: number = NO_ATTACH[0];
-    let attachB: number = NO_ATTACH[1];
-    let attachRotate: number = NO_ATTACH[2];
-    const vertex = (x: number, y: number) => {
-      if (n + EDITOR_VERTEX_FLOATS > out.length) {
-        const next = new Float32Array(out.length * 2);
-        next.set(out);
-        out = this.editorScratch = next;
+    const W = SHAPE_INSTANCE_WORDS;
+    const put = (
+      header: number,
+      a: number,
+      b: number,
+      color: number,
+      x0: number,
+      y0: number,
+      x1: number,
+      y1: number,
+      e0: number,
+      e1: number,
+      e2: number,
+    ) => {
+      if ((n + 1) * W > words.length) {
+        const next = new ArrayBuffer(words.byteLength * 2);
+        new Uint32Array(next).set(words);
+        words = this.shapeWords = new Uint32Array(next);
+        floats = this.shapeFloats = new Float32Array(next);
       }
-      out[n] = x;
-      out[n + 1] = y;
-      out[n + 2] = cr;
-      out[n + 3] = cg;
-      out[n + 4] = cb;
-      out[n + 5] = ca;
-      out[n + 6] = screen;
-      out[n + 7] = attachA;
-      out[n + 8] = attachB;
-      out[n + 9] = attachRotate;
-      n += EDITOR_VERTEX_FLOATS;
+      const o = n * W;
+      words[o] = header;
+      words[o + 1] = a;
+      words[o + 2] = b;
+      words[o + 3] = color;
+      floats[o + 4] = x0;
+      floats[o + 5] = y0;
+      floats[o + 6] = x1;
+      floats[o + 7] = y1;
+      floats[o + 8] = e0;
+      floats[o + 9] = e1;
+      floats[o + 10] = e2;
+      floats[o + 11] = 0;
+      n++;
     };
 
     const sorted = [...renderables].sort(
@@ -222,98 +244,60 @@ export class Renderer {
     for (const item of sorted) {
       const space: RenderSpace = item.space ?? "world";
       const at = space === "world" ? item.attach : undefined;
-      cr = item.color[0];
-      cg = item.color[1];
-      cb = item.color[2];
-      ca = item.color[3];
-      screen = space === "screen" ? 1 : 0;
-      attachA = at ? at.a : NO_ATTACH[0];
-      attachB = at ? at.b : NO_ATTACH[1];
-      attachRotate = at ? (at.rotate ? 1 : 0) : NO_ATTACH[2];
+      const color = packColor(item.color);
+      const flags = (space === "screen" ? SHAPE_SCREEN : 0) | (at?.rotate ? SHAPE_ROTATE : 0);
+      const a = at ? at.a >>> 0 : NO_PARTICLE;
+      const b = at ? at.b >>> 0 : NO_PARTICLE;
       if (item.kind === "mesh") {
         const vertices = item.vertices;
         const indices = item.indices;
         const count = indices ? indices.length : vertices.length;
         for (let i = 0; i + 2 < count; i += 3) {
-          const a = vertices[indices ? indices[i]! : i];
-          const b = vertices[indices ? indices[i + 1]! : i + 1];
-          const c = vertices[indices ? indices[i + 2]! : i + 2];
-          if (!a || !b || !c) continue;
-          vertex(a[0], a[1]);
-          vertex(b[0], b[1]);
-          vertex(c[0], c[1]);
+          const p = vertices[indices ? indices[i]! : i];
+          const q = vertices[indices ? indices[i + 1]! : i + 1];
+          const r = vertices[indices ? indices[i + 2]! : i + 2];
+          if (!p || !q || !r) continue;
+          put(SHAPE_TRIANGLE | flags, a, b, color, p[0], p[1], q[0], q[1], r[0], r[1], 0);
         }
       } else if (item.kind === "line") {
         const points = item.points;
+        const chain = space === "world" ? item.particles : undefined;
         const count = item.closed ? points.length : points.length - 1;
-        const halfWidth = item.width * 0.5;
+        const half = item.width * 0.5;
         for (let i = 0; i < count; i++) {
-          const a = points[i]!;
-          const b = points[(i + 1) % points.length]!;
-          const dx = b[0] - a[0];
-          const dy = b[1] - a[1];
-          const length = Math.hypot(dx, dy);
-          if (length === 0) continue;
-          const nx = (-dy / length) * halfWidth;
-          const ny = (dx / length) * halfWidth;
-          // (a0, b0, a1) i (a1, b0, b1): 0 = −normalna, 1 = +normalna.
-          vertex(a[0] - nx, a[1] - ny);
-          vertex(b[0] - nx, b[1] - ny);
-          vertex(a[0] + nx, a[1] + ny);
-          vertex(a[0] + nx, a[1] + ny);
-          vertex(b[0] - nx, b[1] - ny);
-          vertex(b[0] + nx, b[1] + ny);
-        }
-      } else if (item.shape === "circle") {
-        const px = item.position[0];
-        const py = item.position[1];
-        const r = item.size[0];
-        for (let i = 0; i < CIRCLE_SEGMENTS; i++) {
-          vertex(px, py);
-          vertex(px + CIRCLE_COS[i]! * r, py + CIRCLE_SIN[i]! * r);
-          vertex(px + CIRCLE_COS[i + 1]! * r, py + CIRCLE_SIN[i + 1]! * r);
+          const j = (i + 1) % points.length;
+          const p = points[i]!;
+          const q = points[j]!;
+          if (chain) {
+            const pa = chain[i] ?? -1;
+            const pb = chain[j] ?? -1;
+            put(SHAPE_SEGMENT | SHAPE_CHAIN | flags, pa >= 0 ? pa : NO_PARTICLE, pb >= 0 ? pb : NO_PARTICLE, color, p[0], p[1], q[0], q[1], half, 0, 0);
+          } else {
+            put(SHAPE_SEGMENT | flags, a, b, color, p[0], p[1], q[0], q[1], half, 0, 0);
+          }
         }
       } else {
-        const c = Math.cos(item.rotation ?? 0);
-        const s = Math.sin(item.rotation ?? 0);
-        const px = item.position[0];
-        const py = item.position[1];
-        const hx = item.size[0];
-        const hy = item.size[1];
-        // Narożniki (−hx,−hy), (hx,−hy), (hx,hy), (−hx,hy) obrócone wokół środka.
-        const ax = px - hx * c + hy * s;
-        const ay = py - hx * s - hy * c;
-        const bx = px + hx * c + hy * s;
-        const by = py + hx * s - hy * c;
-        const cx = px + hx * c - hy * s;
-        const cy = py + hx * s + hy * c;
-        const dx = px - hx * c - hy * s;
-        const dy = py - hx * s + hy * c;
-        vertex(ax, ay);
-        vertex(bx, by);
-        vertex(dx, dy);
-        vertex(dx, dy);
-        vertex(bx, by);
-        vertex(cx, cy);
+        const shape = item.shape === "circle" ? SHAPE_CIRCLE : item.shape === "ellipse" ? SHAPE_ELLIPSE : SHAPE_BOX;
+        put(shape | flags, a, b, color, item.position[0], item.position[1], 0, 0, item.size[0], item.size[1], item.rotation ?? 0);
       }
     }
 
-    this.editorVertexCount = n / EDITOR_VERTEX_FLOATS;
-    if (this.editorVertexCount === 0) return;
-    this.ensureEditorVertexCapacity(this.editorVertexCount);
-    this.device.queue.writeBuffer(this.editorVertexBuffer, 0, out, 0, n);
+    this.shapeCount = n;
+    if (n === 0) return;
+    this.ensureShapeCapacity(n);
+    this.device.queue.writeBuffer(this.shapeBuffer, 0, words, 0, n * W);
   }
 
-  private ensureEditorVertexCapacity(vertexCount: number) {
-    if (vertexCount <= this.editorVertexCapacity) return;
-    const capacity = Math.max(64, 2 ** Math.ceil(Math.log2(vertexCount)));
-    this.editorVertexBuffer?.destroy();
-    this.editorVertexBuffer = this.device.createBuffer({
-      label: "renderer_editor_vertices",
-      size: capacity * EDITOR_VERTEX_BYTES,
+  private ensureShapeCapacity(count: number) {
+    if (count <= this.shapeCapacity) return;
+    const capacity = Math.max(64, 2 ** Math.ceil(Math.log2(count)));
+    this.shapeBuffer?.destroy();
+    this.shapeBuffer = this.device.createBuffer({
+      label: "renderer_shapes",
+      size: capacity * SHAPE_INSTANCE_BYTES,
       usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
     });
-    this.editorVertexCapacity = capacity;
+    this.shapeCapacity = capacity;
   }
 
   setOverlay(mode: number, minVal = 0, maxVal = 100) {
@@ -498,10 +482,10 @@ export class Renderer {
             pass.setPipeline(this.programs.mpmParticles);
             pass.draw(6, this.physics.mpmParticleCount, 0, 0);
           }
-          if (this.editorVertexCount > 0) {
-            pass.setPipeline(this.programs.editor);
-            pass.setVertexBuffer(0, this.editorVertexBuffer);
-            pass.draw(this.editorVertexCount);
+          if (this.shapeCount > 0) {
+            pass.setPipeline(this.programs.shapes);
+            pass.setVertexBuffer(0, this.shapeBuffer);
+            pass.draw(6, this.shapeCount);
           }
         },
       );

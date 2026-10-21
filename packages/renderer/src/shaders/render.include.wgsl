@@ -25,48 +25,169 @@ fn view_proj() -> mat4x4<f32> {
 // enumem (co=0 … water=10) → materiały renderowały się CUDZYMI kolorami.
 
 
-struct EditorVertexInput {
-	position: vec2<f32>,
-	color: vec4<f32>,
-	space: f32,
-	// Renderable.attach: indeksy cząstek a, b (a < 0 = brak) i obrót z kierunkiem a→b (0/1).
-	attach: vec3<f32>,
+// Kształty renderables (Renderer.setRenderables): jedna instancja = koło, pudełko, elipsa, odcinek
+// (kapsuła) albo trójkąt siatki, wszystkie w jednym draw w kolejności instancji. Koła, pudełka
+// i odcinki to SDF z wygładzoną krawędzią. Położenie liczy GPU z bieżącego bufora cząstek:
+// kształt przypięty do pary cząstek (Renderable.attach) albo odcinek łańcucha, którego końce
+// siedzą na własnych cząstkach — bez opóźnienia odczytu pozycji na CPU.
+const SHAPE_CIRCLE: u32 = 0u;
+const SHAPE_BOX: u32 = 1u;
+const SHAPE_ELLIPSE: u32 = 2u;
+const SHAPE_SEGMENT: u32 = 3u;
+const SHAPE_TRIANGLE: u32 = 4u;
+// Bity nagłówka obok rodzaju (bity 0–3).
+const SHAPE_ROTATE: u32 = 16u;
+const SHAPE_SCREEN: u32 = 32u;
+const SHAPE_CHAIN: u32 = 64u;
+const SHAPE_NO_PARTICLE: u32 = 0xFFFFFFFFu;
+
+struct ShapeInput {
+	vi: u32,
+	// rodzaj | flagi, cząstka a, cząstka b, kolor rgba8
+	header: vec4<u32>,
+	// koło/pudełko/elipsa: (środek, –); odcinek: (koniec 0, koniec 1); trójkąt: (wierzchołek 0, 1)
+	p01: vec4<f32>,
+	// koło/pudełko/elipsa: (półwymiary, obrót, –); odcinek: (pół grubości, –); trójkąt: (wierzchołek 2, –)
+	ext: vec4<f32>,
 };
 
-struct EditorVertexOutput {
+struct ShapeOutput {
 	pos: vec4<f32>,
 	color: vec4<f32>,
+	// Położenie fragmentu w układzie kształtu (jednostki świata albo px ekranu).
+	local: vec2<f32>,
+	// koło/pudełko/elipsa: półwymiary; odcinek: (pół długości, pół grubości)
+	params: vec2<f32>,
+	kind: u32,
+	// Szerokość piksela w jednostkach kształtu — szerokość wygładzonej krawędzi.
+	aa: f32,
 };
 
-fn vs_editor(input: EditorVertexInput) -> EditorVertexOutput {
-	var out: EditorVertexOutput;
-	if (input.space > 0.5) {
-		let viewport = max(renderParams.viewport, vec2<f32>(1.0));
-		let clip = vec2<f32>(
-			input.position.x / viewport.x * 2.0 - 1.0,
-			1.0 - input.position.y / viewport.y * 2.0,
-		);
-		out.pos = vec4<f32>(clip, 0.0, 1.0);
-	} else if (input.attach.x >= 0.0) {
-		// Przypięte do cząstek: pozycja lokalna względem środka odcinka a–b, liczona z bieżącego
-		// bufora cząstek — kształt jedzie z bryłą bez opóźnienia odczytu na CPU.
-		let pa = unpack_particle(particles[u32(input.attach.x)]).pos;
-		let pb = unpack_particle(particles[u32(input.attach.y)]).pos;
+struct ShapeFrame {
+	origin: vec2<f32>,
+	ex: vec2<f32>,
+};
+
+const SHAPE_QUAD = array<vec2<f32>, 6>(
+	vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0),
+	vec2(-1.0, 1.0), vec2(1.0, -1.0), vec2(1.0, 1.0),
+);
+
+fn shape_perp(v: vec2<f32>) -> vec2<f32> {
+	return vec2<f32>(-v.y, v.x);
+}
+
+// Renderable.attach: współrzędne lokalne względem środka odcinka a–b; z obrotem osie idą za
+// kierunkiem a→b, bez — zostają osiami świata. Bez przypięcia układ świata.
+fn shape_frame(h: vec4<u32>) -> ShapeFrame {
+	var f: ShapeFrame;
+	f.origin = vec2<f32>(0.0);
+	f.ex = vec2<f32>(1.0, 0.0);
+	if (h.y == SHAPE_NO_PARTICLE) { return f; }
+	let pa = particles_pos(h.y);
+	var pb = pa;
+	if (h.z != SHAPE_NO_PARTICLE) { pb = particles_pos(h.z); }
+	f.origin = (pa + pb) * 0.5;
+	let d = pb - pa;
+	if ((h.x & SHAPE_ROTATE) != 0u && dot(d, d) > 1e-12) { f.ex = normalize(d); }
+	return f;
+}
+
+fn shape_apply(f: ShapeFrame, p: vec2<f32>) -> vec2<f32> {
+	return f.origin + f.ex * p.x + shape_perp(f.ex) * p.y;
+}
+
+// Koniec odcinka łańcucha: na cząstce (z przesunięciem) albo w świecie.
+fn shape_chain_end(particle: u32, p: vec2<f32>) -> vec2<f32> {
+	if (particle == SHAPE_NO_PARTICLE) { return p; }
+	return particles_pos(particle) + p;
+}
+
+fn vs_shape(input: ShapeInput) -> ShapeOutput {
+	var out: ShapeOutput;
+	let h = input.header;
+	let kind = h.x & 15u;
+	let screen = (h.x & SHAPE_SCREEN) != 0u;
+	let viewport = max(renderParams.viewport, vec2<f32>(1.0));
+	// Jednostki świata na piksel (macierz ortho: skala y w [1][1]); na ekranie 1 px.
+	var px = 1.0;
+	if (!screen) { px = 2.0 / (abs(view_proj()[1][1]) * viewport.y); }
+	out.color = unpack4x8unorm(h.w);
+	out.kind = kind;
+	out.aa = px;
+	out.local = vec2<f32>(0.0);
+	out.params = vec2<f32>(0.0);
+	var world: vec2<f32>;
+	if (kind == SHAPE_TRIANGLE) {
+		// Trzy wierzchołki; wierzchołki 3–5 instancji składają się w zdegenerowany trójkąt.
+		let f = shape_frame(h);
+		var c = input.ext.xy;
+		if (input.vi == 0u) { c = input.p01.xy; } else if (input.vi == 1u) { c = input.p01.zw; }
+		if (input.vi > 2u) { c = input.ext.xy; }
+		world = shape_apply(f, c);
+	} else if (kind == SHAPE_SEGMENT) {
+		var a: vec2<f32>;
+		var b: vec2<f32>;
+		if ((h.x & SHAPE_CHAIN) != 0u) {
+			a = shape_chain_end(h.y, input.p01.xy);
+			b = shape_chain_end(h.z, input.p01.zw);
+		} else {
+			let f = shape_frame(h);
+			a = shape_apply(f, input.p01.xy);
+			b = shape_apply(f, input.p01.zw);
+		}
+		let r = input.ext.x;
+		let d = b - a;
+		let len = length(d);
 		var ex = vec2<f32>(1.0, 0.0);
-		let d = pb - pa;
-		if (input.attach.z > 0.5 && dot(d, d) > 1e-12) { ex = normalize(d); }
-		let ey = vec2<f32>(-ex.y, ex.x);
-		let world = (pa + pb) * 0.5 + ex * input.position.x + ey * input.position.y;
-		out.pos = view_proj() * vec4<f32>(world, 0.0, 1.0);
+		if (len > 1e-9) { ex = d / len; }
+		let half = vec2<f32>(len * 0.5 + r + px, r + px);
+		let q = SHAPE_QUAD[input.vi] * half;
+		world = (a + b) * 0.5 + ex * q.x + shape_perp(ex) * q.y;
+		out.local = q;
+		out.params = vec2<f32>(len * 0.5, r);
 	} else {
-		out.pos = view_proj() * vec4<f32>(input.position, 0.0, 1.0);
+		let f = shape_frame(h);
+		let center = shape_apply(f, input.p01.xy);
+		var size = input.ext.xy;
+		if (kind == SHAPE_CIRCLE) { size = vec2<f32>(input.ext.x); }
+		let c = cos(input.ext.z);
+		let s = sin(input.ext.z);
+		let ex = vec2<f32>(f.ex.x * c - f.ex.y * s, f.ex.x * s + f.ex.y * c);
+		let half = size + vec2<f32>(px);
+		let q = SHAPE_QUAD[input.vi] * half;
+		world = center + ex * q.x + shape_perp(ex) * q.y;
+		out.local = q;
+		out.params = size;
 	}
-	out.color = input.color;
+	if (screen) {
+		out.pos = vec4<f32>(world.x / viewport.x * 2.0 - 1.0, 1.0 - world.y / viewport.y * 2.0, 0.0, 1.0);
+	} else {
+		out.pos = view_proj() * vec4<f32>(world, 0.0, 1.0);
+	}
 	return out;
 }
 
-fn fs_editor(input: EditorVertexOutput) -> vec4<f32> {
-	return input.color;
+fn fs_shape(input: ShapeOutput) -> vec4<f32> {
+	if (input.kind == SHAPE_TRIANGLE) { return input.color; }
+	let p = input.local;
+	let s = input.params;
+	var d: f32;
+	if (input.kind == SHAPE_CIRCLE) {
+		d = length(p) - s.x;
+	} else if (input.kind == SHAPE_BOX) {
+		let q = abs(p) - s;
+		d = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0);
+	} else if (input.kind == SHAPE_ELLIPSE) {
+		let k0 = length(p / s);
+		let k1 = length(p / (s * s));
+		d = k0 * (k0 - 1.0) / max(k1, 1e-6);
+	} else {
+		d = length(vec2<f32>(max(abs(p.x) - s.x, 0.0), p.y)) - s.y;
+	}
+	let cover = clamp(0.5 - d / input.aa, 0.0, 1.0);
+	if (cover <= 0.0) { discard; }
+	return vec4<f32>(input.color.rgb, input.color.a * cover);
 }
 
 fn debug_color_from_index(i: u32) -> vec3<f32> {

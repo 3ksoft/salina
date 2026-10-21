@@ -27,9 +27,9 @@ export interface RenderAttach {
 
 export interface SdfRenderable extends RenderableBase {
   kind: "sdf";
-  shape: "circle" | "box";
+  shape: "circle" | "box" | "ellipse";
   position: Vec2;
-  /** Half extents. A circle uses size[0] as its radius. */
+  /** Half extents (an ellipse: its semi-axes). A circle uses size[0] as its radius. */
   size: Vec2;
   rotation?: number;
 }
@@ -47,6 +47,12 @@ export interface LineRenderable extends RenderableBase {
   /** Width in world units or CSS-like screen pixels, depending on `space`. */
   width: number;
   closed?: boolean;
+  /**
+   * Chain: the particle each point rides on (−1 = the point stays in world space). A point with a
+   * particle is an offset from it, resolved by the GPU at draw time — a rope or hose drawn straight
+   * from the particle buffer, without reading positions back. Excludes `attach`. World space only.
+   */
+  particles?: readonly number[];
 }
 
 export type Renderable = SdfRenderable | MeshRenderable | LineRenderable;

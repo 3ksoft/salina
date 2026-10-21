@@ -82,10 +82,11 @@ export const RENDER_PROGRAM_NAMES = [
   "gasBlur",
   "fluidComposite",
   "gasComposite",
-  "editor",
+  "shapes",
 ] as const;
 export type RenderProgramName = (typeof RENDER_PROGRAM_NAMES)[number];
 
-// position(2) color(4) space(1) attach a/b/rotate(3) — patrz Renderable.attach.
-export const EDITOR_VERTEX_FLOATS = 10;
-export const EDITOR_VERTEX_BYTES = EDITOR_VERTEX_FLOATS * 4;
+// Instancja kształtu (shapes, ShapeInput w render.include.wgsl): nagłówek u32×4 (rodzaj|flagi,
+// cząstka a, cząstka b, kolor rgba8), p01 f32×4, ext f32×4.
+export const SHAPE_INSTANCE_WORDS = 12;
+export const SHAPE_INSTANCE_BYTES = SHAPE_INSTANCE_WORDS * 4;

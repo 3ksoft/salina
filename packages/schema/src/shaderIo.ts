@@ -10,7 +10,7 @@
 // Codegen (cli.ts) je pomija: to nie są typy danych, tylko dekoracje interfejsu shadera.
 import { location } from "@sandblaster/core";
 
-const IO_TYPES = ["vec2f", "vec3f", "vec4f", "u32", "f32"] as const;
+const IO_TYPES = ["vec2f", "vec3f", "vec4f", "vec4u", "u32", "f32"] as const;
 const IO_INDICES = [0, 1, 2, 3, 4, 5, 6, 7] as const;
 
 /** `l<i>_<typ>` — zwykły varying, `f<i>_<typ>` — z `@interpolate(flat)`. */
