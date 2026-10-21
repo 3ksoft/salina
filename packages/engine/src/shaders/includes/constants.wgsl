@@ -24,6 +24,17 @@ const GROUP_LOW_OFFSET: f32 = 10000.0;
 // i32 mieści |Σ m·x| < 5e5 — wystarcza na kilkadziesiąt lekkich cząstek koła; ciężka, wielka bryła
 // pod polem spin by się przepełniła.
 const GROUP_MOTION_SCALE: f32 = 4096.0;
+// Raport obiektów (object_report, reportObject*.wgsl). Te same liczby w Physics.ts (OBJECT_REPORT_*).
+// Sumy m·(x − kotwica) i m·v w skali SCALE: i32 mieści |Σ| do ~2·10⁶ masa·wu (albo masa·wu/s)
+// na obiekt. Masa w skali MASS_SCALE: u32 mieści Σm < 65536 na obiekt. Prostokąt: (OFFSET ∓ x) · SCALE jako u32.
+const OBJECT_REPORT_SCALE: f32 = 1024.0;
+const OBJECT_REPORT_MASS_SCALE: f32 = 65536.0;
+const OBJECT_REPORT_BOX_OFFSET: f32 = 10000.0;
+// Rozciągnięcie krawędzi (długość / spoczynkowa) i 2 × pole: fixed-point.
+const OBJECT_REPORT_STRETCH_SCALE: f32 = 4096.0;
+const OBJECT_REPORT_AREA_SCALE: f32 = 4096.0;
+// Ścianka odwrócona: sinus kąta odwrócenia powyżej tego (≈ 3°), patrz reportObjectFaces.
+const OBJECT_REPORT_INVERTED: f32 = 0.05;
 // Raport kontaktów grup (xpbd_acc.groupContacts, Physics.setGroupContactReport, 8 słów na grupę):
 // skala sum normalnych, próg podpory (normalna od powierzchni do ciała, n.y powyżej ≈ 80° od pionu)
 // i flagi słowa 7 (z czym grupa się stykała w kroku).

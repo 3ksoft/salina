@@ -49,6 +49,8 @@ export const PHYSICS_BUFFERS = {
   audioSignals: { group: 3, type: "AudioSignals" },
   sensors: { group: 3, type: "Sensor", count: ENGINE.MAX_SENSORS },
   constraintBreaks: { group: 3, type: "ConstraintBreaks" },
+  // Raport obiektów (Physics.objectReports) — redukcja per objectId, kopiowana na CPU zamiast pozycji.
+  object_report: { group: 3, type: "ObjectReports" },
 } as const satisfies Record<string, PhysicsBufferSpec>;
 
 export interface PhysicsBufferSpec {
@@ -115,6 +117,11 @@ export const PHYSICS_PROGRAMS = {
   clearStructuralDegree: ["structural_degree"],
   snapshotStructuralDegree: ["particles", "mesh_topology", "structural_degree", "structural_degree_snapshot"],
   peelDanglingMeshConstraints: ["constraints", "mesh_topology", "structural_degree"],
+  reportObjectAnchors: ["particles", "object_report"],
+  reportObjectParticles: ["simulation", "state_raw", "particles", "object_report"],
+  reportObjectFinish: ["particles", "object_report"],
+  reportObjectEdges: ["simulation", "state_raw", "particles", "constraints", "object_report"],
+  reportObjectFaces: ["particles", "mesh_faces", "object_report"],
 } as const satisfies Record<string, readonly PhysicsBufferName[]>;
 
 export type PhysicsProgramName = keyof typeof PHYSICS_PROGRAMS;

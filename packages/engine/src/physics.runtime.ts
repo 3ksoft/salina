@@ -42,6 +42,7 @@ export const BUFFER_FIELDS = {
   audioSignals: "audioSignalsBuffer",
   sensors: "sensorsBuffer",
   constraintBreaks: "constraintBreaksBuffer",
+  object_report: "objectReportBuffer",
 } as const satisfies Record<PhysicsBufferName, `${string}Buffer`>;
 
 export type GpuResources = Record<(typeof BUFFER_FIELDS)[PhysicsBufferName], GPUBuffer>;

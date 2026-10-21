@@ -3140,4 +3140,123 @@ export const ALL_TESTS: UnitTest[] = [
     assertFinite(rb, "10.11");
     assert((await p.readMpmParticlesBack()).length === 5, "kolejny odczyt widzi wszystkie 5");
   }),
+
+  test("11.1 raport obiektów: środek, prędkość, prostokąt, brzeg, pole i ścianki zgadzają się z cząstkami", async (p, device) => {
+    // Prostokąt 2 × 1 z siatki 4 × 2 (bok 0.5), cały w ruchu w prawo; nawinięcie ścianek z meshu dowolne.
+    const mesh = mkGridMesh([1, 2], 4, 2, 0.5, { radius: 0.1, vel: [0.004, 0] });
+    mesh.faces.forEach((f, k) => {
+      if (k % 2) [f.idxB, f.idxC] = [f.idxC, f.idxB];
+    });
+    spawnMesh(p, mesh.particles, mesh.constraints, mesh.faces);
+    stepN(p, 1);
+    const report = await p.readObjectReport();
+    const ps = await p.readParticlesBack();
+    const id = ps[0]!.objectId;
+    assert(id > 0, "bryła dostała objectId");
+    assert(report.count(id) === ps.length, `count ${report.count(id)} ≠ ${ps.length}`);
+    const dt = p.simulation.params.dt;
+    const mean = (f: (q: S.Particle) => number) => ps.reduce((a, q) => a + f(q), 0) / ps.length;
+    const [cx, cy] = report.centroid(id);
+    assertApprox(cx, mean((q) => q.pos[0]), 2e-3, "środek x");
+    assertApprox(cy, mean((q) => q.pos[1]), 2e-3, "środek y");
+    const [vx, vy] = report.velocity(id);
+    assertApprox(vx, mean((q) => (q.pos[0] - q.prevPos[0]) / dt), 2e-2, "prędkość x");
+    assertApprox(vy, mean((q) => (q.pos[1] - q.prevPos[1]) / dt), 2e-2, "prędkość y");
+    assert(vx > 0.1, `bryła jedzie w prawo (vx ${vx})`);
+    const box = report.bounds(id)!;
+    assertApprox(box[0], Math.min(...ps.map((q) => q.pos[0])) - 0.1, 2e-3, "prostokąt minX");
+    assertApprox(box[3], Math.max(...ps.map((q) => q.pos[1])) + 0.1, 2e-3, "prostokąt maxY");
+    assert(report.boundaryEdges(id) === 12, `krawędzie brzegu ${report.boundaryEdges(id)} ≠ 12`);
+    assertApprox(report.stretch(id), 1, 0.02, "rozciągnięcie w spoczynku");
+    assertApprox(report.area(id), 2, 0.02, "pole 2 × 1");
+    assert(report.faces(id) === mesh.faces.length, `ścianki ${report.faces(id)} ≠ ${mesh.faces.length}`);
+    assert(report.invertedFaces(id) === 0, `odwrócone ścianki zdrowej bryły: ${report.invertedFaces(id)}`);
+    assert(report.count(id + 1) === 0 && report.bounds(id + 1) === null, "pusty objectId bez danych");
+
+    // Lustrzane odbicie (x → 2 − x) spełnia wszystkie więzy odległości, ale wywraca bryłę na lewą
+    // stronę: pole ujemne, każda ścianka odwrócona.
+    const start = ps.findIndex((q) => q.objectId === id);
+    const flipped = ps.map((q) => ({ ...q, pos: [2 * cx - q.pos[0], q.pos[1]], prevPos: [2 * cx - q.pos[0], q.pos[1]] }));
+    const raw = new ArrayBuffer(flipped.length * S.SIZEOF_Particle);
+    flipped.forEach((q, k) => S.serializeParticle(q as S.Particle, new DataView(raw), k * S.SIZEOF_Particle));
+    p.notifyXpbdWrite();
+    device.queue.writeBuffer(p.buffers.particlesBuffer, start * S.SIZEOF_Particle, raw);
+    const inverted = await p.readObjectReport();
+    assertApprox(inverted.area(id), -2, 0.02, "pole wywiniętej");
+    assert(inverted.invertedFaces(id) === mesh.faces.length, `odwrócone ${inverted.invertedFaces(id)} ≠ ${mesh.faces.length}`);
+  }),
+
+  test("11.2 raport obiektów w kroku: włączony daje świeży raport z kontaktami, rozciągnięcie rośnie", async (p, device) => {
+    const mesh = mkGridMesh([0, 0], 2, 1, 0.5, { radius: 0.1 });
+    spawnMesh(p, mesh.particles, mesh.constraints, mesh.faces);
+    const id = (await p.readParticlesBack())[0]!.objectId;
+    p.objectReports = true;
+    let calls = 0;
+    p.onObjectReport = () => calls++;
+    stepN(p, 4);
+    await p.waitForGpu();
+    for (let i = 0; i < 200 && calls === 0; i++) await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const r = p.objectReport;
+    assert(r !== null && calls > 0, "krok oddał raport");
+    assert(r!.frame <= p.frameCount && r!.frame > 0, `klatka raportu ${r!.frame}`);
+    assert(r!.count(id) === mesh.particles.length, "raport z kroku widzi bryłę");
+    assert(r!.contacts(1).support.count >= 0, "kontakty dekodują się z tej samej kopii");
+    // Jedna cząstka rogu odsunięta o 0.5: jej krawędź brzegu ma ~2× długość spoczynkową.
+    const ps = await p.readParticlesBack();
+    const moved = { ...ps[0]!, pos: [ps[0]!.pos[0] - 0.5, ps[0]!.pos[1]], prevPos: [ps[0]!.pos[0] - 0.5, ps[0]!.pos[1]] };
+    const raw = new ArrayBuffer(S.SIZEOF_Particle);
+    S.serializeParticle(moved as S.Particle, new DataView(raw), 0);
+    p.notifyXpbdWrite();
+    device.queue.writeBuffer(p.buffers.particlesBuffer, 0, raw);
+    const stretched = await p.readObjectReport();
+    assert(stretched.stretch(id) > 1.8, `rozciągnięcie po odsunięciu ${stretched.stretch(id).toFixed(2)}`);
+    p.objectReports = false;
+    p.onObjectReport = null;
+    p.reset();
+    assert(p.objectReport === null, "reset czyści raport");
+  }),
+
+  test("11.3 raport obiektów: środek i prędkość ważone masą, daleko od początku układu", async (p) => {
+    // Masy 1 i 3 w odległości 4: środek masy 3 od lżejszej. Daleko od (0, 0) — sumy idą względem
+    // kotwicy, więc położenie bryły nie psuje precyzji.
+    const light = mkParticle([40, 30], { mass: 1, radius: 0.1, vel: [0.002, 0] });
+    const heavy = mkParticle([44, 30], { mass: 3, radius: 0.1, vel: [0.002, 0] });
+    spawnMesh(p, [light, heavy], [mkDistance(0, 1, 4)]);
+    stepN(p, 1);
+    const report = await p.readObjectReport();
+    const ps = await p.readParticlesBack();
+    const id = ps[0]!.objectId;
+    assertApprox(report.mass(id), 4, 1e-3, "masa");
+    const [cx, cy] = report.centroid(id);
+    assertApprox(cx, (ps[0]!.pos[0] + 3 * ps[1]!.pos[0]) / 4, 1e-3, "środek masy x");
+    assertApprox(cy, 30, 1e-3, "środek masy y");
+    const a = report.anchor(id)!;
+    assertApprox(a[0], ps[0]!.pos[0], 1e-4, "kotwica to cząstka o najniższym indeksie");
+    const dt = p.simulation.params.dt;
+    const v = (q: S.Particle) => (q.pos[0] - q.prevPos[0]) / dt;
+    assertApprox(report.velocity(id)[0], (v(ps[0]!) + 3 * v(ps[1]!)) / 4, 1e-2, "prędkość środka masy");
+  }),
+
+  test("11.4 raport obiektów: ścianka płaska przy spawnie nie jest odwrócona od drgnięcia, przewrócona jest", async (p, device) => {
+    // Trzy cząstki na prostej (ucho triangulacji wzdłuż prostego brzegu) + czwarta nad nimi.
+    const pts = [mkParticle([0, 0]), mkParticle([1, 0]), mkParticle([2, 0]), mkParticle([1, 1])];
+    const faces: S.MeshFace[] = [
+      { idxA: 0, idxB: 1, idxC: 2, objectId: 0, alive: true },
+      { idxA: 0, idxB: 2, idxC: 3, objectId: 0, alive: true },
+    ];
+    spawnMesh(p, pts, [mkDistance(0, 1, 1), mkDistance(1, 2, 1), mkDistance(2, 3, Math.SQRT2), mkDistance(3, 0, Math.SQRT2)], faces);
+    const move = async (k: number, pos: [number, number]) => {
+      const q = (await p.readParticlesBack())[k]!;
+      const raw = new ArrayBuffer(S.SIZEOF_Particle);
+      S.serializeParticle({ ...q, pos, prevPos: pos }, new DataView(raw), 0);
+      p.notifyXpbdWrite();
+      device.queue.writeBuffer(p.buffers.particlesBuffer, k * S.SIZEOF_Particle, raw);
+    };
+    const id = (await p.readParticlesBack())[0]!.objectId;
+    assert((await p.readObjectReport()).invertedFaces(id) === 0, "spawn: nic odwróconego");
+    await move(1, [1, 0.01]);
+    assert((await p.readObjectReport()).invertedFaces(id) === 0, "płaska ścianka ugięta o 0.6° się nie liczy");
+    await move(1, [1, 0.6]);
+    assert((await p.readObjectReport()).invertedFaces(id) === 1, "przewrócona o ~30° już tak");
+  }),
 ];

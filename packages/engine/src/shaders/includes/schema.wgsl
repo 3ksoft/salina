@@ -890,3 +890,31 @@ struct ConstraintBreaks {
 
 const CONSTRAINT_BREAKS_IDS_LEN: u32 = 256u;
 
+struct ObjectReport {
+	center: vec2<f32>,
+	velocity: vec2<f32>,
+	anchorPos: vec2<f32>,
+	count: atomic<u32>,
+	anchor: atomic<u32>,
+	mass: atomic<u32>,
+	sum: AtomicVec2i,
+	vel: AtomicVec2i,
+	low: AtomicVec2i,
+	high: AtomicVec2i,
+	edges: atomic<u32>,
+	stretch: atomic<u32>,
+	area: atomic<u32>,
+	faces: atomic<u32>,
+	inverted: atomic<u32>,
+};
+
+const OBJECT_REPORT_CENTER_LEN: u32 = 2u;
+const OBJECT_REPORT_VELOCITY_LEN: u32 = 2u;
+const OBJECT_REPORT_ANCHORPOS_LEN: u32 = 2u;
+
+struct ObjectReports {
+	objects: array<ObjectReport, 256>,
+};
+
+const OBJECT_REPORTS_OBJECTS_LEN: u32 = 256u;
+

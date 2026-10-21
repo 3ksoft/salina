@@ -711,6 +711,43 @@ export const $ = scope({
     cursor: "au32",
     ids: "u32[] == 256",
   },
+
+  // Raport obiektów (Physics.objectReports): stan każdej bryły (objectId) z końca kroku, liczony
+  // redukcją na GPU zamiast kopiowania pozycji wszystkich cząstek na CPU. Tylko ruchome cząstki
+  // (teren i kotwice statyczne nie wchodzą). Sumy fixed-point jak w xpbd_acc (stałe OBJECT_REPORT_*
+  // w constants.wgsl i Physics.ts). Czyści go krok, który go liczy.
+  ObjectReport: {
+    count: "au32",
+    // Kotwica: ruchoma cząstka obiektu o najniższym indeksie, jako atomicMax z (0xFFFFFFFF − indeks),
+    // 0 = brak. Sumy położeń liczą się względem niej — mała liczba, więc bez przepełnienia i32
+    // i z dobrą precyzją także dla wielkich, ciężkich brył.
+    anchor: "au32",
+    // Σ m · OBJECT_REPORT_MASS_SCALE oraz Σ m·(pos − kotwica) i Σ m·prędkość (pos − prevPos
+    // ostatniego podkroku / dt) · OBJECT_REPORT_SCALE, i32 przez bitcast: środek masy i jego prędkość.
+    mass: "au32",
+    sum: "AtomicVec2i",
+    vel: "AtomicVec2i",
+    // Środek masy i jego prędkość (wu/s) złożone z sum powyżej (reportObjectFinish) oraz położenie
+    // kotwicy — kąt kotwicy wokół środka to obrót bryły względem spawnu.
+    center: "vec2f",
+    velocity: "vec2f",
+    anchorPos: "vec2f",
+    // Prostokąt otaczający: atomicMax z (OBJECT_REPORT_BOX_OFFSET ∓ x) · OBJECT_REPORT_SCALE, 0 = pusto.
+    low: "AtomicVec2i",
+    high: "AtomicVec2i",
+    // Krawędzie brzegowe (isBoundary, niezerwane): liczba, największe długość / originalRest
+    // i Σ cross(a, b) ze znakiem strony bryły (solidSide) — 2 × pole, ujemne dla wywiniętej bryły.
+    edges: "au32",
+    stretch: "au32",
+    area: "au32",
+    // Żywe ścianki siatki i ile z nich jest odwróconych (o więcej niż ~3°, OBJECT_REPORT_INVERTED) —
+    // przekręcona, zmięta albo przebita bryła.
+    faces: "au32",
+    inverted: "au32",
+  },
+  ObjectReports: {
+    objects: "ObjectReport[] == 256",
+  },
 });
 
 export const schema = $.export();

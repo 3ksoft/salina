@@ -62,6 +62,8 @@ export const {
 	RenderParams,
 	AudioSignals,
 	ConstraintBreaks,
+	ObjectReport,
+	ObjectReports,
 } = $.export();
 
 export type MaterialPhase = typeof MaterialPhase.infer;
@@ -122,6 +124,8 @@ export type AudioImpact = typeof AudioImpact.infer;
 export type RenderParams = typeof RenderParams.infer;
 export type AudioSignals = typeof AudioSignals.infer;
 export type ConstraintBreaks = typeof ConstraintBreaks.infer;
+export type ObjectReport = typeof ObjectReport.infer;
+export type ObjectReports = typeof ObjectReports.infer;
 
 export type ConstraintTag = "AnchorConstraint" | "AngleConstraint" | "AreaConstraint" | "BendingConstraint" | "DistanceConstraint" | "none";
 export type GameObjectTag = "Absorber" | "Force" | "Heater" | "none";
@@ -266,6 +270,12 @@ export const SIZEOF_AudioSignals = 776;
 export const AUDIO_SIGNALS_IMPACTS_LEN = 32;
 export const SIZEOF_ConstraintBreaks = 1028;
 export const CONSTRAINT_BREAKS_IDS_LEN = 256;
+export const SIZEOF_ObjectReport = 88;
+export const OBJECT_REPORT_CENTER_LEN = 2;
+export const OBJECT_REPORT_VELOCITY_LEN = 2;
+export const OBJECT_REPORT_ANCHORPOS_LEN = 2;
+export const SIZEOF_ObjectReports = 22528;
+export const OBJECT_REPORTS_OBJECTS_LEN = 256;
 
 export function deserializeQueryTag(view: DataView, offset: number): QueryTag {
 	const v = view.getUint8(offset);
@@ -4883,6 +4893,178 @@ export function patchConstraintBreaks(path: (string | number)[], pathIdx: number
 			break;
 		case "ids":
 			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 4; i < 256; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 4 + (idx * 4), val, true); }
+			break;
+		default: break;
+	}
+}
+
+export function deserializeObjectReport(view: DataView, offset: number, outObj?: any): ObjectReport {
+	if (!outObj) {
+		const _arr_center = new Array(2);
+		for (let i = 0, _off_center = offset; i < 2; i++, _off_center += 4) {
+			_arr_center[i] = view.getFloat32(_off_center, true);
+		}
+		const _arr_velocity = new Array(2);
+		for (let i = 0, _off_velocity = offset + 8; i < 2; i++, _off_velocity += 4) {
+			_arr_velocity[i] = view.getFloat32(_off_velocity, true);
+		}
+		const _arr_anchorPos = new Array(2);
+		for (let i = 0, _off_anchorPos = offset + 16; i < 2; i++, _off_anchorPos += 4) {
+			_arr_anchorPos[i] = view.getFloat32(_off_anchorPos, true);
+		}
+		return {
+			center: _arr_center,
+			velocity: _arr_velocity,
+			anchorPos: _arr_anchorPos,
+			count: view.getUint32(offset + 24, true),
+			anchor: view.getUint32(offset + 28, true),
+			mass: view.getUint32(offset + 32, true),
+			sum: deserializeAtomicVec2i(view, offset + 36),
+			vel: deserializeAtomicVec2i(view, offset + 44),
+			low: deserializeAtomicVec2i(view, offset + 52),
+			high: deserializeAtomicVec2i(view, offset + 60),
+			edges: view.getUint32(offset + 68, true),
+			stretch: view.getUint32(offset + 72, true),
+			area: view.getUint32(offset + 76, true),
+			faces: view.getUint32(offset + 80, true),
+			inverted: view.getUint32(offset + 84, true),
+		} as any;
+	}
+	const _arr_center = new Array(2);
+	for (let i = 0, _off_center = offset; i < 2; i++, _off_center += 4) {
+		_arr_center[i] = view.getFloat32(_off_center, true);
+	}
+	const _arr_velocity = new Array(2);
+	for (let i = 0, _off_velocity = offset + 8; i < 2; i++, _off_velocity += 4) {
+		_arr_velocity[i] = view.getFloat32(_off_velocity, true);
+	}
+	const _arr_anchorPos = new Array(2);
+	for (let i = 0, _off_anchorPos = offset + 16; i < 2; i++, _off_anchorPos += 4) {
+		_arr_anchorPos[i] = view.getFloat32(_off_anchorPos, true);
+	}
+	outObj.center = _arr_center;
+	outObj.velocity = _arr_velocity;
+	outObj.anchorPos = _arr_anchorPos;
+	outObj.count = view.getUint32(offset + 24, true);
+	outObj.anchor = view.getUint32(offset + 28, true);
+	outObj.mass = view.getUint32(offset + 32, true);
+	outObj.sum = deserializeAtomicVec2i(view, offset + 36);
+	outObj.vel = deserializeAtomicVec2i(view, offset + 44);
+	outObj.low = deserializeAtomicVec2i(view, offset + 52);
+	outObj.high = deserializeAtomicVec2i(view, offset + 60);
+	outObj.edges = view.getUint32(offset + 68, true);
+	outObj.stretch = view.getUint32(offset + 72, true);
+	outObj.area = view.getUint32(offset + 76, true);
+	outObj.faces = view.getUint32(offset + 80, true);
+	outObj.inverted = view.getUint32(offset + 84, true);
+	return outObj;
+}
+
+export function serializeObjectReport(val: ObjectReport, view: DataView, offset: number): void {
+	{ view.setFloat32(offset, val.center[0]!, true); view.setFloat32(offset + 4, val.center[1]!, true); }
+	{ view.setFloat32(offset + 8, val.velocity[0]!, true); view.setFloat32(offset + 12, val.velocity[1]!, true); }
+	{ view.setFloat32(offset + 16, val.anchorPos[0]!, true); view.setFloat32(offset + 20, val.anchorPos[1]!, true); }
+	view.setUint32(offset + 24, val.count, true);
+	view.setUint32(offset + 28, val.anchor, true);
+	view.setUint32(offset + 32, val.mass, true);
+	serializeAtomicVec2i(val.sum, view, offset + 36);
+	serializeAtomicVec2i(val.vel, view, offset + 44);
+	serializeAtomicVec2i(val.low, view, offset + 52);
+	serializeAtomicVec2i(val.high, view, offset + 60);
+	view.setUint32(offset + 68, val.edges, true);
+	view.setUint32(offset + 72, val.stretch, true);
+	view.setUint32(offset + 76, val.area, true);
+	view.setUint32(offset + 80, val.faces, true);
+	view.setUint32(offset + 84, val.inverted, true);
+}
+
+export function patchObjectReport(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
+	if (pathIdx >= path.length) {
+		serializeObjectReport(val, view, offset);
+		return;
+	}
+	const key = path[pathIdx];
+	switch(key) {
+		case "center":
+			if (pathIdx + 1 >= path.length) { { view.setFloat32(offset, val[0]!, true); view.setFloat32(offset + 4, val[1]!, true); } return; } { const idx = path[pathIdx + 1] as number; view.setFloat32(offset + 0 + (idx * 4), val, true); }
+			break;
+		case "velocity":
+			if (pathIdx + 1 >= path.length) { { view.setFloat32(offset + 8, val[0]!, true); view.setFloat32(offset + 12, val[1]!, true); } return; } { const idx = path[pathIdx + 1] as number; view.setFloat32(offset + 8 + (idx * 4), val, true); }
+			break;
+		case "anchorPos":
+			if (pathIdx + 1 >= path.length) { { view.setFloat32(offset + 16, val[0]!, true); view.setFloat32(offset + 20, val[1]!, true); } return; } { const idx = path[pathIdx + 1] as number; view.setFloat32(offset + 16 + (idx * 4), val, true); }
+			break;
+		case "count":
+			view.setUint32(offset + 24, val, true);
+			break;
+		case "anchor":
+			view.setUint32(offset + 28, val, true);
+			break;
+		case "mass":
+			view.setUint32(offset + 32, val, true);
+			break;
+		case "sum":
+			patchAtomicVec2i(path, pathIdx + 1, val, view, offset + 36);
+			break;
+		case "vel":
+			patchAtomicVec2i(path, pathIdx + 1, val, view, offset + 44);
+			break;
+		case "low":
+			patchAtomicVec2i(path, pathIdx + 1, val, view, offset + 52);
+			break;
+		case "high":
+			patchAtomicVec2i(path, pathIdx + 1, val, view, offset + 60);
+			break;
+		case "edges":
+			view.setUint32(offset + 68, val, true);
+			break;
+		case "stretch":
+			view.setUint32(offset + 72, val, true);
+			break;
+		case "area":
+			view.setUint32(offset + 76, val, true);
+			break;
+		case "faces":
+			view.setUint32(offset + 80, val, true);
+			break;
+		case "inverted":
+			view.setUint32(offset + 84, val, true);
+			break;
+		default: break;
+	}
+}
+
+export function deserializeObjectReports(view: DataView, offset: number, outObj?: any): ObjectReports {
+	if (!outObj) {
+		const _arr_objects = new Array(256);
+		for (let i = 0, _off_objects = offset; i < 256; i++, _off_objects += 88) {
+			_arr_objects[i] = ({ center: [view.getFloat32(_off_objects, true), view.getFloat32(_off_objects + 4, true)], velocity: [view.getFloat32(_off_objects + 8, true), view.getFloat32(_off_objects + 12, true)], anchorPos: [view.getFloat32(_off_objects + 16, true), view.getFloat32(_off_objects + 20, true)], count: view.getUint32(_off_objects + 24, true), anchor: view.getUint32(_off_objects + 28, true), mass: view.getUint32(_off_objects + 32, true), sum: deserializeAtomicVec2i(view, _off_objects + 36), vel: deserializeAtomicVec2i(view, _off_objects + 44), low: deserializeAtomicVec2i(view, _off_objects + 52), high: deserializeAtomicVec2i(view, _off_objects + 60), edges: view.getUint32(_off_objects + 68, true), stretch: view.getUint32(_off_objects + 72, true), area: view.getUint32(_off_objects + 76, true), faces: view.getUint32(_off_objects + 80, true), inverted: view.getUint32(_off_objects + 84, true) });
+		}
+		return {
+			objects: _arr_objects,
+		} as any;
+	}
+	const _arr_objects = new Array(256);
+	for (let i = 0, _off_objects = offset; i < 256; i++, _off_objects += 88) {
+		_arr_objects[i] = ({ center: [view.getFloat32(_off_objects, true), view.getFloat32(_off_objects + 4, true)], velocity: [view.getFloat32(_off_objects + 8, true), view.getFloat32(_off_objects + 12, true)], anchorPos: [view.getFloat32(_off_objects + 16, true), view.getFloat32(_off_objects + 20, true)], count: view.getUint32(_off_objects + 24, true), anchor: view.getUint32(_off_objects + 28, true), mass: view.getUint32(_off_objects + 32, true), sum: deserializeAtomicVec2i(view, _off_objects + 36), vel: deserializeAtomicVec2i(view, _off_objects + 44), low: deserializeAtomicVec2i(view, _off_objects + 52), high: deserializeAtomicVec2i(view, _off_objects + 60), edges: view.getUint32(_off_objects + 68, true), stretch: view.getUint32(_off_objects + 72, true), area: view.getUint32(_off_objects + 76, true), faces: view.getUint32(_off_objects + 80, true), inverted: view.getUint32(_off_objects + 84, true) });
+	}
+	outObj.objects = _arr_objects;
+	return outObj;
+}
+
+export function serializeObjectReports(val: ObjectReports, view: DataView, offset: number): void {
+	{ for (let i = 0, __o = offset; i < 256; i++, __o += 88) { const __e = val.objects[i]!; { { view.setFloat32(__o, __e.center[0]!, true); view.setFloat32(__o + 4, __e.center[1]!, true); } { view.setFloat32(__o + 8, __e.velocity[0]!, true); view.setFloat32(__o + 12, __e.velocity[1]!, true); } { view.setFloat32(__o + 16, __e.anchorPos[0]!, true); view.setFloat32(__o + 20, __e.anchorPos[1]!, true); } view.setUint32(__o + 24, __e.count, true); view.setUint32(__o + 28, __e.anchor, true); view.setUint32(__o + 32, __e.mass, true); serializeAtomicVec2i(__e.sum, view, __o + 36); serializeAtomicVec2i(__e.vel, view, __o + 44); serializeAtomicVec2i(__e.low, view, __o + 52); serializeAtomicVec2i(__e.high, view, __o + 60); view.setUint32(__o + 68, __e.edges, true); view.setUint32(__o + 72, __e.stretch, true); view.setUint32(__o + 76, __e.area, true); view.setUint32(__o + 80, __e.faces, true); view.setUint32(__o + 84, __e.inverted, true); } } }
+}
+
+export function patchObjectReports(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
+	if (pathIdx >= path.length) {
+		serializeObjectReports(val, view, offset);
+		return;
+	}
+	const key = path[pathIdx];
+	switch(key) {
+		case "objects":
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset; i < 256; i++, __o += 88) { const __e = val[i]!; { { view.setFloat32(__o, __e.center[0]!, true); view.setFloat32(__o + 4, __e.center[1]!, true); } { view.setFloat32(__o + 8, __e.velocity[0]!, true); view.setFloat32(__o + 12, __e.velocity[1]!, true); } { view.setFloat32(__o + 16, __e.anchorPos[0]!, true); view.setFloat32(__o + 20, __e.anchorPos[1]!, true); } view.setUint32(__o + 24, __e.count, true); view.setUint32(__o + 28, __e.anchor, true); view.setUint32(__o + 32, __e.mass, true); serializeAtomicVec2i(__e.sum, view, __o + 36); serializeAtomicVec2i(__e.vel, view, __o + 44); serializeAtomicVec2i(__e.low, view, __o + 52); serializeAtomicVec2i(__e.high, view, __o + 60); view.setUint32(__o + 68, __e.edges, true); view.setUint32(__o + 72, __e.stretch, true); view.setUint32(__o + 76, __e.area, true); view.setUint32(__o + 80, __e.faces, true); view.setUint32(__o + 84, __e.inverted, true); } } } return; } { const idx = path[pathIdx + 1] as number; patchObjectReport(path, pathIdx + 2, val, view, offset + 0 + (idx * 88)); }
 			break;
 		default: break;
 	}

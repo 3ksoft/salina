@@ -213,6 +213,112 @@ export function decodeGroupContacts(words: Uint32Array, group: number): GroupCon
   };
 }
 
+// Raport obiektów — te same stałe co OBJECT_REPORT_* w constants.wgsl.
+const OBJECT_REPORT_SCALE = 1024;
+const OBJECT_REPORT_MASS_SCALE = 65536;
+const OBJECT_REPORT_BOX_OFFSET = 10000;
+const OBJECT_REPORT_STRETCH_SCALE = 4096;
+const OBJECT_REPORT_AREA_SCALE = 4096;
+const OBJECT_REPORTS = S.SIZEOF_ObjectReports / S.SIZEOF_ObjectReport;
+
+/**
+ * Raport obiektów z jednego kroku (Physics.objectReports): stan każdej bryły (objectId) z redukcji
+ * na GPU — środek masy, prędkość, prostokąt, rozciągnięcie brzegu, pole, odwrócone ścianki — i raport
+ * kontaktów grup z tego samego kroku. Tylko ruchome cząstki; obiekt bez nich ma count 0.
+ */
+export class ObjectReportSnapshot {
+  private readonly view: DataView;
+  private readonly contactWords: Uint32Array;
+  private readonly decoded: (S.ObjectReport | undefined)[] = [];
+
+  constructor(
+    /** physics.frameCount kroku, z którego jest raport. */
+    readonly frame: number,
+    words: Uint32Array,
+  ) {
+    this.view = new DataView(words.buffer, words.byteOffset, S.SIZEOF_ObjectReports);
+    this.contactWords = words.subarray(S.SIZEOF_ObjectReports / 4);
+  }
+
+  private get(objectId: number): S.ObjectReport | null {
+    if (!(objectId > 0 && objectId < OBJECT_REPORTS)) return null;
+    return (this.decoded[objectId] ??= S.deserializeObjectReport(this.view, objectId * S.SIZEOF_ObjectReport));
+  }
+
+  /** Ruchome cząstki obiektu (0 = nie ma go w świecie albo jest cały statyczny). */
+  count(objectId: number): number {
+    return this.get(objectId)?.count ?? 0;
+  }
+
+  /** Masa ruchomych cząstek. */
+  mass(objectId: number): number {
+    return (this.get(objectId)?.mass ?? 0) / OBJECT_REPORT_MASS_SCALE;
+  }
+
+  /** Środek masy (0, 0 dla pustego obiektu). */
+  centroid(objectId: number): [number, number] {
+    const r = this.get(objectId);
+    return r && r.count > 0 ? [r.center[0]!, r.center[1]!] : [0, 0];
+  }
+
+  /** Prędkość środka masy (wu/s) z ostatniego podkroku. */
+  velocity(objectId: number): [number, number] {
+    const r = this.get(objectId);
+    return r && r.count > 0 ? [r.velocity[0]!, r.velocity[1]!] : [0, 0];
+  }
+
+  /** Położenie kotwicy: ruchomej cząstki obiektu o najniższym indeksie. Jej kąt wokół środka
+   * (względem kąta ze spawnu) to obrót bryły. Null dla pustego obiektu. */
+  anchor(objectId: number): [number, number] | null {
+    const r = this.get(objectId);
+    return r && r.count > 0 ? [r.anchorPos[0]!, r.anchorPos[1]!] : null;
+  }
+
+  /** Prostokąt otaczający z promieniami cząstek: [minX, minY, maxX, maxY] albo null. */
+  bounds(objectId: number): [number, number, number, number] | null {
+    const r = this.get(objectId);
+    if (!r || r.count === 0) return null;
+    const d = (v: number) => v / OBJECT_REPORT_SCALE;
+    return [
+      OBJECT_REPORT_BOX_OFFSET - d(r.low.x),
+      OBJECT_REPORT_BOX_OFFSET - d(r.low.y),
+      d(r.high.x) - OBJECT_REPORT_BOX_OFFSET,
+      d(r.high.y) - OBJECT_REPORT_BOX_OFFSET,
+    ];
+  }
+
+  /** Niezerwane krawędzie brzegowe. */
+  boundaryEdges(objectId: number): number {
+    return this.get(objectId)?.edges ?? 0;
+  }
+
+  /** Największe rozciągnięcie krawędzi brzegowej (długość / originalRest; 0 = brak brzegu). */
+  stretch(objectId: number): number {
+    return (this.get(objectId)?.stretch ?? 0) / OBJECT_REPORT_STRETCH_SCALE;
+  }
+
+  /** Pole bryły z obwodu, ze znakiem strony bryły — ujemne, gdy wywinięta na lewą stronę. */
+  area(objectId: number): number {
+    return ((this.get(objectId)?.area ?? 0) | 0) / (2 * OBJECT_REPORT_AREA_SCALE);
+  }
+
+  /** Żywe ścianki siatki. */
+  faces(objectId: number): number {
+    return this.get(objectId)?.faces ?? 0;
+  }
+
+  /** Ścianki odwrócone o więcej niż ~3° (OBJECT_REPORT_INVERTED) — przekręcona, zmięta albo
+   * przebita bryła. Zdegenerowane przy spawnie (trzy cząstki na prostej) nie liczą się od drgnięcia. */
+  invertedFaces(objectId: number): number {
+    return this.get(objectId)?.inverted ?? 0;
+  }
+
+  /** Raport kontaktów grupy z tego samego kroku (Physics.setGroupContactReport). */
+  contacts(group: number): GroupContacts {
+    return decodeGroupContacts(this.contactWords, group);
+  }
+}
+
 /** Sypkie w raporcie (słowa 16–19): liczba kontaktów, średnia ich normalnych i średnia gęstość
  * (bez kontaktów zera). */
 function meanGranular(words: Uint32Array, k: number): GroupContacts["granular"] {
@@ -266,6 +372,21 @@ function packMeshUvs(particles: S.Particle[]) {
     const v = quant(p.pos[1] - minY);
     p.flags = (p.flags & ~0x1ffff00) | (u << 8) | (v << 16) | S.ENGINE.PARTICLE_FLAG_UV;
   }
+}
+
+/** Ścianka nawinięta przeciwnie do ruchu wskazówek zegara (y w górę) przy podanych położeniach:
+ * loadery oddają nawinięcie dowolne, a raport obiektów (reportObjectFaces) uznaje ściankę za
+ * odwróconą po znaku jej pola — więc przy spawnie i imporcie każda dostaje to samo nawinięcie. */
+function counterClockwise<F extends { idxA: number; idxB: number; idxC: number }>(
+  face: F,
+  pos: (i: number) => readonly number[] | undefined,
+): F {
+  const a = pos(face.idxA);
+  const b = pos(face.idxB);
+  const c = pos(face.idxC);
+  if (!a || !b || !c) return face;
+  const cross = (b[0]! - a[0]!) * (c[1]! - a[1]!) - (b[1]! - a[1]!) * (c[0]! - a[0]!);
+  return cross < 0 ? { ...face, idxB: face.idxC, idxC: face.idxB } : face;
 }
 
 /** Strona bryły (solidSide) krawędzi brzegowych z trójkątów meshu: krawędź jednego żywego
@@ -392,6 +513,17 @@ export class Physics {
    */
   public constraintBreakEvents = false;
   private breakReadbackSlots: AudioReadbackSlot[] = [];
+  /**
+   * Raport obiektów: gdy włączony, na końcu kroku redukcja na GPU liczy stan każdej bryły
+   * (ObjectReportSnapshot) i kopiuje go na CPU razem z raportem kontaktów — kilkanaście KB zamiast
+   * pozycji wszystkich cząstek. Opóźnienie readbacku 1–3 kroków; bez wolnego slotu krok go pomija.
+   */
+  public objectReports = false;
+  /** Najnowszy odczytany raport obiektów (null przed pierwszym i po resecie). */
+  public objectReport: ObjectReportSnapshot | null = null;
+  public onObjectReport: ((report: ObjectReportSnapshot) => void) | null = null;
+  private objectReportSlots: AudioReadbackSlot[] = [];
+  private objectReportEpoch = 0;
   private breakQueue: number[] = [];
   private xpbdConversionInProgress = false;
   private orphanScanPending = false;
@@ -508,6 +640,14 @@ export class Physics {
       buffer: this.device.createBuffer({
         label: `constraint_breaks_staging_${i}`,
         size: S.SIZEOF_ConstraintBreaks,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      }),
+      pending: false,
+    }));
+    this.objectReportSlots = Array.from({ length: 3 }, (_, i) => ({
+      buffer: this.device.createBuffer({
+        label: `object_report_staging_${i}`,
+        size: S.SIZEOF_ObjectReports + CONTACTS_BYTES,
         usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
       }),
       pending: false,
@@ -970,6 +1110,19 @@ export class Physics {
       }
     }
 
+    // Raport obiektów z finalnych pozycji kroku; kontakty kopiujemy razem (zbierały cały krok).
+    let objectReadback: AudioReadbackSlot | undefined;
+    if (this.objectReports && !isPaused) {
+      objectReadback = this.objectReportSlots.find((slot) => !slot.pending);
+      if (objectReadback) {
+        objectReadback.pending = true;
+        enc.clearBuffer(this.buffers.objectReportBuffer);
+        this.encodeObjectReport(enc);
+        enc.copyBufferToBuffer(this.buffers.objectReportBuffer, 0, objectReadback.buffer, 0, S.SIZEOF_ObjectReports);
+        enc.copyBufferToBuffer(this.buffers.xpbdAccBuffer, CONTACTS_OFFSET, objectReadback.buffer, S.SIZEOF_ObjectReports, CONTACTS_BYTES);
+      }
+    }
+
     // Sensory liczą się po całym kroku (finalne pozycje); odczyt co trzecią klatkę, jak audio.
     let sensorReadback: AudioReadbackSlot | undefined;
     if (!isPaused && this.sensorCount > 0) {
@@ -1035,6 +1188,7 @@ export class Physics {
     dev.queue.submit([enc.finish()]);
     if (audioReadback) void this.readAudioImpacts(audioReadback, this.audioReadbackEpoch);
     if (breakReadback) void this.readBreaks(breakReadback, this.xpbdLayoutEpoch);
+    if (objectReadback) void this.takeObjectReport(objectReadback, this.frameCount, this.objectReportEpoch);
     if (sensorReadback) {
       void this.readSensors(sensorReadback, this.sensorReadbackEpoch, this.sensorCount);
     }
@@ -1077,6 +1231,49 @@ export class Physics {
     } finally {
       slot.pending = false;
     }
+  }
+
+  private async takeObjectReport(slot: AudioReadbackSlot, frame: number, epoch: number) {
+    try {
+      await slot.buffer.mapAsync(GPUMapMode.READ);
+      const words = new Uint32Array(slot.buffer.getMappedRange().slice(0));
+      slot.buffer.unmap();
+      // Reset w międzyczasie albo starszy krok niż już podany (mapAsync kończą się w kolejności,
+      // ale strzeżemy się i tak).
+      if (epoch !== this.objectReportEpoch || (this.objectReport && frame <= this.objectReport.frame)) return;
+      this.objectReport = new ObjectReportSnapshot(frame, words);
+      this.onObjectReport?.(this.objectReport);
+    } catch {
+      // Urządzenie zniknęło albo bufor zniszczony — nic do zrobienia.
+    } finally {
+      slot.pending = false;
+    }
+  }
+
+  /** Przebiegi raportu obiektów (bufor musi być wyczyszczony): kotwice, sumy, środek, brzeg, ścianki. */
+  private encodeObjectReport(enc: GPUCommandEncoder) {
+    this.runCompute(enc, "reportObjectAnchors");
+    this.runCompute(enc, "reportObjectParticles");
+    this.runCompute(enc, "reportObjectFinish");
+    this.runCompute(enc, "reportObjectEdges");
+    if (this.meshFaceCount > 0) this.runCompute(enc, "reportObjectFaces");
+  }
+
+  /** Testy i narzędzia: raport obiektów z bieżącego stanu, od razu (bez czekania na krok). */
+  public async readObjectReport(): Promise<ObjectReportSnapshot> {
+    const size = S.SIZEOF_ObjectReports + CONTACTS_BYTES;
+    const staging = this.device.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = this.device.createCommandEncoder();
+    enc.clearBuffer(this.buffers.objectReportBuffer);
+    this.encodeObjectReport(enc);
+    enc.copyBufferToBuffer(this.buffers.objectReportBuffer, 0, staging, 0, S.SIZEOF_ObjectReports);
+    enc.copyBufferToBuffer(this.buffers.xpbdAccBuffer, CONTACTS_OFFSET, staging, S.SIZEOF_ObjectReports, CONTACTS_BYTES);
+    this.device.queue.submit([enc.finish()]);
+    await staging.mapAsync(GPUMapMode.READ);
+    const words = new Uint32Array(staging.getMappedRange().slice(0));
+    staging.unmap();
+    staging.destroy();
+    return new ObjectReportSnapshot(this.frameCount, words);
   }
 
   /** Zerwane więzy od poprzedniego wywołania (constraintBreakEvents musi być włączone). */
@@ -1486,7 +1683,18 @@ export class Physics {
       case "accumulateGroupCentroids":
       case "accumulateGroupMotion":
       case "solveColliders":
+      case "reportObjectAnchors":
+      case "reportObjectParticles":
         return groups(this.particleCount);
+
+      case "reportObjectFinish":
+        return groups(S.SIZEOF_ObjectReports / S.SIZEOF_ObjectReport);
+
+      case "reportObjectEdges":
+        return groups(this.constraintCount);
+
+      case "reportObjectFaces":
+        return groups(this.meshFaceCount);
 
       case "solveMpmXpbdCollisions":
       case "mpmErase":
@@ -1766,7 +1974,7 @@ export class Physics {
     }
     this.particleCount += activeParticles.length;
 
-    const activeFaces = sourceFaces.map((face) => ({
+    const activeFaces = sourceFaces.map((source) => counterClockwise(source, (i) => mesh.particles[i]?.pos)).map((face) => ({
       ...face,
       idxA: face.idxA + particleOffset,
       idxB: face.idxB + particleOffset,
@@ -2720,11 +2928,16 @@ export class Physics {
     const faces = snap.faces.map((r) => {
       const f = restoreRecord<S.MeshFace>(S.MeshFace, r, FACE_FALLBACK);
       if (!f || ![f.idxA, f.idxB, f.idxC].every(inRange)) return S.MeshFace.assert({ ...FACE_FALLBACK, alive: false }) as S.MeshFace;
-      return f;
+      // Zapisy sprzed ujednolicenia nawinięcia — wg położeń z chwili zapisu.
+      return counterClockwise(f, (i) => particles[i]?.pos);
     });
     if (n > S.ENGINE.MAX_PARTICLES || constraints.length > S.ENGINE.MAX_CONSTRAINTS || faces.length > S.ENGINE.MAX_CONSTRAINTS) {
       throw new Error("importXpbd: snapshot larger than engine buffers");
     }
+
+    // Raport obiektów w locie opisuje świat sprzed wczytania.
+    this.objectReportEpoch++;
+    this.objectReport = null;
 
     // Kolory więzów od nowa, w kolejności indeksów (jak kompaktowanie).
     this.particleColors.forEach((set) => set.clear());
@@ -2832,6 +3045,8 @@ export class Physics {
     this.xpbdLayoutEpoch++;
     this.breakQueue = [];
     this.device.queue.writeBuffer(this.buffers.constraintBreaksBuffer, 0, new Uint8Array(S.SIZEOF_ConstraintBreaks));
+    this.objectReportEpoch++;
+    this.objectReport = null;
     this.lastTelemetry = null;
     this.particleCount = 0;
     this.constraintCount = 0;
