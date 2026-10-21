@@ -228,34 +228,33 @@ export class RadixSort {
     }
     const [histogramBgs, scatterBgs] = this.bindGroupsFor(keysIn, valuesIn);
 
+    // Wszystkie przebiegi (histogram → skan → rozrzut na każdą cyfrę) w JEDNYM compute passie:
+    // kolejny dispatch widzi zapisy poprzedniego jak przy osobnych passach, a 3 passy na cyfrę
+    // kosztowały begin/end i osobny zakres synchronizacji (kilkadziesiąt passów na krok).
+    const cp = enc.beginComputePass({ label: "radix_sort" });
     for (let pass = 0; pass < passes; pass++) {
       const histogramBg = histogramBgs[pass & 1]!;
       const scatterBg = scatterBgs[pass & 1]!;
 
-      // 1. Histogram pass
-      const pass1 = enc.beginComputePass({ label: `radix_histogram_pass_${pass}` });
-      pass1.setPipeline(this.histogramPipeline);
-      pass1.setBindGroup(0, this.uniformBindGroups[pass]);
-      pass1.setBindGroup(1, histogramBg);
-      pass1.dispatchWorkgroups(activeWg);
-      pass1.end();
+      // 1. Histogram
+      cp.setPipeline(this.histogramPipeline);
+      cp.setBindGroup(0, this.uniformBindGroups[pass]);
+      cp.setBindGroup(1, histogramBg);
+      cp.dispatchWorkgroups(activeWg);
 
-      // 2. Scan pass
-      const pass2 = enc.beginComputePass({ label: `radix_scan_pass_${pass}` });
-      pass2.setPipeline(this.scanPipeline);
-      pass2.setBindGroup(0, this.uniformBindGroups[pass]);
-      pass2.setBindGroup(1, this.scanBindGroup);
-      pass2.dispatchWorkgroups(1);
-      pass2.end();
+      // 2. Skan
+      cp.setPipeline(this.scanPipeline);
+      cp.setBindGroup(0, this.uniformBindGroups[pass]);
+      cp.setBindGroup(1, this.scanBindGroup);
+      cp.dispatchWorkgroups(1);
 
-      // 3. Scatter pass
-      const pass3 = enc.beginComputePass({ label: `radix_scatter_pass_${pass}` });
-      pass3.setPipeline(this.scatterPipeline);
-      pass3.setBindGroup(0, this.uniformBindGroups[pass]);
-      pass3.setBindGroup(1, scatterBg);
-      pass3.dispatchWorkgroups(activeWg);
-      pass3.end();
+      // 3. Rozrzut
+      cp.setPipeline(this.scatterPipeline);
+      cp.setBindGroup(0, this.uniformBindGroups[pass]);
+      cp.setBindGroup(1, scatterBg);
+      cp.dispatchWorkgroups(activeWg);
     }
+    cp.end();
 
     if (passes % 2 === 1) {
       // Wynik w ping-pongu — z powrotem do wejścia (wołający czytają posortowane w miejscu).

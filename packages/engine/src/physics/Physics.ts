@@ -8,6 +8,7 @@ import {
 
 import { RadixSort } from "../util/RadixSort";
 import radixSortCode from "../shaders/radixSort.wgsl?raw";
+import type { AnyComputeHandle } from "@sandblaster/core";
 import { createPhysicsRuntime, type GpuResources, type PhysicsRuntime } from "../physics.runtime";
 import type { PhysicsProgramName } from "../physics.layout";
 
@@ -870,7 +871,7 @@ export class Physics {
       );
     }
 
-    const enc = dev.createCommandEncoder();
+    const enc = this.batchCompute(dev.createCommandEncoder());
     let vertexSplitScheduled = false;
     if (this.collectSpatialStats) {
       enc.clearBuffer(
@@ -1263,7 +1264,7 @@ export class Physics {
   public async readObjectReport(): Promise<ObjectReportSnapshot> {
     const size = S.SIZEOF_ObjectReports + CONTACTS_BYTES;
     const staging = this.device.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = this.device.createCommandEncoder();
+    const enc = this.batchCompute(this.device.createCommandEncoder());
     enc.clearBuffer(this.buffers.objectReportBuffer);
     this.encodeObjectReport(enc);
     enc.copyBufferToBuffer(this.buffers.objectReportBuffer, 0, staging, 0, S.SIZEOF_ObjectReports);
@@ -1577,6 +1578,48 @@ export class Physics {
     this.runComputeWithState(enc, entry);
   }
 
+  /** Dispatche zebrane przez enkoder z batchCompute, jeszcze niezakodowane. */
+  private pendingRuns: { program: AnyComputeHandle; entry: string; workgroups: number; state?: GPUBuffer }[] = [];
+  private batchedEncoders = new WeakMap<GPUCommandEncoder, GPUCommandEncoder>();
+
+  /**
+   * Enkoder, który skleja kolejne runCompute w JEDEN compute pass. Każda inna komenda (clear,
+   * copy, cudzy pass — radix sort, solver — i finish) najpierw koduje zebrane dispatche, więc
+   * kolejność jest dokładnie ta, w jakiej krok je woła. W obrębie passu kolejny dispatch widzi
+   * zapisy poprzedniego jak przy osobnych passach; znika za to ~200 passów na krok — każdy to
+   * begin/end w JS i osobny zakres synchronizacji w Dawnie.
+   */
+  private batchCompute(enc: GPUCommandEncoder): GPUCommandEncoder {
+    const flush = () => this.flushRuns(enc);
+    const batched = new Proxy(enc, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop, target);
+        if (typeof value !== "function") return value;
+        return (...args: unknown[]) => {
+          flush();
+          return (value as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      },
+    });
+    this.batchedEncoders.set(batched, enc);
+    return batched;
+  }
+
+  private flushRuns(enc: GPUCommandEncoder) {
+    const runs = this.pendingRuns;
+    if (runs.length === 0) return;
+    this.pendingRuns = [];
+    this.runtime.engine.encodeComputePass(
+      enc,
+      (pass) => {
+        for (const r of runs) {
+          pass.run(r.program, { workgroups: [r.workgroups] }, r.state ? { resources: { state_raw: r.state } } : undefined);
+        }
+      },
+      { label: `pass_${runs.map((r) => r.entry).join("+")}` },
+    );
+  }
+
   private runComputeWithState(
     enc: GPUCommandEncoder,
     entry: string,
@@ -1590,6 +1633,10 @@ export class Physics {
       1,
       workgroupsOverride !== undefined ? workgroupsOverride : this.dispatchWorkgroupsFor(entry),
     );
+    if (this.batchedEncoders.has(enc)) {
+      this.pendingRuns.push({ program, entry, workgroups, ...(stateBuffer ? { state: stateBuffer } : {}) });
+      return;
+    }
     // Kodujemy do CUDZEGO enkodera: reszta kroku (copyBufferToBuffer, radix sort) nadal
     // nagrywa się sama, a Sandblaster nie tworzy własnego command buffera ani nie submituje.
     this.runtime.engine.encodeComputePass(
