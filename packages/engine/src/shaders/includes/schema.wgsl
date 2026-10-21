@@ -156,6 +156,7 @@ struct MpmMaterial {
 	friction: f32,
 	gasExpansion: f32,
 	latentHeat: f32,
+	maxSpeed: f32,
 	plasticFlow: f32,
 	shearModulus: f32,
 	viscosity: f32,

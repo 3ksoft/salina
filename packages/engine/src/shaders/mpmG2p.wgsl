@@ -357,6 +357,12 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
             }
         }
     }
+    // Limit prędkości materiału (MpmMaterial.maxSpeed, 0 = bez) — przed adwekcją i przed kontaktem
+    // z krawędzią poniżej, który liczy dozwolony ruch z już przyciętej prędkości.
+    if (mat.maxSpeed > 0.0) {
+        let speed = length(pt.vel);
+        if (speed > mat.maxSpeed) { pt.vel *= mat.maxSpeed / speed; }
+    }
     // Balistyczna kropla nie ma poduszki siatki — jak rzadkie ziarno: przy krawędzi traci prędkość
     // w jej głąb, zanim w nią wjedzie (najwyżej do skraju promienia kontaktu w tym kroku). Inaczej
     // przecinała linię kontaktu, a CCD w solveMpmXpbdCollisions wypychało ją impulsem od pełnego

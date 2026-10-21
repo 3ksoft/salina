@@ -43,6 +43,10 @@ export const $materials = scope({
     plasticFlow: "f32 = 0",
     friction: "f32 = 0",
     gasExpansion: "f32 = 0",
+    // Najwyższa prędkość cząstki (wu/s), skracana w G2P przed adwekcją. Rozpędzona kropla (strumień,
+    // wybuch, spadek z wysoka) leciała balistycznie bez ograniczeń i przy dłuższym podkroku
+    // przeskakiwała komórki siatki. 0 = bez limitu.
+    maxSpeed: "f32 = 0",
   },
 });
 
@@ -231,6 +235,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     viscosity: 0.0,          // Ciało sypkie nie ma lepkości płynnej
     latentHeat: 0.0,
     gasExpansion: 0,
+    maxSpeed: 0,
     // Sypkość z Druckera–Pragera (mpmP2g/mpmG2p): granica = kohezja + √2·friction·docisk.
     // friction = tan φ, ale na grubym gridzie (kupka ~6 komórek) numeryczny kąt wychodzi
     // niższy niż atan(μ): 0.9 daje zmierzone ~31° przy zawaleniu kolumny (granular-check),
@@ -259,6 +264,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     viscosity: 0.0,
     latentHeat: 0.0,
     gasExpansion: 0,
+    maxSpeed: 0,
     shearModulus: 700,
     yieldStrength: 8,
     plasticFlow: 0.9,
@@ -280,6 +286,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     viscosity: 0.0,
     latentHeat: 0.0,
     gasExpansion: 0,
+    maxSpeed: 0,
     shearModulus: 180,
     yieldStrength: 3,
     // Pełniejsza projekcja plastyczna: przy 0.65 nadmiar odkształcenia zostawał w pamięci
@@ -300,6 +307,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     viscosity: 1.5,          // Średnio-wysoka lepkość (oleista ciecz)
     latentHeat: 0.0,
     gasExpansion: 0,
+    maxSpeed: 0,
     shearModulus: 0,
     yieldStrength: 0,
     plasticFlow: 0,
@@ -319,6 +327,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     viscosity: 120.0,         // Bardzo wysoka lepkość (gęsty przepływ)
     latentHeat: 1.5,         // Ciepło utajone krzepnięcia (powolne stygnięcie)
     gasExpansion: 0,
+    maxSpeed: 0,
     shearModulus: 0,
     yieldStrength: 0,
     plasticFlow: 0.3,
@@ -337,6 +346,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     viscosity: 0,          // Niska lepkość (szybki przepływ)
     latentHeat: 334,         // kJ/kg, ciepło topnienia/krzepnięcia wody
     gasExpansion: 0,
+    maxSpeed: 0,
     shearModulus: 600,       // aktywowane proporcjonalnie do solidFraction
     yieldStrength: 120,
     plasticFlow: 0,
@@ -351,6 +361,7 @@ export const DEFAULT_GAS_MATERIALS: Record<
   methane: {
     phase: "gas",
     gasExpansion: 0.4,
+    maxSpeed: 0,
     blend: 0.85,          // Kalibracja gazów: blend 0.85 najstabilniejszy
     bulkModulus: 60,      // Lekki gaz — wyższy stiffness by nie rozdmuchiwał się przy damp 0.995
     gamma: 1.3,
@@ -370,6 +381,7 @@ export const DEFAULT_GAS_MATERIALS: Record<
     // Tlenek węgla (czad) / dym
     phase: "gas",
     gasExpansion: 1,
+    maxSpeed: 0,
     blend: 0.85,
     bulkModulus: 30,
     gamma: 1.4,
@@ -392,6 +404,7 @@ export const DEFAULT_GAS_MATERIALS: Record<
     // gorąca dalej rozpręża się od temperatury.
     phase: "gas",
     gasExpansion: 0.4,
+    maxSpeed: 0,
     blend: 0.85,
     bulkModulus: 60,      // Jak metan — wyższy stiffness, by nie rozdmuchiwała się przy damp 0.995
     gamma: 1.33,
@@ -410,6 +423,7 @@ export const DEFAULT_GAS_MATERIALS: Record<
   oxygen: {
     phase: "gas",
     gasExpansion: 1,
+    maxSpeed: 0,
     blend: 0.85,
     bulkModulus: 30,
     gamma: 1.4,
@@ -429,6 +443,7 @@ export const DEFAULT_GAS_MATERIALS: Record<
     // Gaz neutralny (tło/powietrze)
     phase: "gas",
     gasExpansion: 1,
+    maxSpeed: 0,
     blend: 0.85,
     bulkModulus: 30,
     gamma: 1.4,

@@ -508,6 +508,38 @@ export const ALL_TESTS: UnitTest[] = [
     assertApprox(rb[0]!.pos[1], 0, 0.05, "MPM horizontal velocity should not drift in Y");
   }),
 
+  test("2.6b MpmMaterial.maxSpeed przycina prędkość tylko swojego materiału", async (p) => {
+    setParams(p, { substeps: 1, worldBounds: [-20, -20, 20, 20] });
+    const index = (m: S.MpmType) => {
+      const v = new DataView(new ArrayBuffer(1));
+      S.serializeMpmType(m, v, 0);
+      return v.getUint8(0);
+    };
+    const water = index("water");
+    // Materiały nie wracają do domyślnych przy resecie między testami — przywracamy sami.
+    const before = p.simulation.materials[water]!;
+    p.simulation.materials[water] = { ...before, maxSpeed: 5 };
+    p.markSimulationDirty();
+    let rb: S.MpmParticle[];
+    try {
+      p.spawnMpm([
+        mkMpmParticle([-10, 0], { vel: [40, 0], material: "water" }),
+        mkMpmParticle([10, 0], { vel: [-40, 0], material: "oil" }),
+      ]);
+      stepN(p, 2);
+      rb = await p.readMpmParticlesBack();
+    } finally {
+      p.simulation.materials[water] = before;
+      p.markSimulationDirty();
+    }
+    assertFinite(rb, "2.6b");
+    const speed = (q: S.MpmParticle) => Math.hypot(q.vel[0], q.vel[1]);
+    const w = rb.find((q) => q.material === "water")!;
+    const o = rb.find((q) => q.material === "oil")!;
+    assert(speed(w) <= 5.01, `woda ograniczona do 5 wu/s, ma ${speed(w).toFixed(2)}`);
+    assert(speed(o) > 30, `olej bez limitu leci dalej (${speed(o).toFixed(2)} wu/s)`);
+  }),
+
   test("2.7 MPM force zone porusza fluid w pionie", async (p) => {
     setParams(p, { substeps: 1, worldBounds: [-10, -10, 10, 10] });
     setForce(p, 0, {
