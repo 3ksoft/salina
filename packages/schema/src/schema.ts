@@ -28,6 +28,11 @@ export const $ = scope({
     // Masa sypkiego MPM w węźle (część `mass`) — reakcję na bryłę dzieli się na płyn i sypkie
     // (Physics.setGroupMpmCoupling).
     granular: "au32",
+    // Temperatura najgorętszej cząstki przy węźle (f32 przez bitcast, atomicMax — dodatnie f32
+    // rosną jak u32). Pisze ją P2G tylko od gorących cząstek i tylko do najbliższego węzła; reakcje
+    // zapalają od niej sąsiadów. Średnia `temp` rozmywała jedną gorącą cząstkę wśród zimnych
+    // i płomień nie szedł przez gęstą chmurę metanu.
+    temp_max: "au32",
   },
 
   none: {
@@ -464,6 +469,16 @@ export const $ = scope({
     // Szum Browna płynu: losowy kopniak prędkości ∝ √dt jak mpmGasJitter. W pełnej tafli siatka go
     // uśrednia, a rozbija zbite grudki i kropelki przyklejone do powierzchni. 0 = wyłączone.
     mpmFluidJitter: "f32",
+    // Spalanie bez cząstek tlenu: gęstość tlenu w powietrzu, które reakcje dodają tam, gdzie paliwo
+    // ma do niego dostęp — gaz poza cieczą i sypkim, ciecz na wierzchu (komórkę wyżej prawie pusto).
+    // Zalane wodą albo zasypane żwirem nie płonie. 0 = tlen tylko z cząstek oxygen.
+    mpmAmbientAir: "f32",
+    // Mnożnik tempa spalania metanu i oleju (szansa na krok przemiany paliwa w produkt). 1 = jak
+    // w sandboksie; gra z wybuchami chce szybszego płomienia.
+    mpmBurnRate: "f32",
+    // Dym (co) rozwiewa się: cząstka z prawdopodobieństwem mpmSmokeFade · dt na krok znika — pożar
+    // nie zapycha budżetu MPM ani jaskiń. 0 = wyłączone.
+    mpmSmokeFade: "f32",
     enableReactions: "u32",
     enableDistanceConstraints: "u32",
     enableBendingConstraints: "u32",
@@ -593,6 +608,27 @@ export const $ = scope({
     // Liczniki Absorber.tally (applyZonesMpm dodaje, processSensors czyta). Czyści je tylko
     // reset świata.
     absorbed: "au32[] == 64",
+    // Spalania z reakcji (mpmG2p) — tu, a nie w osobnym buforze, bo mpmG2p ma już komplet 8 buforów
+    // storage (domyślny limit WebGPU). MUSI zostać ostatnim polem: Physics kopiuje i czyści końcówkę
+    // bufora (SIZEOF_Spatials − SIZEOF_MpmBurns).
+    burns: "MpmBurns",
+  },
+
+  // Paliwo MPM, które spłonęło do końca (cząstka zmieniła się w produkt spalania): pozycja, masa
+  // i materiał paliwa (metan — wybuch, olej — pożar). Tylko pola f32/u32, żeby autoSort nie przestawił.
+  MpmBurn: {
+    x: "f32",
+    y: "f32",
+    mass: "f32",
+    material: "u32",
+  },
+
+  // Spalania od ostatniego odczytu: GPU dopisuje pod atomowym kursorem (nadmiar ponad pojemność
+  // przepada, ale kursor liczy dalej — gra wie, ile ich było), Physics kopiuje i czyści co klatkę,
+  // gdy gra włączy zdarzenia (Physics.combustionEvents, takeCombustionEvents).
+  MpmBurns: {
+    cursor: "au32",
+    events: "MpmBurn[] == 256",
   },
 
   SpatialSortWorkspace: {
@@ -783,6 +819,9 @@ export const SimulationParamsDefaults = {
   mpmEdgeSkin: 1,
   mpmSparseFluid: 0,
   mpmFluidJitter: 0,
+  mpmAmbientAir: 0,
+  mpmBurnRate: 1,
+  mpmSmokeFade: 0,
   enableReactions: 1,
   enableDistanceConstraints: 1,
   enableBendingConstraints: 1,

@@ -355,7 +355,8 @@ fn material_color_mpm(m: u32, temp: f32) -> vec3<f32> {
 		case MpmType_oxygen: { return vec3<f32>(0.698, 0.949, 0.733); }
 		case MpmType_nitrogen: { return vec3<f32>(0.600, 0.914, 0.949); }
 		case MpmType_methane: { return vec3<f32>(0.816, 0.749, 1.000); }
-		case MpmType_co: { return vec3<f32>(0.933, 0.745, 0.980); }
+		// Tlenek węgla = dym spalania (olej spala się głównie w co) — ciemnoszary, nie pastelowy.
+		case MpmType_co: { return vec3<f32>(0.290, 0.275, 0.290); }
 		default: { return vec3<f32>(1.00, 0.00, 1.00); }
 	}
 }

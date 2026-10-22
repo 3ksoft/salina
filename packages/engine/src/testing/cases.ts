@@ -976,6 +976,117 @@ export const ALL_TESTS: UnitTest[] = [
     assert(b.total === off.block + off.lonely, `przy 0 nic nie znika: ${b.total} z ${off.block + off.lonely}`);
   }),
 
+  test("2.25 metan płonie w powietrzu (mpmAmbientAir) bez cząstek tlenu: płomień od jednej gorącej cząstki idzie przez chmurę, gra dostaje zdarzenia", async (p) => {
+    // Gra bez atmosfery z cząstek tlenu: spalanie bierze tlen z powietrza. Średnia temperatura węzła
+    // rozmywała jedną gorącą cząstkę wśród zimnych — zapłon od sąsiada idzie po temp_max węzła.
+    const scene = (air: number) => {
+      p.reset();
+      setParams(p, { damping: 1, worldBounds: [-10, -10, 10, 10], substeps: 4 });
+      p.simulation.params.enableReactions = 1;
+      p.simulation.params.mpmAmbientAir = air;
+      p.simulation.params.mpmBurnRate = 10;
+      p.markSimulationDirty();
+      const sp = 0.1;
+      const gas: S.MpmParticle[] = [];
+      for (let x = -0.6; x <= 0.6 + 1e-6; x += sp) {
+        for (let y = -0.6; y <= 0.6 + 1e-6; y += sp) gas.push(mkMpmParticle([x, y], { material: "methane", mass: 0.55 * sp * sp, radius: sp / 2 }));
+      }
+      gas[0]!.temp = 1000;
+      p.spawnMpm(gas);
+      return gas.length;
+    };
+    const methane = async () => (await p.readMpmParticlesBack()).filter((q) => q.mass > 0 && q.material === "methane").length;
+
+    const total = scene(0);
+    stepN(p, 60);
+    assert((await methane()) === total, "bez powietrza i bez cząstek tlenu metan nie płonie");
+    assert((await p.readCombustionEvents()).length === 0, "bez spalania nie ma zdarzeń");
+
+    // 10 kroków (0.16 s): z zapłonem od temp_max zostaje kilka cząstek; od samej średniej węzła
+    // chmura stała nietknięta ~20 kroków, aż rozprężanie ją rozrzedziło.
+    scene(1);
+    stepN(p, 10);
+    const rb = await p.readMpmParticlesBack();
+    assertFinite(rb, "2.25");
+    const left = rb.filter((q) => q.mass > 0 && q.material === "methane").length;
+    const burnt = total - left;
+    assert(left <= total * 0.1, `płomień powinien szybko przejść przez gęstą chmurę: zostało ${left} z ${total}`);
+    assert(rb.filter((q) => q.mass > 0).length === total, "spalanie zachowuje cząstki (przemiana w produkt)");
+    const events = await p.readCombustionEvents();
+    assert(events.length === burnt, `zdarzenie na każdą spaloną cząstkę: ${events.length} vs ${burnt}`);
+    assert(events.every((e) => e.material === "methane" && e.mass > 0), "zdarzenia niosą paliwo i masę");
+    assert(events.every((e) => Math.hypot(e.pos[0], e.pos[1]) < 4), "zdarzenia w miejscu chmury");
+  }),
+
+  test("2.26 olej płonie tylko z dostępem do powietrza: zasypany żwirem nie, odkryty — z wierzchu w dym", async (p) => {
+    // Plama gorącego oleju; nad nią żwir albo nic. Bez grawitacji, żeby warstwy stały w miejscu.
+    const scene = (buried: boolean) => {
+      p.reset();
+      setParams(p, { damping: 1, worldBounds: [-10, -10, 10, 10], substeps: 4 });
+      p.simulation.params.enableReactions = 1;
+      p.simulation.params.mpmAmbientAir = 1;
+      p.simulation.params.mpmBurnRate = 10;
+      p.markSimulationDirty();
+      const sp = 0.1;
+      const parts: S.MpmParticle[] = [];
+      for (let x = -1; x <= 1 + 1e-6; x += sp) {
+        for (let y = 0; y <= 0.5 + 1e-6; y += sp) parts.push(mkMpmParticle([x, y], { material: "oil", mass: 0.9 * sp * sp, radius: sp / 2, temp: 300 }));
+      }
+      const oil = parts.length;
+      if (buried) {
+        for (let x = -1.5; x <= 1.5 + 1e-6; x += sp) {
+          for (let y = 0.6; y <= 1.5 + 1e-6; y += sp) parts.push(mkMpmParticle([x, y], { material: "gravel", mass: S.DEFAULT_FLUID_MATERIALS.gravel.density * sp * sp, radius: sp / 2 }));
+        }
+      }
+      p.spawnMpm(parts);
+      return oil;
+    };
+    const burnt = async (oil: number) => {
+      const rb = await p.readMpmParticlesBack();
+      assertFinite(rb, "2.26");
+      return rb.slice(0, oil).filter((q) => q.material !== "oil");
+    };
+
+    const oilBuried = scene(true);
+    stepN(p, 30);
+    const buried = await burnt(oilBuried);
+    assert(buried.length === 0, `zasypany olej nie powinien płonąć: spłonęło ${buried.length} z ${oilBuried}`);
+
+    const oilOpen = scene(false);
+    stepN(p, 30);
+    const open = await burnt(oilOpen);
+    assert(open.length >= 5, `odkryty gorący olej powinien płonąć z wierzchu: spłonęło ${open.length} z ${oilOpen}`);
+    const smoke = open.filter((q) => q.material === "co").length;
+    assert(smoke >= open.length * 0.6, `olej spala się głównie w dym: ${smoke} z ${open.length}`);
+    const events = await p.readCombustionEvents();
+    assert(events.length === open.length && events.every((e) => e.material === "oil"), `zdarzenia spalenia oleju: ${events.length} vs ${open.length}`);
+  }),
+
+  test("2.27 dym (co) rozwiewa się przy mpmSmokeFade, przy 0 zostaje", async (p) => {
+    const scene = (fade: number) => {
+      p.reset();
+      setParams(p, { damping: 1, worldBounds: [-10, -10, 10, 10], substeps: 4 });
+      p.simulation.params.mpmSmokeFade = fade;
+      p.markSimulationDirty();
+      const sp = 0.1;
+      const smoke: S.MpmParticle[] = [];
+      for (let x = -0.5; x <= 0.5 + 1e-6; x += sp) {
+        for (let y = -0.5; y <= 0.5 + 1e-6; y += sp) smoke.push(mkMpmParticle([x, y], { material: "co", mass: 0.97 * sp * sp, radius: sp / 2 }));
+      }
+      p.spawnMpm(smoke);
+      return smoke.length;
+    };
+    const alive = async () => (await p.readMpmParticlesBack()).filter((q) => q.mass > 0).length;
+    const n = scene(0);
+    stepN(p, 60);
+    assert((await alive()) === n, "przy mpmSmokeFade = 0 dym zostaje");
+    scene(2);
+    // ~1 s przy 2/s: zostaje e^-2 ≈ 14%.
+    stepN(p, 60);
+    const left = await alive();
+    assert(left < n * 0.35 && left > 0, `dym powinien się rozwiewać stopniowo: zostało ${left} z ${n}`);
+  }),
+
   // === Poziom 3 — dwie cząstki + distance constraint ===
   test("3.1 distance na rest w spoczynku → trzyma pozycję (próżnia)", async (p) => {
     setParams(p);

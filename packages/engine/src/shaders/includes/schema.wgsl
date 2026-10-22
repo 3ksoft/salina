@@ -188,6 +188,7 @@ struct MpmGridNode {
 	methane: atomic<u32>,
 	co: atomic<u32>,
 	granular: atomic<u32>,
+	temp_max: atomic<u32>,
 };
 
 
@@ -682,6 +683,9 @@ struct SimulationParams {
 	mpmEdgeSkin: f32,
 	mpmSparseFluid: f32,
 	mpmFluidJitter: f32,
+	mpmAmbientAir: f32,
+	mpmBurnRate: f32,
+	mpmSmokeFade: f32,
 	enableReactions: u32,
 	enableDistanceConstraints: u32,
 	enableBendingConstraints: u32,
@@ -825,12 +829,28 @@ alias SpawnRequest = array<u32, 16388>;
 
 alias Query = array<u32, 176>;
 
+struct MpmBurn {
+	x: f32,
+	y: f32,
+	mass: f32,
+	material: u32,
+};
+
+
+struct MpmBurns {
+	cursor: atomic<u32>,
+	events: array<array<u32, 4>, 256>,
+};
+
+const MPM_BURNS_EVENTS_LEN: u32 = 256u;
+
 struct Spatials {
 	collision_grid: array<atomic<u32>, 4096>,
 	collision_next: array<u32, 32768>,
 	constraint_grid: array<atomic<u32>, 4096>,
 	constraint_next: array<u32, 65536>,
 	absorbed: array<atomic<u32>, 64>,
+	burns: MpmBurns,
 };
 
 const SPATIALS_COLLISION_GRID_LEN: u32 = 4096u;

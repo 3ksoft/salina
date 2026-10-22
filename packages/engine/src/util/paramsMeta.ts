@@ -155,6 +155,24 @@ const HINTS: Record<string, Hint> = {
     step: 0.05,
     description: "Brownian jitter of liquid particles (random velocity kick ∝ √dt per substep); the grid averages it out in bulk, it breaks up clumps and beads on the surface; 0 = off",
   }),
+  mpmAmbientAir: f32("Reactions", {
+    min: 0,
+    max: 5,
+    step: 0.05,
+    description: "Oxygen density of open air for combustion without oxygen particles: gas fuel away from liquid and granular, liquid fuel on its surface; flooded or buried fuel does not burn; 0 = oxygen particles only",
+  }),
+  mpmBurnRate: f32("Reactions", {
+    min: 0,
+    max: 40,
+    step: 0.5,
+    description: "Multiplier of methane and oil burn speed (chance per step that fuel turns into combustion products); 1 = sandbox default",
+  }),
+  mpmSmokeFade: f32("Reactions", {
+    min: 0,
+    max: 2,
+    step: 0.01,
+    description: "Smoke (co) dissipation: a particle vanishes with probability value·dt per step, so fires do not fill the MPM budget; 0 = off",
+  }),
   mpmEdgeSkin: f32("MPM ↔ XPBD", {
     min: 0,
     max: 2,

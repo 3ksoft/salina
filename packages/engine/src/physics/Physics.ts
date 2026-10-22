@@ -24,6 +24,20 @@ export interface PhysicsAudioImpact {
   groupId: number;
 }
 
+/** Paliwo MPM, które spłonęło do końca (Physics.combustionEvents): pozycja, masa, materiał paliwa. */
+export interface CombustionEvent {
+  pos: [number, number];
+  mass: number;
+  material: S.MpmType;
+}
+
+/** Nazwa materiału MPM po numerze (MpmBurn.material) — dekoder enumu z kodeka. */
+const MPM_TYPE_BY_ID: S.MpmType[] = Array.from({ length: S.SIMULATION_MATERIALS_LEN }, (_, v) =>
+  S.deserializeMpmType(new DataView(Uint8Array.of(v).buffer), 0),
+);
+/** Pierścień spalań (Spatials.burns) — ostatnie pole Spatials, patrz schema. */
+const BURNS_OFFSET = S.SIZEOF_Spatials - S.SIZEOF_MpmBurns;
+
 export interface P2gWorkgroupStats {
   total: number;
   shared: number;
@@ -515,6 +529,17 @@ export class Physics {
   public constraintBreakEvents = false;
   private breakReadbackSlots: AudioReadbackSlot[] = [];
   /**
+   * Zdarzenia spalania: gdy włączone, krok kopiuje i czyści pierścień Spatials.burns (mpmG2p
+   * dopisuje tam każde paliwo, które spłonęło do końca), a zdarzenia trafiają do kolejki
+   * (takeCombustionEvents) z opóźnieniem readbacku 1–3 klatek. Pierścień mieści 256 zdarzeń na
+   * krok; nadmiar przepada, a `combustionOverflow` liczy, ile ich było ponad pojemność.
+   */
+  public combustionEvents = false;
+  public combustionOverflow = 0;
+  private burnReadbackSlots: AudioReadbackSlot[] = [];
+  private burnQueue: CombustionEvent[] = [];
+  private burnEpoch = 0;
+  /**
    * Raport obiektów: gdy włączony, na końcu kroku redukcja na GPU liczy stan każdej bryły
    * (ObjectReportSnapshot) i kopiuje go na CPU razem z raportem kontaktów — kilkanaście KB zamiast
    * pozycji wszystkich cząstek. Opóźnienie readbacku 1–3 kroków; bez wolnego slotu krok go pomija.
@@ -641,6 +666,14 @@ export class Physics {
       buffer: this.device.createBuffer({
         label: `constraint_breaks_staging_${i}`,
         size: S.SIZEOF_ConstraintBreaks,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      }),
+      pending: false,
+    }));
+    this.burnReadbackSlots = Array.from({ length: 3 }, (_, i) => ({
+      buffer: this.device.createBuffer({
+        label: `mpm_burns_staging_${i}`,
+        size: S.SIZEOF_MpmBurns,
         usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
       }),
       pending: false,
@@ -1186,9 +1219,21 @@ export class Physics {
       }
     }
 
+    // Spalania z tego kroku — jak zerwane więzy.
+    let burnReadback: AudioReadbackSlot | undefined;
+    if (this.combustionEvents && !isPaused) {
+      burnReadback = this.burnReadbackSlots.find((slot) => !slot.pending);
+      if (burnReadback) {
+        burnReadback.pending = true;
+        enc.copyBufferToBuffer(this.buffers.spatialsBuffer, BURNS_OFFSET, burnReadback.buffer, 0, S.SIZEOF_MpmBurns);
+        enc.clearBuffer(this.buffers.spatialsBuffer, BURNS_OFFSET, S.SIZEOF_MpmBurns);
+      }
+    }
+
     dev.queue.submit([enc.finish()]);
     if (audioReadback) void this.readAudioImpacts(audioReadback, this.audioReadbackEpoch);
     if (breakReadback) void this.readBreaks(breakReadback, this.xpbdLayoutEpoch);
+    if (burnReadback) void this.readBurns(burnReadback, this.burnEpoch);
     if (objectReadback) void this.takeObjectReport(objectReadback, this.frameCount, this.objectReportEpoch);
     if (sensorReadback) {
       void this.readSensors(sensorReadback, this.sensorReadbackEpoch, this.sensorCount);
@@ -1294,6 +1339,57 @@ export class Physics {
     this.device.queue.submit([enc.finish()]);
     await staging.mapAsync(GPUMapMode.READ);
     const out = this.ingestBreaks(staging.getMappedRange().slice(0));
+    staging.unmap();
+    staging.destroy();
+    return out;
+  }
+
+  /** Zdarzenia z kopii pierścienia spalań; nadmiar ponad pojemność dolicza do combustionOverflow. */
+  private ingestBurns(raw: ArrayBuffer): CombustionEvent[] {
+    const snap = S.deserializeMpmBurns(new DataView(raw), 0);
+    const total = snap.cursor >>> 0;
+    const count = Math.min(total, snap.events.length);
+    this.combustionOverflow += total - count;
+    const out: CombustionEvent[] = [];
+    for (let k = 0; k < count; k++) {
+      const e = snap.events[k]!;
+      out.push({ pos: [e.x, e.y], mass: e.mass, material: MPM_TYPE_BY_ID[e.material] ?? "methane" });
+    }
+    return out;
+  }
+
+  private async readBurns(slot: AudioReadbackSlot, epoch: number) {
+    try {
+      await slot.buffer.mapAsync(GPUMapMode.READ);
+      const copy = slot.buffer.getMappedRange().slice(0);
+      slot.buffer.unmap();
+      // Reset w międzyczasie: zdarzenia ze starego świata.
+      if (epoch !== this.burnEpoch) return;
+      this.burnQueue.push(...this.ingestBurns(copy));
+    } catch {
+      // Urządzenie zniknęło albo bufor zniszczony przy resecie — nic do zrobienia.
+    } finally {
+      slot.pending = false;
+    }
+  }
+
+  /** Spalania od poprzedniego wywołania (combustionEvents musi być włączone). */
+  public takeCombustionEvents(): CombustionEvent[] {
+    if (this.burnQueue.length === 0) return [];
+    const out = this.burnQueue;
+    this.burnQueue = [];
+    return out;
+  }
+
+  /** Testy i narzędzia: od razu kopiuje, czyści i zwraca pierścień spalań (bez kolejki klatek). */
+  public async readCombustionEvents(): Promise<CombustionEvent[]> {
+    const staging = this.device.createBuffer({ size: S.SIZEOF_MpmBurns, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = this.device.createCommandEncoder();
+    enc.copyBufferToBuffer(this.buffers.spatialsBuffer, BURNS_OFFSET, staging, 0, S.SIZEOF_MpmBurns);
+    enc.clearBuffer(this.buffers.spatialsBuffer, BURNS_OFFSET, S.SIZEOF_MpmBurns);
+    this.device.queue.submit([enc.finish()]);
+    await staging.mapAsync(GPUMapMode.READ);
+    const out = this.ingestBurns(staging.getMappedRange().slice(0));
     staging.unmap();
     staging.destroy();
     return out;
@@ -3092,6 +3188,8 @@ export class Physics {
     this.xpbdLayoutEpoch++;
     this.breakQueue = [];
     this.device.queue.writeBuffer(this.buffers.constraintBreaksBuffer, 0, new Uint8Array(S.SIZEOF_ConstraintBreaks));
+    this.burnEpoch++;
+    this.burnQueue = [];
     this.objectReportEpoch++;
     this.objectReport = null;
     this.lastTelemetry = null;

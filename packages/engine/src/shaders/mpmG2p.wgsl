@@ -1,6 +1,20 @@
 // Parowanie: wierzch tafli, gdy masa siatki komórkę nad cząstką < tego ułamka masy w jej miejscu.
 const EVAPORATION_ABOVE: f32 = 0.5;
 
+// Masa siatki próbkowana komórkę wyżej (wagi cząstki, wiersze przesunięte o 1). Wierzch tafli, gdy
+// to mniej niż EVAPORATION_ABOVE masy w miejscu cząstki — parowanie i płonący olej.
+fn grid_mass_above(base_x: i32, base_y: i32, wx: array<f32, 3>, wy: array<f32, 3>, gridRes: i32) -> f32 {
+    var mass_above = 0.0;
+    let row_top = min(base_y + 3, gridRes - 1);
+    for (var i = 0; i < 3; i++) {
+        for (var j = 0; j < 3; j++) {
+            let grid_idx = min(base_y + j + 1, row_top) * gridRes + (base_x + i);
+            mass_above += wx[i] * wy[j] * loadGridFixed(&mpm_grid[grid_idx].mass);
+        }
+    }
+    return mass_above;
+}
+
 // Zwraca (temperature, solidFraction) po doprowadzeniu próbki do temperatury target.
 // Entalpia względem ciekłej fazy w punkcie zamarzania:
 // H = cp * (T - Tf) - L * solidFraction.
@@ -158,7 +172,8 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
                 new_temp += weight * gtemp;
                 cell_temp_val = gtemp;
             }
-            max_neighbor_temp = max(max_neighbor_temp, cell_temp_val);
+            // Średnia węzła i najgorętsza cząstka przy nim (temp_max z P2G; 0u = żadnej gorącej).
+            max_neighbor_temp = max(max_neighbor_temp, max(cell_temp_val, bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].temp_max))));
 
             let steam_m = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].steam));
             local_steam_mass += weight * steam_m;
@@ -527,15 +542,7 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     // nią nie ma MPM, więc gradient wychodził poziomy i woda na półkach nie parowała nigdy.
     // Losowanie 24-bitowe z pozycji i prędkości (woda stale drga), bez licznika klatek.
     if (simulation.params.mpmEvaporationRate > 0.0 && pt.material == MpmType_water && pt.solidFraction < 0.5 && local_heavy_mass > 1e-8) {
-        var mass_above = 0.0;
-        let row_top = min(base_y + 3, gridRes - 1);
-        for (var i = 0; i < 3; i++) {
-            for (var j = 0; j < 3; j++) {
-                let grid_idx = min(base_y + j + 1, row_top) * gridRes + (base_x + i);
-                mass_above += wx[i] * wy[j] * loadGridFixed(&mpm_grid[grid_idx].mass);
-            }
-        }
-        if (mass_above < EVAPORATION_ABOVE * local_heavy_mass) {
+        if (grid_mass_above(base_x, base_y, wx, wy, gridRes) < EVAPORATION_ABOVE * local_heavy_mass) {
             let seed = bitcast<u32>(pt.pos.x) ^ (bitcast<u32>(pt.pos.y) * 3u) ^ (bitcast<u32>(pt.vel.x) * 7u) ^ (bitcast<u32>(pt.vel.y) * 13u) ^ (p * 2654435761u);
             let r = f32(hash(seed) >> 8u) / 16777216.0;
             let packing = clamp(local_heavy_mass / (dx * dx * max(mat.density, 1e-6)), 0.0, 1.0);
@@ -565,16 +572,54 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
 
+    // Dym (co) rozwiewa się (mpmSmokeFade): znika z prawdopodobieństwem fade · dt — pożar nie zapycha
+    // budżetu MPM ani jaskiń.
+    if (simulation.params.mpmSmokeFade > 0.0 && pt.material == MpmType_co) {
+        let seed = bitcast<u32>(pt.pos.x) ^ (bitcast<u32>(pt.pos.y) * 7u) ^ (bitcast<u32>(pt.vel.x) * 13u) ^ (bitcast<u32>(pt.vel.y) * 19u) ^ (p * 3266489917u);
+        let r = f32(hash(seed) >> 8u) / 16777216.0;
+        if (r < simulation.params.mpmSmokeFade * state.dt) {
+            pt.mass = 0.0;
+            pt.vel = vec2<f32>(0.0);
+            pt.J = 1.0;
+            mpm_particles[p] = pack_mpm_particle(pt);
+            return;
+        }
+    }
+
     if (simulation.params.enableReactions != 0u) {
+        // Powietrze z otoczenia (mpmAmbientAir): tlen dla paliwa z dostępem do powietrza — gaz poza
+        // cieczą i sypkim, ciecz tylko na wierzchu (nad nią prawie pusto, jak przy parowaniu). Zalane
+        // wodą albo zasypane nie płonie. Liczone tylko przy paliwie, które może się zapalić.
+        let fuel = pt.material;
+        var air = 0.0;
+        if (simulation.params.mpmAmbientAir > 0.0 && (fuel == MpmType_methane || fuel == MpmType_oil) && max(pt.temp, max_neighbor_temp) > 250.0) {
+            if (is_gas) {
+                let heavy_occupancy = clamp(local_heavy_mass / max(dx * dx, 1e-6), 0.0, 1.0);
+                air = 1.0 - smoothstep(0.1, 0.5, heavy_occupancy);
+            } else if (grid_mass_above(base_x, base_y, wx, wy, gridRes) < EVAPORATION_ABOVE * local_heavy_mass) {
+                air = 1.0;
+            }
+            air *= simulation.params.mpmAmbientAir;
+        }
         let center_grid_idx = (base_y + 1) * gridRes + (base_x + 1);
-        handle_thermodynamics_and_reactions(
+        let burnt = handle_thermodynamics_and_reactions(
             &pt,
             local_oxygen_density,
             local_methane_density,
             local_steam_density,
             max_neighbor_temp,
+            air,
+            simulation.params.mpmBurnRate,
             center_grid_idx
         );
+        // Zdarzenie spalania dla gry (Physics.combustionEvents): nadmiar ponad pojemność przepada,
+        // kursor liczy dalej.
+        if (burnt > 0.0) {
+            let slot = atomicAdd(&spatials.burns.cursor, 1u);
+            if (slot < MPM_BURNS_EVENTS_LEN) {
+                spatials.burns.events[slot] = pack_mpm_burn(MpmBurn(pt.pos.x, pt.pos.y, burnt, fuel));
+            }
+        }
     }
 
     if (is_gas) {

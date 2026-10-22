@@ -1,4 +1,6 @@
 const P2G_SHARED_NODES: u32 = 128u;
+// Od tej temperatury (°C) cząstka wpisuje się do temp_max węzła — poniżej zapłonu oleju (250°).
+const REACTION_HOT_TEMP: f32 = 200.0;
 var<workgroup> p2g_mass: array<atomic<u32>, 128>;
 var<workgroup> p2g_vel_x: array<atomic<u32>, 128>;
 var<workgroup> p2g_vel_y: array<atomic<u32>, 128>;
@@ -250,6 +252,12 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
                 }
             }
         }
+    }
+    // Najgorętsza cząstka przy węźle (MpmGridNode.temp_max) — od niej reakcje zapalają sąsiadów.
+    // Tylko gorące i tylko do najbliższego węzła: jeden atomic na rzadką cząstkę, zasięg zapłonu
+    // ~1.5 komórki (G2P bierze maksimum z 3×3).
+    if (simulation.params.enableReactions != 0u && pt.temp > REACTION_HOT_TEMP) {
+        atomicMax(&mpm_grid[(base_y + 1) * gridRes + (base_x + 1)].temp_max, bitcast<u32>(pt.temp));
     }
     mpm_particles[p] = pack_mpm_particle(pt);
     }
