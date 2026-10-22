@@ -1,5 +1,7 @@
 // Parowanie: wierzch tafli, gdy masa siatki komórkę nad cząstką < tego ułamka masy w jej miejscu.
 const EVAPORATION_ABOVE: f32 = 0.5;
+// Od tej temperatury (°C) gaz gaśnie przez promieniowanie (mpmFlameCooling).
+const FLAME_COOL_FROM: f32 = 200.0;
 
 // Masa siatki próbkowana komórkę wyżej (wagi cząstki, wiersze przesunięte o 1). Wierzch tafli, gdy
 // to mniej niż EVAPORATION_ABOVE masy w miejscu cząstki — parowanie i płonący olej.
@@ -245,6 +247,16 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     let ambient_rate = simulation.params.mpmAmbientCooling / max(mat.density * mat.specificHeat, 1e-3);
     if (ambient_rate > 0.0) {
         thermal_target = mix(thermal_target, simulation.params.mpmAmbientTemp, 1.0 - exp(-ambient_rate * state.dt));
+    }
+    // Płomień gaśnie (mpmFlameCooling): gaz gorętszy niż FLAME_COOL_FROM traci ciepło jak przez
+    // promieniowanie, ∝ (T⁴ − T_od⁴) w kelwinach/1000. Gazowi J wraca do 1, więc gorący rozpycha się,
+    // póki jest gorący — produkty spalania (~1600°) stygły sekundami i rozlatywały się na pół świata.
+    // Poniżej progu nic (para z maszyny ~160° stygnie jak dotąd).
+    if (is_gas && simulation.params.mpmFlameCooling > 0.0 && thermal_target > FLAME_COOL_FROM) {
+        let t = (thermal_target + 273.15) / 1000.0;
+        let t0 = (FLAME_COOL_FROM + 273.15) / 1000.0;
+        let loss = simulation.params.mpmFlameCooling * (t * t * t * t - t0 * t0 * t0 * t0) * state.dt;
+        thermal_target = max(thermal_target - loss, FLAME_COOL_FROM);
     }
     if (pt.material == MpmType_water && mat.latentHeat > 0.0) {
         let phase_state = apply_freezing_enthalpy(pt.temp, pt.solidFraction, thermal_target, mat.specificHeat, mat.latentHeat, 0.0);
@@ -610,6 +622,8 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
             max_neighbor_temp,
             air,
             simulation.params.mpmBurnRate,
+            simulation.params.mpmOilBurnRate,
+            simulation.params.mpmMethaneSteamMax,
             center_grid_idx
         );
         // Zdarzenie spalania dla gry (Physics.combustionEvents): nadmiar ponad pojemność przepada,

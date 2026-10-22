@@ -165,13 +165,31 @@ const HINTS: Record<string, Hint> = {
     min: 0,
     max: 40,
     step: 0.5,
-    description: "Multiplier of methane and oil burn speed (chance per step that fuel turns into combustion products); 1 = sandbox default",
+    description: "Multiplier of methane burn speed and oxygen consumption (chance per step that fuel turns into combustion products); 1 = sandbox default",
+  }),
+  mpmMethaneSteamMax: f32("Reactions", {
+    min: 0.1,
+    max: 1,
+    step: 0.01,
+    description: "Largest share of steam (complete combustion) among methane products with plenty of oxygen; the rest is smoke (co); 0.85 = sandbox default",
+  }),
+  mpmOilBurnRate: f32("Reactions", {
+    min: 0,
+    max: 40,
+    step: 0.1,
+    description: "Multiplier of oil burn speed, separate from methane: a methane blast is fast, a burning oil puddle lasts; 1 = sandbox default",
   }),
   mpmSmokeFade: f32("Reactions", {
     min: 0,
     max: 2,
     step: 0.01,
     description: "Smoke (co) dissipation: a particle vanishes with probability value·dt per step, so fires do not fill the MPM budget; 0 = off",
+  }),
+  mpmFlameCooling: f32("Reactions", {
+    min: 0,
+    max: 10000,
+    step: 100,
+    description: "Radiative cooling of gas hotter than 200°C, in °C/s × ((T/1000 K)⁴ − (0.473)⁴); hot combustion products stop expanding once the flame dies; 0 = off",
   }),
   mpmEdgeSkin: f32("MPM ↔ XPBD", {
     min: 0,

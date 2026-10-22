@@ -1016,6 +1016,20 @@ export const ALL_TESTS: UnitTest[] = [
     assert(events.length === burnt, `zdarzenie na każdą spaloną cząstkę: ${events.length} vs ${burnt}`);
     assert(events.every((e) => e.material === "methane" && e.mass > 0), "zdarzenia niosą paliwo i masę");
     assert(events.every((e) => Math.hypot(e.pos[0], e.pos[1]) < 4), "zdarzenia w miejscu chmury");
+
+    // Udział pary w produktach: przy zapasie tlenu dochodzi do mpmMethaneSteamMax, reszta to dym.
+    const share = async (steamMax: number) => {
+      scene(1);
+      p.simulation.params.mpmMethaneSteamMax = steamMax;
+      p.markSimulationDirty();
+      stepN(p, 20);
+      const out = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+      return out.filter((q) => q.material === "steam" || q.material === "water").length / Math.max(1, out.filter((q) => q.material !== "methane").length);
+    };
+    const sandbox = await share(0.85);
+    const smoky = await share(0.5);
+    assert(sandbox > 0.7, `przy 0.85 produkty głównie para: ${sandbox.toFixed(2)}`);
+    assert(smoky > 0.35 && smoky < 0.65, `przy 0.5 pół na pół para i dym: ${smoky.toFixed(2)}`);
   }),
 
   test("2.26 olej płonie tylko z dostępem do powietrza: zasypany żwirem nie, odkryty — z wierzchu w dym", async (p) => {
@@ -1025,7 +1039,7 @@ export const ALL_TESTS: UnitTest[] = [
       setParams(p, { damping: 1, worldBounds: [-10, -10, 10, 10], substeps: 4 });
       p.simulation.params.enableReactions = 1;
       p.simulation.params.mpmAmbientAir = 1;
-      p.simulation.params.mpmBurnRate = 10;
+      p.simulation.params.mpmOilBurnRate = 10;
       p.markSimulationDirty();
       const sp = 0.1;
       const parts: S.MpmParticle[] = [];
@@ -1085,6 +1099,33 @@ export const ALL_TESTS: UnitTest[] = [
     stepN(p, 60);
     const left = await alive();
     assert(left < n * 0.35 && left > 0, `dym powinien się rozwiewać stopniowo: zostało ${left} z ${n}`);
+  }),
+
+  test("2.28 płomień gaśnie (mpmFlameCooling): gaz 1500° stygnie poniżej 460° w 0.3 s, para 160° jak bez niego", async (p) => {
+    // Gazowi J wraca do 1, więc gorący rozpycha się, póki jest gorący: produkty spalania stygły
+    // do otoczenia sekundami i rozlatywały się na pół świata.
+    const scene = (cooling: number) => {
+      p.reset();
+      setParams(p, { damping: 1, worldBounds: [-10, -10, 10, 10], substeps: 4 });
+      p.simulation.params.enableReactions = 0;
+      p.simulation.params.mpmFlameCooling = cooling;
+      p.markSimulationDirty();
+      p.spawnMpm([
+        mkMpmParticle([-4, 0], { material: "co", mass: 0.01, radius: 0.05, temp: 1500 }),
+        mkMpmParticle([4, 0], { material: "steam", mass: 0.01, radius: 0.05, temp: 160 }),
+      ]);
+    };
+    scene(0);
+    stepN(p, 20);
+    const off = await p.readMpmParticlesBack();
+    scene(3000);
+    stepN(p, 20);
+    const on = await p.readMpmParticlesBack();
+    assertFinite(on, "2.28");
+    assert(off[0]!.temp > 1000, `bez mpmFlameCooling gorący gaz stygnie powoli: ${off[0]!.temp.toFixed(0)}°`);
+    assert(on[0]!.temp < 460, `płomień powinien zgasnąć w 0.3 s: ${on[0]!.temp.toFixed(0)}°`);
+    assert(on[0]!.temp >= 199, `promieniowanie nie schodzi poniżej 200°: ${on[0]!.temp.toFixed(0)}°`);
+    assertApprox(on[1]!.temp, off[1]!.temp, 0.5, "para poniżej 200° stygnie jak bez mpmFlameCooling");
   }),
 
   // === Poziom 3 — dwie cząstki + distance constraint ===

@@ -473,12 +473,21 @@ export const $ = scope({
     // ma do niego dostęp — gaz poza cieczą i sypkim, ciecz na wierzchu (komórkę wyżej prawie pusto).
     // Zalane wodą albo zasypane żwirem nie płonie. 0 = tlen tylko z cząstek oxygen.
     mpmAmbientAir: "f32",
-    // Mnożnik tempa spalania metanu i oleju (szansa na krok przemiany paliwa w produkt). 1 = jak
-    // w sandboksie; gra z wybuchami chce szybszego płomienia.
+    // Mnożnik tempa spalania metanu (i zużycia tlenu) — szansa na krok przemiany paliwa w produkt.
+    // 1 = jak w sandboksie; gra z wybuchami chce szybszego płomienia.
     mpmBurnRate: "f32",
+    // To samo dla oleju, osobno: wybuch metanu ma być szybki, a płonąca plama oleju — długa.
+    mpmOilBurnRate: "f32",
+    // Największy udział pary (pełnego spalania) w produktach metanu — przy dużym zapasie tlenu; reszta
+    // to dym (co). Udział rośnie ze stosunkiem tlenu do metanu do tego progu. 0.85 = jak dotąd.
+    mpmMethaneSteamMax: "f32",
     // Dym (co) rozwiewa się: cząstka z prawdopodobieństwem mpmSmokeFade · dt na krok znika — pożar
     // nie zapycha budżetu MPM ani jaskiń. 0 = wyłączone.
     mpmSmokeFade: "f32",
+    // Płomień gaśnie: gaz gorętszy niż 200° stygnie dodatkowo jak przez promieniowanie, w °C/s
+    // mpmFlameCooling · ((T/1000 K)⁴ − (473/1000 K)⁴). Gazowi J wraca do 1, więc gorący rozpycha
+    // się, póki jest gorący. 0 = wyłączone (gorące produkty spalania stygną tylko do otoczenia).
+    mpmFlameCooling: "f32",
     enableReactions: "u32",
     enableDistanceConstraints: "u32",
     enableBendingConstraints: "u32",
@@ -821,7 +830,10 @@ export const SimulationParamsDefaults = {
   mpmFluidJitter: 0,
   mpmAmbientAir: 0,
   mpmBurnRate: 1,
+  mpmOilBurnRate: 1,
+  mpmMethaneSteamMax: 0.85,
   mpmSmokeFade: 0,
+  mpmFlameCooling: 0,
   enableReactions: 1,
   enableDistanceConstraints: 1,
   enableBendingConstraints: 1,

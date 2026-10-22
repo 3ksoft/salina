@@ -22,7 +22,8 @@ fn react_methane_combustion(
     local_oxygen_density: f32,
     local_methane_density: f32,
     max_neighbor_temp: f32,
-    burn_rate: f32
+    burn_rate: f32,
+    steam_max: f32
 ) -> f32 {
     let state = unpack_words_to_simulation_state(state_raw);
     let is_hot_enough = (*pt).temp >= 537.0 || max_neighbor_temp >= 450.0;
@@ -36,7 +37,7 @@ fn react_methane_combustion(
         let reaction_chance = clamp(1.6 * burn_modifier * burn_rate * state.dt, 0.0, 0.35);
         let rand_val = get_reaction_rand((*pt).pos, (*pt).temp);
         if (rand_val < reaction_chance) {
-            let p_complete_combustion = clamp(o2_fuel_ratio / 2.0, 0.1, 0.85);
+            let p_complete_combustion = clamp(o2_fuel_ratio / 2.0, 0.1, steam_max);
             let product_rand = get_reaction_rand((*pt).pos.yx, (*pt).temp + 17.0);
             if (product_rand < p_complete_combustion) {
                 (*pt).material = GasType_steam;
@@ -144,8 +145,10 @@ fn react_condensation(
 }
 
 // `air` — tlen z powietrza dla tej cząstki (mpmAmbientAir × dostęp do powietrza, liczy G2P), dodawany
-// do tlenu z cząstek; `burn_rate` — mpmBurnRate. Zwraca masę paliwa, które właśnie spłonęło do
-// końca (metan, olej), inaczej 0 — G2P zapisuje z tego zdarzenie spalania.
+// do tlenu z cząstek; `burn_rate` — mpmBurnRate (metan, tlen), `oil_burn_rate` — mpmOilBurnRate,
+// `methane_steam_max` — mpmMethaneSteamMax.
+// Zwraca masę paliwa, które właśnie spłonęło do końca (metan, olej), inaczej 0 — G2P zapisuje z tego
+// zdarzenie spalania.
 fn handle_thermodynamics_and_reactions(
     pt: ptr<function, MpmParticle>,
     local_oxygen_density: f32,
@@ -154,15 +157,17 @@ fn handle_thermodynamics_and_reactions(
     max_neighbor_temp: f32,
     air: f32,
     burn_rate: f32,
+    oil_burn_rate: f32,
+    methane_steam_max: f32,
     grid_idx: i32
 ) -> f32 {
     let old_material = (*pt).material;
     let oxygen = local_oxygen_density + air;
 
     if (old_material == MpmType_methane) {
-        return react_methane_combustion(pt, oxygen, local_methane_density, max_neighbor_temp, burn_rate);
+        return react_methane_combustion(pt, oxygen, local_methane_density, max_neighbor_temp, burn_rate, methane_steam_max);
     } else if (old_material == MpmType_oil) {
-        return react_oil_combustion(pt, oxygen, max_neighbor_temp, burn_rate);
+        return react_oil_combustion(pt, oxygen, max_neighbor_temp, oil_burn_rate);
     } else if (old_material == MpmType_oxygen) {
         react_oxygen_consumption(pt, local_oxygen_density, local_methane_density, max_neighbor_temp, burn_rate);
     } else if (old_material == MpmType_water) {

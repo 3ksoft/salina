@@ -378,14 +378,16 @@ export const DEFAULT_GAS_MATERIALS: Record<
     friction: 0,
   },
   co: {
-    // Tlenek węgla (czad) / dym
+    // Tlenek węgla (czad) / dym — produkt spalania oleju i niepełnego spalania metanu. Ciśnienie jak
+    // para: z pełnym rozprężaniem i bez podciśnienia dym wypełniał otwartą przestrzeń jak próżnię
+    // i w ułamku sekundy rozlatywał się na pojedyncze cząstki po całym ekranie.
     phase: "gas",
-    gasExpansion: 1,
+    gasExpansion: 0.4,
     maxSpeed: 0,
     blend: 0.85,
-    bulkModulus: 30,
+    bulkModulus: 60,
     gamma: 1.4,
-    negativePressureScale: 0.0,
+    negativePressureScale: 5.0,
     pressureMultMax: 2,
     density: 0.97,           // Minimalnie lżejszy od powietrza tła
     conductivity: 0.025,
