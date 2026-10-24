@@ -87,7 +87,8 @@ fn pairTangled(a: u32, b: u32) -> bool {
 // na nim nadziana. Róg to nieruchoma „cząstka" o promieniu zaokrąglenia (rounded_box: size.z,
 // box: 0; circle: jeden „róg" w środku o promieniu koła); kontakt punkt–odcinek jak w pętli
 // głównej, z wP = 0. Na płaskiej ścianie nic nie robi: krawędź leżąca na boku jest o r + R od
-// środka rogu, czyli akurat w styku. Półki (oneWay) pomijamy — krawędź przelatuje przez nie od dołu.
+// środka rogu, czyli akurat w styku. Półki (oneWay) pomijamy — krawędź przelatuje przez nie od dołu;
+// odwrotne kratki (passXpbd) też — bryły przez nie przechodzą.
 fn solveColliderCorners(pA: Particle, pB: Particle, idxA: u32, idxB: u32, wA: f32, wB: f32) {
     let count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
     let ab = pB.pos - pA.pos;
@@ -96,7 +97,7 @@ fn solveColliderCorners(pA: Particle, pB: Particle, idxA: u32, idxB: u32, wA: f3
     let thickMax = max(pA.radius, pB.radius);
     for (var k = 0u; k < count; k++) {
         let c = simulation.colliders[k];
-        if (c.enabled == 0u || c.oneWay != 0u) { continue; }
+        if (c.enabled == 0u || c.oneWay != 0u || c.passXpbd != 0u) { continue; }
         // Szybkie odrzucenie: środek kolidera dalej od odcinka niż jego zasięg.
         let tc = clamp(dot(c.pos - pA.pos, ab) / ab_len_sq, 0.0, 1.0);
         if (length(c.pos - (pA.pos + tc * ab)) > length(c.size.xy) + thickMax) { continue; }

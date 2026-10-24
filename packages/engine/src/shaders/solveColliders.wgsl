@@ -70,7 +70,8 @@ fn solveColliders(@builtin(global_invocation_id) id: vec3<u32>) {
     var moved = false;
     for (var k = 0u; k < count; k++) {
         let c = simulation.colliders[k];
-        if (c.enabled == 0u) { continue; }
+        // Odwrotna kratka (passXpbd) zatrzymuje tylko MPM.
+        if (c.enabled == 0u || c.passXpbd != 0u) { continue; }
         var n = vec2<f32>(0.0, 1.0);
         var depth = 0.0;
         if (c.oneWay != 0u) {

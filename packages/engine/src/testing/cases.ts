@@ -51,6 +51,8 @@ const collider = (pos: [number, number], hx: number, hy: number, o: Partial<S.Co
   enabled: true,
   oneWay: false,
   passMpm: false,
+  passMask: 0,
+  passXpbd: false,
   friction: 0.5,
   surfaceSpeed: 0,
   ...o,
@@ -1921,6 +1923,38 @@ export const ALL_TESTS: UnitTest[] = [
     assert(mpm.length === water.length + gravel.length + oil.length, `MPM zginęło: ${mpm.length} z ${water.length + gravel.length + oil.length}`);
     assert(oilAbove > oil.length * 0.9, `olej powinien zostać nad kratką: ${oilAbove} z ${oil.length}`);
     assert(gravelAbove > gravel.length * 0.9, `żwir powinien zostać na kratce: ${gravelAbove} z ${gravel.length}`);
+  }),
+
+  test("5.44 kolider passXpbd (odwrotna kratka): bryła XPBD przelatuje na dno, woda zostaje na płycie", async (p) => {
+    setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 4 });
+    setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+    // Kubek jak w 5.38, w poprzek na y≈1.5 płyta, którą widzi tylko MPM.
+    p.setColliders([
+      collider([0, 0], 2.25, 0.25),
+      collider([-2, 2], 0.25, 2),
+      collider([2, 2], 0.25, 2),
+      collider([0, 1.5], 1.75, 0.1, { passXpbd: true }),
+    ]);
+    // Bryła (jej krawędzie idą też przez rogi płyty — solveColliderCorners) i pojedyncza cząstka.
+    const m = mkGridMesh([0.5, 2.2], 3, 3, 0.3, { radius: 0.05 });
+    spawnMesh(p, m.particles, m.constraints, m.faces);
+    spawnMesh(p, [mkParticle([1.5, 2.5], { radius: 0.15 })]);
+    const sp = 0.1;
+    const water: S.MpmParticle[] = [];
+    for (let x = -1.6; x <= -0.6; x += sp) {
+      for (let y = 2.2; y <= 2.8; y += sp) water.push(mkMpmParticle([x, y], { material: "water", mass: sp * sp, radius: sp / 2 }));
+    }
+    p.spawnMpm(water);
+    stepN(p, 400);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.44");
+    const high = rb.filter((q) => q.pos[1] > 1.2).length;
+    assert(high === 0, `bryła XPBD powinna przelecieć przez płytę na dno: ${high} z ${rb.length} cząstek nad nią`);
+    const mpm = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+    assertFinite(mpm, "5.44 MPM");
+    const below = mpm.filter((q) => q.pos[1] < 1.4).length;
+    assert(mpm.length === water.length, `MPM zginęło: ${mpm.length} z ${water.length}`);
+    assert(below === 0, `woda powinna zostać na płycie: ${below} z ${water.length} pod nią`);
   }),
 
   test("5.41 mpmWallDrag: cienka warstwa wody na zboczu (kontur jak teren) spływa wolniej niż bez oporu", async (p) => {

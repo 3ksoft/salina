@@ -868,9 +868,10 @@ fn unpack_words_to_collider(raw: array<u32, 16>) -> Collider {
 	out.oneWay = bitcast<u32>(raw[8u]);
 	out.passMpm = bitcast<u32>(raw[9u]);
 	out.passMask = bitcast<u32>(raw[10u]);
-	out.friction = bitcast<f32>(raw[11u]);
-	out.surfaceSpeed = bitcast<f32>(raw[12u]);
-	out.shape = SdfShape(extractBits(raw[13u], 0u, 8u));
+	out.passXpbd = bitcast<u32>(raw[11u]);
+	out.friction = bitcast<f32>(raw[12u]);
+	out.surfaceSpeed = bitcast<f32>(raw[13u]);
+	out.shape = SdfShape(extractBits(raw[14u], 0u, 8u));
 	return out;
 }
 
@@ -892,9 +893,10 @@ fn pack_collider_to_words(unpacked: Collider) -> array<u32, 16> {
 	out[8u] = bitcast<u32>(unpacked.oneWay);
 	out[9u] = bitcast<u32>(unpacked.passMpm);
 	out[10u] = bitcast<u32>(unpacked.passMask);
-	out[11u] = bitcast<u32>(unpacked.friction);
-	out[12u] = bitcast<u32>(unpacked.surfaceSpeed);
-	out[13u] = insertBits(out[13u], u32(unpacked.shape), 0u, 8u);
+	out[11u] = bitcast<u32>(unpacked.passXpbd);
+	out[12u] = bitcast<u32>(unpacked.friction);
+	out[13u] = bitcast<u32>(unpacked.surfaceSpeed);
+	out[14u] = insertBits(out[14u], u32(unpacked.shape), 0u, 8u);
 	return out;
 }
 

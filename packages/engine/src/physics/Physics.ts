@@ -55,6 +55,7 @@ const emptyCollider = (): S.Collider => ({
   oneWay: false,
   passMpm: false,
   passMask: 0,
+  passXpbd: false,
   friction: 0.5,
   surfaceSpeed: 0,
 });

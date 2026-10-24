@@ -335,6 +335,10 @@ export const $ = scope({
     // passMpm = wszystkie). Siatka MPM jej nie widzi (węzeł miesza materiały) — zatrzymane materiały
     // odbija rzut cząstek (mpmG2p, solveMpmXpbdCollisions).
     passMask: "u32 = 0",
+    // Odwrotna kratka: cząstki XPBD przez nią przechodzą (solveColliders i rogi krawędzi jej nie
+    // widzą), MPM zatrzymuje jak zwykła ściana — np. daszek nad ładownią, przez który wpada ładunek,
+    // a deszcz nie.
+    passXpbd: "boolean = false",
     friction: "f32 = 0.5",
     // Prędkość powierzchni (wu/s) wzdłuż obrysu, + = zgodnie z zegarem (wierzch w prawo, spód
     // w lewo) — pas taśmociągu. Tarcie i napęd w kontakcie (setGroupTraction) liczą poślizg
