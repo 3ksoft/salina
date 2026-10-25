@@ -105,8 +105,8 @@ export type MenuItem = {
 };
 
 /** Ekran-lista: tytuł, opcjonalny nagłówek i stopka (HTML od gry), wiersze do wyboru i ustawienia.
- * Góra / dół wybiera (pomija wyłączone), potwierdź uruchamia, ←→ zmienia ustawienie; mysz — klik
- * (na strzałkach wartości: krok w tył / w przód). */
+ * Góra / dół wybiera (pomija wyłączone), potwierdź uruchamia, ←→ zmienia ustawienie; mysz — wybór
+ * idzie za kursorem (najechanie), klik uruchamia (na strzałkach wartości: krok w tył / w przód). */
 export class MenuScreen implements Screen {
   readonly el: HTMLDivElement;
   width?: number;
@@ -136,6 +136,16 @@ export class MenuScreen implements Screen {
       const it = this.opts.items()[this.cursor];
       if (step && it?.adjust) it.adjust(step === "-1" ? -1 : 1);
       else this.activate();
+      this.render();
+    });
+    // Tylko ruch myszy (nie podmiana wierszy pod stojącym kursorem) — klawiatura i pad się nie kłócą.
+    this.el.addEventListener("mousemove", (e) => {
+      const t = (e.target as HTMLElement).closest<HTMLElement>("[data-item]");
+      if (!t) return;
+      const k = Number(t.dataset.item);
+      if (k === this.cursor || this.opts.items()[k]?.disabled) return;
+      this.cursor = k;
+      this.armed = null;
       this.render();
     });
   }
@@ -277,6 +287,7 @@ export function installScreenStyles(doc: Document = document) {
   background: var(--kit-dim, rgba(10, 8, 16, 0.5)); backdrop-filter: blur(3px); }
 .kit-stack.open { display: flex; }
 .kit-panel { max-height: calc((100vh - 48px) / var(--kit-scale, 1)); transform: scale(var(--kit-scale, 1)); overflow-y: auto; border-radius: 16px; background: var(--kit-bg, rgba(20, 16, 30, 0.94));
+  scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.22) transparent;
   box-shadow: 0 14px 50px rgba(0,0,0,0.45); color: var(--kit-fg, #f4eef8); }
 .kit-menu { padding: 14px 10px 10px; font-size: 15px; line-height: 1.4; user-select: none; }
 .kit-menu-title { padding: 0 12px 6px; font-size: 20px; font-weight: 700; letter-spacing: 0.02em; }

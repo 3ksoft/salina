@@ -41,6 +41,8 @@ commitem sandblastera było sprawdzone.
   na ostatniej; Barks.note (komunikat bez postaci), dymki i lista zadań w prawym albo lewym rogu,
   portret na tle dymka; skala przez zmienne CSS --kit-scale (stos ekranów) i --kit-note-scale
   (dymki, lista zadań); ikony myszy jako klawisz z napisem (LMB, RMB) i przed klawiszami.
+- Kit, UI: w MenuScreen wybór idzie za myszą (najechanie, tylko przy ruchu myszy); cienki, ciemny
+  pasek przewijania paneli.
 
 ## 0.1.0 — 2026-10-25
 
