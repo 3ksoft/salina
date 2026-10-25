@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "module": "es2022",
+    "target": "es2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    // Pakiet bez własnych zależności: typy WebGPU bierze z silnika.
+    "typeRoots": ["../engine/node_modules"],
+    "types": ["@webgpu/types"],
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "verbatimModuleSyntax": true,
+    "strict": true,
+    "noEmit": true
+  },
+  // Deklaracja importów shaderów (`*.wgsl?raw`) — silnik nie ma jej w ścieżce importów.
+  "files": ["index.ts", "../engine/src/shaders/wgsl.d.ts"]
+}
