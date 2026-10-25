@@ -23,6 +23,9 @@ commitem sandblastera było sprawdzone.
   z `Gamepad.id`, napisy i kolory przycisków (Xbox, PlayStation, Switch, nieznany), nazwy klawiszy
   w układzie gracza (Keyboard API). Ekran sterowania: rysunek pada w SVG z opisami z przypisań albo
   lista klawiszy, strony według kontekstu gry.
+- Kit: stos ekranów UI (ScreenStack), ekran-lista (MenuScreen) z wierszami-ustawieniami (wartość,
+  pasek, ←→) i sterowanie na stosie (ControlsScreen) — pauza, ekran startowy, ustawienia.
+- Soundblaster.setVolume: głośność gracza 0..1 warstwy dźwięków fizyki (ustawienia gry).
 
 ## 0.1.0 — 2026-10-25
 

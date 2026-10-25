@@ -94,11 +94,17 @@ export type MenuItem = {
   disabled?: boolean;
   /** Wymaga drugiego potwierdzenia (restart…): napis w czasie oczekiwania. */
   confirm?: string;
-  action: () => void;
+  action?: () => void;
+  /** Ustawienie: wartość po prawej, ←→ zmienia (`adjust(±1)`); potwierdź bez `action` — krok w przód. */
+  value?: string;
+  adjust?: (d: -1 | 1) => void;
+  /** Pasek 0..1 przy wartości (głośność…). */
+  bar?: number;
 };
 
-/** Ekran-lista: tytuł, opcjonalny nagłówek i stopka (HTML od gry), wiersze do wyboru. Góra / dół
- * wybiera (pomija wyłączone), potwierdź uruchamia; mysz — klik. */
+/** Ekran-lista: tytuł, opcjonalny nagłówek i stopka (HTML od gry), wiersze do wyboru i ustawienia.
+ * Góra / dół wybiera (pomija wyłączone), potwierdź uruchamia, ←→ zmienia ustawienie; mysz — klik
+ * (na strzałkach wartości: krok w tył / w przód). */
 export class MenuScreen implements Screen {
   readonly el: HTMLDivElement;
   width?: number;
@@ -113,16 +119,21 @@ export class MenuScreen implements Screen {
       header?: () => string;
       footer?: () => string;
       width?: number;
+      /** Dodatkowa klasa (inny wygląd, np. ekran startowy). */
+      className?: string;
     },
   ) {
     this.width = opts.width;
     this.el = document.createElement("div");
-    this.el.className = "kit-menu";
+    this.el.className = `kit-menu${opts.className ? ` ${opts.className}` : ""}`;
     this.el.addEventListener("click", (e) => {
       const t = (e.target as HTMLElement).closest<HTMLElement>("[data-item]");
       if (!t) return;
       this.cursor = Number(t.dataset.item);
-      this.activate();
+      const step = (e.target as HTMLElement).closest<HTMLElement>("[data-step]")?.dataset.step;
+      const it = this.opts.items()[this.cursor];
+      if (step && it?.adjust) it.adjust(step === "-1" ? -1 : 1);
+      else this.activate();
       this.render();
     });
   }
@@ -157,6 +168,11 @@ export class MenuScreen implements Screen {
       this.activate();
       return true;
     }
+    const it = items[this.cursor];
+    if ((n === "left" || n === "right") && it?.adjust && !it.disabled) {
+      it.adjust(n === "left" ? -1 : 1);
+      return true;
+    }
     return false;
   }
 
@@ -168,7 +184,8 @@ export class MenuScreen implements Screen {
       return;
     }
     this.armed = null;
-    it.action();
+    if (it.action) it.action();
+    else it.adjust?.(1);
   }
 
   render() {
@@ -178,7 +195,12 @@ export class MenuScreen implements Screen {
         const label = this.armed === it.id && it.confirm ? it.confirm : it.label;
         const sub = it.sub && this.armed !== it.id ? `<div class="kit-menu-sub">${esc(it.sub)}</div>` : "";
         const cls = `kit-menu-item${i === this.cursor ? " sel" : ""}${it.disabled ? " off" : ""}${this.armed === it.id ? " armed" : ""}`;
-        return `<div data-item="${i}" class="${cls}"><div>${esc(label)}</div>${sub}</div>`;
+        const bar = it.bar !== undefined ? `<span class="kit-menu-bar"><i style="width:${Math.round(Math.min(1, Math.max(0, it.bar)) * 100)}%"></i></span>` : "";
+        const value =
+          it.value !== undefined
+            ? `<div class="kit-menu-value">${it.adjust ? `<span data-step="-1">◂</span>` : ""}${bar}<span class="kit-menu-v">${esc(it.value)}</span>${it.adjust ? `<span data-step="1">▸</span>` : ""}</div>`
+            : "";
+        return `<div data-item="${i}" class="${cls}"><div class="kit-menu-line"><div>${esc(label)}</div>${value}</div>${sub}</div>`;
       })
       .join("");
     const html =
@@ -260,6 +282,14 @@ export function installScreenStyles(doc: Document = document) {
 .kit-menu-item.armed { color: var(--kit-accent, #ffd36b); }
 .kit-menu-item.off { opacity: 0.4; cursor: default; }
 .kit-menu-sub { font-size: 12px; opacity: 0.6; }
+.kit-menu-line { display: flex; align-items: center; gap: 12px; }
+.kit-menu-line > div:first-child { flex: 1; min-width: 0; }
+.kit-menu-value { display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+.kit-menu-value [data-step] { opacity: 0.5; padding: 0 2px; }
+.kit-menu-item.sel .kit-menu-value [data-step] { opacity: 1; color: var(--kit-accent, #ffd36b); }
+.kit-menu-v { min-width: 3.5em; text-align: center; }
+.kit-menu-bar { display: inline-block; width: 90px; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.15); overflow: hidden; }
+.kit-menu-bar i { display: block; height: 100%; background: var(--kit-accent, #ffd36b); }
 .kit-menu-footer { padding: 10px 12px 2px; font-size: 11px; opacity: 0.55; }
 `;
   doc.head.appendChild(style);

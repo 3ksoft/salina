@@ -40,6 +40,8 @@ type RecentEvent = { time: number; position: Vec2 };
 
 const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
 const MAX_VOICES = 14;
+/** Master level of the layer at full player volume. */
+const MASTER_LEVEL = 0.55;
 
 /** Lightweight procedural Web Audio layer. It owns audio nodes, never physics state. */
 export class Soundblaster {
@@ -48,6 +50,7 @@ export class Soundblaster {
   private buses: Record<SoundBus, GainNode> | null = null;
   private noise: AudioBuffer | null = null;
   private muted = false;
+  private volume = 1;
   private disposed = false;
   private listener: SoundListener = { position: [0, 0], halfWidth: 25 };
   private emitters = new Map<string, SoundEmitter>();
@@ -73,8 +76,22 @@ export class Soundblaster {
 
   setMuted(muted: boolean) {
     this.muted = muted;
+    this.syncMaster();
+  }
+
+  /** Player volume 0..1 on top of the layer's own level (settings screen). */
+  setVolume(volume: number) {
+    this.volume = clamp01(volume);
+    this.syncMaster();
+  }
+
+  private masterGain(): number {
+    return this.muted ? 0 : MASTER_LEVEL * this.volume;
+  }
+
+  private syncMaster() {
     if (!this.context || !this.master) return;
-    this.master.gain.setTargetAtTime(muted ? 0 : 0.55, this.context.currentTime, 0.015);
+    this.master.gain.setTargetAtTime(this.masterGain(), this.context.currentTime, 0.015);
   }
 
   emit(event: SoundEvent) {
@@ -127,7 +144,7 @@ export class Soundblaster {
     compressor.attack.value = 0.003;
     compressor.release.value = 0.18;
     const master = ctx.createGain();
-    master.gain.value = this.muted ? 0 : 0.55;
+    master.gain.value = this.masterGain();
     const solid = ctx.createGain();
     const fluid = ctx.createGain();
     const ambient = ctx.createGain();
