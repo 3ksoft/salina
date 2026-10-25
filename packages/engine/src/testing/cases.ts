@@ -2013,6 +2013,124 @@ export const ALL_TESTS: UnitTest[] = [
     assert(held.inside === 0, `przypięty kolider powinien wypchnąć wodę ze środka: ${held.inside} z ${held.total} zostało`);
   }),
 
+  test("5.46 cząstka MPM dokładnie na krawędzi konturu schodzi z niej nad grunt (nie utyka na linii)", async (p) => {
+    // W mniam ~60% wody przy gruncie stało DOKŁADNIE na linii konturu (odległość 0.000): CCD brało
+    // start toru na linii za przecięcie w ułamku 0 i cofało cząstkę na start — każdy ruch, też w górę,
+    // kończył się z powrotem na linii; wypchnięcie z gruntu wymagało bycia ściśle pod nią.
+    // Woda jak w mniam (engineSetup): przy domyślnej sztywności 1500 w tej skali rozrzucało cząstki.
+    const wIdx = (() => {
+      const v = new DataView(new ArrayBuffer(1));
+      S.serializeMpmType("water", v, 0);
+      return v.getUint8(0);
+    })();
+    const waterMat = p.simulation.materials[wIdx]!;
+    const params = { ...p.simulation.params };
+    try {
+      p.mpmCellSize = 0.25;
+      setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 3 });
+      setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+      p.simulation.materials[wIdx] = { ...waterMat, bulkModulus: 300, maxSpeed: 15 };
+      Object.assign(p.simulation.params, { mpmEdgeSkin: 0.5, mpmWallDrag: 6, mpmSparseFluid: 0.3, mpmXpbdFluidResponse: 0.1 });
+      p.markSimulationDirty();
+      // Niecka z konturu: lewa ściana w dół, dno w prawo, prawa w górę (grunt na zewnątrz, solidSide 2).
+      const outline: [number, number][] = [];
+      for (let y = 2; y > 1e-6; y -= 0.5) outline.push([-4, y]);
+      for (let x = -4; x < 4 - 1e-6; x += 0.5) outline.push([x, 0]);
+      for (let y = 0; y <= 2 + 1e-6; y += 0.5) outline.push([4, y]);
+      const pts = outline.map((q) => mkParticle(q, { isStatic: true, radius: 0.05 }));
+      spawnMesh(p, pts, pts.slice(1).map((_, i) => mkDistance(i, i + 1, 0.5, { isBoundary: true, solidSide: 2 })));
+      const sp = 0.07;
+      const water: S.MpmParticle[] = [];
+      // Na samej linii, w środkach odcinków i bliżej końców; w spoczynku, w dół, w bok i w górę.
+      const vels: [number, number][] = [[0, 0], [0, -1], [1, 0], [0, 1]];
+      [-3.37, -2.1, -0.83, 0.42, 1.69, 2.88].forEach((x, i) => water.push(mkMpmParticle([x, 0], { material: "water", mass: sp * sp, radius: sp / 2, vel: vels[i % vels.length] })));
+      // Tuż nad linią, ślizgające się po niej pod małym kątem (jak woda spływająca po gruncie w mniam).
+      [-3, -1, 1, 3].forEach((x, i) => water.push(mkMpmParticle([x, 0.003], { material: "water", mass: sp * sp, radius: sp / 2, vel: [i % 2 ? -1.5 : 1.5, -0.2] })));
+      // I gęsta woda (bierze prędkość z siatki) wylana na kontur między tymi cząstkami.
+      const dense: S.MpmParticle[] = [];
+      for (let x = -3.5; x <= 3.5; x += sp) for (let y = 0.15; y <= 0.6; y += sp) dense.push(mkMpmParticle([x, y], { material: "water", mass: sp * sp, radius: sp / 2 }));
+      p.spawnMpm([...water, ...dense]);
+      stepN(p, 240, 1 / 60);
+      // W rogu przy ściance kilka cząstek krąży: spływa po ściance do linii, a wypchnięcie z gruntu
+      // podnosi je na odległość kontaktu. Zdjęcie w jednej chwili łapie je w drodze — liczy się, że
+      // żadna nie STOI na linii.
+      const total = water.length + dense.length;
+      const samples: Set<number>[] = [];
+      for (let k = 0; k < 8; k++) {
+        stepN(p, 15, 1 / 60);
+        const all = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+        assertFinite(all, "5.46");
+        assert(all.length === total, `MPM zginęło: ${all.length} z ${total}`);
+        const under = all.filter((q) => q.pos[1] <= -0.02).length;
+        assert(under === 0, `woda pod konturem: ${under} z ${all.length}`);
+        const on = new Set(all.map((q, i) => ({ q, i })).filter(({ q }) => Math.abs(q.pos[1]) < 0.02).map(({ i }) => i));
+        samples.push(on);
+      }
+      const counts = samples.map((on) => on.size);
+      const stuck = [...samples[0]!].filter((i) => samples.every((on) => on.has(i)));
+      const singles = stuck.filter((i) => i < water.length);
+      assert(stuck.length === 0, `cząstki stoją na linii konturu przez 120 kroków: ${stuck.length} (w tym pojedynczych ${singles.length}), na linii w próbkach: ${counts.join(" ")}`);
+      assert(Math.max(...counts) <= total * 0.02, `za dużo wody na linii konturu: ${counts.join(" ")} z ${total}`);
+    } finally {
+      p.mpmCellSize = 0.5;
+      p.simulation.materials[wIdx] = waterMat;
+      Object.assign(p.simulation.params, params);
+      p.markSimulationDirty();
+    }
+  }),
+
+  test("5.47 woda w płytkim dołku konturu nie zbiega się w jeden punkt", async (p) => {
+    // W mniam ~2/3 wody stało w kilkudziesięciu punktach po kilkaset cząstek: wypchnięcie na odległość
+    // kontaktu z najbliższej krawędzi w dołku \/ rzucało cząstkę raz na jedną, raz na drugą ściankę
+    // i zbiegało do jednego punktu w odległości kontaktu od obu. Cząstek w tym samym miejscu siatka
+    // już nie rozdzieli (ta sama prędkość z G2P), a szumu Browna mniam nie ma.
+    const wIdx = (() => {
+      const v = new DataView(new ArrayBuffer(1));
+      S.serializeMpmType("water", v, 0);
+      return v.getUint8(0);
+    })();
+    const waterMat = p.simulation.materials[wIdx]!;
+    const params = { ...p.simulation.params };
+    try {
+      p.mpmCellSize = 0.25;
+      setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 3 });
+      setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+      p.simulation.materials[wIdx] = { ...waterMat, bulkModulus: 300, maxSpeed: 15 };
+      Object.assign(p.simulation.params, { mpmEdgeSkin: 0.5, mpmWallDrag: 6, mpmSparseFluid: 0.3, mpmXpbdFluidResponse: 0.1, mpmFluidJitter: 0 });
+      p.markSimulationDirty();
+      // Niecka z płytkim dołkiem na dnie jak w zapisie z mniam (spadek 0.09 i wznios 0.21 na wu).
+      const outline: [number, number][] = [];
+      for (let y = 1.5; y > 0.35; y -= 0.5) outline.push([-2.5, y]);
+      for (let x = -2.5; x < 2.5 + 1e-6; x += 0.25) outline.push([x, x < 0 ? -0.09 * x : 0.21 * x]);
+      for (let y = 0.8; y <= 1.5 + 1e-6; y += 0.5) outline.push([2.5, y]);
+      const pts = outline.map((q) => mkParticle(q, { isStatic: true, radius: 0.05 }));
+      spawnMesh(p, pts, pts.slice(1).map((_, i) => mkDistance(i, i + 1, 0.25, { isBoundary: true, solidSide: 2 })));
+      const sp = 0.07;
+      const water: S.MpmParticle[] = [];
+      for (let x = -2.2; x <= 2.2; x += sp) for (let y = 0.6; y <= 0.68; y += sp) water.push(mkMpmParticle([x, y], { material: "water", mass: sp * sp, radius: sp / 2 }));
+      // I pojedyncze krople (balistyczne), które spadną na zbocza i do dołka same.
+      for (const x of [-1.6, -1.1, -0.6, -0.35, -0.2, 0.15, 0.3, 0.5, 0.9, 1.4]) water.push(mkMpmParticle([x, 1.1 + 0.05 * x], { material: "water", mass: sp * sp, radius: sp / 2 }));
+      p.spawnMpm(water);
+      stepN(p, 600, 1 / 60);
+      const all = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+      assertFinite(all, "5.47");
+      assert(all.length === water.length, `MPM zginęło: ${all.length} z ${water.length}`);
+      const at = new Map<string, number>();
+      for (const q of all) {
+        const k = `${Math.round(q.pos[0] / 1e-3)},${Math.round(q.pos[1] / 1e-3)}`;
+        at.set(k, (at.get(k) ?? 0) + 1);
+      }
+      const stacked = [...at.values()].filter((n) => n > 1).reduce((a, n) => a + n, 0);
+      const worst = Math.max(...at.values());
+      assert(stacked <= all.length * 0.02 && worst <= 2, `cząstki w tym samym miejscu (1e-3 wu): ${stacked} z ${all.length}, najwięcej w jednym punkcie ${worst}`);
+    } finally {
+      p.mpmCellSize = 0.5;
+      p.simulation.materials[wIdx] = waterMat;
+      Object.assign(p.simulation.params, params);
+      p.markSimulationDirty();
+    }
+  }),
+
 
 
 

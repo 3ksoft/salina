@@ -138,7 +138,12 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                     let crossing_fraction = clamp(abs(old_edge_cross) / abs(old_edge_cross - edge_cross), 0.0, 1.0);
                     let crossing_edge_t = dot(path_start + path * crossing_fraction - a, ab) / ab_len_sq;
                     let t_margin = 1e-3 / sqrt(ab_len_sq);
-                    if (crossing_edge_t >= -t_margin && crossing_edge_t <= 1.0 + t_margin && crossing_fraction < hit_fraction) {
+                    // Start bliżej linii terenu niż cofnięcie (pół promienia): cofnięcie stawiało cząstkę
+                    // z powrotem na starcie, siatka znów pchała ją lekko w dół — stała na linii na zawsze
+                    // (test 5.46). Taką bierze wypchnięcie z gruntu niżej, na odległość kontaktu.
+                    let touching = dc.solidSide != 0u && invMassOfParticle(particleA) == 0.0 && invMassOfParticle(particleB) == 0.0
+                        && crossing_fraction * length(path) <= 0.5 * mpmRadius;
+                    if (!touching && crossing_edge_t >= -t_margin && crossing_edge_t <= 1.0 + t_margin && crossing_fraction < hit_fraction) {
                         // Normalna po stronie, z której cząstka nadleciała.
                         let side = select(-1.0, 1.0, old_edge_cross >= 0.0);
                         hit_fraction = crossing_fraction;
@@ -198,8 +203,13 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // W środku nieruchomej bryły (a CCD w tym substepie nie złapało przejścia): tuż nad brzeg,
     // bez prędkości w głąb. Cząstka, która przeszła brzeg w tym substepie, wraca przez CCD niżej.
-    if (solid_found && hit_fraction > 1.0 && dot(pt.pos - solid_q, solid_out) < 0.0) {
-        pt.pos = solid_q + solid_out * solid_r;
+    // Tylko w środku: rzut na odległość kontaktu także nad brzegiem zbiegał w dołku \/ (raz jedna,
+    // raz druga ścianka) całą wodę do jednego punktu, której siatka już nie rozdzieli (test 5.47).
+    // Przesunięcie wzdłuż normalnej, nie na punkt krawędzi: przy wierzchołku punkt jest wspólny
+    // i wszystkie cząstki lądowały w tym samym miejscu.
+    let solid_side = dot(pt.pos - solid_q, solid_out);
+    if (solid_found && hit_fraction > 1.0 && solid_side < 0.0) {
+        pt.pos += solid_out * (solid_r - solid_side);
         let vn = dot(pt.vel, solid_out);
         if (vn < 0.0) { pt.vel -= solid_out * vn; }
     }

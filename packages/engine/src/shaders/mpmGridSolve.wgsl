@@ -118,6 +118,17 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // Dynamic XPBD boundaries join the same query. The existing midpoint hash keeps
     // this local; the generous 5x5 scan also covers long/coarse boundary segments.
+    // Osobno najbliższa NIERUCHOMA krawędź ze stroną (teren): po pętli węzeł po stronie gruntu
+    // dostaje normalną na zewnątrz (jak wypchnięcie cząstek w solveMpmXpbdCollisions).
+    var solid_len = 1e9;
+    var solid_excess = 1e9;
+    var solid_inside = false;
+    var solid_n = vec2<f32>(0.0);
+    var solid_r = 0.0;
+    var solid_a = 0u;
+    var solid_b = 0u;
+    var solid_t = 0.0;
+    var solid_group = 0u;
     let boundary_cell = getCellIDClamp(grid_pos);
     for (var dy_c = -2; dy_c <= 2; dy_c++) {
         for (var dx_c = -2; dx_c <= 2; dx_c++) {
@@ -153,6 +164,25 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
                 // XPBD particle radius. One grid cell keeps the centre-side stencil
                 // constrained while CCD still handles a true one-step crossing.
                 let edge_dist = delta_len - edge_radius - simulation.params.mpmEdgeSkin * state.mpm_dx;
+                if (edge.solidSide != 0u && invMassOfParticle(pa) == 0.0 && invMassOfParticle(pb) == 0.0) {
+                    // Remis odległości (wspólny wierzchołek) rozstrzyga krawędź, na którą węzeł rzutuje
+                    // bardziej prostopadle — jak w solveMpmXpbdCollisions.
+                    let t_raw = dot(grid_pos - pa.pos, ab) / ab_len_sq;
+                    let excess = max(max(-t_raw, t_raw - 1.0), 0.0) * sqrt(ab_len_sq);
+                    if (delta_len < solid_len - 1e-5 || (delta_len <= solid_len + 1e-5 && excess < solid_excess)) {
+                        let n_left = vec2<f32>(-ab.y, ab.x) * inverseSqrt(ab_len_sq);
+                        // Zewnątrz po prawej krawędzi, gdy bryła po lewej (solidSide 1), i odwrotnie.
+                        solid_n = select(n_left, -n_left, edge.solidSide == 1u);
+                        solid_len = delta_len;
+                        solid_excess = excess;
+                        solid_inside = dot(grid_pos - pa.pos, solid_n) < 0.0;
+                        solid_r = edge_radius;
+                        solid_a = idx_a;
+                        solid_b = idx_b;
+                        solid_t = edge_t;
+                        solid_group = pa.collisionGroupId;
+                    }
+                }
                 if (edge_dist < minD) {
                     minD = edge_dist;
                     // Exactly on an edge there is no radial direction. Boundary rings
@@ -176,6 +206,22 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
                     boundary_group = pa.collisionGroupId;
                 }
             }
+        }
+    }
+    // Węzeł w gruncie: normalna NA ZEWNĄTRZ i odległość ujemna. Dwustronny warunek (normalna od linii
+    // krawędzi) zabierał tu ruch w górę — węzły pod linią i nad nią trzymały gęstą wodę, która
+    // dotknęła konturu, dokładnie na linii (w mniam ~60% wody przy gruncie; test 5.46).
+    if (solid_inside) {
+        let d_in = -solid_len - solid_r - simulation.params.mpmEdgeSkin * state.mpm_dx;
+        if (d_in < minD) {
+            minD = d_in;
+            bestN = solid_n;
+            boundary_vel = vec2<f32>(0.0);
+            boundary_idx_a = solid_a;
+            boundary_idx_b = solid_b;
+            boundary_t = solid_t;
+            boundary_is_xpbd = true;
+            boundary_group = solid_group;
         }
     }
 
