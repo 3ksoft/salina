@@ -96,8 +96,9 @@ fn solveColliderCorners(pA: Particle, pB: Particle, idxA: u32, idxB: u32, wA: f3
     if (ab_len_sq <= 1e-8) { return; }
     let thickMax = max(pA.radius, pB.radius);
     for (var k = 0u; k < count; k++) {
-        let c = simulation.colliders[k];
-        if (c.enabled == 0u || c.oneWay != 0u || c.passXpbd != 0u) { continue; }
+        let c0 = simulation.colliders[k];
+        if (c0.enabled == 0u || c0.oneWay != 0u || c0.passXpbd != 0u) { continue; }
+        let c = colliderPlaced(c0);
         // Szybkie odrzucenie: środek kolidera dalej od odcinka niż jego zasięg.
         let tc = clamp(dot(c.pos - pA.pos, ab) / ab_len_sq, 0.0, 1.0);
         if (length(c.pos - (pA.pos + tc * ab)) > length(c.size.xy) + thickMax) { continue; }

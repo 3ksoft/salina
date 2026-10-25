@@ -339,6 +339,12 @@ export const $ = scope({
     // widzą), MPM zatrzymuje jak zwykła ściana — np. daszek nad ładownią, przez który wpada ładunek,
     // a deszcz nie.
     passXpbd: "boolean = false",
+    // Przypięty do cząstek XPBD (indeks + 1; 0 = nie): środek na środku odcinka między attachA
+    // i attachB (sama attachA, gdy attachB = 0) przesunięty o pos, a prędkość brzegu to ich średnia
+    // z tego podkroku — liczone na GPU, bez opóźnienia odczytu. Z passXpbd: wnętrze bryły-pierścienia
+    // zamknięte dla MPM (woda i żwir, które przeskoczyły obwód, nie zostają w środku).
+    attachA: "u32 = 0",
+    attachB: "u32 = 0",
     friction: "f32 = 0.5",
     // Prędkość powierzchni (wu/s) wzdłuż obrysu, + = zgodnie z zegarem (wierzch w prawo, spód
     // w lewo) — pas taśmociągu. Tarcie i napęd w kontakcie (setGroupTraction) liczą poślizg
@@ -473,6 +479,9 @@ export const $ = scope({
     // Szum Browna płynu: losowy kopniak prędkości ∝ √dt jak mpmGasJitter. W pełnej tafli siatka go
     // uśrednia, a rozbija zbite grudki i kropelki przyklejone do powierzchni. 0 = wyłączone.
     mpmFluidJitter: "f32",
+    // Udział pionu w szumie Browna płynu (1 = kierunek losowy, 0 = tylko w poziomie). Kopniak w pionie
+    // podbijał krople, które spadły na cienką warstwę — rzadka, dziurawa warstwa ubijała się ~10 s.
+    mpmFluidJitterVertical: "f32",
     // Spalanie bez cząstek tlenu: gęstość tlenu w powietrzu, które reakcje dodają tam, gdzie paliwo
     // ma do niego dostęp — gaz poza cieczą i sypkim, ciecz na wierzchu (komórkę wyżej prawie pusto).
     // Zalane wodą albo zasypane żwirem nie płonie. 0 = tlen tylko z cząstek oxygen.
@@ -832,6 +841,7 @@ export const SimulationParamsDefaults = {
   mpmEdgeSkin: 1,
   mpmSparseFluid: 0,
   mpmFluidJitter: 0,
+  mpmFluidJitterVertical: 1,
   mpmAmbientAir: 0,
   mpmBurnRate: 1,
   mpmOilBurnRate: 1,

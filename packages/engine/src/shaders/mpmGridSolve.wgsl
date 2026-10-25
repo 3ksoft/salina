@@ -185,7 +185,7 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     // normalną w górę, a warunek zabiera wyłącznie ruch w dół — woda od dołu przechodzi.
     let collider_count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
     for (var k = 0u; k < collider_count; k++) {
-        let c = simulation.colliders[k];
+        let c = colliderPlaced(simulation.colliders[k]);
         // Kratka (passMpm / passMask) — siatka jej nie widzi; zatrzymane materiały odbija rzut cząstek.
         if (c.enabled == 0u || colliderGridBlind(c)) { continue; }
         var cd = 0.0;
@@ -204,7 +204,7 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
         if (collider_dist < minD) {
             minD = collider_dist;
             bestN = cn;
-            boundary_vel = vec2<f32>(0.0);
+            boundary_vel = colliderVelocity(c, state.dt);
             boundary_is_xpbd = false;
         }
     }

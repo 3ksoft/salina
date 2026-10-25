@@ -69,9 +69,11 @@ fn solveColliders(@builtin(global_invocation_id) id: vec3<u32>) {
     let dropThrough = g != 0u && (xpbd_acc.dropThrough[g >> 5u] & (1u << (g & 31u))) != 0u;
     var moved = false;
     for (var k = 0u; k < count; k++) {
-        let c = simulation.colliders[k];
-        // Odwrotna kratka (passXpbd) zatrzymuje tylko MPM.
-        if (c.enabled == 0u || c.passXpbd != 0u) { continue; }
+        // Odwrotna kratka (passXpbd) zatrzymuje tylko MPM — pomijana, zanim przypięty kolider
+        // przeczyta swoje cząstki.
+        let c0 = simulation.colliders[k];
+        if (c0.enabled == 0u || c0.passXpbd != 0u) { continue; }
+        let c = colliderPlaced(c0);
         var n = vec2<f32>(0.0, 1.0);
         var depth = 0.0;
         if (c.oneWay != 0u) {

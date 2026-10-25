@@ -53,6 +53,8 @@ const collider = (pos: [number, number], hx: number, hy: number, o: Partial<S.Co
   passMpm: false,
   passMask: 0,
   passXpbd: false,
+  attachA: 0,
+  attachB: 0,
   friction: 0.5,
   surfaceSpeed: 0,
   ...o,
@@ -1956,6 +1958,64 @@ export const ALL_TESTS: UnitTest[] = [
     assert(mpm.length === water.length, `MPM zginęło: ${mpm.length} z ${water.length}`);
     assert(below === 0, `woda powinna zostać na płycie: ${below} z ${water.length} pod nią`);
   }),
+
+  test("5.45 kolider przypięty do cząstek (attachA/B) z passXpbd: woda w środku pierścienia wychodzi, bez niego zostaje", async (p) => {
+    // Pierścień (same cząstki obwodu i krawędzie, jak bryły gry) z wodą w środku — tak zostaje woda,
+    // która raz przeskoczyła obwód: kontakt MPM jest tylko przy krawędziach. Koło przypięte do dwóch
+    // przeciwległych cząstek (środek pierścienia, a nie pos = 0,0) wypycha ją; bryła go nie widzi.
+    const n = 12;
+    const R = 0.4;
+    const pr = 0.08;
+    const center: [number, number] = [0.7, 0.25 + R + pr + 0.02];
+    const inner = R - pr - 0.03;
+    const run = async (attached: boolean) => {
+      p.reset();
+      setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 4 });
+      setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+      const pts: S.Particle[] = [];
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2;
+        pts.push(mkParticle([center[0] + Math.cos(a) * R, center[1] + Math.sin(a) * R], { radius: pr }));
+      }
+      const chord = (k: number) => 2 * R * Math.sin((Math.PI * k) / n);
+      const cons: S.Constraint[] = [];
+      for (let i = 0; i < n; i++) cons.push(mkDistance(i, (i + 1) % n, chord(1), { isBoundary: true, solidSide: 1 }));
+      for (let i = 0; i < n / 2; i++) cons.push(mkDistance(i, i + n / 2, 2 * R));
+      for (let i = 0; i < n; i++) cons.push(mkDistance(i, (i + 2) % n, chord(2)));
+      spawnMesh(p, pts, cons);
+      p.setColliders([
+        collider([0, 0], 2.25, 0.25),
+        collider([-2, 2], 0.25, 2),
+        collider([2, 2], 0.25, 2),
+        ...(attached ? [collider([0, 0], inner, inner, { shape: "circle", passXpbd: true, attachA: 1, attachB: n / 2 + 1 })] : []),
+      ]);
+      const sp = 0.07;
+      const water: S.MpmParticle[] = [];
+      for (let x = -inner; x <= inner; x += sp) {
+        for (let y = -inner; y <= inner; y += sp) {
+          if (Math.hypot(x, y) < inner - 0.05) water.push(mkMpmParticle([center[0] + x, center[1] + y], { material: "water", mass: sp * sp, radius: sp / 2 }));
+        }
+      }
+      p.spawnMpm(water);
+      stepN(p, 200);
+      const rb = await p.readParticlesBack();
+      assertFinite(rb, "5.45");
+      const cx = rb.slice(0, n).reduce((s, q) => s + q.pos[0], 0) / n;
+      const cy = rb.slice(0, n).reduce((s, q) => s + q.pos[1], 0) / n;
+      const mpm = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+      assertFinite(mpm, "5.45 MPM");
+      return { total: water.length, left: mpm.length, inside: mpm.filter((q) => Math.hypot(q.pos[0] - cx, q.pos[1] - cy) < R - pr - 0.05).length };
+    };
+    const loose = await run(false);
+    assert(loose.inside > loose.total * 0.3, `bez kolidera woda powinna zostać w środku (dowód, że test coś mierzy): ${loose.inside} z ${loose.total}`);
+    const held = await run(true);
+    assert(held.left === held.total, `MPM zginęło: ${held.left} z ${held.total}`);
+    assert(held.inside === 0, `przypięty kolider powinien wypchnąć wodę ze środka: ${held.inside} z ${held.total} zostało`);
+  }),
+
+
+
+
 
   test("5.41 mpmWallDrag: cienka warstwa wody na zboczu (kontur jak teren) spływa wolniej niż bez oporu", async (p) => {
     // Woda ma friction 0, a Coulomb i tak ledwo hamuje warstwę, która prawie nie naciska — bez oporu

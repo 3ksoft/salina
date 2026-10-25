@@ -293,7 +293,7 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     // (woda ma 0). Półka tylko dla cząstki, która na początku kroku była nad nią.
     let collider_count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
     for (var k = 0u; k < collider_count; k++) {
-        let c = simulation.colliders[k];
+        let c = colliderPlaced(simulation.colliders[k]);
         // Kratka (passMpm / passMask) przepuszcza swoje materiały.
         if (c.enabled == 0u || colliderPassesMpm(c, pt.material)) { continue; }
         var n = vec2<f32>(0.0, 1.0);
@@ -310,19 +310,23 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         if (depth <= 0.0) { continue; }
         pt.pos += n * depth;
-        let vn = dot(pt.vel, n);
+        // Prędkość względem brzegu (przypięty kolider jedzie z bryłą; zwykły stoi).
+        let cv = colliderVelocity(c, state.dt);
+        var rel = pt.vel - cv;
+        let vn = dot(rel, n);
         if (vn < 0.0) {
-            pt.vel -= n * vn;
+            rel -= n * vn;
             let mu = mix(mat.friction, max(mat.friction, 0.15), clamp(pt.solidFraction, 0.0, 1.0)) * c.friction;
-            let vt = length(pt.vel);
-            if (mu > 0.0 && vt > 1e-6) { pt.vel *= max(0.0, 1.0 - mu * -vn / vt); }
+            let vt = length(rel);
+            if (mu > 0.0 && vt > 1e-6) { rel *= max(0.0, 1.0 - mu * -vn / vt); }
         }
         // Opór płynu przy ścianie (jak przy krawędziach).
         let drag = simulation.params.mpmWallDrag * (1.0 - clamp(pt.solidFraction, 0.0, 1.0));
         if (drag > 0.0 && mat.phase == MaterialPhase_fluid) {
-            let vt = pt.vel - dot(pt.vel, n) * n;
-            pt.vel -= vt * (1.0 - exp(-drag * state.dt));
+            let vt = rel - dot(rel, n) * n;
+            rel -= vt * (1.0 - exp(-drag * state.dt));
         }
+        pt.vel = cv + rel;
     }
 
     mpm_particles[p] = pack_mpm_particle(pt);

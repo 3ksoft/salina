@@ -3,6 +3,33 @@ fn getInvMass(i: u32) -> f32 {
     return invMassOfParticle(p);
 }
 
+// Kolider przypięty do cząstek (Collider.attachA/attachB = indeks + 1): środek na środku odcinka
+// między nimi (albo na attachA) przesunięty o pos — pozycja z tego samego podkroku co bryła.
+fn colliderPlaced(c: Collider) -> Collider {
+    if (c.attachA == 0u) { return c; }
+    let last = arrayLength(&particles) - 1u;
+    let a = unpack_particle(particles[min(c.attachA - 1u, last)]).pos;
+    var b = a;
+    if (c.attachB != 0u) { b = unpack_particle(particles[min(c.attachB - 1u, last)]).pos; }
+    var o = c;
+    o.pos = (a + b) * 0.5 + c.pos;
+    return o;
+}
+
+// Prędkość brzegu kolidera: przypiętego — średnia jego cząstek w tym podkroku (jak brzeg krawędzi
+// XPBD w siatce MPM), zwykłego — zero.
+fn colliderVelocity(c: Collider, dt: f32) -> vec2<f32> {
+    if (c.attachA == 0u) { return vec2<f32>(0.0); }
+    let last = arrayLength(&particles) - 1u;
+    let pa = unpack_particle(particles[min(c.attachA - 1u, last)]);
+    var v = (pa.pos - pa.prevPos) / max(dt, 1e-6);
+    if (c.attachB != 0u) {
+        let pb = unpack_particle(particles[min(c.attachB - 1u, last)]);
+        v = (v + (pb.pos - pb.prevPos) / max(dt, 1e-6)) * 0.5;
+    }
+    return v;
+}
+
 // === Warianty STRUKTURALNE (2026-07-21): hot-shadery rozpakowują cząstkę RAZ i liczą
 // z lokalnej kopii. Stare gettery po indeksie robiły pełny unpack per wywołanie
 // (solveConstraints: do ~10 unpacków na wątek) — koszt ALU/bandwidth + register pressure
