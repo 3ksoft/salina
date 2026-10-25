@@ -14,6 +14,16 @@ Numeracja (semver, przed 1.0):
 Salina zależy od `@sandblaster/core` (`../sandblaster`, `link:`) — każde wydanie zapisuje, z jakim
 commitem sandblastera było sprawdzone.
 
+## Niewydane
+
+- Nowy pakiet `@salina/kit` (bez zależności od fizyki): wejście kilku graczy (pady w układzie
+  „standard", klawiatura z osobnym układem na gracza, mysz), mapa akcji z warstwami (ważniejsza
+  przesłania źródła słabszej), przyciski, spusty i osie, zbocza bez gubienia tapnięć między odczytami;
+  przypisania z nadpisaniami gracza w localStorage i wykrywaniem konfliktów (pod rebind). Rodzina pada
+  z `Gamepad.id`, napisy i kolory przycisków (Xbox, PlayStation, Switch, nieznany), nazwy klawiszy
+  w układzie gracza (Keyboard API). Ekran sterowania: rysunek pada w SVG z opisami z przypisań albo
+  lista klawiszy, strony według kontekstu gry.
+
 ## 0.1.0 — 2026-10-25
 
 Pierwsza wersjonowana wersja. Sprawdzona z sandblasterem `d9a03a7`.
