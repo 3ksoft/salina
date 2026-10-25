@@ -30,6 +30,10 @@ commitem sandblastera było sprawdzone.
   pomiń), Barks (dymki w rogu, znikają po czasie czytania, czekają w pauzie), Checklist (lista zadań),
   style tekstu (kit-shout, kit-aside, kit-thing) i fillTokens ({akcja} → ikona przycisku). promptGlyph
   dla całej osi: gałka na padzie, klawisze kierunków na klawiaturze.
+- Renderer.setOffscreen({ width, height }) i `output`: render do własnej tekstury zamiast na kanwę
+  (null — z powrotem na kanwę); rozmiar, proporcje kamery, pole płynów i canvasToWorld idą wtedy
+  z tekstury. Gra może złożyć kilka widoków i warstw na jednej kanwie — każda kanwa WebGPU
+  odświeżana w klatce kosztuje w Chromium stałe ~3 ms głównego wątku procesu GPU. Test 12.1.
 
 ## 0.1.0 — 2026-10-25
 

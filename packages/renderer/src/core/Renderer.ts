@@ -94,6 +94,10 @@ export class Renderer {
   private fields!: Record<FieldTextureName, TextureResource>;
   private fieldViews!: Record<FieldTextureName, GPUTextureView>;
 
+  /** Cel renderu zamiast kanwy (setOffscreen) i jego widok. */
+  private offscreen: GPUTexture | null = null;
+  private offscreenView: GPUTextureView | null = null;
+
   private shapeBuffer!: GPUBuffer;
   private shapeCapacity = 0;
   private shapeCount = 0;
@@ -159,25 +163,58 @@ export class Renderer {
     this.updateCamera(this.cameraPos, this.cameraZoom);
   }
 
+  /** Rozmiar celu renderu w pikselach: tekstura z setOffscreen albo kanwa. */
+  get width(): number {
+    return this.offscreen?.width ?? this.canvas.width;
+  }
+  get height(): number {
+    return this.offscreen?.height ?? this.canvas.height;
+  }
+
+  /** Render do własnej tekstury width×height zamiast do kanwy; null — z powrotem na kanwę. Gra
+   * składa wtedy obraz sama (`output`), np. kilka widoków i warstw na jednej kanwie: każda kanwa
+   * WebGPU odświeżana w klatce to w Chromium stały koszt wystawienia jej w procesie GPU (~3 ms
+   * głównego wątku, niezależnie od rozmiaru). Tekstura: CANVAS_FORMAT, premultiplied alpha. */
+  setOffscreen(size: { width: number; height: number } | null) {
+    const width = size ? Math.max(1, Math.floor(size.width)) : 0;
+    const height = size ? Math.max(1, Math.floor(size.height)) : 0;
+    if (this.offscreen && this.offscreen.width === width && this.offscreen.height === height) return;
+    this.offscreen?.destroy();
+    this.offscreen = size
+      ? this.device.createTexture({
+          label: "renderer_offscreen",
+          size: [width, height],
+          format: this.format,
+          usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC,
+        })
+      : null;
+    this.offscreenView = this.offscreen?.createView() ?? null;
+  }
+
+  /** Obraz z ostatniego render() w trybie setOffscreen (null — renderujemy na kanwę). */
+  get output(): GPUTexture | null {
+    return this.offscreen;
+  }
+
   updateCamera(pos: Float32Array, zoom: number) {
     this.cameraPos.set(pos);
     this.cameraZoom = zoom;
-    const aspect = this.canvas.width / this.canvas.height;
+    const aspect = this.width / this.height;
     const h = 50 / zoom;
     const w = h * aspect;
     const vp = mat4.ortho(pos[0] - w, pos[0] + w, pos[1] - h, pos[1] + h, -1, 1);
     this.currentVp.set(vp as Float32Array);
-    this.viewportWidth = this.canvas.width;
-    this.viewportHeight = this.canvas.height;
+    this.viewportWidth = this.width;
+    this.viewportHeight = this.height;
     this.writeRenderParams();
   }
 
   canvasToWorld(cx: number, cy: number): [number, number] {
-    const aspect = this.canvas.width / this.canvas.height;
+    const aspect = this.width / this.height;
     const h = 50 / this.cameraZoom;
     const w = h * aspect;
-    const wx = this.cameraPos[0] + (cx / this.canvas.width - 0.5) * 2 * w;
-    const wy = this.cameraPos[1] + (0.5 - cy / this.canvas.height) * 2 * h;
+    const wx = this.cameraPos[0] + (cx / this.width - 0.5) * 2 * w;
+    const wy = this.cameraPos[1] + (0.5 - cy / this.height) * 2 * h;
     return [wx, wy];
   }
 
@@ -343,7 +380,7 @@ export class Renderer {
           [this.currentVp[8]!, this.currentVp[9]!, this.currentVp[10]!, this.currentVp[11]!],
           [this.currentVp[12]!, this.currentVp[13]!, this.currentVp[14]!, this.currentVp[15]!],
         ],
-        viewport: [this.canvas.width, this.canvas.height],
+        viewport: [this.width, this.height],
         overlayMode: this.overlayMode,
         minVal: this.minOverlayVal,
         maxVal: this.maxOverlayVal,
@@ -365,8 +402,8 @@ export class Renderer {
   // je w rozmiarze 1×1 (rozdzielczość to fakt runtime'owy), więc pierwszy resize jest
   // obowiązkowy — stąd wywołanie w init().
   private ensureFluidTarget() {
-    const width = Math.max(1, this.canvas.width >> 1);
-    const height = Math.max(1, this.canvas.height >> 1);
+    const width = Math.max(1, this.width >> 1);
+    const height = Math.max(1, this.height >> 1);
     const current = this.fields.fluidSplat.gpu;
     if (this.fieldViews && current.width === width && current.height === height) return;
     for (const name of FIELD_TEXTURES) this.fields[name].resize({ width, height });
@@ -388,14 +425,14 @@ export class Renderer {
   render() {
     if (!this.context)
       throw new Error("Could not get wbgpu context. Does your browser support WebGPU?");
-    if (this.viewportWidth !== this.canvas.width || this.viewportHeight !== this.canvas.height) {
+    if (this.viewportWidth !== this.width || this.viewportHeight !== this.height) {
       this.updateCamera(this.cameraPos, this.cameraZoom);
     }
     // Płyny MPM przez metaballs tylko w widoku domyślnym — overlaye pokazują surowe cząstki.
     const wantFluid = this.overlayMode === 0 && this.physics.mpmParticleCount > 0;
     if (wantFluid) this.ensureFluidTarget();
     this.fluidFieldFresh = wantFluid;
-    const view = this.context.getCurrentTexture().createView();
+    const view = this.offscreenView ?? this.context.getCurrentTexture().createView();
     const clear = THEME_CLEAR_COLORS[this.theme] || THEME_CLEAR_COLORS.dark;
 
     this.engine.submit((encoder) => {
