@@ -34,6 +34,13 @@ commitem sandblastera było sprawdzone.
   (null — z powrotem na kanwę); rozmiar, proporcje kamery, pole płynów i canvasToWorld idą wtedy
   z tekstury. Gra może złożyć kilka widoków i warstw na jednej kanwie — każda kanwa WebGPU
   odświeżana w klatce kosztuje w Chromium stałe ~3 ms głównego wątku procesu GPU. Test 12.1.
+- Kit, wejście: pad gracza w slocie — stały numer, „auto" (ostatnio używany wolny) albo żaden,
+  sloty zmienne w trakcie gry; padPressed / keyPressed / connectedPads (dołączanie wolnym
+  urządzeniem); kółko myszy spowolnione (wheelStep px na krok, wheelGap ms między krokami).
+- Kit, UI: karta postaci przewija strony (←→, tabPrev / tabNext), zamyka „close" albo potwierdzenie
+  na ostatniej; Barks.note (komunikat bez postaci), dymki i lista zadań w prawym albo lewym rogu,
+  portret na tle dymka; skala przez zmienne CSS --kit-scale (stos ekranów) i --kit-note-scale
+  (dymki, lista zadań); ikony myszy jako klawisz z napisem (LMB, RMB) i przed klawiszami.
 
 ## 0.1.0 — 2026-10-25
 

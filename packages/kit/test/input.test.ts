@@ -302,3 +302,61 @@ describe("Bindings", () => {
     expect(b.conflicts({ action: "uiUp" }, 0, "KeyW")).toEqual([]);
   });
 });
+
+describe("przydział padów", () => {
+  test("stały numer, auto — ostatnio używany wolny, null — żaden", () => {
+    pads = [mkPad(0), mkPad(1)];
+    const [p1, p2] = input.players as [typeof input.players[0], typeof input.players[0]];
+    p1.slot.pad = "auto";
+    p2.slot.pad = null;
+    input.poll();
+    expect(p1.pad?.index).toBe(0);
+    expect(p2.pad).toBeNull();
+    // P1 sięga po drugi pad — auto idzie za nim.
+    press(pads[1]!, 0);
+    input.poll();
+    expect(p1.pad?.index).toBe(1);
+    expect(p1.pressed("jump")).toBe(true);
+    // P2 dostaje pad 1 na stałe — P1 (auto) bierze to, co zostało.
+    p2.slot.pad = 1;
+    press(pads[1]!, 0, 0);
+    input.poll();
+    expect(p2.pad?.index).toBe(1);
+    expect(p1.pad?.index).toBe(0);
+  });
+
+  test("wciśnięcie na padzie bez gracza i klawisz poza mapą akcji", () => {
+    pads = [mkPad(0), mkPad(1)];
+    input.players[0]!.slot.pad = 0;
+    input.players[1]!.slot.pad = null;
+    press(pads[1]!, 9);
+    key("keydown", "Enter");
+    input.poll();
+    expect(input.padPressed(1, "Start")).toBe(true);
+    expect(input.padPressed(0, "Start")).toBe(false);
+    expect(input.keyPressed("Enter")).toBe(true);
+    input.poll();
+    expect(input.padPressed(1, "Start")).toBe(false);
+    expect(input.keyPressed("Enter")).toBe(false);
+    expect(input.connectedPads().map((p) => p.index)).toEqual([0, 1]);
+  });
+});
+
+describe("kółko myszy", () => {
+  test("krok dopiero po wheelStep px i nie częściej niż co wheelGap ms", () => {
+    const p = input.players[0]!;
+    p.layers = ["cycling", "play"];
+    const wheel = (deltaY: number) => target.dispatchEvent(Object.assign(new Event("wheel"), { deltaY, deltaMode: 0 }));
+    wheel(40);
+    wheel(40);
+    input.poll();
+    expect(p.pressed("cycleNext")).toBe(false);
+    wheel(40);
+    input.poll();
+    expect(p.pressed("cycleNext")).toBe(true);
+    // Zaraz potem — w odstępie: nic.
+    wheel(150);
+    input.poll();
+    expect(p.pressed("cycleNext")).toBe(false);
+  });
+});

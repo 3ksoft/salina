@@ -24,6 +24,7 @@ export {
   keyGlyph,
   keyText,
   loadKeyboardLayout,
+  MOUSE_SHORT,
   MOUSE_TEXT,
   mouseGlyph,
   PAD_GLYPHS,

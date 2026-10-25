@@ -5,7 +5,8 @@
 import type { PlayerInput } from "../input/input";
 import { ControlsView } from "../controls/controlsView";
 
-export type UiNav = "up" | "down" | "left" | "right" | "confirm" | "back" | "alt" | "tabPrev" | "tabNext";
+/** Zdarzenia nawigacji; `close` i `skip` — tylko dla ekranów, które je obsługują (karta postaci). */
+export type UiNav = "up" | "down" | "left" | "right" | "confirm" | "back" | "alt" | "tabPrev" | "tabNext" | "close" | "skip";
 
 export interface Screen {
   readonly el: HTMLElement;
@@ -80,7 +81,8 @@ export class ScreenStack {
     const top = this.top;
     this.el.classList.toggle("open", !!top);
     if (!top) return this.panel.replaceChildren();
-    this.panel.style.width = `min(${top.width ?? 440}px, calc(100vw - 32px))`;
+    // Szerokość przed skalą (--kit-scale) — po przeskalowaniu panel dalej mieści się w oknie.
+    this.panel.style.width = `min(${top.width ?? 440}px, calc((100vw - 32px) / var(--kit-scale, 1)))`;
     this.panel.replaceChildren(top.el);
     top.shown?.();
     top.render();
@@ -274,7 +276,7 @@ export function installScreenStyles(doc: Document = document) {
 .kit-stack { position: fixed; inset: 0; z-index: 30; display: none; align-items: center; justify-content: center;
   background: var(--kit-dim, rgba(10, 8, 16, 0.5)); backdrop-filter: blur(3px); }
 .kit-stack.open { display: flex; }
-.kit-panel { max-height: calc(100vh - 48px); overflow-y: auto; border-radius: 16px; background: var(--kit-bg, rgba(20, 16, 30, 0.94));
+.kit-panel { max-height: calc((100vh - 48px) / var(--kit-scale, 1)); transform: scale(var(--kit-scale, 1)); overflow-y: auto; border-radius: 16px; background: var(--kit-bg, rgba(20, 16, 30, 0.94));
   box-shadow: 0 14px 50px rgba(0,0,0,0.45); color: var(--kit-fg, #f4eef8); }
 .kit-menu { padding: 14px 10px 10px; font-size: 15px; line-height: 1.4; user-select: none; }
 .kit-menu-title { padding: 0 12px 6px; font-size: 20px; font-weight: 700; letter-spacing: 0.02em; }

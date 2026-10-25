@@ -113,6 +113,15 @@ export const MOUSE_TEXT: Record<MouseSource, string> = {
   WheelDown: "Wheel down",
 };
 
+/** Krótki napis na klawiszu myszy (obok ikonki). */
+export const MOUSE_SHORT: Record<MouseSource, string> = {
+  MouseLeft: "LMB",
+  MouseMiddle: "MMB",
+  MouseRight: "RMB",
+  WheelUp: "Wheel",
+  WheelDown: "Wheel",
+};
+
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** Ikona przycisku pada jako HTML (klasa kit-pad, kolor przycisku twarzy w stylu). */
@@ -127,7 +136,7 @@ export function keyGlyph(code: string): string {
   return `<span class="kit-key">${esc(keyText(code))}</span>`;
 }
 
-/** Mysz jako HTML: mała ikona z zaznaczonym przyciskiem albo kółkiem. */
+/** Mysz jako HTML: klawisz z ikonką (zaznaczony przycisk albo kółko) i krótkim napisem („LMB"). */
 export function mouseGlyph(src: MouseSource): string {
   const hl = (on: boolean) => (on ? "var(--kit-accent, #ffd36b)" : "none");
   const wheel = src === "WheelUp" || src === "WheelDown" || src === "MouseMiddle";
@@ -136,7 +145,7 @@ export function mouseGlyph(src: MouseSource): string {
     `<svg viewBox="0 0 16 22" width="11" height="15" aria-hidden="true"><rect x="1" y="1" width="14" height="20" rx="7" fill="none" stroke="currentColor" stroke-width="1.5"/>` +
     `<path d="M1.75 9V8a6.25 6.25 0 0 1 5.5-6.2V9z" fill="${hl(src === "MouseLeft")}"/><path d="M14.25 9V8a6.25 6.25 0 0 0-5.5-6.2V9z" fill="${hl(src === "MouseRight")}"/>` +
     `<line x1="1" y1="9" x2="15" y2="9" stroke="currentColor" stroke-width="1.2"/><rect x="6.6" y="3.5" width="2.8" height="4" rx="1.4" fill="${wheel ? "var(--kit-accent, #ffd36b)" : "currentColor"}"/></svg>`;
-  return `<span class="kit-mouse" title="${esc(MOUSE_TEXT[src])}">${svg}${arrow}</span>`;
+  return `<span class="kit-key kit-mouse" title="${esc(MOUSE_TEXT[src])}">${svg}${esc(MOUSE_SHORT[src])}${arrow}</span>`;
 }
 
 /** Ikony przypisań na danym urządzeniu (pierwsze `max`), np. do podpowiedzi „[A] Launch". */
@@ -144,8 +153,9 @@ export function bindGlyphs(b: Binds, device: { pad: PadFamily } | { keyboard: nu
   const out: string[] = [];
   if ("pad" in device) for (const s of b.pad ?? []) out.push(padGlyph(s, device.pad));
   else {
-    for (const c of b.keys?.[device.keyboard] ?? []) out.push(keyGlyph(c));
+    // Gracz z myszą: najpierw jej przycisk (LMB zamiast J), potem klawisze.
     if (device.mouse) for (const m of b.mouse ?? []) out.push(mouseGlyph(m));
+    for (const c of b.keys?.[device.keyboard] ?? []) out.push(keyGlyph(c));
   }
   return out.slice(0, max).join(" ");
 }
@@ -184,7 +194,8 @@ export function installGlyphStyles(doc: Document = document) {
 .kit-pad.face { border-radius: 50%; padding: 0; width: 1.6em; color: var(--kit-face, var(--kit-fg, #f4eef8));
   background: rgba(0,0,0,0.35); box-shadow: inset 0 0 0 0.12em var(--kit-face, rgba(255,255,255,0.35)); }
 .kit-pad.trigger { border-radius: 0.6em 0.6em 0.3em 0.3em; }
-.kit-mouse { display: inline-flex; align-items: center; gap: 1px; vertical-align: -0.2em; color: var(--kit-fg, #f4eef8); }
+.kit-key.kit-mouse { gap: 0.25em; }
+.kit-key.kit-mouse svg { width: 0.75em; height: 1em; flex: none; }
 `;
   doc.head.appendChild(style);
 }

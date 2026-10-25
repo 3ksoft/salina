@@ -1,4 +1,5 @@
-// Postacie mówią do graczy: karta (CardScreen — na stosie ekranów, gra stoi, A dalej, Y pomija),
+// Postacie mówią do graczy: karta (CardScreen — na stosie ekranów, gra stoi, strony ←→, zamyka
+// `close` albo potwierdzenie na ostatniej, `skip` pomija),
 // dymek (Barks — w rogu, gra leci, znika sam) i lista zadań (Checklist — odhaczana przez grę).
 // Treść to krótkie fragmenty HTML z gotowymi stylami tekstu (TEXT_CSS: kit-shout, kit-aside, kit-thing)
 // i znacznikami {akcja} albo {akcja|zapasowa} — fillTokens wstawia w nie ikony przycisków gracza.
@@ -19,8 +20,10 @@ export function readTime(html: string, min = 3, max = 9): number {
   return Math.min(max, Math.max(min, 1.5 + chars / 18));
 }
 
-/** Karta postaci na stosie ekranów (gra w tym czasie stoi): kilka stron, potwierdź — dalej, alt —
- * pomiń (gdy `onSkip`). Ostatnia strona zamyka (`onDone`). */
+/** Karta postaci na stosie ekranów (gra w tym czasie stoi): kilka stron — ←→ / tabPrev tabNext
+ * przewija, `close` zamyka od razu (`onDone`), `skip` pomija (gdy `onSkip`), potwierdź — dalej, na
+ * ostatniej zamyka. Gra, która nie chce zamykania przypadkiem (A to skok), po prostu nie wysyła
+ * potwierdzenia. */
 export class CardScreen implements Screen {
   readonly el: HTMLDivElement;
   width = 640;
@@ -35,7 +38,7 @@ export class CardScreen implements Screen {
       pages: readonly string[];
       fill?: (html: string) => string;
       /** Podpowiedź pod kartą: dalej / pomiń (HTML od gry, np. z ikonami). */
-      hint?: (last: boolean) => string;
+      hint?: (state: { page: number; pages: number; last: boolean }) => string;
       onDone: () => void;
       onSkip?: () => void;
     },
@@ -53,11 +56,25 @@ export class CardScreen implements Screen {
     this.page = 0;
   }
 
+  /** Na ostatniej stronie (gra może dopiero wtedy przyjąć zamknięcie). */
+  get last(): boolean {
+    return this.page >= this.opts.pages.length - 1;
+  }
+
   nav(n: UiNav): boolean {
-    if (n === "confirm" || n === "back" || n === "right" || n === "tabNext") this.next();
-    else if (n === "alt" && this.opts.onSkip) this.opts.onSkip();
-    else return n !== "left" && n !== "up" && n !== "down";
+    if (n === "left" || n === "tabPrev") this.turn(-1);
+    else if (n === "right" || n === "tabNext") this.turn(1);
+    else if (n === "confirm") this.next();
+    else if (n === "close") this.opts.onDone();
+    else if (n === "skip" && this.opts.onSkip) this.opts.onSkip();
+    else return false;
     return true;
+  }
+
+  /** Strona w tył / w przód (bez zawijania; zamyka tylko `close` albo potwierdzenie). */
+  private turn(d: number) {
+    this.page = Math.min(this.opts.pages.length - 1, Math.max(0, this.page + d));
+    this.render();
   }
 
   private next() {
@@ -77,7 +94,7 @@ export class CardScreen implements Screen {
       `<div class="kit-card-who"><b>${o.speaker.name}</b>${o.speaker.role ? `<span>${o.speaker.role}</span>` : ""}</div>` +
       (o.title ? `<div class="kit-card-title">${o.title}</div>` : "") +
       `<div class="kit-card-text kit-say">${fill(o.pages[this.page] ?? "")}</div>` +
-      `<div class="kit-card-foot">${dots}<span class="kit-card-hint">${o.hint ? o.hint(last) : ""}</span></div>` +
+      `<div class="kit-card-foot">${dots}<span class="kit-card-hint">${o.hint ? o.hint({ page: this.page, pages: o.pages.length, last }) : ""}</span></div>` +
       `</div>`;
     if (html === this.shownHtml) return;
     this.shownHtml = html;
@@ -93,27 +110,38 @@ export class Barks {
   readonly el: HTMLDivElement;
   private list: Bark[] = [];
 
+  /** `side` — róg ekranu (dół lewy albo prawy). Skala: zmienna CSS --kit-note-scale. */
   constructor(
     parent: HTMLElement = document.body,
     private max = 3,
+    side: "left" | "right" = "left",
   ) {
     installTalkStyles();
     this.el = document.createElement("div");
-    this.el.className = "kit-barks";
+    this.el.className = `kit-barks ${side}`;
     parent.appendChild(this.el);
   }
 
+  /** Notatka bez postaci (komunikat systemowy: zapisano, dołączył gracz…) — ten sam róg i czas. */
+  note(html: string, seconds = readTime(html, 2, 6)) {
+    this.add(`<div class="kit-bark-bubble"><div class="kit-say">${html}</div></div>`, html, seconds, "note");
+  }
+
   say(speaker: Speaker, html: string, seconds = readTime(html)) {
+    this.add(`<div class="kit-bark-portrait">${speaker.portrait}</div><div class="kit-bark-bubble"><b>${speaker.name}</b><div class="kit-say">${html}</div></div>`, html, seconds);
+  }
+
+  private add(inner: string, text: string, seconds: number, kind = "") {
     // Ten sam tekst jeszcze wisi — tylko odśwież czas (zdarzenia lubią się powtarzać).
-    const same = this.list.find((b) => b.el.dataset.text === html);
+    const same = this.list.find((b) => b.el.dataset.text === text);
     if (same) {
       same.left = seconds;
       return;
     }
     const el = document.createElement("div");
-    el.className = "kit-bark";
-    el.dataset.text = html;
-    el.innerHTML = `<div class="kit-bark-portrait">${speaker.portrait}</div><div class="kit-bark-bubble"><b>${speaker.name}</b><div class="kit-say">${html}</div></div>`;
+    el.className = `kit-bark${kind ? ` ${kind}` : ""}`;
+    el.dataset.text = text;
+    el.innerHTML = inner;
     this.el.appendChild(el);
     requestAnimationFrame(() => el.classList.add("in"));
     this.list.push({ el, left: seconds });
@@ -146,10 +174,11 @@ export class Checklist {
   readonly el: HTMLDivElement;
   private shown = "";
 
-  constructor(parent: HTMLElement = document.body) {
+  /** `side` — róg ekranu (góra lewy albo prawy). Skala: zmienna CSS --kit-note-scale. */
+  constructor(parent: HTMLElement = document.body, side: "left" | "right" = "left") {
     installTalkStyles();
     this.el = document.createElement("div");
-    this.el.className = "kit-checklist";
+    this.el.className = `kit-checklist ${side}`;
     parent.appendChild(this.el);
   }
 
@@ -199,18 +228,26 @@ export function installTalkStyles(doc: Document = document) {
 .kit-card-dots i { width: 7px; height: 7px; border-radius: 50%; background: rgba(255,255,255,0.25); }
 .kit-card-dots i.on { background: var(--kit-accent, #ffd36b); }
 .kit-card-hint { margin-left: auto; font-size: 12px; opacity: 0.7; }
-.kit-barks { position: fixed; left: 14px; bottom: 50px; z-index: 25; display: flex; flex-direction: column; gap: 8px; pointer-events: none; max-width: min(440px, calc(100vw - 28px)); }
-.kit-bark { display: flex; align-items: flex-end; gap: 8px; opacity: 0; transform: translateX(-24px); transition: opacity 0.3s, transform 0.3s; }
-.kit-bark.in { opacity: 1; transform: none; }
-.kit-bark.out { opacity: 0; transform: translateY(8px); }
-.kit-bark-portrait { flex: none; width: 58px; height: 58px; }
-.kit-bark-bubble { padding: 8px 12px; border-radius: 14px 14px 14px 4px; background: var(--kit-bg, rgba(20, 16, 30, 0.88)); backdrop-filter: blur(6px);
-  font-size: 14px; color: var(--kit-fg, #f4eef8); box-shadow: 0 6px 20px rgba(0,0,0,0.3); }
+.kit-barks { position: fixed; left: 14px; bottom: 50px; z-index: 25; display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+  max-width: min(440px, calc((100vw - 28px) / var(--kit-note-scale, 1))); transform: scale(var(--kit-note-scale, 1)); transform-origin: bottom left; }
+.kit-barks.right { left: auto; right: 14px; align-items: flex-end; transform-origin: bottom right; }
+/* Dymek to jedno tło z portretem w środku (portret na tle gry ginął): głowa trochę wystaje nad krawędź. */
+.kit-bark { display: flex; align-items: center; gap: 6px; padding: 6px 14px 6px 6px; border-radius: 16px;
+  background: var(--kit-bg, rgba(20, 16, 30, 0.88)); backdrop-filter: blur(6px); box-shadow: 0 6px 20px rgba(0,0,0,0.3);
+  opacity: 0; transform: translateX(-24px); transition: opacity 0.3s, transform 0.3s; }
+.kit-bark.note { padding-left: 14px; }
+.kit-barks.right .kit-bark { transform: translateX(24px); }
+.kit-barks .kit-bark.in { opacity: 1; transform: none; }
+.kit-barks .kit-bark.out { opacity: 0; transform: translateY(8px); }
+.kit-bark-portrait { flex: none; width: 56px; height: 56px; margin: -14px 0 -4px; }
+.kit-bark-bubble { padding: 2px 0; font-size: 14px; color: var(--kit-fg, #f4eef8); }
 .kit-bark-bubble b { display: block; font-size: 11px; opacity: 0.6; text-transform: uppercase; letter-spacing: 0.06em; }
 .kit-checklist { position: fixed; left: 14px; top: 12px; z-index: 15; min-width: 230px; max-width: 320px; padding: 10px 14px 10px 12px;
   border-radius: 12px; background: var(--kit-bg, rgba(20, 16, 30, 0.78)); backdrop-filter: blur(6px); color: var(--kit-fg, #f4eef8);
-  font-size: 13px; pointer-events: none; opacity: 0; transform: translateX(-20px); transition: opacity 0.35s, transform 0.35s; }
-.kit-checklist.open { opacity: 1; transform: none; }
+  font-size: 13px; pointer-events: none; opacity: 0; transform: translateX(-20px) scale(var(--kit-note-scale, 1)); transform-origin: top left;
+  transition: opacity 0.35s, transform 0.35s; }
+.kit-checklist.right { left: auto; right: 14px; transform: translateX(20px) scale(var(--kit-note-scale, 1)); transform-origin: top right; }
+.kit-checklist.open { opacity: 1; transform: scale(var(--kit-note-scale, 1)); }
 .kit-check-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
 .kit-check-head b { font-size: 14px; color: var(--kit-accent, #ffd36b); }
 .kit-check-head span { margin-left: auto; font-size: 11px; opacity: 0.55; }

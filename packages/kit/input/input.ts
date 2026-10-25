@@ -1,9 +1,12 @@
-// Wejście kilku graczy: pady (Gamepad API, układ „standard") przydzielane w kolejności indeksów —
-// pierwszy podłączony = gracz 1 — oraz klawiatura (każdy gracz swój układ klawiszy) i mysz.
+// Wejście kilku graczy: pady (Gamepad API, układ „standard"), klawiatura (każdy gracz swój układ
+// klawiszy) i mysz. Pad gracza: stały (numer pada), „auto" (ostatnio używany z tych, których nikt nie
+// ma na stałe — gracz solo gra dowolnym), brak, albo — gdy slot nic nie mówi — w kolejności indeksów
+// (pierwszy podłączony = pierwszy gracz bez przydziału). Sloty można zmieniać w trakcie gry (dołączenie
+// drugiego gracza zabiera mu urządzenie).
 // Wynik liczy poll(), wołane raz na krok gry (pady są pollowane, nie eventowe). Wciśnięcia klawiszy
 // i myszy między odczytami nie przepadają: zdarzenie zapamiętuje zbocze do najbliższego poll().
 import { type ActionDef, type ActionMap, AXIS_PARTS, type Bindings, type Binds, isAxis, type MouseSource } from "./actions";
-import { type Dir, PAD_BUTTONS, type PadFamily, padFamily, PRESS_VALUE, readStick, type Stick, stickDir } from "./pad";
+import { type Dir, PAD_BUTTONS, type PadButton, type PadFamily, padFamily, PRESS_VALUE, readStick, type Stick, stickDir } from "./pad";
 
 export type V2 = [number, number];
 
@@ -12,6 +15,8 @@ export type PlayerSlot = {
   keyboard?: number;
   /** Mysz (przyciski i kółko) — zwykle ma ją jeden gracz. */
   mouse?: boolean;
+  /** Pad: numer (Gamepad.index), „auto" — ostatnio używany wolny, null — żaden; brak — kolejno. */
+  pad?: number | "auto" | null;
 };
 
 export type InputOptions<M extends ActionMap> = {
@@ -23,6 +28,10 @@ export type InputOptions<M extends ActionMap> = {
   pads?: () => readonly (Gamepad | null)[];
   /** Zdarzenie wskaźnika nad nakładką UI — nie idzie do gry. */
   ignorePointer?: (e: Event) => boolean;
+  /** Kółko myszy: ile px przewinięcia to jeden krok (WheelUp / WheelDown) i najmniejszy odstęp kroków
+   * (ms) — jedno przekręcenie to jeden krok, nie seria (gładkie przewijanie, touchpad). */
+  wheelStep?: number;
+  wheelGap?: number;
 };
 
 export type PadInfo = { index: number; id: string; family: PadFamily };
@@ -48,7 +57,17 @@ const norm = (v: V2): V2 => {
 
 /** Stan pada między odczytami: przyciski z poprzedniego poll(), kierunki gałek (histereza) i czy
  * gałki były wychylone (aktywność). */
-type PadState = { prev: boolean[]; dir: Record<Stick, Dir | null>; dirEdge: Record<Stick, Dir | null>; tilted: boolean; tiltedNow: boolean };
+type PadState = {
+  prev: boolean[];
+  /** Przyciski wciśnięte w tym odczycie (zbocze) — też dla padów bez gracza (dołączanie). */
+  edge: boolean[];
+  dir: Record<Stick, Dir | null>;
+  dirEdge: Record<Stick, Dir | null>;
+  tilted: boolean;
+  tiltedNow: boolean;
+  /** Numer odczytu, w którym pad był ostatnio używany (wybór „auto"). */
+  usedAt: number;
+};
 
 /** Wynik jednego gracza z ostatniego poll(). */
 export class PlayerInput<M extends ActionMap = ActionMap> {
@@ -118,6 +137,9 @@ export class Input<M extends ActionMap = ActionMap> {
 
   private keysHeld = new Set<string>();
   private keysTapped = new Set<string>();
+  /** Klawisze wciśnięte w ostatnim odczycie (keyPressed). */
+  private lastTapped = new Set<string>();
+  private polls = 0;
   private mouseHeld = new Set<MouseSource>();
   private mouseTapped = new Set<MouseSource>();
   private padStates = new Map<number, PadState>();
@@ -167,9 +189,21 @@ export class Input<M extends ActionMap = ActionMap> {
       const b = MOUSE_BUTTONS[e.button];
       if (b) this.mouseHeld.delete(b);
     });
+    const wheelStep = opts.wheelStep ?? 100;
+    const wheelGap = opts.wheelGap ?? 150;
+    let wheelAcc = 0;
+    let wheelAt = -Infinity;
     this.on("wheel", (e: WheelEvent) => {
       if (e.deltaY === 0 || ignore(e)) return;
-      this.mouseTapped.add(e.deltaY > 0 ? "WheelDown" : "WheelUp");
+      // Linie / strony → px; zmiana kierunku zaczyna od zera.
+      const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 800 : 1);
+      if (Math.sign(dy) !== Math.sign(wheelAcc)) wheelAcc = 0;
+      wheelAcc += dy;
+      const now = performance.now();
+      if (Math.abs(wheelAcc) < wheelStep || now - wheelAt < wheelGap) return;
+      this.mouseTapped.add(wheelAcc > 0 ? "WheelDown" : "WheelUp");
+      wheelAcc = 0;
+      wheelAt = now;
     });
     // Prawy przycisk przypisany do akcji — bez menu kontekstowego przeglądarki.
     this.on("contextmenu", (e: Event) => {
@@ -189,20 +223,66 @@ export class Input<M extends ActionMap = ActionMap> {
     const pads = this.getPads()
       .filter((p): p is Gamepad => !!p && p.connected)
       .sort((a, b) => a.index - b.index);
+    this.polls++;
     const live = new Set<number>();
     for (const pad of pads) {
       live.add(pad.index);
       this.advancePad(pad);
     }
-    this.players.forEach((pl, i) => this.pollPlayer(pl, pads[i] ?? null));
+    const assigned = this.assignPads(pads);
+    this.players.forEach((pl, i) => this.pollPlayer(pl, assigned[i] ?? null));
     for (const pad of pads) {
       const st = this.padStates.get(pad.index)!;
       st.prev = PAD_BUTTONS.map((_, k) => this.padDown(pad, k));
     }
     for (const k of this.padStates.keys()) if (!live.has(k)) this.padStates.delete(k);
+    this.lastTapped = new Set(this.keysTapped);
     this.keysTapped.clear();
     this.mouseTapped.clear();
     this.mouse.moved = false;
+  }
+
+  /** Pady podłączone w ostatnim odczycie (też bez gracza). */
+  connectedPads(): PadInfo[] {
+    return this.getPads()
+      .filter((p): p is Gamepad => !!p && p.connected)
+      .sort((a, b) => a.index - b.index)
+      .map((p) => ({ index: p.index, id: p.id, family: padFamily(p.id) }));
+  }
+
+  /** Przycisk pada wciśnięty w ostatnim odczycie — dowolnego pada, także bez gracza (dołączanie). */
+  padPressed(index: number, button: PadButton): boolean {
+    return !!this.padStates.get(index)?.edge[PAD_BUTTONS.indexOf(button)];
+  }
+
+  /** Klawisz wciśnięty w ostatnim odczycie (kod KeyboardEvent.code), poza mapą akcji. */
+  keyPressed(code: string): boolean {
+    return this.lastTapped.has(code);
+  }
+
+  /** Pady graczy: stałe numery, potem „auto" (ostatnio używany wolny), reszta kolejno. */
+  private assignPads(pads: readonly Gamepad[]): (Gamepad | null)[] {
+    const out: (Gamepad | null)[] = this.players.map(() => null);
+    const taken = new Set<number>();
+    this.players.forEach((pl, i) => {
+      const want = pl.slot.pad;
+      if (typeof want !== "number") return;
+      const pad = pads.find((p) => p.index === want) ?? null;
+      out[i] = pad;
+      if (pad) taken.add(pad.index);
+    });
+    this.players.forEach((pl, i) => {
+      if (pl.slot.pad !== "auto") return;
+      const free = pads.filter((p) => !taken.has(p.index));
+      const pad = free.reduce<Gamepad | null>((best, p) => (!best || this.padStates.get(p.index)!.usedAt > this.padStates.get(best.index)!.usedAt ? p : best), null);
+      out[i] = pad;
+      if (pad) taken.add(pad.index);
+    });
+    const rest = pads.filter((p) => !taken.has(p.index));
+    this.players.forEach((pl, i) => {
+      if (pl.slot.pad === undefined) out[i] = rest.shift() ?? null;
+    });
+    return out;
   }
 
   /** Odpina zdarzenia. */
@@ -243,7 +323,7 @@ export class Input<M extends ActionMap = ActionMap> {
   private advancePad(pad: Gamepad) {
     let st = this.padStates.get(pad.index);
     if (!st) {
-      st = { prev: [], dir: { LS: null, RS: null }, dirEdge: { LS: null, RS: null }, tilted: false, tiltedNow: false };
+      st = { prev: [], edge: [], dir: { LS: null, RS: null }, dirEdge: { LS: null, RS: null }, tilted: false, tiltedNow: false, usedAt: -1 };
       this.padStates.set(pad.index, st);
     }
     for (const s of ["LS", "RS"] as const) {
@@ -254,6 +334,8 @@ export class Input<M extends ActionMap = ActionMap> {
     const tilted = (["LS", "RS"] as const).some((s) => Math.hypot(...readStick(pad, s, 0)) > STICK_ACTIVE);
     st.tiltedNow = tilted && !st.tilted;
     st.tilted = tilted;
+    st.edge = PAD_BUTTONS.map((_, k) => this.padDown(pad, k) && !st!.prev[k]);
+    if (tilted || st.edge.some(Boolean) || PAD_BUTTONS.some((_, k) => this.padDown(pad, k))) st.usedAt = this.polls;
   }
 
   private padDown(pad: Gamepad, k: number, threshold?: number): boolean {

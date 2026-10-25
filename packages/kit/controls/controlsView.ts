@@ -113,8 +113,9 @@ export class ControlsView {
         const parts = isAxis(def) ? (row.part ? [row.part] : (["left", "right", "up", "down"] as const)) : [undefined];
         for (const part of parts) {
           const slot = { action: row.action, part };
-          for (const c of this.bindings.sources(slot, layout)) glyphs.push(keyGlyph(c));
+          // Mysz przed klawiszami (jak w podpowiedziach).
           if (mouse) for (const m of this.bindings.sources(slot, "mouse")) glyphs.push(mouseGlyph(m as MouseSource));
+          for (const c of this.bindings.sources(slot, layout)) glyphs.push(keyGlyph(c));
         }
       }
       byLabel.set(label, glyphs);
