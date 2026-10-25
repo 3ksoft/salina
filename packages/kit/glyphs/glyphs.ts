@@ -2,8 +2,7 @@
 // nieznany) i nazwy klawiszy. Rysujemy sami — bez logotypów i znaków firmowych. Klawisze w układzie
 // gracza: KeyboardEvent.code to fizyczne miejsce (KeyQ na AZERTY to „A"), więc gdy przeglądarka daje
 // mapę układu (navigator.keyboard.getLayoutMap, Chrome), napis jest z niej.
-import type { Binds, MouseSource, Slot } from "../input/actions";
-import type { Bindings } from "../input/actions";
+import { type Bindings, type Binds, isAxis, type MouseSource, type Slot } from "../input/actions";
 import type { PlayerInput } from "../input/input";
 import type { PadButton, PadFamily, PadSource, Stick } from "../input/pad";
 
@@ -155,11 +154,22 @@ export function bindGlyphs(b: Binds, device: { pad: PadFamily } | { keyboard: nu
  * przypisania. */
 export function promptGlyph(bindings: Bindings, player: PlayerInput, slot: Slot | string, max = 1): string {
   const s = typeof slot === "string" ? { action: slot } : slot;
+  const usePad = player.last === "pad" ? !!player.pad : player.slot.keyboard === undefined && !!player.pad;
+  const def = bindings.actions[s.action];
+  // Cała oś: na padzie jej gałka, na klawiaturze klawisze kierunków (←→, potem ↑↓).
+  if (def && isAxis(def) && !s.part) {
+    if (usePad) return def.stick ? `<span class="kit-pad">${esc(STICK_GLYPHS[player.pad!.family][def.stick])}</span>` : "";
+    if (player.slot.keyboard === undefined) return "";
+    const kb = { keyboard: player.slot.keyboard, mouse: player.slot.mouse };
+    return AXIS_ORDER.map((part) => bindGlyphs(bindings.binds({ action: s.action, part }), kb, 1)).filter(Boolean).join("");
+  }
   const b = bindings.binds(s);
-  if (player.last === "pad" && player.pad) return bindGlyphs(b, { pad: player.pad.family }, max);
+  if (usePad) return bindGlyphs(b, { pad: player.pad!.family }, max);
   if (player.slot.keyboard !== undefined) return bindGlyphs(b, { keyboard: player.slot.keyboard, mouse: player.slot.mouse }, max);
-  return player.pad ? bindGlyphs(b, { pad: player.pad.family }, max) : "";
+  return "";
 }
+
+const AXIS_ORDER = ["left", "right", "up", "down"] as const;
 
 /** Style ikon (raz na dokument). Kolory z zmiennych CSS gry: --kit-fg, --kit-accent, --kit-cap. */
 export function installGlyphStyles(doc: Document = document) {

@@ -35,6 +35,7 @@ export {
 export { ControlsView, installControlsStyles, type ControlsDevice, type ControlsPage, type ControlsRow } from "./controls/controlsView";
 export { padDiagramSvg } from "./controls/padDiagram";
 export { ControlsScreen, installScreenStyles, type MenuItem, MenuScreen, type Screen, ScreenStack, type UiNav } from "./ui/screens";
+export { Barks, CardScreen, Checklist, type ChecklistItem, fillTokens, installTalkStyles, readTime, type Speaker, TEXT_CSS } from "./ui/talk";
 export {
   PAD_BUTTONS,
   padFamily,

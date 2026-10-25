@@ -26,6 +26,10 @@ commitem sandblastera było sprawdzone.
 - Kit: stos ekranów UI (ScreenStack), ekran-lista (MenuScreen) z wierszami-ustawieniami (wartość,
   pasek, ←→) i sterowanie na stosie (ControlsScreen) — pauza, ekran startowy, ustawienia.
 - Soundblaster.setVolume: głośność gracza 0..1 warstwy dźwięków fizyki (ustawienia gry).
+- Kit: postacie mówią do graczy — CardScreen (karta na stosie ekranów, kilka stron, A dalej, Y
+  pomiń), Barks (dymki w rogu, znikają po czasie czytania, czekają w pauzie), Checklist (lista zadań),
+  style tekstu (kit-shout, kit-aside, kit-thing) i fillTokens ({akcja} → ikona przycisku). promptGlyph
+  dla całej osi: gałka na padzie, klawisze kierunków na klawiaturze.
 
 ## 0.1.0 — 2026-10-25
 
