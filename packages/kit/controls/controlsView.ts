@@ -36,6 +36,7 @@ export class ControlsView {
   /** Ostatnio pokazana rodzina pada (przełączanie klawiatura ↔ pad wraca do niej). */
   private family: PadFamily = "generic";
   private keyboard: { layout: number; mouse?: boolean } | null = null;
+  private who = "";
   private shown = "";
 
   constructor(
@@ -55,9 +56,11 @@ export class ControlsView {
     });
   }
 
-  /** Urządzenie gracza: to, którego ostatnio używał (pad — jego rodzina). */
-  showFor(player: PlayerInput) {
-    if (player.slot.keyboard !== undefined) this.keyboard = { layout: player.slot.keyboard, mouse: player.slot.mouse };
+  /** Urządzenie gracza: to, którego ostatnio używał (pad — jego rodzina). `who` — kto (w nagłówku,
+   * gdy ekran jest wspólny). */
+  showFor(player: PlayerInput, who?: string) {
+    this.who = who ?? "";
+    this.keyboard = player.slot.keyboard !== undefined ? { layout: player.slot.keyboard, mouse: player.slot.mouse } : null;
     if (player.pad) this.family = player.pad.family;
     const usePad = player.last === "pad" ? !!player.pad || !this.keyboard : !this.keyboard;
     this.device = usePad ? { kind: "pad", family: this.family } : { kind: "keyboard", ...this.keyboard! };
@@ -79,7 +82,8 @@ export class ControlsView {
     if (!page) return;
     const dev = this.device;
     const tabs = this.pages.map((p, i) => `<span data-page="${i}" class="${i === this.page ? "on" : ""}">${esc(p.title)}</span>`).join("");
-    const name = dev.kind === "pad" ? FAMILY_NAME[dev.family] : dev.mouse ? "Keyboard + mouse" : "Keyboard";
+    const device = dev.kind === "pad" ? FAMILY_NAME[dev.family] : dev.mouse ? "Keyboard + mouse" : "Keyboard";
+    const name = this.who ? `${this.who} · ${device}` : device;
     const other = dev.kind === "pad" ? (this.keyboard ? "Keyboard" : "") : "Controller";
     const head =
       `<div class="kit-c-head"><b>${esc(this.opts.title ?? "Controls")}</b><span class="kit-c-dev">${esc(name)}</span>` +
