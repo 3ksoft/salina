@@ -203,9 +203,11 @@ export class MenuScreen implements Screen {
         return `<div data-item="${i}" class="${cls}"><div class="kit-menu-line"><div>${esc(label)}</div>${value}</div>${sub}</div>`;
       })
       .join("");
+    // Pusty nagłówek (np. bez podsumowania) — bez odstępu po nim.
+    const header = this.opts.header?.() ?? "";
     const html =
       `<div class="kit-menu-title">${esc(this.opts.title)}</div>` +
-      (this.opts.header ? `<div class="kit-menu-header">${this.opts.header()}</div>` : "") +
+      (header ? `<div class="kit-menu-header">${header}</div>` : "") +
       `<div class="kit-menu-items">${rows}</div>` +
       (this.opts.footer ? `<div class="kit-menu-footer">${this.opts.footer()}</div>` : "");
     if (html === this.shownHtml) return;
