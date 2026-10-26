@@ -86,6 +86,15 @@ fn rand_vec2(seed: u32) -> vec2<f32> {
     return vec2<f32>(r1 * 2.0 - 1.0, r2 * 2.0 - 1.0);
 }
 
+// Ułamek odległości kontaktu (½–1), na który wypchnięcie stawia cząstkę MPM od ściany, kolidera
+// albo gruntu — inny dla każdej cząstki i kroku. Wypchnięcie na stałą odległość od dwóch ścian
+// naraz (narożnik, dołek \/) stawiało każdą cząstkę z narożnego kwadratu w tym samym punkcie,
+// a cząstek w jednym punkcie siatka już nie rozdzieli.
+fn mpm_landing(p: u32, pos: vec2<f32>) -> f32 {
+    let h = hash((p * 747796405u) ^ bitcast<u32>(pos.x) ^ (bitcast<u32>(pos.y) * 2654435761u));
+    return 0.5 + 0.5 * f32(h >> 8u) / 16777216.0;
+}
+
 // Ciśnienie Taita fazy nie-gazowej MPM. Wspólne dla mpmP2g (stress) i mpmG2p (granica
 // plastyczności sypkich zależna od docisku) — dwa osobne wzory rozjechałyby siłę i projekcję.
 // Gołe liczby zamiast MpmMaterial: helpers trafia też do programów bez bindingu simulation.

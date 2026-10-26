@@ -266,11 +266,12 @@ export const SPATIALS_COLLISION_NEXT_LEN = 32768;
 export const SPATIALS_CONSTRAINT_GRID_LEN = 4096;
 export const SPATIALS_CONSTRAINT_NEXT_LEN = 65536;
 export const SPATIALS_ABSORBED_LEN = 64;
-export const SIZEOF_SpatialSortWorkspace = 1835024;
+export const SIZEOF_SpatialSortWorkspace = 2097168;
 export const SPATIAL_SORT_WORKSPACE_KEYS_LEN = 65536;
 export const SPATIAL_SORT_WORKSPACE_VALUES_LEN = 65536;
 export const SPATIAL_SORT_WORKSPACE_MPMCELLRANGES_LEN = 262144;
 export const SPATIAL_SORT_WORKSPACE_MPMACTIVECELLS_LEN = 65536;
+export const SPATIAL_SORT_WORKSPACE_MPMSHIFT_LEN = 65536;
 export const SIZEOF_AudioImpact = 24;
 export const AUDIO_IMPACT_POS_LEN = 2;
 export const SIZEOF_RenderParams = 96;
@@ -3603,28 +3604,29 @@ export function deserializeSimulationParams(view: DataView, offset: number, outO
 			mpmSparseFluid: view.getFloat32(offset + 128, true),
 			mpmFluidJitter: view.getFloat32(offset + 132, true),
 			mpmFluidJitterVertical: view.getFloat32(offset + 136, true),
-			mpmAmbientAir: view.getFloat32(offset + 140, true),
-			mpmBurnRate: view.getFloat32(offset + 144, true),
-			mpmOilBurnRate: view.getFloat32(offset + 148, true),
-			mpmMethaneSteamMax: view.getFloat32(offset + 152, true),
-			mpmSmokeFade: view.getFloat32(offset + 156, true),
-			mpmFlameCooling: view.getFloat32(offset + 160, true),
-			enableReactions: view.getUint32(offset + 164, true),
-			enableDistanceConstraints: view.getUint32(offset + 168, true),
-			enableBendingConstraints: view.getUint32(offset + 172, true),
-			enableAreaConstraints: view.getUint32(offset + 176, true),
-			enableAnchorConstraints: view.getUint32(offset + 180, true),
-			enableAngleConstraints: view.getUint32(offset + 184, true),
-			isPaused: view.getUint32(offset + 188, true),
-			phase: view.getUint32(offset + 192, true),
-			dt: view.getFloat32(offset + 196, true),
-			depenetrationSpeed: view.getFloat32(offset + 200, true),
-			maxParticleRadius: view.getFloat32(offset + 204, true),
-			contactFriction: view.getFloat32(offset + 208, true),
-			jacobi: view.getUint32(offset + 212, true),
-			jacobiRelaxation: view.getFloat32(offset + 216, true),
-			chebyshevRho: view.getFloat32(offset + 220, true),
-			chebyshevDelay: view.getUint32(offset + 224, true),
+			mpmDeclumpSpacing: view.getFloat32(offset + 140, true),
+			mpmAmbientAir: view.getFloat32(offset + 144, true),
+			mpmBurnRate: view.getFloat32(offset + 148, true),
+			mpmOilBurnRate: view.getFloat32(offset + 152, true),
+			mpmMethaneSteamMax: view.getFloat32(offset + 156, true),
+			mpmSmokeFade: view.getFloat32(offset + 160, true),
+			mpmFlameCooling: view.getFloat32(offset + 164, true),
+			enableReactions: view.getUint32(offset + 168, true),
+			enableDistanceConstraints: view.getUint32(offset + 172, true),
+			enableBendingConstraints: view.getUint32(offset + 176, true),
+			enableAreaConstraints: view.getUint32(offset + 180, true),
+			enableAnchorConstraints: view.getUint32(offset + 184, true),
+			enableAngleConstraints: view.getUint32(offset + 188, true),
+			isPaused: view.getUint32(offset + 192, true),
+			phase: view.getUint32(offset + 196, true),
+			dt: view.getFloat32(offset + 200, true),
+			depenetrationSpeed: view.getFloat32(offset + 204, true),
+			maxParticleRadius: view.getFloat32(offset + 208, true),
+			contactFriction: view.getFloat32(offset + 212, true),
+			jacobi: view.getUint32(offset + 216, true),
+			jacobiRelaxation: view.getFloat32(offset + 220, true),
+			chebyshevRho: view.getFloat32(offset + 224, true),
+			chebyshevDelay: view.getUint32(offset + 228, true),
 		} as any;
 	}
 	const _arr_worldBounds = new Array(4);
@@ -3663,28 +3665,29 @@ export function deserializeSimulationParams(view: DataView, offset: number, outO
 	outObj.mpmSparseFluid = view.getFloat32(offset + 128, true);
 	outObj.mpmFluidJitter = view.getFloat32(offset + 132, true);
 	outObj.mpmFluidJitterVertical = view.getFloat32(offset + 136, true);
-	outObj.mpmAmbientAir = view.getFloat32(offset + 140, true);
-	outObj.mpmBurnRate = view.getFloat32(offset + 144, true);
-	outObj.mpmOilBurnRate = view.getFloat32(offset + 148, true);
-	outObj.mpmMethaneSteamMax = view.getFloat32(offset + 152, true);
-	outObj.mpmSmokeFade = view.getFloat32(offset + 156, true);
-	outObj.mpmFlameCooling = view.getFloat32(offset + 160, true);
-	outObj.enableReactions = view.getUint32(offset + 164, true);
-	outObj.enableDistanceConstraints = view.getUint32(offset + 168, true);
-	outObj.enableBendingConstraints = view.getUint32(offset + 172, true);
-	outObj.enableAreaConstraints = view.getUint32(offset + 176, true);
-	outObj.enableAnchorConstraints = view.getUint32(offset + 180, true);
-	outObj.enableAngleConstraints = view.getUint32(offset + 184, true);
-	outObj.isPaused = view.getUint32(offset + 188, true);
-	outObj.phase = view.getUint32(offset + 192, true);
-	outObj.dt = view.getFloat32(offset + 196, true);
-	outObj.depenetrationSpeed = view.getFloat32(offset + 200, true);
-	outObj.maxParticleRadius = view.getFloat32(offset + 204, true);
-	outObj.contactFriction = view.getFloat32(offset + 208, true);
-	outObj.jacobi = view.getUint32(offset + 212, true);
-	outObj.jacobiRelaxation = view.getFloat32(offset + 216, true);
-	outObj.chebyshevRho = view.getFloat32(offset + 220, true);
-	outObj.chebyshevDelay = view.getUint32(offset + 224, true);
+	outObj.mpmDeclumpSpacing = view.getFloat32(offset + 140, true);
+	outObj.mpmAmbientAir = view.getFloat32(offset + 144, true);
+	outObj.mpmBurnRate = view.getFloat32(offset + 148, true);
+	outObj.mpmOilBurnRate = view.getFloat32(offset + 152, true);
+	outObj.mpmMethaneSteamMax = view.getFloat32(offset + 156, true);
+	outObj.mpmSmokeFade = view.getFloat32(offset + 160, true);
+	outObj.mpmFlameCooling = view.getFloat32(offset + 164, true);
+	outObj.enableReactions = view.getUint32(offset + 168, true);
+	outObj.enableDistanceConstraints = view.getUint32(offset + 172, true);
+	outObj.enableBendingConstraints = view.getUint32(offset + 176, true);
+	outObj.enableAreaConstraints = view.getUint32(offset + 180, true);
+	outObj.enableAnchorConstraints = view.getUint32(offset + 184, true);
+	outObj.enableAngleConstraints = view.getUint32(offset + 188, true);
+	outObj.isPaused = view.getUint32(offset + 192, true);
+	outObj.phase = view.getUint32(offset + 196, true);
+	outObj.dt = view.getFloat32(offset + 200, true);
+	outObj.depenetrationSpeed = view.getFloat32(offset + 204, true);
+	outObj.maxParticleRadius = view.getFloat32(offset + 208, true);
+	outObj.contactFriction = view.getFloat32(offset + 212, true);
+	outObj.jacobi = view.getUint32(offset + 216, true);
+	outObj.jacobiRelaxation = view.getFloat32(offset + 220, true);
+	outObj.chebyshevRho = view.getFloat32(offset + 224, true);
+	outObj.chebyshevDelay = view.getUint32(offset + 228, true);
 	return outObj;
 }
 
@@ -3721,28 +3724,29 @@ export function serializeSimulationParams(val: SimulationParams, view: DataView,
 	view.setFloat32(offset + 128, val.mpmSparseFluid, true);
 	view.setFloat32(offset + 132, val.mpmFluidJitter, true);
 	view.setFloat32(offset + 136, val.mpmFluidJitterVertical, true);
-	view.setFloat32(offset + 140, val.mpmAmbientAir, true);
-	view.setFloat32(offset + 144, val.mpmBurnRate, true);
-	view.setFloat32(offset + 148, val.mpmOilBurnRate, true);
-	view.setFloat32(offset + 152, val.mpmMethaneSteamMax, true);
-	view.setFloat32(offset + 156, val.mpmSmokeFade, true);
-	view.setFloat32(offset + 160, val.mpmFlameCooling, true);
-	view.setUint32(offset + 164, val.enableReactions, true);
-	view.setUint32(offset + 168, val.enableDistanceConstraints, true);
-	view.setUint32(offset + 172, val.enableBendingConstraints, true);
-	view.setUint32(offset + 176, val.enableAreaConstraints, true);
-	view.setUint32(offset + 180, val.enableAnchorConstraints, true);
-	view.setUint32(offset + 184, val.enableAngleConstraints, true);
-	view.setUint32(offset + 188, val.isPaused, true);
-	view.setUint32(offset + 192, val.phase, true);
-	view.setFloat32(offset + 196, val.dt, true);
-	view.setFloat32(offset + 200, val.depenetrationSpeed, true);
-	view.setFloat32(offset + 204, val.maxParticleRadius, true);
-	view.setFloat32(offset + 208, val.contactFriction, true);
-	view.setUint32(offset + 212, val.jacobi, true);
-	view.setFloat32(offset + 216, val.jacobiRelaxation, true);
-	view.setFloat32(offset + 220, val.chebyshevRho, true);
-	view.setUint32(offset + 224, val.chebyshevDelay, true);
+	view.setFloat32(offset + 140, val.mpmDeclumpSpacing, true);
+	view.setFloat32(offset + 144, val.mpmAmbientAir, true);
+	view.setFloat32(offset + 148, val.mpmBurnRate, true);
+	view.setFloat32(offset + 152, val.mpmOilBurnRate, true);
+	view.setFloat32(offset + 156, val.mpmMethaneSteamMax, true);
+	view.setFloat32(offset + 160, val.mpmSmokeFade, true);
+	view.setFloat32(offset + 164, val.mpmFlameCooling, true);
+	view.setUint32(offset + 168, val.enableReactions, true);
+	view.setUint32(offset + 172, val.enableDistanceConstraints, true);
+	view.setUint32(offset + 176, val.enableBendingConstraints, true);
+	view.setUint32(offset + 180, val.enableAreaConstraints, true);
+	view.setUint32(offset + 184, val.enableAnchorConstraints, true);
+	view.setUint32(offset + 188, val.enableAngleConstraints, true);
+	view.setUint32(offset + 192, val.isPaused, true);
+	view.setUint32(offset + 196, val.phase, true);
+	view.setFloat32(offset + 200, val.dt, true);
+	view.setFloat32(offset + 204, val.depenetrationSpeed, true);
+	view.setFloat32(offset + 208, val.maxParticleRadius, true);
+	view.setFloat32(offset + 212, val.contactFriction, true);
+	view.setUint32(offset + 216, val.jacobi, true);
+	view.setFloat32(offset + 220, val.jacobiRelaxation, true);
+	view.setFloat32(offset + 224, val.chebyshevRho, true);
+	view.setUint32(offset + 228, val.chebyshevDelay, true);
 }
 
 export function patchSimulationParams(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -3848,71 +3852,74 @@ export function patchSimulationParams(path: (string | number)[], pathIdx: number
 		case "mpmFluidJitterVertical":
 			view.setFloat32(offset + 136, val, true);
 			break;
-		case "mpmAmbientAir":
+		case "mpmDeclumpSpacing":
 			view.setFloat32(offset + 140, val, true);
 			break;
-		case "mpmBurnRate":
+		case "mpmAmbientAir":
 			view.setFloat32(offset + 144, val, true);
 			break;
-		case "mpmOilBurnRate":
+		case "mpmBurnRate":
 			view.setFloat32(offset + 148, val, true);
 			break;
-		case "mpmMethaneSteamMax":
+		case "mpmOilBurnRate":
 			view.setFloat32(offset + 152, val, true);
 			break;
-		case "mpmSmokeFade":
+		case "mpmMethaneSteamMax":
 			view.setFloat32(offset + 156, val, true);
 			break;
-		case "mpmFlameCooling":
+		case "mpmSmokeFade":
 			view.setFloat32(offset + 160, val, true);
 			break;
-		case "enableReactions":
-			view.setUint32(offset + 164, val, true);
+		case "mpmFlameCooling":
+			view.setFloat32(offset + 164, val, true);
 			break;
-		case "enableDistanceConstraints":
+		case "enableReactions":
 			view.setUint32(offset + 168, val, true);
 			break;
-		case "enableBendingConstraints":
+		case "enableDistanceConstraints":
 			view.setUint32(offset + 172, val, true);
 			break;
-		case "enableAreaConstraints":
+		case "enableBendingConstraints":
 			view.setUint32(offset + 176, val, true);
 			break;
-		case "enableAnchorConstraints":
+		case "enableAreaConstraints":
 			view.setUint32(offset + 180, val, true);
 			break;
-		case "enableAngleConstraints":
+		case "enableAnchorConstraints":
 			view.setUint32(offset + 184, val, true);
 			break;
-		case "isPaused":
+		case "enableAngleConstraints":
 			view.setUint32(offset + 188, val, true);
 			break;
-		case "phase":
+		case "isPaused":
 			view.setUint32(offset + 192, val, true);
 			break;
-		case "dt":
-			view.setFloat32(offset + 196, val, true);
+		case "phase":
+			view.setUint32(offset + 196, val, true);
 			break;
-		case "depenetrationSpeed":
+		case "dt":
 			view.setFloat32(offset + 200, val, true);
 			break;
-		case "maxParticleRadius":
+		case "depenetrationSpeed":
 			view.setFloat32(offset + 204, val, true);
 			break;
-		case "contactFriction":
+		case "maxParticleRadius":
 			view.setFloat32(offset + 208, val, true);
 			break;
+		case "contactFriction":
+			view.setFloat32(offset + 212, val, true);
+			break;
 		case "jacobi":
-			view.setUint32(offset + 212, val, true);
+			view.setUint32(offset + 216, val, true);
 			break;
 		case "jacobiRelaxation":
-			view.setFloat32(offset + 216, val, true);
-			break;
-		case "chebyshevRho":
 			view.setFloat32(offset + 220, val, true);
 			break;
+		case "chebyshevRho":
+			view.setFloat32(offset + 224, val, true);
+			break;
 		case "chebyshevDelay":
-			view.setUint32(offset + 224, val, true);
+			view.setUint32(offset + 228, val, true);
 			break;
 		default: break;
 	}
@@ -4838,6 +4845,10 @@ export function deserializeSpatialSortWorkspace(view: DataView, offset: number, 
 		for (let i = 0, _off_mpmActiveCells = offset + 1572864; i < 65536; i++, _off_mpmActiveCells += 4) {
 			_arr_mpmActiveCells[i] = view.getUint32(_off_mpmActiveCells, true);
 		}
+		const _arr_mpmShift = new Array(65536);
+		for (let i = 0, _off_mpmShift = offset + 1835024; i < 65536; i++, _off_mpmShift += 4) {
+			_arr_mpmShift[i] = view.getUint32(_off_mpmShift, true);
+		}
 		return {
 			keys: _arr_keys,
 			values: _arr_values,
@@ -4847,6 +4858,7 @@ export function deserializeSpatialSortWorkspace(view: DataView, offset: number, 
 			p2gTotalWorkgroups: view.getUint32(offset + 1835012, true),
 			p2gSharedWorkgroups: view.getUint32(offset + 1835016, true),
 			p2gFallbackWorkgroups: view.getUint32(offset + 1835020, true),
+			mpmShift: _arr_mpmShift,
 		} as any;
 	}
 	const _arr_keys = new Array(65536);
@@ -4865,6 +4877,10 @@ export function deserializeSpatialSortWorkspace(view: DataView, offset: number, 
 	for (let i = 0, _off_mpmActiveCells = offset + 1572864; i < 65536; i++, _off_mpmActiveCells += 4) {
 		_arr_mpmActiveCells[i] = view.getUint32(_off_mpmActiveCells, true);
 	}
+	const _arr_mpmShift = new Array(65536);
+	for (let i = 0, _off_mpmShift = offset + 1835024; i < 65536; i++, _off_mpmShift += 4) {
+		_arr_mpmShift[i] = view.getUint32(_off_mpmShift, true);
+	}
 	outObj.keys = _arr_keys;
 	outObj.values = _arr_values;
 	outObj.mpmCellRanges = _arr_mpmCellRanges;
@@ -4873,6 +4889,7 @@ export function deserializeSpatialSortWorkspace(view: DataView, offset: number, 
 	outObj.p2gTotalWorkgroups = view.getUint32(offset + 1835012, true);
 	outObj.p2gSharedWorkgroups = view.getUint32(offset + 1835016, true);
 	outObj.p2gFallbackWorkgroups = view.getUint32(offset + 1835020, true);
+	outObj.mpmShift = _arr_mpmShift;
 	return outObj;
 }
 
@@ -4885,6 +4902,7 @@ export function serializeSpatialSortWorkspace(val: SpatialSortWorkspace, view: D
 	view.setUint32(offset + 1835012, val.p2gTotalWorkgroups, true);
 	view.setUint32(offset + 1835016, val.p2gSharedWorkgroups, true);
 	view.setUint32(offset + 1835020, val.p2gFallbackWorkgroups, true);
+	{ for (let i = 0, __o = offset + 1835024; i < 65536; i++, __o += 4) { const __e = val.mpmShift[i]!; view.setUint32(__o, __e, true); } }
 }
 
 export function patchSpatialSortWorkspace(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -4917,6 +4935,9 @@ export function patchSpatialSortWorkspace(path: (string | number)[], pathIdx: nu
 			break;
 		case "p2gFallbackWorkgroups":
 			view.setUint32(offset + 1835020, val, true);
+			break;
+		case "mpmShift":
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 1835024; i < 65536; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 1835024 + (idx * 4), val, true); }
 			break;
 		default: break;
 	}

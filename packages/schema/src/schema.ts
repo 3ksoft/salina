@@ -482,6 +482,10 @@ export const $ = scope({
     // Udział pionu w szumie Browna płynu (1 = kierunek losowy, 0 = tylko w poziomie). Kopniak w pionie
     // podbijał krople, które spadły na cienką warstwę — rzadka, dziurawa warstwa ubijała się ~10 s.
     mpmFluidJitterVertical: "f32",
+    // Rozklejanie skupisk MPM (mpmDeclump): para cząstek bliżej niż ten ułamek odstępu spoczynkowego
+    // (√(masa/gęstość)) rozsuwa się. Siatka nie widzi, jak cząstki leżą w komórce — cząstki w jednym
+    // punkcie mają tę samą prędkość z G2P i zostają razem na zawsze. 0 = wyłączone.
+    mpmDeclumpSpacing: "f32",
     // Spalanie bez cząstek tlenu: gęstość tlenu w powietrzu, które reakcje dodają tam, gdzie paliwo
     // ma do niego dostęp — gaz poza cieczą i sypkim, ciecz na wierzchu (komórkę wyżej prawie pusto).
     // Zalane wodą albo zasypane żwirem nie płonie. 0 = tlen tylko z cząstek oxygen.
@@ -673,6 +677,9 @@ export const $ = scope({
     p2gTotalWorkgroups: "au32",
     p2gSharedWorkgroups: "au32",
     p2gFallbackWorkgroups: "au32",
+    // Przesunięcie z rozklejania skupisk (mpmDeclump, pack2x16float) na cząstkę MPM; nakłada je
+    // solveMpmXpbdCollisions przed CCD.
+    mpmShift: `u32[] == ${ENGINE.MPM_MAX_PARTICLES}`,
   },
 
   XpbdAccumulators: {
@@ -859,6 +866,7 @@ export const SimulationParamsDefaults = {
   mpmSparseFluid: 0,
   mpmFluidJitter: 0,
   mpmFluidJitterVertical: 1,
+  mpmDeclumpSpacing: 0.5,
   mpmAmbientAir: 0,
   mpmBurnRate: 1,
   mpmOilBurnRate: 1,

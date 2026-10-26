@@ -161,6 +161,12 @@ const HINTS: Record<string, Hint> = {
     step: 0.05,
     description: "Vertical share of the liquid Brownian jitter (1 = random direction, 0 = horizontal only)",
   }),
+  mpmDeclumpSpacing: f32("MPM", {
+    min: 0,
+    max: 1,
+    step: 0.05,
+    description: "MPM particles closer than this fraction of their rest spacing (√(mass/density)) are pushed apart; the grid cannot see sub-cell clumps and coincident particles never separate on their own; 0 = off",
+  }),
   mpmAmbientAir: f32("Reactions", {
     min: 0,
     max: 5,

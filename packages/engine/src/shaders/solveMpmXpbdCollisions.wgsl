@@ -55,8 +55,10 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     // promień kontaktu — w ostrym wcięciu węższym niż ten promień lądowała za drugą ścianką
     // i woda przeciekała (test 5.4e). Punkt toru przed pierwszym przecięciem leży po dobrej
     // stronie wszystkich krawędzi naraz.
-    let path_end = pt.pos;
     let path_start = pt.pos - pt.vel * state.dt;
+    // Rozsunięcie skupiska (mpmDeclump) wchodzi w tor kroku — CCD łapie przejście przez krawędź.
+    if (simulation.params.mpmDeclumpSpacing > 0.0) { pt.pos += unpack2x16float(spatial_sort.mpmShift[p]); }
+    let path_end = pt.pos;
     let path = path_end - path_start;
     var hit_fraction = 2.0;
     var hit_a = 0u;
@@ -206,10 +208,12 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     // Tylko w środku: rzut na odległość kontaktu także nad brzegiem zbiegał w dołku \/ (raz jedna,
     // raz druga ścianka) całą wodę do jednego punktu, której siatka już nie rozdzieli (test 5.47).
     // Przesunięcie wzdłuż normalnej, nie na punkt krawędzi: przy wierzchołku punkt jest wspólny
-    // i wszystkie cząstki lądowały w tym samym miejscu.
+    // i wszystkie cząstki lądowały w tym samym miejscu. I na losowy ułamek odległości kontaktu
+    // (mpm_landing): wypchnięcie na stałą raz od jednej, raz od drugiej ścianki dołka zbierało ziarna
+    // w punkty w odległości kontaktu od obu (test 5.51).
     let solid_side = dot(pt.pos - solid_q, solid_out);
     if (solid_found && hit_fraction > 1.0 && solid_side < 0.0) {
-        pt.pos += solid_out * (solid_r - solid_side);
+        pt.pos += solid_out * (solid_r * mpm_landing(p, pt.pos) - solid_side);
         let vn = dot(pt.vel, solid_out);
         if (vn < 0.0) { pt.vel -= solid_out * vn; }
     }
@@ -300,7 +304,9 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 
     // Kolidery: wypchnięcie z kształtu i zabranie prędkości w głąb, tarcie jak przy krawędziach
-    // (woda ma 0). Półka tylko dla cząstki, która na początku kroku była nad nią.
+    // (woda ma 0). Półka tylko dla cząstki, która na początku kroku była nad nią. Wypchnięcie na
+    // losowy ułamek promienia (mpm_landing): na cały promień od podłogi i ściany naraz stawiało
+    // każdą cząstkę z narożnika w jednym punkcie — w mniam ~100 cząstek wody w każdym rogu bazy.
     let collider_count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
     for (var k = 0u; k < collider_count; k++) {
         let c = colliderPlaced(simulation.colliders[k]);
@@ -319,7 +325,7 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
             n = s.yz;
         }
         if (depth <= 0.0) { continue; }
-        pt.pos += n * depth;
+        pt.pos += n * max(depth - mpmRadius * (1.0 - mpm_landing(p, pt.pos)), 0.0);
         // Prędkość względem brzegu (przypięty kolider jedzie z bryłą; zwykły stoi).
         let cv = colliderVelocity(c, state.dt);
         var rel = pt.vel - cv;

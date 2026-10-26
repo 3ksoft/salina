@@ -115,6 +115,8 @@ const createDefaultSimulation = (): S.Simulation => {
  * świecie — wzór ma tę samą gęstość na każdej bryle i jedzie razem z nią. */
 /** Bit w SimulationState.phase: przebieg kotwic solvera Jacobiego (JACOBI_ANCHOR_PASS w constants.wgsl). */
 const JACOBI_ANCHOR_PASS = 0x40000000;
+/** Koniec liczników diagnostyki w SpatialSortWorkspace (za nimi tylko mpmShift — przesunięcia z mpmDeclump). */
+const SPATIAL_SORT_STATS_END = S.SIZEOF_SpatialSortWorkspace - S.ENGINE.MPM_MAX_PARTICLES * Uint32Array.BYTES_PER_ELEMENT;
 /** Początek trwałych pól XpbdAccumulators (groupContacts, contactReport, groupTraction, collisionGhost,
  * dropThrough, collisionFilter, groupMpmCoupling, inside) — ostatnich w strukturze. */
 const XPBD_ACC_PERSISTENT_OFFSET =
@@ -919,7 +921,7 @@ export class Physics {
     if (this.collectSpatialStats) {
       enc.clearBuffer(
         this.buffers.spatialSortBuffer,
-        S.SIZEOF_SpatialSortWorkspace - 3 * Uint32Array.BYTES_PER_ELEMENT,
+        SPATIAL_SORT_STATS_END - 3 * Uint32Array.BYTES_PER_ELEMENT,
         3 * Uint32Array.BYTES_PER_ELEMENT,
       );
     }
@@ -1011,6 +1013,7 @@ export class Physics {
         this.runCompute(enc, "mpmP2g");
         this.runCompute(enc, "mpmGridSolve");
         this.runCompute(enc, "mpmG2p");
+        if (this.simulation.params.mpmDeclumpSpacing > 0) this.runCompute(enc, "mpmDeclump");
         this.runCompute(enc, "solveMpmXpbdCollisions");
         this.runCompute(enc, "applyZonesMpm");
 
@@ -1483,7 +1486,7 @@ export class Physics {
       const encoder = this.device.createCommandEncoder({ label: "p2g_workgroup_stats_copy" });
       encoder.copyBufferToBuffer(
         this.buffers.spatialSortBuffer,
-        S.SIZEOF_SpatialSortWorkspace - byteLength,
+        SPATIAL_SORT_STATS_END - byteLength,
         staging,
         0,
         byteLength,
@@ -1510,7 +1513,7 @@ export class Physics {
       const encoder = this.device.createCommandEncoder({ label: "mpm_active_cell_count_copy" });
       encoder.copyBufferToBuffer(
         this.buffers.spatialSortBuffer,
-        S.SIZEOF_SpatialSortWorkspace - 4 * Uint32Array.BYTES_PER_ELEMENT,
+        SPATIAL_SORT_STATS_END - 4 * Uint32Array.BYTES_PER_ELEMENT,
         staging,
         0,
         Uint32Array.BYTES_PER_ELEMENT,
@@ -1539,7 +1542,7 @@ export class Physics {
       const encoder = this.device.createCommandEncoder({ label: "mpm_active_cells_copy" });
       encoder.copyBufferToBuffer(
         this.buffers.spatialSortBuffer,
-        S.SIZEOF_SpatialSortWorkspace - trailingStatsBytes - byteLength,
+        SPATIAL_SORT_STATS_END - trailingStatsBytes - byteLength,
         staging,
         0,
         byteLength,
@@ -1893,6 +1896,7 @@ export class Physics {
         return groups(this.meshFaceCount);
 
       case "solveMpmXpbdCollisions":
+      case "mpmDeclump":
       case "mpmErase":
       case "buildMpmSortKeys":
       case "finalizeMpmSortRanges":

@@ -102,8 +102,11 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     let b_min_y = wall.y + mpmRadius;
     let b_max_y = wall.w - mpmRadius;
 
-    pt.pos.x = clamp(pt.pos.x, b_min_x, b_max_x);
-    pt.pos.y = clamp(pt.pos.y, b_min_y, b_max_y);
+    // Na wejściu tylko do pół promienia: clamp na końcu kroku stawia cząstkę na losowym ułamku
+    // promienia (mpm_landing), a ten tutaj zebrałby je z powrotem na jednej linii.
+    let half_r = 0.5 * mpmRadius;
+    pt.pos.x = clamp(pt.pos.x, wall.x + half_r, wall.z - half_r);
+    pt.pos.y = clamp(pt.pos.y, wall.y + half_r, wall.w - half_r);
 
     let base_x = clamp(i32(floor((pt.pos.x - domain_offset.x) * invDx - 0.5)), 0i, gridRes - 3);
     let base_y = clamp(i32(floor((pt.pos.y - domain_offset.y) * invDx - 0.5)), 0i, gridRes - 3);
@@ -405,14 +408,17 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     pt.pos += pt.vel * state.dt;
 
     // World bounds są tylko awaryjnym, bez-tarciowym clampem domeny. Materiałowy
-    // kontakt i tarcie zapewniają wyłącznie boundary XPBD.
+    // kontakt i tarcie zapewniają wyłącznie boundary XPBD. Cząstka za ścianą staje na losowym
+    // ułamku promienia od niej (mpm_landing) — clamp na stałą zbierał w rogu świata wszystko
+    // w jeden punkt.
     {
+        let land = mpmRadius * (1.0 - mpm_landing(p, pt.pos));
         if (pt.pos.x < b_min_x || pt.pos.x > b_max_x) {
-            pt.pos.x = clamp(pt.pos.x, b_min_x, b_max_x);
+            pt.pos.x = clamp(pt.pos.x, b_min_x - land, b_max_x + land);
             pt.vel.x = 0.0;
         }
         if (pt.pos.y < b_min_y || pt.pos.y > b_max_y) {
-            pt.pos.y = clamp(pt.pos.y, b_min_y, b_max_y);
+            pt.pos.y = clamp(pt.pos.y, b_min_y - land, b_max_y + land);
             pt.vel.y = 0.0;
         }
     }

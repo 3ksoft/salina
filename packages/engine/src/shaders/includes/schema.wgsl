@@ -693,6 +693,7 @@ struct SimulationParams {
 	mpmSparseFluid: f32,
 	mpmFluidJitter: f32,
 	mpmFluidJitterVertical: f32,
+	mpmDeclumpSpacing: f32,
 	mpmAmbientAir: f32,
 	mpmBurnRate: f32,
 	mpmOilBurnRate: f32,
@@ -885,12 +886,14 @@ struct SpatialSortWorkspace {
 	p2gTotalWorkgroups: atomic<u32>,
 	p2gSharedWorkgroups: atomic<u32>,
 	p2gFallbackWorkgroups: atomic<u32>,
+	mpmShift: array<u32, 65536>,
 };
 
 const SPATIAL_SORT_WORKSPACE_KEYS_LEN: u32 = 65536u;
 const SPATIAL_SORT_WORKSPACE_VALUES_LEN: u32 = 65536u;
 const SPATIAL_SORT_WORKSPACE_MPMCELLRANGES_LEN: u32 = 262144u;
 const SPATIAL_SORT_WORKSPACE_MPMACTIVECELLS_LEN: u32 = 65536u;
+const SPATIAL_SORT_WORKSPACE_MPMSHIFT_LEN: u32 = 65536u;
 
 struct AudioImpact {
 	pos: vec2<f32>,

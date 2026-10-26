@@ -76,6 +76,16 @@ const groundLine = (p: Parameters<UnitTest["fn"]>[0], deg: number, half: number,
 };
 // Prędkość cząstki (wu/s) z Verleta: pos − prevPos to przemieszczenie w podkroku.
 const velOf = (q: S.Particle, subDt: number): [number, number] => [(q.pos[0] - q.prevPos[0]) / subDt, (q.pos[1] - q.prevPos[1]) / subDt];
+// Cząstki MPM w tym samym miejscu (1e-3 wu): ile ich stoi w punktach po więcej niż jednej i najwięcej w jednym.
+const stacking = (all: readonly S.MpmParticle[]) => {
+  const at = new Map<string, number>();
+  for (const q of all) {
+    const k = `${Math.round(q.pos[0] / 1e-3)},${Math.round(q.pos[1] / 1e-3)}`;
+    at.set(k, (at.get(k) ?? 0) + 1);
+  }
+  const stacked = [...at.values()].filter((n) => n > 1).reduce((a, n) => a + n, 0);
+  return { stacked, worst: Math.max(0, ...at.values()) };
+};
 
 export const ALL_TESTS: UnitTest[] = [
   test("0.0 radix sort porządkuje stabilnie klucze u32 między workgroupami", async (p, device) => {
@@ -2290,6 +2300,94 @@ export const ALL_TESTS: UnitTest[] = [
       }
     }
     assert(worst <= 0, `oś liny weszła w ściankę kolidera na ${worst.toFixed(3)} wu`);
+  }),
+
+  test("5.50 woda w wewnętrznym narożniku dwóch koliderów nie zbiega się w jeden punkt", async (p) => {
+    // W mniam po kilku minutach w narożnikach bazy (podłoga i ściana z koliderów) stało po ~100 cząstek
+    // w jednym punkcie: wypchnięcie z każdego kolidera na promień cząstki ustawia jedną współrzędną na
+    // stałą, a z dwóch naraz — obie. Siatka (komórka ≫ odstęp cząstek) skupiska nie widzi.
+    const wIdx = (() => {
+      const v = new DataView(new ArrayBuffer(1));
+      S.serializeMpmType("water", v, 0);
+      return v.getUint8(0);
+    })();
+    const waterMat = p.simulation.materials[wIdx]!;
+    const params = { ...p.simulation.params };
+    try {
+      p.mpmCellSize = 0.25;
+      setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 3 });
+      setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+      p.simulation.materials[wIdx] = { ...waterMat, bulkModulus: 300, maxSpeed: 15 };
+      Object.assign(p.simulation.params, { mpmEdgeSkin: 0.5, mpmWallDrag: 6, mpmSparseFluid: 0.3, mpmXpbdFluidResponse: 0.1, mpmFluidJitter: 0 });
+      p.markSimulationDirty();
+      // Podłoga i dwie ściany stojące na niej, jak płyty bazy w mniam.
+      p.setColliders([collider([0, -0.125], 3, 0.125), collider([-1.625, 0.75], 0.125, 0.75), collider([1.625, 0.75], 0.125, 0.75)]);
+      const sp = 0.07;
+      const water: S.MpmParticle[] = [];
+      for (let x = -1.45; x <= 1.45; x += sp) for (let y = 0.05; y <= 0.4; y += sp) water.push(mkMpmParticle([x, y], { material: "water", mass: sp * sp, radius: sp / 2 }));
+      p.spawnMpm(water);
+      stepN(p, 900, 1 / 60);
+      const all = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+      assertFinite(all, "5.50");
+      assert(all.length === water.length, `MPM zginęło: ${all.length} z ${water.length}`);
+      const { stacked, worst } = stacking(all);
+      assert(stacked <= all.length * 0.02 && worst <= 2, `cząstki w tym samym miejscu (1e-3 wu): ${stacked} z ${all.length}, najwięcej w jednym punkcie ${worst}`);
+    } finally {
+      p.mpmCellSize = 0.5;
+      p.setColliders([]);
+      p.simulation.materials[wIdx] = waterMat;
+      Object.assign(p.simulation.params, params);
+      p.markSimulationDirty();
+    }
+  }),
+
+  test("5.51 żwir w dołku konturu nie zbiega się w punkty (wypchnięcie z gruntu)", async (p) => {
+    // W mniam ziarna stały po kilka w jednym punkcie w odległości kontaktu od gruntu w dołkach:
+    // wypchnięcie z gruntu na odległość kontaktu raz od jednej, raz od drugiej ścianki. Ściśnięte
+    // skupisko pompuje ciśnienie (J z gęstości siatki) i rozrzuca sąsiadów.
+    const gIdx = (() => {
+      const v = new DataView(new ArrayBuffer(1));
+      S.serializeMpmType("gravel", v, 0);
+      return v.getUint8(0);
+    })();
+    const gravelMat = p.simulation.materials[gIdx]!;
+    const params = { ...p.simulation.params };
+    try {
+      p.mpmCellSize = 0.25;
+      setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 3 });
+      setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+      p.simulation.materials[gIdx] = { ...gravelMat, bulkModulus: 1800, gamma: 4, maxSpeed: 10 };
+      Object.assign(p.simulation.params, { mpmEdgeSkin: 0.5, mpmWallDrag: 6, mpmSparseFluid: 0.3, mpmXpbdFluidResponse: 0.1, mpmFluidJitter: 0 });
+      p.markSimulationDirty();
+      // Dwa dołki \/ w dnie niecki (grunt na zewnątrz, solidSide 2), ścianki ~35° i ~50°.
+      const outline: [number, number][] = [[-3, 2], [-3, 1], [-2, 0.7], [-1.2, 0], [-0.4, 0.8], [0.4, 0.8], [1, 0], [1.6, 0.7], [3, 1], [3, 2]];
+      const pts = outline.map((q) => mkParticle(q, { isStatic: true, radius: 0.05 }));
+      spawnMesh(p, pts, pts.slice(1).map((_, i) => mkDistance(i, i + 1, Math.hypot(outline[i + 1]![0] - outline[i]![0], outline[i + 1]![1] - outline[i]![1]), { isBoundary: true, solidSide: 2 })));
+      const sp = 0.1;
+      const mass = gravelMat.density * sp * sp;
+      const grains: S.MpmParticle[] = [];
+      let k = 0;
+      for (let x = -2.4; x <= 2.4; x += sp) {
+        for (let y = 1.2; y <= 1.6; y += sp) {
+          const j = (((k++ * 2654435761) >>> 0) % 1000) / 1000 - 0.5;
+          grains.push(mkMpmParticle([x + j * sp * 0.4, y - j * sp * 0.3], { material: "gravel", mass, radius: 0.15 }));
+        }
+      }
+      p.spawnMpm(grains);
+      stepN(p, 900, 1 / 60);
+      const all = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+      assertFinite(all, "5.51");
+      assert(all.length === grains.length, `MPM zginęło: ${all.length} z ${grains.length}`);
+      const { stacked, worst } = stacking(all);
+      assert(stacked <= all.length * 0.02 && worst <= 2, `ziarna w tym samym miejscu (1e-3 wu): ${stacked} z ${all.length}, najwięcej w jednym punkcie ${worst}`);
+      const fast = all.filter((q) => Math.hypot(q.vel[0], q.vel[1]) > 1).length;
+      assert(fast === 0, `żwir w dołkach powinien leżeć, a ${fast} ziaren leci > 1 wu/s`);
+    } finally {
+      p.mpmCellSize = 0.5;
+      p.simulation.materials[gIdx] = gravelMat;
+      Object.assign(p.simulation.params, params);
+      p.markSimulationDirty();
+    }
   }),
 
   test("5.20 półka: duża kula przelatująca od dołu nie dostaje kopa, potem na niej ląduje", async (p) => {
