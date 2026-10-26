@@ -7,7 +7,8 @@
 import type { Physics } from "../physics/Physics";
 import * as S from "../util";
 import { assert, assertFinite, resetState, test, type UnitTest } from "./harness";
-import { mkAnchor, mkDistance, mkGridMesh, mkParticle, setGlobalForce, setParams, spawnMesh, stepN } from "./helpers";
+import { DEFAULT_SOLID_MATERIALS } from "../../../schema/src/materials";
+import { mkAnchor, mkDistance, mkGridMesh, mkMpmParticle, mkParticle, pointInPolygon, setForce, setGlobalForce, setParams, spawnMesh, stepN } from "./helpers";
 import { applySolverEnv, solverName } from "./solverEnv";
 
 type V2 = [number, number];
@@ -17,9 +18,10 @@ export type BenchRow = { family: string; case: string; metrics: Record<string, s
 export const BENCH_ROWS: BenchRow[] = [];
 
 const DT = 0.016;
-/** Jak w grach: 4 podkroki, 8 iteracji więzów (domyślne), 3 iteracje kolizji (mniam); solver z env. */
+/** Jak w grach: 4 podkroki, 8 iteracji więzów (domyślne), 3 iteracje kolizji (mniam); solver z env.
+ * damping to mnożnik prędkości w integrate (1 — bez tłumienia; 0 zerowało prędkość co podkrok). */
 const SUBSTEPS = 4;
-const PARAMS = { substeps: SUBSTEPS, collisionIterations: 3, damping: 0, worldBounds: [-30, -30, 30, 30] as [number, number, number, number] };
+const PARAMS = { substeps: SUBSTEPS, collisionIterations: 3, damping: 1, worldBounds: [-30, -30, 30, 30] as [number, number, number, number] };
 /** Nagłówek tabel: solver (z env, solverEnv.ts) i krok — uzupełnia pierwszy przypadek. */
 export const BENCH_PARAMS = { text: "" };
 const G = 9.81;
@@ -262,6 +264,148 @@ async function dragOverCorner(p: Physics, family: string, corner: Corner, kind: 
   });
 }
 
+// --- 7: bryły z gry przy mniejszej liczbie cząstek ------------------------------------------------
+// Pierścienie jak w mniam (ringBody.ts): obwód (brzeg, solidSide 1), rozpórki do cząstki naprzeciwko,
+// łączniki co drugą cząstkę (od 5 cząstek), bez zginania. Jednostki i podatności mniam (WORLD_SCALE
+// 0.5: krawędź 1e-3, rozpórka 1e-4, dzielone przez sztywność bryły; na GPU razy skala materiału),
+// grawitacja 15, 3 podkroki, 3 iteracje kolizji, komórka MPM 0.25, woda co 0.07.
+type BodyKind = { name: string; shape: "box" | "round"; w: number; h: number; material: S.SolidType; radius: number; stiffness: number; counts: number[] };
+const CAN: BodyKind = { name: "puszka", shape: "box", w: 0.38, h: 0.48, material: "metal", radius: 0.05, stiffness: 1, counts: [4, 8, 14] };
+const NOZZLE: BodyKind = { name: "końcówka", shape: "box", w: 0.34, h: 0.22, material: "metal", radius: 0.045, stiffness: 1, counts: [4, 12] };
+const FRUIT: BodyKind = { name: "owoc", shape: "round", w: 0.55, h: 0.55, material: "jello", radius: 0.06, stiffness: 12, counts: [5, 6, 8, 12] };
+const BEAST: BodyKind = { name: "Hopbrute", shape: "round", w: 1.04, h: 1.04, material: "jello", radius: 0.07, stiffness: 42, counts: [6, 8, 12, 23] };
+const BODY_KINDS = [CAN, NOZZLE, FRUIT, BEAST];
+const GAME_G = 15;
+type Body = { start: number; count: number; area: number; kind: BodyKind };
+
+/** Obrys bryły z n wierzchołkami (CCW): pudełko — rogi zawsze, reszta po bokach proporcjonalnie do
+ * długości; okrągła — n punktów na okręgu. */
+function bodyOutline(kind: BodyKind, n: number, at: V2): V2[] {
+  if (kind.shape === "round") return Array.from({ length: n }, (_, k) => add(at, mul(dir((360 * k) / n - 90), kind.w / 2)));
+  const [hw, hh] = [kind.w / 2, kind.h / 2];
+  const corners: V2[] = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]];
+  const per = corners.map((c, i) => len(sub(corners[(i + 1) % 4]!, c)) / (2 * (kind.w + kind.h)));
+  const extra = per.map((f) => Math.round(f * (n - 4)));
+  const out: V2[] = [];
+  corners.forEach((c, i) => {
+    const d = sub(corners[(i + 1) % 4]!, c);
+    for (let j = 0; j <= extra[i]!; j++) out.push(add(at, add(c, mul(d, j / (extra[i]! + 1)))));
+  });
+  return out;
+}
+
+function polyArea(poly: V2[]): number {
+  let a = 0;
+  poly.forEach((q, i) => {
+    const r = poly[(i + 1) % poly.length]!;
+    a += q[0] * r[1] - r[0] * q[1];
+  });
+  return a / 2;
+}
+
+function spawnBody(p: Physics, kind: BodyKind, n: number, at: V2, vel: V2 = [0, 0]): Body {
+  const pts = bodyOutline(kind, n, at);
+  const m = pts.length;
+  const mat = DEFAULT_SOLID_MATERIALS[kind.material];
+  const area = polyArea(pts);
+  const sv: V2 = [(vel[0] * DT) / 3, (vel[1] * DT) / 3];
+  const particles = pts.map((q) => ({ ...mkParticle(q, { mass: (mat.density * area) / m, radius: kind.radius, material: kind.material, vel: sv }), friction: mat.friction }));
+  const constraints: S.Constraint[] = [];
+  const seen = new Set<string>();
+  const link = (i: number, j: number, compliance: number, boundary: boolean) => {
+    const key = `${Math.min(i, j)}:${Math.max(i, j)}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    constraints.push(mkDistance(i, j, len(sub(pts[j]!, pts[i]!)), { compliance, isBoundary: boundary, solidSide: boundary ? 1 : 0 }));
+  };
+  const ce = 1e-3 / kind.stiffness;
+  for (let i = 0; i < m; i++) link(i, (i + 1) % m, ce, true);
+  for (let i = 0; i < m; i++) link(i, (i + Math.floor(m / 2)) % m, 1e-4 / kind.stiffness, false);
+  if (m >= 5) for (let i = 0; i < m; i++) link(i, (i + 2) % m, ce, false);
+  const start = p.particleCount;
+  spawnMesh(p, particles, constraints);
+  return { start, count: m, area, kind };
+}
+
+const bodyPoly = (ps: S.Particle[], b: Body): V2[] => Array.from({ length: b.count }, (_, k) => posOf(ps, b.start + k));
+
+/** Odległość punktu do obwodu wielokąta. */
+function edgeDistance(poly: V2[], q: V2): number {
+  let d = Infinity;
+  poly.forEach((a, i) => {
+    const e = sub(poly[(i + 1) % poly.length]!, a);
+    const t = Math.max(0, Math.min(1, ((q[0] - a[0]) * e[0] + (q[1] - a[1]) * e[1]) / Math.max(1e-12, e[0] * e[0] + e[1] * e[1])));
+    d = Math.min(d, len(sub(q, add(a, mul(e, t)))));
+  });
+  return d;
+}
+
+/** Stan stosu: najgłębszy wierzchołek bryły w innej bryle, bryły przeplecione (wierzchołek głębiej niż
+ * promień cząstki), wywinięte (pole ujemne) i średnie pole względem spawnu. */
+function pileState(ps: S.Particle[], bodies: Body[]) {
+  const polys = bodies.map((b) => bodyPoly(ps, b));
+  let deepest = 0;
+  const tangled = new Set<number>();
+  polys.forEach((pa, a) => {
+    polys.forEach((pb, b) => {
+      if (a === b || len(sub(pa[0]!, pb[0]!)) > bodies[a]!.kind.w + bodies[b]!.kind.w + 0.5) return;
+      for (const q of pa) {
+        if (!pointInPolygon(q, pb)) continue;
+        const d = edgeDistance(pb, q);
+        deepest = Math.max(deepest, d);
+        if (d > bodies[a]!.kind.radius) tangled.add(a);
+      }
+    });
+  });
+  const ratios = polys.map((poly, k) => polyArea(poly) / bodies[k]!.area);
+  return { deepest, tangled: tangled.size, inverted: ratios.filter((r) => r < 0).length, area: ratios.reduce((s, r) => s + r, 0) / ratios.length };
+}
+
+/** Świat gry: parametry mniam, grawitacja na XPBD i MPM, woda jak w mniam. */
+function freshGame(p: Physics) {
+  resetState(p);
+  setParams(p, { substeps: 3, collisionIterations: 3, damping: 1, worldBounds: [-30, -30, 30, 30] });
+  applySolverEnv(p);
+  p.mpmCellSize = 0.25;
+  const water = (() => {
+    const v = new DataView(new ArrayBuffer(1));
+    S.serializeMpmType("water", v, 0);
+    return v.getUint8(0);
+  })();
+  p.simulation.materials[water] = { ...p.simulation.materials[water]!, bulkModulus: 300, maxSpeed: 15 };
+  setForce(p, 0, { force: [0, -GAME_G], size: [1e4, 1e4, 0, 0], affectMpm: true, affectXpbd: true });
+  BENCH_PARAMS.text ||= `${solverName(p)}; dt ${DT}`;
+  return p.simulation.materials[water]!.density;
+}
+
+/** Pojemnik z terenu: dno y ∈ [−0.5, 0], ściany x = ±2 do y = 4. */
+function spawnContainer(p: Physics) {
+  spawnTerrain(p, [[-2.3, -0.5], [2.3, -0.5], [2.3, 0], [-2.3, 0]]);
+  spawnTerrain(p, [[-2.3, 0], [-2, 0], [-2, 4], [-2.3, 4]]);
+  spawnTerrain(p, [[2, 0], [2.3, 0], [2.3, 4], [2, 4]]);
+}
+
+/** Bryły wrzucane siatką nad pojemnikiem (rzędy przesunięte o pół kolumny). */
+function dropPile(p: Physics, kind: BodyKind, n: number, count: number, y0: number): Body[] {
+  const step = kind.w + 0.25;
+  const cols = Math.max(1, Math.floor(3.6 / step));
+  return Array.from({ length: count }, (_, k) => {
+    const row = Math.floor(k / cols);
+    const col = k % cols;
+    const x = -1.8 + step / 2 + col * step + (row % 2 ? step / 4 : 0);
+    return spawnBody(p, kind, n, [x, y0 + row * (kind.h + 0.3)]);
+  });
+}
+
+/** Średni czas kroku (ms) z GPU: `steps` kroków między dwoma onSubmittedWorkDone. */
+async function timeSteps(p: Physics, device: GPUDevice, steps: number): Promise<number> {
+  await device.queue.onSubmittedWorkDone();
+  const t0 = performance.now();
+  stepN(p, steps);
+  await device.queue.onSubmittedWorkDone();
+  return (performance.now() - t0) / steps;
+}
+
 export const BENCH_TESTS: UnitTest[] = [
   test("bench 0 koszt — scena z bryłami i linami: ms na krok i dispatche więzów", async (p, device) => {
     // 120 brył 4×4 cząstki (siatka z polami i krawędziami), 10 lin po 24 odcinki zwisających ze
@@ -333,16 +477,19 @@ export const BENCH_TESTS: UnitTest[] = [
   test("bench 4 nić na nici — przewieszona przez napiętą nić i przeciągana po niej", async (p) => {
     // Napięta nić między słupkami (−2, 0) i (2, 0). Druga (6 wu, lina na 6.6), pozioma nad nią, opada
     // końcami poza słupki do y = −h przez 1 s: przy h 0.5 leży luźno, przy h 2 jest za krótka na drogę
-    // przez słupki i wciska się w pierwszą. Potem oba końce jadą w bok o 0.8 wu z prędkością v (końce
+    // przez słupki i wciska się w pierwszą — kotwice końców mają wtedy limit siły (30× albo 300×
+    // ciężar nici: dłoń gracza, ciężki pająk), bo bez niego układ nie ma rozwiązania: któraś nić
+    // musiałaby się rozciągnąć ponad długość albo przeciąć drugą. Potem oba końce jadą w bok o 0.8 wu z prędkością v (końce
     // zostają poza słupkami). Przejście: odcinki się przecinają albo środek drugiej jest pod pierwszą.
     for (const kind of ROPES) {
-      for (const h of [0.5, 2]) {
+      for (const [h, force] of [[0.5, 0], [2, 30], [2, 300]] as const) {
         for (const v of [0.6, 2]) {
           fresh(p);
           const bar = spawnRope(p, [[-2, 0], [2, 0]], kind, { a: "static", b: "static" });
           const A0: V2 = [-3, 0.6];
           const B0: V2 = [3, 0.6];
-          const rope = spawnRope(p, [A0, B0], kind, { a: { anchor: A0 }, b: { anchor: B0 } }, 1.1);
+          const pull = force * kind.mass * 13 * G;
+          const rope = spawnRope(p, [A0, B0], kind, { a: { anchor: A0, maxForce: pull }, b: { anchor: B0, maxForce: pull } }, 1.1);
           const drop = Math.ceil(1 / DT);
           const slide = Math.ceil(0.8 / v / DT);
           let peak = 0;
@@ -360,7 +507,7 @@ export const BENCH_TESTS: UnitTest[] = [
             const barMid = posOf(ps, bar.start + (bar.count >> 1));
             below = mid[1] < barMid[1] - kind.radius && Math.abs(mid[0]) < 2;
           });
-          row("4 nić na nici", `${kind.name}, końce ${h} pod nicią, ${v} wu/s`, { "przecięcia max": `${peak}`, "przecięcia na końcu": `${crossed}`, "środek": below ? "POD NICIĄ" : "ok" });
+          row("4 nić na nici", `${kind.name}, końce ${h} pod nicią${force ? `, siła ${force}×` : ""}, ${v} wu/s`, { "przecięcia max": `${peak}`, "przecięcia na końcu": `${crossed}`, "środek": below ? "POD NICIĄ" : "ok" });
         }
       }
     }
@@ -424,6 +571,100 @@ export const BENCH_TESTS: UnitTest[] = [
               through = c[0] * n[0] + c[1] * n[1] > 0.1;
             });
             row("6 płyta", `${plate}, ψ ${psi}°, ${body}, ${v} wu/s`, { "na końcu": through ? "PRZESZŁA" : "ok" });
+          }
+  }),
+
+  test("bench 7a bryły z gry — stos w pojemniku", async (p, device) => {
+    // 24 bryły (Hopbrute 8) wrzucone do pojemnika z terenu, 4 s na ułożenie, potem pomiar: przeplecione,
+    // najgłębszy wierzchołek w cudzej bryle, wywinięte, średnie pole, drgania (średnia prędkość cząstek
+    // w spoczynku) i czas kroku.
+    for (const kind of BODY_KINDS)
+      for (const n of kind.counts) {
+        freshGame(p);
+        spawnContainer(p);
+        const bodies = dropPile(p, kind, n, kind === BEAST ? 8 : 24, 0.6);
+        stepN(p, 240);
+        const ms = await timeSteps(p, device, 30);
+        const ps = await p.readParticlesBack();
+        assertFinite(ps.slice(0, p.particleCount), "7a");
+        const st = pileState(ps, bodies);
+        let v = 0;
+        for (const b of bodies) for (let i = b.start; i < b.start + b.count; i++) v += len(sub(posOf(ps, i), [ps[i]!.prevPos[0]!, ps[i]!.prevPos[1]!])) / (DT / 3);
+        row("7a stos", `${kind.name}, ${bodies[0]!.count} cząstek, ${bodies.length} brył`, {
+          "przeplecione": `${st.tangled}`,
+          "najgłębszy": fmt(st.deepest),
+          "wywinięte": `${st.inverted}`,
+          "pole": pct(st.area),
+          "drgania wu/s": fmt(v / bodies.reduce((s, b) => s + b.count, 0), 2),
+          "ms/krok": ms.toFixed(2),
+        });
+      }
+  }),
+
+  test("bench 7b bryły z gry — spadek na cienki słupek kolidera", async (p) => {
+    // Słupek 0.08 × 1.5 na koliderze-podłodze; bryła spada z y 2.5 na środek albo z boku (¼ szerokości).
+    // Nadziana: okrakiem na słupku i spodem niżej niż jego czubek.
+    for (const kind of BODY_KINDS)
+      for (const n of kind.counts)
+        for (const off of [0, 0.25]) {
+          freshGame(p);
+          p.setColliders([collider([0, -0.25], 6, 0.25), collider([0, 0.75], 0.04, 0.75)]);
+          const b = spawnBody(p, kind, n, [off * kind.w, 2.5 + kind.h / 2]);
+          let impaled = false;
+          await run(p, 150, 5, null, (ps) => {
+            const poly = bodyPoly(ps, b);
+            const xs = poly.map((q) => q[0]);
+            const y0 = Math.min(...poly.map((q) => q[1]));
+            impaled = Math.min(...xs) < 0 && Math.max(...xs) > 0 && y0 < 1.5 - kind.radius;
+          });
+          row("7b słupek", `${kind.name}, ${b.count} cząstek, ${off ? "z boku" : "środkiem"}`, { "na końcu": impaled ? "NADZIANA" : "ok" });
+        }
+  }),
+
+  test("bench 7c bryły z gry — stos w wodzie", async (p, device) => {
+    // Pojemnik z wodą (3.9 × 1.1 wu co 0.07 — ~880 cząstek), 12 brył (Hopbrute 4) wrzuconych z góry,
+    // 4 s. Miary: cząstki wody w środku brył, przeplecione, czas kroku (sprzężenie woda–krawędzie).
+    for (const kind of BODY_KINDS)
+      for (const n of kind.counts) {
+        const density = freshGame(p);
+        spawnContainer(p);
+        const water: S.MpmParticle[] = [];
+        for (let y = 0.05; y < 1.15; y += 0.07) for (let x = -1.95; x < 1.95; x += 0.07) water.push({ ...mkMpmParticle([x, y], { material: "water", mass: density * 0.07 * 0.07 }), radius: 0.035 });
+        p.spawnMpm(water);
+        const bodies = dropPile(p, kind, n, kind === BEAST ? 4 : 12, 1.6);
+        stepN(p, 240);
+        const ms = await timeSteps(p, device, 30);
+        const ps = await p.readParticlesBack();
+        const mpm = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+        const polys = bodies.map((b) => bodyPoly(ps, b));
+        const inside = mpm.filter((q) => polys.some((poly) => pointInPolygon(q.pos, poly))).length;
+        const st = pileState(ps, bodies);
+        row("7c woda", `${kind.name}, ${bodies[0]!.count} cząstek, ${bodies.length} brył, ${mpm.length} wody`, {
+          "woda w bryłach": `${inside}`,
+          "przeplecione": `${st.tangled}`,
+          "wywinięte": `${st.inverted}`,
+          "ms/krok": ms.toFixed(2),
+        });
+      }
+  }),
+
+  test("bench 7d bryły z gry — rzut o cienką ścianę", async (p) => {
+    // Ściana 0.1 × 3 w x = 0 (teren albo kolider), bryła rzucona w +x z (−1.5, 1.5), bez grawitacji.
+    for (const kind of BODY_KINDS)
+      for (const n of kind.counts)
+        for (const wall of ["teren", "kolider"] as const)
+          for (const v of [15, 30]) {
+            freshGame(p);
+            setForce(p, 0, { force: [0, 0], size: [1e4, 1e4, 0, 0], affectMpm: true, affectXpbd: true });
+            if (wall === "teren") spawnTerrain(p, boxPoly([0, 1.5], 0.05, 1.5, 0), 0.05);
+            else p.setColliders([collider([0, 1.5], 0.05, 1.5)]);
+            const b = spawnBody(p, kind, n, [-1.5, 1.5], [v, 0]);
+            let through = false;
+            await run(p, Math.ceil(3 / v / DT) + 10, 2, null, (ps) => {
+              const c = bodyPoly(ps, b).reduce((s, q) => add(s, q), [0, 0] as V2);
+              through = c[0] / b.count > 0.1;
+            });
+            row("7d rzut", `${kind.name}, ${b.count} cząstek, ${wall}, ${v} wu/s`, { "na końcu": through ? "PRZESZŁA" : "ok" });
           }
   }),
 ];

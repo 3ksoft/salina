@@ -90,6 +90,27 @@ fn solveColliders(@builtin(global_invocation_id) id: vec3<u32>) {
             depth = pi.radius - now.x;
             n = rotate(vec2<f32>(0.0, 1.0), c.rotation);
         } else {
+            // Szybka cząstka (więcej niż pół promienia na podkrok) mogła przeskoczyć cienki kolider:
+            // gdy środek zaczynał poza nim, drogę od prevPos przechodzimy krokami po pół promienia
+            // (najwyżej 16) i stawiamy środek tuż przed wejściem w kolider (doszukanym połowieniem) —
+            // zwykły kontakt niżej wypycha ją wtedy od strony wejścia, a nie przez ściankę na drugą.
+            let path = pi.pos - pi.prevPos;
+            let travel = length(path);
+            if (travel > pi.radius * 0.5 && colliderSdf(c, pi.prevPos).x > 0.0) {
+                let steps = min(16u, u32(ceil(travel / (pi.radius * 0.5))));
+                for (var k = 1u; k <= steps; k++) {
+                    if (colliderSdf(c, pi.prevPos + path * (f32(k) / f32(steps))).x > 0.0) { continue; }
+                    var lo = f32(k - 1u) / f32(steps);
+                    var hi = f32(k) / f32(steps);
+                    for (var b = 0u; b < 6u; b++) {
+                        let mid = 0.5 * (lo + hi);
+                        if (colliderSdf(c, pi.prevPos + path * mid).x > 0.0) { lo = mid; } else { hi = mid; }
+                    }
+                    pi.pos = pi.prevPos + path * lo;
+                    moved = true;
+                    break;
+                }
+            }
             let s = colliderSdf(c, pi.pos);
             depth = pi.radius - s.x;
             n = s.yz;

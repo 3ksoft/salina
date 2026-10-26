@@ -81,6 +81,61 @@ fn pairTangled(a: u32, b: u32) -> bool {
     return (atomicLoad(&xpbd_acc.tangled[key >> 5u]) & (1u << (key & 31u))) != 0u;
 }
 
+// Przejście punktu przez krawędź w tym podkroku (CCD): ruch punktu i końców krawędzi od prevPos do
+// pos liniowy, więc „punkt na prostej krawędzi" to równanie kwadratowe w czasie. Przejście jest, gdy
+// któryś pierwiastek z [0, 1] wypada w obrębie odcinka (też przy wierzchołku — brzeg bryły jest
+// zamknięty), a punkt kończy po drugiej stronie; obejście końca liny (przedłużenie) się nie liczy.
+// `solid` — strona bryły krawędzi (solidSide: 1 po lewej A→B, 2 po prawej, 0 — lina, dwustronna):
+// krawędź bryły cofa tylko punkt, który zaczynał na zewnątrz (wychodzący z bryły prowadzi
+// resolvePenetrations — tu wpychalibyśmy go z powrotem).
+// Kontakt liczony od najbliższego punktu odcinka popchnąłby go wtedy dalej — przez napiętą linę,
+// przez cienki kolider. Zwraca (przesunięcie punktu względem krawędzi wzdłuż normalnej osi, 1) —
+// z powrotem na stronę z początku podkroku, `minDist` od osi — albo (0, 0), gdy przejścia nie było.
+fn cross2(a: vec2<f32>, b: vec2<f32>) -> f32 { return a.x * b.y - a.y * b.x; }
+
+fn edgeCrossing(p0: vec2<f32>, p1: vec2<f32>, a0: vec2<f32>, b0: vec2<f32>, a1: vec2<f32>, b1: vec2<f32>, minDist: f32, solid: u32) -> vec2<f32> {
+    let e0 = b0 - a0;
+    let e1 = b1 - a1;
+    let q0 = p0 - a0;
+    let q1 = p1 - a1;
+    let l1 = dot(e1, e1);
+    if (l1 <= 1e-12) { return vec2<f32>(0.0); }
+    let k0 = cross2(e0, q0);
+    let k1 = cross2(e1, q1);
+    // Ta sama strona (albo start na samej prostej) — nie ma czego cofać.
+    if (k0 == 0.0 || (k0 > 0.0) == (k1 > 0.0)) { return vec2<f32>(0.0); }
+    // Zaczynał w bryle (po jej stronie krawędzi) — to wyjście, nie wejście.
+    if ((solid == 1u && k0 > 0.0) || (solid == 2u && k0 < 0.0)) { return vec2<f32>(0.0); }
+    let de = e1 - e0;
+    let dq = q1 - q0;
+    // f(τ) = k0 + c1·τ + c2·τ²; f(0) = k0, f(1) = k1.
+    let c1 = cross2(e0, dq) + cross2(de, q0);
+    let c2 = cross2(de, dq);
+    var roots = array<f32, 2>(-1.0, -1.0);
+    if (abs(c2) < 1e-9) {
+        if (abs(c1) > 1e-12) { roots[0] = -k0 / c1; }
+    } else {
+        let disc = c1 * c1 - 4.0 * c2 * k0;
+        if (disc >= 0.0) {
+            let sq = sqrt(disc);
+            roots[0] = (-c1 - sq) / (2.0 * c2);
+            roots[1] = (-c1 + sq) / (2.0 * c2);
+        }
+    }
+    var through = false;
+    for (var r = 0u; r < 2u; r++) {
+        let tau = roots[r];
+        if (tau < 0.0 || tau > 1.0) { continue; }
+        let e = e0 + de * tau;
+        let q = q0 + dq * tau;
+        let s = dot(q, e) / max(dot(e, e), 1e-12);
+        if (s >= -1e-3 && s <= 1.0 + 1e-3) { through = true; }
+    }
+    if (!through) { return vec2<f32>(0.0); }
+    let n1 = vec2<f32>(-e1.y, e1.x) * inverseSqrt(l1);
+    return vec2<f32>(sign(k0) * minDist - dot(q1, n1), 1.0);
+}
+
 // Kolidery (Simulation.colliders) kontra KRAWĘDŹ brzegowa. solveColliders pcha z kolidera tylko
 // cząstki, więc kolider cieńszy niż (rozciągnięta) krawędź przechodził między dwiema cząstkami
 // obręczy — róg ścianki 0.15 wu wchodził w puszkę dociśniętą kotwicami niesienia i bryła zostawała
@@ -88,8 +143,10 @@ fn pairTangled(a: u32, b: u32) -> bool {
 // box: 0; circle: jeden „róg" w środku o promieniu koła); kontakt punkt–odcinek jak w pętli
 // głównej, z wP = 0. Na płaskiej ścianie nic nie robi: krawędź leżąca na boku jest o r + R od
 // środka rogu, czyli akurat w styku. Półki (oneWay) pomijamy — krawędź przelatuje przez nie od dołu;
-// odwrotne kratki (passXpbd) też — bryły przez nie przechodzą.
-fn solveColliderCorners(pA: Particle, pB: Particle, idxA: u32, idxB: u32, wA: f32, wB: f32) {
+// odwrotne kratki (passXpbd) też — bryły przez nie przechodzą. Róg, który w tym podkroku przeszedł
+// przez oś krawędzi (edgeCrossing — napięta lina przeciągana przez cienką ściankę, bryła na
+// słupku), wraca na stronę z początku podkroku w całości.
+fn solveColliderCorners(pA: Particle, pB: Particle, idxA: u32, idxB: u32, wA: f32, wB: f32, solid: u32) {
     let count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
     let ab = pB.pos - pA.pos;
     let ab_len_sq = dot(ab, ab);
@@ -122,10 +179,18 @@ fn solveColliderCorners(pA: Particle, pB: Particle, idxA: u32, idxB: u32, wA: f3
             let d_vec = closest - center;
             let dist = length(d_vec);
             let minDist = rc + mix(pA.radius, pB.radius, t);
-            if (dist >= minDist) { continue; }
+            // Róg (nieruchomy) względem krawędzi: przesunięcie krawędzi = −przesunięcie rogu.
+            let crossing = edgeCrossing(center, center, pA.prevPos, pB.prevPos, pA.pos, pB.pos, minDist, solid);
+            if (dist >= minDist && crossing.y == 0.0) { continue; }
             // Róg na samej krawędzi: prostopadle, na stronę, z której krawędź przyszła (prevPos).
             var n = d_vec / max(dist, 1e-6);
-            if (dist < 1e-5) {
+            var depth = minDist - dist;
+            var relax = 0.4;
+            if (crossing.y != 0.0) {
+                n = -sign(crossing.x) * vec2<f32>(-ab.y, ab.x) * inverseSqrt(ab_len_sq);
+                depth = abs(crossing.x);
+                relax = 1.0;
+            } else if (dist < 1e-5) {
                 n = vec2<f32>(-ab.y, ab.x) * inverseSqrt(ab_len_sq);
                 if (dot(mix(pA.prevPos, pB.prevPos, t) - center, n) < 0.0) { n = -n; }
             }
@@ -133,7 +198,7 @@ fn solveColliderCorners(pA: Particle, pB: Particle, idxA: u32, idxB: u32, wA: f3
             let v = t;
             let denom = u * u * wA + v * v * wB;
             if (denom <= 1e-8) { continue; }
-            let lambda = (minDist - dist) / denom * 0.4;
+            let lambda = depth / denom * relax;
             reportContact(pA.collisionGroupId, n, CONTACT_COLLIDER);
             // Tarcie Coulomba pozycyjne jak w kontakcie punkt–odcinek (kolider stoi).
             let tang = vec2<f32>(n.y, -n.x);
@@ -188,7 +253,7 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     // Z lokalnych kopii (snap) — mass/isStatic nie zmieniają się w obrębie solve.
     let wA = invMassOfParticle(pA);
     let wB = invMassOfParticle(pB);
-    if (wA + wB > 0.0) { solveColliderCorners(pA, pB, idxA, idxB, wA, wB); }
+    if (wA + wB > 0.0) { solveColliderCorners(pA, pB, idxA, idxB, wA, wB, select(flags.solidSide, 0u, flags.isRope != 0u)); }
 
     for (var cy = cellMin.y; cy <= cellMax.y; cy++) {
         for (var cx = cellMin.x; cx <= cellMax.x; cx++) {
@@ -206,11 +271,6 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                 
                 let pj = unpack_particle(particles_snap[j]);
                 if (pj.mass <= 0.0) { continue; }
-                // Cząstkę wychodzącą z tej bryły prowadzi resolvePenetrations: w środku kontakt
-                // dwustronny pchałby ją od najbliższego punktu krawędzi (w głąb), a tuż za brzegiem
-                // wystrzeliłby ją z pasa kontaktu jednym ruchem.
-                if (insideGroup(xpbd_acc.inside[j], pA.collisionGroupId)) { continue; }
-                if (pairTangled(pj.collisionGroupId, pA.collisionGroupId)) { continue; }
                 if (pairFiltered(pj.collisionGroupId, pA.collisionGroupId)) { continue; }
                 // Duch zderza się tylko z nieruchomym (teren): ruchomy duch kontra ruchoma druga strona → nic.
                 let edgeStatic = pA.isStatic != 0u && pB.isStatic != 0u;
@@ -247,11 +307,31 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                 
                 let thickness = mix(pA.radius, pB.radius, t); // promień wzdłuż segmentu (różne końce)
                 let minDist = pj.radius + thickness;
+                // Cząstka, która w tym podkroku przeszła przez oś krawędzi, wraca na stronę z początku
+                // podkroku w całości: przez linę (dwustronna) w obie strony, przez brzeg bryły (też
+                // teren, cienką ściankę przeskakiwaną przez szybką cząstkę) — tylko wchodząc. Krawędź
+                // bez strony (solidSide 0, nie lina) jak dawniej.
+                var crossing = vec2<f32>(0.0);
+                if (flags.isRope != 0u || flags.solidSide != 0u) {
+                    crossing = edgeCrossing(pj.prevPos, posP, pA.prevPos, pB.prevPos, posA, posB, minDist, select(flags.solidSide, 0u, flags.isRope != 0u));
+                }
+                // Cząstkę wychodzącą z tej bryły prowadzi resolvePenetrations: w środku kontakt
+                // dwustronny pchałby ją od najbliższego punktu krawędzi (w głąb), a tuż za brzegiem
+                // wystrzeliłby ją z pasa kontaktu jednym ruchem. Świeże wejście w tym podkroku
+                // (przejście przez krawędź) cofamy jednak tutaj — resolver wyciągnąłby szybką
+                // cząstkę najbliższym brzegiem, przy cienkiej ściance po drugiej stronie.
+                if (crossing.y == 0.0 && (insideGroup(xpbd_acc.inside[j], pA.collisionGroupId) || pairTangled(pj.collisionGroupId, pA.collisionGroupId))) { continue; }
 
-                if (dist < minDist) {
+                if (dist < minDist || crossing.y != 0.0) {
                     // Fallback przy dist≈0: prostopadła do segmentu, nie stałe (0,1) (bez biasu w górę).
-                    let n = select(d_vec / dist, vec2<f32>(-ab.y, ab.x) * inverseSqrt(ab_len_sq), dist < 1e-5);
-                    let penetration = minDist - dist;
+                    var n = select(d_vec / dist, vec2<f32>(-ab.y, ab.x) * inverseSqrt(ab_len_sq), dist < 1e-5);
+                    var penetration = minDist - dist;
+                    var relax = 0.4;
+                    if (crossing.y != 0.0) {
+                        n = sign(crossing.x) * vec2<f32>(-ab.y, ab.x) * inverseSqrt(ab_len_sq);
+                        penetration = abs(crossing.x);
+                        relax = 1.0;
+                    }
 
                     // Constraint punkt–segment: Q=(1-t)A+tB, C=|P-Q|-r. Gradienty ∇P=n, ∇A=-(1-t)n,
                     // ∇B=-t n → mianownik ma KWADRATY (u²wA+v²wB), ale korekty każdego końca wg jego
@@ -271,7 +351,7 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                             let hi = max(pj.objectId, pA.objectId);
                             emit_audio_impact(closest, pj.mass * impactSpeed * impactSpeed, pj.material, lo * 257u + hi);
                         }
-                        let lambda = penetration / denom * 0.4; // relaksacja 0.4
+                        let lambda = penetration / denom * relax; // relaksacja 0.4 (przejście — w całości)
                         // Raport kontaktów: P widzi powierzchnię krawędzi (normalna n do niego),
                         // krawędź — cząstkę P (normalna −n).
                         reportContact(pj.collisionGroupId, n, select(CONTACT_DYNAMIC, CONTACT_STATIC, edgeStatic));

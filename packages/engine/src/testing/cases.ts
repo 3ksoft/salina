@@ -2227,6 +2227,71 @@ export const ALL_TESTS: UnitTest[] = [
     assert(landed > -0.03, `bryła rzucona od dołu powinna przelecieć i wylądować na półce, najniższa cząstka ${landed.toFixed(3)} wu pod wierzchem`);
   }),
 
+  test("5.49 lina przeciągana przez cienką ściankę kolidera nie wchodzi w nią (przejście rogu przez krawędź z prevPos)", async (p) => {
+    // Wąż (odcinek 0.5, r 0.05) przewieszony przez ściankę 0.1 × 3 (wierzch y = 0), końce na kotwicach
+    // 2.5 wu od wierzchu po obu stronach; lewy odjeżdża, prawy dojeżdża (2 wu/s) — lina jedzie po
+    // ściance. Dawniej róg ścianki przechodził przez oś odcinka w jednym podkroku, a kontakt liczony
+    // od najbliższego punktu dopychał go dalej: odcinek zostawał w ściance (ławka, rodzina 3).
+    setParams(p, { damping: 1, worldBounds: [-10, -10, 10, 10], substeps: 4, collisionIterations: 3 });
+    setGlobalForce(p, [0, -9.81]);
+    p.setColliders([collider([0, -1.5], 0.05, 1.5)]);
+    const dir = (deg: number): [number, number] => [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
+    const uA = dir(-100);
+    const uB = dir(-80);
+    const A0: [number, number] = [uA[0] * 2.5, uA[1] * 2.5];
+    const B0: [number, number] = [uB[0] * 2.5, uB[1] * 2.5];
+    const path: [number, number][] = [A0, [-0.2, 0.6], [0.2, 0.6], B0];
+    const pts: [number, number][] = [path[0]!];
+    const rests: number[] = [];
+    for (let i = 0; i + 1 < path.length; i++) {
+      const [a, b] = [path[i]!, path[i + 1]!];
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const k = Math.max(1, Math.round(l / 0.5));
+      for (let j = 1; j <= k; j++) {
+        pts.push([a[0] + ((b[0] - a[0]) * j) / k, a[1] + ((b[1] - a[1]) * j) / k]);
+        rests.push((l / k) * 0.97);
+      }
+    }
+    const n = pts.length - 1;
+    spawnMesh(
+      p,
+      pts.map((q) => mkParticle(q, { mass: 0.04, radius: 0.05 })),
+      [
+        ...rests.map((r, i) => mkDistance(i, i + 1, r, { isRope: true, isBoundary: true, maxRatio: 1, compliance: 4e-7 })),
+        mkAnchor(0, A0, { compliance: 1e-9 }),
+        mkAnchor(n, B0, { compliance: 1e-9 }),
+      ],
+    );
+    const anchorA = p.constraints.findIndex((c) => c.kind === "anchor_constraint" && c.idxA === 0);
+    const anchorB = p.constraints.findIndex((c) => c.kind === "anchor_constraint" && c.idxA === n);
+    // Najgłębszy punkt osi liny w ściance (> 0 — w środku).
+    const depth = (rb: S.Particle[]) => {
+      let d = -Infinity;
+      for (let i = 0; i < n; i++) {
+        const [a, b] = [rb[i]!.pos, rb[i + 1]!.pos];
+        for (let j = 0; j <= 50; j++) {
+          const x = a[0]! + ((b[0]! - a[0]!) * j) / 50;
+          const y = a[1]! + ((b[1]! - a[1]!) * j) / 50;
+          d = Math.max(d, Math.min(0.05 - Math.abs(x), -y, y + 3));
+        }
+      }
+      return d;
+    };
+    let worst = -Infinity;
+    for (let k = 0; k < 31 + 50 + 31; k++) {
+      const s = Math.min(1.6, 2 * Math.max(0, (k + 1 - 31) * 0.016));
+      p.setAnchorPos(anchorA, [A0[0] + uA[0] * s, A0[1] + uA[1] * s]);
+      p.setAnchorPos(anchorB, [B0[0] - uB[0] * s, B0[1] - uB[1] * s]);
+      p.step(0.016, false);
+      if (k % 3 === 2) {
+        const rb = await p.readParticlesBack();
+        assertFinite(rb, "5.49");
+        worst = Math.max(worst, depth(rb));
+      }
+    }
+    assert(worst <= 0, `oś liny weszła w ściankę kolidera na ${worst.toFixed(3)} wu`);
+  }),
+
   test("5.20 półka: duża kula przelatująca od dołu nie dostaje kopa, potem na niej ląduje", async (p) => {
     setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 20], substeps: 4 });
     setGlobalForce(p, [0, -9.81]);
