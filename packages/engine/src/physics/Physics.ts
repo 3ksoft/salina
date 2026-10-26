@@ -113,6 +113,8 @@ const createDefaultSimulation = (): S.Simulation => {
 
 /** UV tekstury bryły względem rogu bboxa (patrz ENGINE.PARTICLE_FLAG_UV). Stała skala w
  * świecie — wzór ma tę samą gęstość na każdej bryle i jedzie razem z nią. */
+/** Bit w SimulationState.phase: przebieg kotwic solvera Jacobiego (JACOBI_ANCHOR_PASS w constants.wgsl). */
+const JACOBI_ANCHOR_PASS = 0x40000000;
 /** Początek trwałych pól XpbdAccumulators (groupContacts, contactReport, groupTraction, collisionGhost,
  * dropThrough, collisionFilter, groupMpmCoupling, inside) — ostatnich w strukturze. */
 const XPBD_ACC_PERSISTENT_OFFSET =
@@ -460,6 +462,8 @@ export class Physics {
 
   // Bufory stanu i Bind Groupy dla kolorowania grafu XPBD
   private simulationStateBuffers: GPUBuffer[] = [];
+  /** Jacobi: stany przebiegu kotwic, po jednym na iterację (phase = k | JACOBI_ANCHOR_PASS). */
+  private jacobiAnchorStateBuffers: GPUBuffer[] = [];
 
 
   // Lekkie tablice stanu na CPU
@@ -724,6 +728,9 @@ export class Physics {
         usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
       });
       this.simulationStateBuffers.push(buf);
+      this.jacobiAnchorStateBuffers.push(
+        dev.createBuffer({ label: `simulation_state_jacobi_anchors_${i}`, size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }),
+      );
     }
   }
 
@@ -1040,14 +1047,14 @@ export class Physics {
             usage: GPUBufferUsage.COPY_DST,
           });
         }
-        if (this.debugFlushBetweenColorDispatches === 0) {
+        if (this.debugFlushBetweenColorDispatches === 0 || this.params.jacobi) {
           // Wszystkie iteracje × kolory w JEDNYM passie: dispatch to osobny zakres synchronizacji,
           // więc kolejny kolor widzi zapisy poprzedniego jak przy osobnych passach, a pass na
           // dispatch (kolory × iteracje × substepy ≈ 700 na krok przy ~20 kolorach) kosztował
           // milisekundy kodowania na CPU i bariery na GPU.
           this.encodeSolverPass(enc);
         }
-        for (let it = 0; it < this.params.constraintIterations && this.debugFlushBetweenColorDispatches > 0; it++) {
+        for (let it = 0; it < this.params.constraintIterations && this.debugFlushBetweenColorDispatches > 0 && !this.params.jacobi; it++) {
           for (let color = 0; color <= this.maxColor; color++) {
             const count = this.constraintColorCounts[color]!;
             if (count === 0) continue;
@@ -1580,6 +1587,21 @@ export class Physics {
       collectSpatialStats: this.collectSpatialStats ? 1 : 0,
     };
 
+    if (this.params.jacobi) {
+      // Jacobi: bez kolorów — bufor stanu k to iteracja k podkroku (phase = k, do ω Czebyszewa),
+      // zakres — wszystkie więzy z constraint_order.
+      for (let k = 0; k < this.jacobiIterations; k++) {
+        state.phase = k;
+        state.constraintOffset = 0;
+        state.constraintCount = this.liveConstraintCount;
+        S.serializeSimulationState(state, this.stateDataView, 0);
+        dev.queue.writeBuffer(this.simulationStateBuffers[k]!, 0, this.stateCpuBuffer);
+        state.phase = k | JACOBI_ANCHOR_PASS;
+        S.serializeSimulationState(state, this.stateDataView, 0);
+        dev.queue.writeBuffer(this.jacobiAnchorStateBuffers[k]!, 0, this.stateCpuBuffer);
+      }
+      return;
+    }
     for (let color = 0; color <= this.maxColor; color++) {
       state.phase = color;
       state.constraintOffset = this.constraintColorOffsets[color]!;
@@ -1587,6 +1609,19 @@ export class Physics {
       S.serializeSimulationState(state, this.stateDataView, 0);
       dev.queue.writeBuffer(this.simulationStateBuffers[color], 0, this.stateCpuBuffer);
     }
+  }
+
+  /** Więzy w constraint_order (wszystkie kolory) — zakres solvera Jacobiego. */
+  private get liveConstraintCount(): number {
+    let total = 0;
+    for (let color = 0; color <= this.maxColor; color++) total += this.constraintColorCounts[color]!;
+    return total;
+  }
+
+  /** Iteracje Jacobiego w podkroku (po jednym buforze stanu na iterację; co najmniej jeden — bufor 0
+   * to też stan pozostałych przebiegów). */
+  private get jacobiIterations(): number {
+    return Math.max(1, Math.min(this.params.constraintIterations, S.ENGINE.MAX_COLORS));
   }
 
   private async readQueriesResultsBack(count: number) {
@@ -1648,16 +1683,30 @@ export class Physics {
     });
   }
 
-  /** Solver więzów (iteracje × kolory) zakodowany w jednym passie compute. */
+  /** Solver więzów (iteracje × kolory) zakodowany w jednym passie compute. Jacobi: na iterację
+   * wszystkie więzy jednym dispatchem i applyJacobi per cząstka. */
   private encodeSolverPass(enc: GPUCommandEncoder) {
     const program = this.runtime.programs.solveConstraints;
-    if (!program) return;
+    const apply = this.runtime.programs.applyJacobi;
+    if (!program || !apply) return;
     // Dzielnik MUSI zgadzać się z @workgroup_size shadera (override: debug Adreno).
     const divisor = this.dispatchDivisorOverrides["solveConstraints"] ?? 64;
+    const jacobi = this.params.jacobi !== 0;
+    const total = this.liveConstraintCount;
     this.runtime.engine.encodeComputePass(
       enc,
       (pass) => {
         for (let it = 0; it < this.params.constraintIterations; it++) {
+          if (jacobi) {
+            const k = Math.min(it, this.jacobiIterations - 1);
+            const particles = Math.max(1, Math.ceil(this.particleCount / 64));
+            // Wszystkie więzy poza kotwicami, nakładanie z Czebyszewem; potem same kotwice.
+            for (const state of [this.simulationStateBuffers[k]!, this.jacobiAnchorStateBuffers[k]!]) {
+              if (total > 0) pass.run(program, { workgroups: [Math.ceil(total / divisor)] }, { resources: { state_raw: state } });
+              pass.run(apply, { workgroups: [particles] }, { resources: { state_raw: state } });
+            }
+            continue;
+          }
           for (let color = 0; color <= this.maxColor; color++) {
             const count = this.constraintColorCounts[color]!;
             if (count === 0) continue;
@@ -1825,6 +1874,7 @@ export class Physics {
       case "finalizeGridSnapRadix":
       case "clearMeshDeltas":
       case "applyMeshDeltas":
+      case "applyJacobi":
       case "resolvePenetrations":
       case "accumulateGroupCentroids":
       case "accumulateGroupMotion":

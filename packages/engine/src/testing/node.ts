@@ -9,6 +9,7 @@
 import { after, before, test } from "node:test";
 import { Physics } from "../physics/Physics";
 import { resetState, type UnitTest } from "./harness";
+import { applySolverEnv } from "./solverEnv";
 
 /** Fragmenty nazw z CLI (`bun run test 5.1 MPM`), rozdzielone \n — test przechodzi, gdy pasuje którykolwiek. */
 const filters = (process.env.SALINA_TEST_FILTER ?? "").split("\n").filter(Boolean);
@@ -58,6 +59,8 @@ export function registerSuite(tests: readonly UnitTest[]): void {
     test(t.name, { skip }, async () => {
       gpuErrors.length = 0;
       resetState(physics);
+      // SALINA_JACOBI=1 … — suite na innym solverze więzów (solverEnv.ts).
+      applySolverEnv(physics);
       await t.fn(physics, device);
       await device.queue.onSubmittedWorkDone();
       if (gpuErrors.length) {

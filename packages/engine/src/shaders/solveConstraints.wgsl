@@ -5,9 +5,47 @@ fn reportBreak(i: u32) {
     if (slot < CONSTRAINT_BREAKS_IDS_LEN) { constraintBreaks.ids[slot] = i; }
 }
 
+// Nowa pozycja cząstki z więzu. Gauss-Seidel (kolory): zapis od razu — kolejny kolor ją widzi.
+// Jacobi (params.jacobi): pozycji nie ruszamy, wszystkie więzy liczą z tego samego stanu;
+// przesunięcie trafia do akumulatora (fixed-point), applyJacobi uśrednia je po przebiegu.
+fn commitPos(i: u32, before: vec2<f32>, after: vec2<f32>) {
+    if (simulation.params.jacobi == 0u) {
+        particles_set_pos(i, after);
+        return;
+    }
+    let d = after - before;
+    atomicAdd(&xpbd_acc.jacobiDelta[i].x, bitcast<u32>(i32(round(d.x * JACOBI_SCALE))));
+    atomicAdd(&xpbd_acc.jacobiDelta[i].y, bitcast<u32>(i32(round(d.y * JACOBI_SCALE))));
+    atomicAdd(&xpbd_acc.jacobiCount[i], 1u);
+}
+
+// Jacobi (główny przebieg): applyJacobi nakłada średnią przesunięć, czyli na cząstkę o n więzach
+// (bez kotwic, xpbd_acc.deltas x − y z countConstraintRefs) ~1/n poprawki więzu. λ rośnie tylko o tę
+// część Δλ, którą pozycje naprawdę dostały: Σ w|∇C|²/n względem Σ w|∇C|². Pełne Δλ przy 1/n ruchu
+// psuło miękkie więzy — w stanie ustalonym C = −α̃λ, więc zawyżone λ to n razy większe ugięcie
+// (galareta w ręce wisiała i rozciągała się w skoku). Sztywnych to nie zmienia (α̃λ ≈ 0), zbieżność
+// zostaje jak przy zwykłym uśrednianiu — podział masy (Tonge 2012) dawał tu wolniejszy łańcuch.
+var<private> jacobiMain: bool;
+
+fn jacobiDegree(i: u32) -> f32 {
+    return f32(max(1u, atomicLoad(&xpbd_acc.deltas[i].x) - atomicLoad(&xpbd_acc.deltas[i].y)));
+}
+
+// Udział Δλ nałożony na pozycje: `applied` = Σ w|∇C|²/n, `full` = Σ w|∇C|².
+fn lambdaShare(full: f32, applied: f32) -> f32 {
+    if (full <= 0.0) { return 1.0; }
+    return applied / full;
+}
+
+// Jacobi liczy wszystkie więzy w każdym dispatchu — kolor nie ma znaczenia.
+fn otherPhase(color: u32, phase: u32) -> bool {
+    return simulation.params.jacobi == 0u && color != phase;
+}
+
 @compute @workgroup_size(64)
 fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
     let state = unpack_words_to_simulation_state(state_raw);
+    jacobiMain = simulation.params.jacobi != 0u && (state.phase & JACOBI_ANCHOR_PASS) == 0u;
     // Bound po `arrayLength` — empty sloty w buforze są
     // zerami, czyli tag=0. Bez tag-checka poniżej każdy
     // unused slot ściągałby particle 0 do origin (efekt: pionowy spike z meshu).
@@ -17,18 +55,23 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
     if (i >= arrayLength(&constraints)) { return; }
     let c = constraints[i];
     let tag = get_constraint_tag(c);
+    // Jacobi: kotwice idą osobnym przebiegiem (JACOBI_ANCHOR_PASS w state.phase), reszta bez nich.
+    if (simulation.params.jacobi != 0u && (tag == ConstraintTag_AnchorConstraint) != ((state.phase & JACOBI_ANCHOR_PASS) != 0u)) { return; }
 
     if (tag == ConstraintTag_BendingConstraint) {
         // BendingConstraint
         if (simulation.params.enableBendingConstraints == 0u) { return; }
         var bc = unpack_constraint_as_bending_constraint(c);
-        if (bc.broken != 0u || bc.color != state.phase) { return; }
+        if (bc.broken != 0u || otherPhase(bc.color, state.phase)) { return; }
 
         let ia = bc.idxA; let ib = bc.idxB; let ic = bc.idxC;
         // Unpack RAZ per wątek — invMass/materiały liczone z lokalnych kopii.
         var pA = unpack_particle(particles[ia]);
+        let a0 = pA.pos;
         var pB = unpack_particle(particles[ib]);
+        let b0 = pB.pos;
         var pC = unpack_particle(particles[ic]);
+        let c0 = pC.pos;
         let wA = invMassOfParticle(pA); let wB = invMassOfParticle(pB); let wC = invMassOfParticle(pC);
         let mA = materialOfParticle(pA); let mB = materialOfParticle(pB); let mC = materialOfParticle(pC);
         let matScales = (materialScalesVec(mA) + materialScalesVec(mB) + materialScalesVec(mC)) / 3.0;
@@ -51,18 +94,20 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         let g_kx = -dy1 / len1Sq; let g_ky = dx1 / len1Sq;
         let g_jx = -g_ix - g_kx; let g_jy = -g_iy - g_ky;
         let sumGradW = wA*(g_ix*g_ix + g_iy*g_iy) + wC*(g_kx*g_kx + g_ky*g_ky) + wB*(g_jx*g_jx + g_jy*g_jy);
+        var share = 1.0;
+        if (jacobiMain) { share = lambdaShare(sumGradW, wA*(g_ix*g_ix + g_iy*g_iy)/jacobiDegree(ia) + wC*(g_kx*g_kx + g_ky*g_ky)/jacobiDegree(ic) + wB*(g_jx*g_jx + g_jy*g_jy)/jacobiDegree(ib)); }
         if (sumGradW < 1e-12) { return; }
 
         // XPBD: Δλ = (−C − α̃λ)/(Σw|∇C|² + α̃); λ akumulowany przez iteracje substepu
         // (reset w countConstraintRefs). Bez −α̃λ sztywność rosła z liczbą iteracji.
         let dLambda = (-diff - alpha * bc.lambda) / (sumGradW + alpha);
-        bc.lambda += dLambda;
+        bc.lambda += dLambda * share;
         pA.pos.x += wA * dLambda * g_ix; pA.pos.y += wA * dLambda * g_iy;
         pC.pos.x += wC * dLambda * g_kx; pC.pos.y += wC * dLambda * g_ky;
         pB.pos.x += wB * dLambda * g_jx; pB.pos.y += wB * dLambda * g_jy;
-        particles_set_pos(ia, pA.pos);
-        particles_set_pos(ib, pB.pos);
-        particles_set_pos(ic, pC.pos);
+        commitPos(ia, a0, pA.pos);
+        commitPos(ib, b0, pB.pos);
+        commitPos(ic, c0, pC.pos);
 
         let effBreakThreshold = bc.breakThreshold * matScales.y;
         if (effBreakThreshold > 0.0) {
@@ -96,12 +141,15 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         // AreaConstraint
         if (simulation.params.enableAreaConstraints == 0u) { return; }
         var ac = unpack_constraint_as_area_constraint(c);
-        if (ac.broken != 0u || ac.color != state.phase) { return; }
+        if (ac.broken != 0u || otherPhase(ac.color, state.phase)) { return; }
 
         let ia = ac.idxA; let ib = ac.idxB; let ic = ac.idxC;
         var pA = unpack_particle(particles[ia]);
+        let a0 = pA.pos;
         var pB = unpack_particle(particles[ib]);
+        let b0 = pB.pos;
         var pC = unpack_particle(particles[ic]);
+        let c0 = pC.pos;
         let wA = invMassOfParticle(pA); let wB = invMassOfParticle(pB); let wC = invMassOfParticle(pC);
         let mA = materialOfParticle(pA); let mB = materialOfParticle(pB); let mC = materialOfParticle(pC);
         let matScales = (materialScalesVec(mA) + materialScalesVec(mB) + materialScalesVec(mC)) / 3.0;
@@ -112,17 +160,19 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         let gradB = vec2<f32>(0.5*(pC.pos.y-pA.pos.y), 0.5*(pA.pos.x-pC.pos.x));
         let gradC = vec2<f32>(0.5*(pA.pos.y-pB.pos.y), 0.5*(pB.pos.x-pA.pos.x));
         let sumGradW = wA*dot(gradA,gradA) + wB*dot(gradB,gradB) + wC*dot(gradC,gradC);
+        var share = 1.0;
+        if (jacobiMain) { share = lambdaShare(sumGradW, wA*dot(gradA,gradA)/jacobiDegree(ia) + wB*dot(gradB,gradB)/jacobiDegree(ib) + wC*dot(gradC,gradC)/jacobiDegree(ic)); }
         if (sumGradW < 1e-12) { return; }
 
         // XPBD: pełna forma z akumulacją λ (patrz komentarz w gałęzi bending).
         let dLambda = (-C_val - alpha * ac.lambda) / (sumGradW + alpha);
-        ac.lambda += dLambda;
+        ac.lambda += dLambda * share;
         pA.pos += wA * dLambda * gradA;
         pB.pos += wB * dLambda * gradB;
         pC.pos += wC * dLambda * gradC;
-        particles_set_pos(ia, pA.pos);
-        particles_set_pos(ib, pB.pos);
-        particles_set_pos(ic, pC.pos);
+        commitPos(ia, a0, pA.pos);
+        commitPos(ib, b0, pB.pos);
+        commitPos(ic, c0, pC.pos);
 
         let effBreakThreshold = ac.breakThreshold * matScales.y;
         if (effBreakThreshold > 0.0) {
@@ -155,11 +205,13 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         // DistanceConstraint
         if (simulation.params.enableDistanceConstraints == 0u) { return; }
         var dc = unpack_constraint_as_distance_constraint(c);
-        if (dc.broken != 0u || dc.color != state.phase) { return; }
+        if (dc.broken != 0u || otherPhase(dc.color, state.phase)) { return; }
 
         let ia = dc.idxA; let ib = dc.idxB;
         var pA = unpack_particle(particles[ia]);
+        let a0 = pA.pos;
         var pB = unpack_particle(particles[ib]);
+        let b0 = pB.pos;
         let wA = invMassOfParticle(pA); let wB = invMassOfParticle(pB);
         let mA = materialOfParticle(pA); let mB = materialOfParticle(pB);
         let matScales = (materialScalesVec(mA) + materialScalesVec(mB)) * 0.5;
@@ -185,15 +237,17 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         let C_val = dist - goal;
         let wSum = wA + wB;
+        var share = 1.0;
+        if (jacobiMain) { share = lambdaShare(wSum, wA / jacobiDegree(ia) + wB / jacobiDegree(ib)); }
         if (wSum + alpha <= 0.0) { return; }
 
         // XPBD: pełna forma z akumulacją λ (patrz komentarz w gałęzi bending).
         let dLambda = (-C_val - alpha * dc.lambda) / (wSum + alpha);
-        dc.lambda += dLambda;
+        dc.lambda += dLambda * share;
         pA.pos += n * (dLambda * wA);
         pB.pos -= n * (dLambda * wB);
-        particles_set_pos(ia, pA.pos);
-        particles_set_pos(ib, pB.pos);
+        commitPos(ia, a0, pA.pos);
+        commitPos(ib, b0, pB.pos);
 
         let effBreakThreshold = dc.breakThreshold * matScales.y;
         if (effBreakThreshold > 0.0) {
@@ -244,10 +298,11 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         // AnchorConstraint
         if (simulation.params.enableAnchorConstraints == 0u) { return; }
         var ac = unpack_constraint_as_anchor_constraint(c);
-        if (ac.broken != 0u || ac.color != state.phase) { return; }
+        if (ac.broken != 0u || otherPhase(ac.color, state.phase)) { return; }
 
         let ia = ac.idxA;
         var pA = unpack_particle(particles[ia]);
+        let a0 = pA.pos;
         let wA = invMassOfParticle(pA);
         let matScales = materialScalesVec(materialOfParticle(pA));
         let alpha = ac.compliance * matScales.x / (simulation.params.dt * simulation.params.dt);
@@ -267,7 +322,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         ac.lambda += dLambda;
         pA.pos += n * dLambda * wA;
-        particles_set_pos(ia, pA.pos);
+        commitPos(ia, a0, pA.pos);
         constraints_set_anchor_constraint_lambda(i, ac.lambda);
 
     } else if (tag == ConstraintTag_AngleConstraint) {
@@ -277,12 +332,15 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         // celu, własne motorCompliance, |λ| ≤ motorTorque·dt²). Staw się nie kruszy.
         if (simulation.params.enableAngleConstraints == 0u) { return; }
         var jc = unpack_constraint_as_angle_constraint(c);
-        if (jc.broken != 0u || jc.color != state.phase) { return; }
+        if (jc.broken != 0u || otherPhase(jc.color, state.phase)) { return; }
 
         let ia = jc.idxA; let ib = jc.idxB; let ic = jc.idxC;
         var pA = unpack_particle(particles[ia]);
+        let a0 = pA.pos;
         var pB = unpack_particle(particles[ib]);
+        let b0 = pB.pos;
         var pC = unpack_particle(particles[ic]);
+        let c0 = pC.pos;
         let wA = invMassOfParticle(pA); let wB = invMassOfParticle(pB); let wC = invMassOfParticle(pC);
         let mA = materialOfParticle(pA); let mB = materialOfParticle(pB); let mC = materialOfParticle(pC);
         let matScales = (materialScalesVec(mA) + materialScalesVec(mB) + materialScalesVec(mC)) / 3.0;
@@ -305,6 +363,8 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         let g_kx = -dy1 / len1Sq; let g_ky = dx1 / len1Sq;
         let g_jx = -g_ix - g_kx; let g_jy = -g_iy - g_ky;
         let sumGradW = wA*(g_ix*g_ix + g_iy*g_iy) + wC*(g_kx*g_kx + g_ky*g_ky) + wB*(g_jx*g_jx + g_jy*g_jy);
+        var share = 1.0;
+        if (jacobiMain) { share = lambdaShare(sumGradW, wA*(g_ix*g_ix + g_iy*g_iy)/jacobiDegree(ia) + wC*(g_kx*g_kx + g_ky*g_ky)/jacobiDegree(ic) + wB*(g_jx*g_jx + g_jy*g_jy)/jacobiDegree(ib)); }
         if (sumGradW < 1e-12) { return; }
 
         var C_lim = 0.0;
@@ -314,7 +374,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         if (C_lim != 0.0) {
             let alpha = jc.compliance * matScales.x / dt2;
             let dLambda = (-C_lim - alpha * jc.lambda) / (sumGradW + alpha);
-            jc.lambda += dLambda;
+            jc.lambda += dLambda * share;
             dl += dLambda;
         } else {
             jc.lambda = 0.0;
@@ -331,9 +391,9 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
             pA.pos.x += wA * dl * g_ix; pA.pos.y += wA * dl * g_iy;
             pC.pos.x += wC * dl * g_kx; pC.pos.y += wC * dl * g_ky;
             pB.pos.x += wB * dl * g_jx; pB.pos.y += wB * dl * g_jy;
-            particles_set_pos(ia, pA.pos);
-            particles_set_pos(ib, pB.pos);
-            particles_set_pos(ic, pC.pos);
+            commitPos(ia, a0, pA.pos);
+            commitPos(ib, b0, pB.pos);
+            commitPos(ic, c0, pC.pos);
         }
         constraints_set_angle_constraint_lambda(i, jc.lambda);
         constraints_set_angle_constraint_motorLambda(i, jc.motorLambda);

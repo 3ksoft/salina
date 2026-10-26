@@ -500,6 +500,9 @@ struct XpbdAccumulators {
 	groupMotionVel: array<AtomicVec2i, 256>,
 	tangled: array<atomic<u32>, 2048>,
 	dynamicCells: array<atomic<u32>, 128>,
+	jacobiDelta: array<AtomicVec2i, 32768>,
+	jacobiCount: array<atomic<u32>, 32768>,
+	jacobiPrev: array<u32, 65536>,
 	groupContacts: array<atomic<u32>, 5120>,
 	contactReport: array<u32, 8>,
 	groupTraction: array<u32, 2048>,
@@ -521,6 +524,9 @@ const XPBD_ACCUMULATORS_GROUPMOTIONPOS_LEN: u32 = 256u;
 const XPBD_ACCUMULATORS_GROUPMOTIONVEL_LEN: u32 = 256u;
 const XPBD_ACCUMULATORS_TANGLED_LEN: u32 = 2048u;
 const XPBD_ACCUMULATORS_DYNAMICCELLS_LEN: u32 = 128u;
+const XPBD_ACCUMULATORS_JACOBIDELTA_LEN: u32 = 32768u;
+const XPBD_ACCUMULATORS_JACOBICOUNT_LEN: u32 = 32768u;
+const XPBD_ACCUMULATORS_JACOBIPREV_LEN: u32 = 65536u;
 const XPBD_ACCUMULATORS_GROUPCONTACTS_LEN: u32 = 5120u;
 const XPBD_ACCUMULATORS_CONTACTREPORT_LEN: u32 = 8u;
 const XPBD_ACCUMULATORS_GROUPTRACTION_LEN: u32 = 2048u;
@@ -705,6 +711,10 @@ struct SimulationParams {
 	depenetrationSpeed: f32,
 	maxParticleRadius: f32,
 	contactFriction: f32,
+	jacobi: u32,
+	jacobiRelaxation: f32,
+	chebyshevRho: f32,
+	chebyshevDelay: u32,
 };
 
 const SIMULATION_PARAMS_WORLDBOUNDS_LEN: u32 = 4u;

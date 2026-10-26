@@ -2205,7 +2205,8 @@ export const ALL_TESTS: UnitTest[] = [
     setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 4 });
     setGlobalForce(p, [0, -9.81]);
     const rot = Math.PI / 12;
-    const shelf = collider([0, 2], 3, 0.05, { oneWay: true, rotation: rot, friction: 1 });
+    // Długa: rzucona bryła po lądowaniu podskakuje i stacza się kawałek w dół, nie może spaść z końca.
+    const shelf = collider([0, 2], 6, 0.05, { oneWay: true, rotation: rot, friction: 1 });
     p.setColliders([shelf]);
     // Nad wyższym końcem: wierzch półki pod prawym brzegiem bryły (x = 1.5) to ≈ 2.45.
     const body = mkGridMesh([0.75, 2.7], 3, 3, 0.25, { radius: 0.08 });

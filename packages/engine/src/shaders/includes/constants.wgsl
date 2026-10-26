@@ -17,6 +17,12 @@ const MPM_EDGE_MIN_RADIUS_CELLS: f32 = 0.3;
 const ONE_WAY_SLOP: f32 = 0.02;
 // Skala fixed-point sum pozycji w xpbd_acc.groupSum (accumulateGroupCentroids).
 const GROUP_CENTROID_SCALE: f32 = 1024.0;
+// Skala fixed-point przesunięć od więzów w xpbd_acc.jacobiDelta (solver Jacobiego): rozdzielczość
+// 1e-6 wu, suma do ~2000 wu na cząstkę i iterację.
+const JACOBI_SCALE: f32 = 1e6;
+// Bit w state.phase: przebieg kotwic solvera Jacobiego (ta sama wartość w Physics.ts). Kotwice nie są
+// uśredniane z innymi więzami cząstki — dłoń z kilkunastoma szprychami dostawała ułamek kotwicy.
+const JACOBI_ANCHOR_PASS: u32 = 0x40000000u;
 // Skala fixed-point sum masy, m·pozycji i m·prędkości w xpbd_acc.groupMotion* (accumulateGroupMotion).
 // i32 mieści |Σ m·x| < 5e5 — wystarcza na kilkadziesiąt lekkich cząstek koła; ciężka, wielka bryła
 // pod polem spin by się przepełniła.

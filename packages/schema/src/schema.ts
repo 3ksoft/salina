@@ -523,6 +523,17 @@ export const $ = scope({
     // 0 = kontakt bez tarcia (tak było do 2026-10-02 dla krawędzi). Napęd grupy
     // (Physics.setGroupTraction) ma własną przyczepność i od tego nie zależy.
     contactFriction: "f32",
+    // Solver więzów: 0 — Gauss-Seidel po kolorach grafu (domyślnie), 1 — Jacobi: wszystkie więzy
+    // naraz z jednego stanu pozycji, przesunięcia uśrednione per cząstka (applyJacobi), opcjonalnie
+    // z przyspieszeniem Czebyszewa (Wang 2015). Bez kolorów: na iterację jeden dispatch więzów
+    // i jeden nakładania.
+    jacobi: "u32",
+    // Jacobi: mnożnik uśrednionego przesunięcia (γ; > 1 — nadrelaksacja).
+    jacobiRelaxation: "f32",
+    // Czebyszew: promień spektralny ρ (0 = wyłączony) i ile pierwszych iteracji podkroku idzie bez
+    // niego (ω = 1).
+    chebyshevRho: "f32",
+    chebyshevDelay: "u32",
   },
 
   SimulationState: {
@@ -691,6 +702,12 @@ export const $ = scope({
     // cząstka (teren) rozplątuje się tylko z ruchomą bryłą, więc resolvePenetrations przegląda dla
     // niej tylko takie komórki (tysiące cząstek terenu skanowały po 5×5 komórek krawędzi terenu).
     dynamicCells: `au32[] == ${ENGINE.COLLISION_GRID_SIZE / 32}`,
+    // Solver Jacobiego (params.jacobi): przesunięcia od więzów w bieżącej iteracji (fixed-point
+    // JACOBI_SCALE) i ich liczba per cząstka — applyJacobi uśrednia, nakłada i zeruje — oraz pozycja
+    // sprzed poprzedniej iteracji (f32 przez bitcast, x i y) dla Czebyszewa.
+    jacobiDelta: `AtomicVec2i[] == ${ENGINE.MAX_PARTICLES}`,
+    jacobiCount: `au32[] == ${ENGINE.MAX_PARTICLES}`,
+    jacobiPrev: `u32[] == ${2 * ENGINE.MAX_PARTICLES}`,
     // --- Trwałe (czyszczenie akumulatorów na początku substepu omija SIEDEM ostatnich pól) ---
     // Raport kontaktów grupy kolizji (Physics.setGroupContactReport, bit w contactReport) — zbierany
     // przez cały krok (Physics czyści go na początku kroku, nie substepu); gra czyta go z lustrem.
@@ -861,6 +878,10 @@ export const SimulationParamsDefaults = {
   depenetrationSpeed: 5,
   maxParticleRadius: 0.5,
   contactFriction: 1,
+  jacobi: 0,
+  jacobiRelaxation: 1,
+  chebyshevRho: 0,
+  chebyshevDelay: 2,
 } satisfies typeof schema.SimulationParams.infer;
 
 export const SimulationStateDefaults = {

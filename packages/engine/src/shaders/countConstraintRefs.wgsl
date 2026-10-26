@@ -47,6 +47,8 @@ fn countConstraintRefs(@builtin(global_invocation_id) id: vec3<u32>) {
         constraints_set_anchor_constraint_lambda(i, 0.0);
         atomicOr(&structural_degree.values[anc.idxA], 0x40000000u);
         atomicAdd(&xpbd_acc.deltas[anc.idxA].x, 1u);
+        // Kotwice osobno w .y: Jacobi dzieli masę cząstki między jej więzy bez kotwic (x − y).
+        atomicAdd(&xpbd_acc.deltas[anc.idxA].y, 1u);
     } else if (tag == ConstraintTag_AngleConstraint) {
         var jc = unpack_constraint_as_angle_constraint(c);
         if (jc.broken != 0u) { return; }

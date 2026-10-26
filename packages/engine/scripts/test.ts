@@ -4,7 +4,10 @@
 // Użycie (z roota):
 //   bun run test                  wszystkie suite
 //   bun run test 5.1 "MPM sypkie" tylko testy, których nazwa zawiera którykolwiek fragment
-//   bun run test --suite engine   jedna suite (engine | sandbox)
+//   bun run test --suite engine   jedna suite (engine | sandbox | bench)
+//   bun run bench [fragment…]     ławka lin (--suite bench) — tylko na żądanie, nie w „wszystkich"
+// Solver więzów z env (testy i ławka): SALINA_JACOBI=1, SALINA_JACOBI_GAMMA, SALINA_CHEBYSHEV_RHO,
+// SALINA_CHEBYSHEV_DELAY, SALINA_ITERATIONS (src/testing/solverEnv.ts).
 // Env: NODE_BIN (domyślnie `node` z PATH).
 import path from "node:path";
 import { gpuEnv } from "./gpuEnv";
@@ -17,10 +20,12 @@ const OUT_DIR = path.resolve(import.meta.dir, "../node_modules/.cache/salina-tes
 const SUITES: Record<string, string> = {
   engine: path.join(REPO, "packages/engine/src/testing/physics.suite.ts"),
   sandbox: path.join(SANDBOX_SRC, "testing/sandbox.suite.ts"),
+  bench: path.join(REPO, "packages/engine/src/testing/bench.suite.ts"),
 };
 
 const filters: string[] = [];
-let suiteNames = Object.keys(SUITES);
+// Ławka mierzy, nie ocenia — bez --suite bench nie leci.
+let suiteNames = Object.keys(SUITES).filter((name) => name !== "bench");
 for (let i = 2; i < process.argv.length; i++) {
   const arg = process.argv[i]!;
   if (arg === "--suite") {
