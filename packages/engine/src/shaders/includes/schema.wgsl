@@ -494,7 +494,7 @@ struct XpbdAccumulators {
 	thermal: array<atomic<u32>, 32768>,
 	groupSum: array<AtomicVec2i, 256>,
 	groupCount: array<atomic<u32>, 256>,
-	groupLow: array<atomic<u32>, 256>,
+	shelfBelow: array<atomic<u32>, 1024>,
 	groupMotionMass: array<atomic<u32>, 256>,
 	groupMotionPos: array<AtomicVec2i, 256>,
 	groupMotionVel: array<AtomicVec2i, 256>,
@@ -515,7 +515,7 @@ const XPBD_ACCUMULATORS_DELTAS_LEN: u32 = 32768u;
 const XPBD_ACCUMULATORS_THERMAL_LEN: u32 = 32768u;
 const XPBD_ACCUMULATORS_GROUPSUM_LEN: u32 = 256u;
 const XPBD_ACCUMULATORS_GROUPCOUNT_LEN: u32 = 256u;
-const XPBD_ACCUMULATORS_GROUPLOW_LEN: u32 = 256u;
+const XPBD_ACCUMULATORS_SHELFBELOW_LEN: u32 = 1024u;
 const XPBD_ACCUMULATORS_GROUPMOTIONMASS_LEN: u32 = 256u;
 const XPBD_ACCUMULATORS_GROUPMOTIONPOS_LEN: u32 = 256u;
 const XPBD_ACCUMULATORS_GROUPMOTIONVEL_LEN: u32 = 256u;

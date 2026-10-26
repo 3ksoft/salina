@@ -2198,6 +2198,34 @@ export const ALL_TESTS: UnitTest[] = [
     assert(landed > 2.2, `bryła zrzucona z wysoka powinna wylądować na półce, środek y=${landed.toFixed(2)}`);
   }),
 
+  test("5.48 pochyła półka (15°) trzyma bryłę z wielu cząstek", async (p) => {
+    // Dawniej bryła stawała na półce, gdy nad nią był punkt (x środka bryły, y najniższej cząstki).
+    // Na pochyłej najniższa jest cząstka od strony spadku, a półka pod środkiem leży wyżej niż pod
+    // nią (0.375 · tg 15° ≈ 0.1 wu) — leżąca bryła wyglądała na okrakiem i przelatywała.
+    setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 4 });
+    setGlobalForce(p, [0, -9.81]);
+    const rot = Math.PI / 12;
+    const shelf = collider([0, 2], 3, 0.05, { oneWay: true, rotation: rot, friction: 1 });
+    p.setColliders([shelf]);
+    // Nad wyższym końcem: wierzch półki pod prawym brzegiem bryły (x = 1.5) to ≈ 2.45.
+    const body = mkGridMesh([0.75, 2.7], 3, 3, 0.25, { radius: 0.08 });
+    spawnMesh(p, body.particles, body.constraints, body.faces);
+    // Druga pod środkiem, rzucona w górę (7 wu/s): przelatuje od dołu i ląduje na wierzchu.
+    const thrown = mkGridMesh([-0.375, 0.9], 3, 3, 0.25, { radius: 0.08, vel: [0, 7 * (0.016 / 4)] });
+    spawnMesh(p, thrown.particles, thrown.constraints, thrown.faces);
+    stepN(p, 150);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.48");
+    // Spód najniższej cząstki nad wierzchem półki w jej układzie.
+    const low = (from: number, to: number) =>
+      Math.min(...rb.slice(from, to).map((q) => -q.pos[0] * Math.sin(rot) + (q.pos[1] - 2) * Math.cos(rot) - 0.05 - q.radius));
+    const n = body.particles.length;
+    const rest = low(0, n);
+    assert(rest > -0.03, `bryła powinna leżeć na pochyłej półce, najniższa cząstka ${rest.toFixed(3)} wu pod wierzchem`);
+    const landed = low(n, n + thrown.particles.length);
+    assert(landed > -0.03, `bryła rzucona od dołu powinna przelecieć i wylądować na półce, najniższa cząstka ${landed.toFixed(3)} wu pod wierzchem`);
+  }),
+
   test("5.20 półka: duża kula przelatująca od dołu nie dostaje kopa, potem na niej ląduje", async (p) => {
     setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 20], substeps: 4 });
     setGlobalForce(p, [0, -9.81]);

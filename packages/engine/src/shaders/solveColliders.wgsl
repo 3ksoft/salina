@@ -7,8 +7,10 @@
 // Półka a bryła z wielu cząstek: górne cząstki przeskakującej od dołu bryły są już nad półką,
 // a reszta pod nią — zatrzymane same wieszały bryłę na półce (a postać, której kula ma spód
 // niżej niż obręcz, stała na obręczy z kulą w półce). Cząstka bryły staje na półce tylko, gdy
-// nad półką jest cała bryła: jej najniższy punkt (xpbd_acc.groupLow z początku iteracji). Bryła
-// okrakiem przelatuje w obie strony, ląduje dopiero ta, która półkę minęła.
+// nad półką jest cała bryła: żadna jej cząstka w zasięgu półki nie była na początku substepu pod
+// wierzchem (xpbd_acc.shelfBelow, w układzie półki — test „najniższy punkt pod środkiem bryły"
+// przepuszczał bryłę leżącą na pochyłej). Bryła okrakiem przelatuje w obie strony, ląduje dopiero
+// ta, która półkę minęła.
 // Kopia z solveMeshCollisions: prędkość poślizgu, przyczepność μ, najmniejsza normalna.y podłoża
 // z napędem, flaga, limit przyspieszenia stopy (0 = bez), najmniejsza normalna.y zbocza z samym tarciem,
 // hamowanie przy nadmiernej prędkości w zadanym kierunku (0 = jak accel).
@@ -62,8 +64,6 @@ fn solveColliders(@builtin(global_invocation_id) id: vec3<u32>) {
     if (invMassOfParticle(pi) == 0.0) { return; }
     let g = min(pi.collisionGroupId, 255u);
     let members = select(0u, atomicLoad(&xpbd_acc.groupCount[g]), g != 0u);
-    let body_x = f32(bitcast<i32>(atomicLoad(&xpbd_acc.groupSum[g].x))) / (GROUP_CENTROID_SCALE * f32(max(members, 1u)));
-    let body_low = GROUP_LOW_OFFSET - f32(atomicLoad(&xpbd_acc.groupLow[g])) / GROUP_CENTROID_SCALE;
     let foot = groupFoot(pi.collisionGroupId);
     // Grupa schodząca z półki (Physics.setGroupDropThrough) przelatuje przez wszystkie półki.
     let dropThrough = g != 0u && (xpbd_acc.dropThrough[g >> 5u] & (1u << (g & 31u))) != 0u;
@@ -84,7 +84,8 @@ fn solveColliders(@builtin(global_invocation_id) id: vec3<u32>) {
             // w jednym podkroku (~70 wu/s) i wylatywała pod sufit.
             let before = colliderShelf(c, pi.prevPos, pi.radius);
             if (before.y == 0.0 || before.x < pi.radius - ONE_WAY_SLOP) { continue; }
-            if (members > 1u && colliderShelf(c, vec2<f32>(body_x, body_low), 0.0).x < -ONE_WAY_SLOP) { continue; }
+            let bit = g * SIMULATION_COLLIDERS_LEN + k;
+            if (members > 1u && (atomicLoad(&xpbd_acc.shelfBelow[bit >> 5u]) & (1u << (bit & 31u))) != 0u) { continue; }
             let now = colliderShelf(c, pi.pos, pi.radius);
             depth = pi.radius - now.x;
             n = rotate(vec2<f32>(0.0, 1.0), c.rotation);

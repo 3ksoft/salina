@@ -281,7 +281,8 @@ fn vs_particle(vi: u32, ii: u32) -> VertexOutput {
 		vec2(-1.0,  1.0), vec2(1.0, -1.0), vec2( 1.0, 1.0),
 	);
 	let uv = quad[vi];
-	let r = radius + 0.05;
+	// Kropka większa od cząstki (widać drobne), w trybie obiektów (debug) — prawdziwy promień.
+	let r = select(radius + 0.05, radius, (renderParams.debugFlags & DEBUG_FLAGS_SHOW_ALL_PARTICLES) != 0u);
 	let world = pos + uv * r;
 
 	var out: VertexOutput;

@@ -17,9 +17,6 @@ const MPM_EDGE_MIN_RADIUS_CELLS: f32 = 0.3;
 const ONE_WAY_SLOP: f32 = 0.02;
 // Skala fixed-point sum pozycji w xpbd_acc.groupSum (accumulateGroupCentroids).
 const GROUP_CENTROID_SCALE: f32 = 1024.0;
-// xpbd_acc.groupLow: atomicMax z u32((GROUP_LOW_OFFSET − y) · GROUP_CENTROID_SCALE) — większa
-// wartość = niższy punkt, a 0 (po czyszczeniu) = brak cząstek. Świat musi być nad −OFFSET.
-const GROUP_LOW_OFFSET: f32 = 10000.0;
 // Skala fixed-point sum masy, m·pozycji i m·prędkości w xpbd_acc.groupMotion* (accumulateGroupMotion).
 // i32 mieści |Σ m·x| < 5e5 — wystarcza na kilkadziesiąt lekkich cząstek koła; ciężka, wielka bryła
 // pod polem spin by się przepełniła.

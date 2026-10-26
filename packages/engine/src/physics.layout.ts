@@ -91,7 +91,7 @@ export const PHYSICS_PROGRAMS = {
   scanGridSnap: ["spatials", "spatial_sort"],
   scatterGridSnap: ["spatials", "spatial_sort"],
   finalizeGridSnapRadix: ["spatials", "xpbd_alloc", "spatial_sort"],
-  accumulateGroupCentroids: ["particles_snap", "xpbd_acc"],
+  accumulateGroupCentroids: ["simulation", "state_raw", "particles", "particles_snap", "xpbd_acc"],
   accumulateGroupMotion: ["simulation", "state_raw", "particles", "xpbd_acc"],
   resolvePenetrations: ["simulation", "state_raw", "spatials", "particles", "particles_snap", "constraints", "xpbd_acc"],
   solveMeshCollisions: ["simulation", "state_raw", "spatials", "particles", "particles_snap", "constraints", "xpbd_acc", "audioSignals"],

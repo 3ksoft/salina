@@ -183,13 +183,13 @@ export const MESH_TOPOLOGY_PARTICLEINMESH_LEN = 32768;
 export const SIZEOF_StructuralDegrees = 131072;
 export const STRUCTURAL_DEGREES_VALUES_LEN = 32768;
 export const SIZEOF_XpbdAllocator = 12;
-export const SIZEOF_XpbdAccumulators = 843360;
+export const SIZEOF_XpbdAccumulators = 846432;
 export const XPBD_ACCUMULATORS_FORCES_LEN = 32768;
 export const XPBD_ACCUMULATORS_DELTAS_LEN = 32768;
 export const XPBD_ACCUMULATORS_THERMAL_LEN = 32768;
 export const XPBD_ACCUMULATORS_GROUPSUM_LEN = 256;
 export const XPBD_ACCUMULATORS_GROUPCOUNT_LEN = 256;
-export const XPBD_ACCUMULATORS_GROUPLOW_LEN = 256;
+export const XPBD_ACCUMULATORS_SHELFBELOW_LEN = 1024;
 export const XPBD_ACCUMULATORS_GROUPMOTIONMASS_LEN = 256;
 export const XPBD_ACCUMULATORS_GROUPMOTIONPOS_LEN = 256;
 export const XPBD_ACCUMULATORS_GROUPMOTIONVEL_LEN = 256;
@@ -203,7 +203,7 @@ export const XPBD_ACCUMULATORS_DROPTHROUGH_LEN = 8;
 export const XPBD_ACCUMULATORS_COLLISIONFILTER_LEN = 2048;
 export const XPBD_ACCUMULATORS_GROUPMPMCOUPLING_LEN = 512;
 export const XPBD_ACCUMULATORS_INSIDE_LEN = 32768;
-export const SIZEOF_XpbdWorkspace = 2940528;
+export const SIZEOF_XpbdWorkspace = 2943600;
 export const XPBD_WORKSPACE_PARTICLESSNAP_LEN = 32768;
 export const XPBD_WORKSPACE_STRUCTURALDEGREESNAPSHOT_LEN = 32768;
 export const SIZEOF_MeshData = 6553608;
@@ -2507,60 +2507,60 @@ export function deserializeXpbdAccumulators(view: DataView, offset: number, outO
 		for (let i = 0, _off_groupCount = offset + 657408; i < 256; i++, _off_groupCount += 4) {
 			_arr_groupCount[i] = view.getUint32(_off_groupCount, true);
 		}
-		const _arr_groupLow = new Array(256);
-		for (let i = 0, _off_groupLow = offset + 658432; i < 256; i++, _off_groupLow += 4) {
-			_arr_groupLow[i] = view.getUint32(_off_groupLow, true);
+		const _arr_shelfBelow = new Array(1024);
+		for (let i = 0, _off_shelfBelow = offset + 658432; i < 1024; i++, _off_shelfBelow += 4) {
+			_arr_shelfBelow[i] = view.getUint32(_off_shelfBelow, true);
 		}
 		const _arr_groupMotionMass = new Array(256);
-		for (let i = 0, _off_groupMotionMass = offset + 659456; i < 256; i++, _off_groupMotionMass += 4) {
+		for (let i = 0, _off_groupMotionMass = offset + 662528; i < 256; i++, _off_groupMotionMass += 4) {
 			_arr_groupMotionMass[i] = view.getUint32(_off_groupMotionMass, true);
 		}
 		const _arr_groupMotionPos = new Array(256);
-		for (let i = 0, _off_groupMotionPos = offset + 660480; i < 256; i++, _off_groupMotionPos += 8) {
+		for (let i = 0, _off_groupMotionPos = offset + 663552; i < 256; i++, _off_groupMotionPos += 8) {
 			_arr_groupMotionPos[i] = ({ x: view.getUint32(_off_groupMotionPos, true), y: view.getUint32(_off_groupMotionPos + 4, true) });
 		}
 		const _arr_groupMotionVel = new Array(256);
-		for (let i = 0, _off_groupMotionVel = offset + 662528; i < 256; i++, _off_groupMotionVel += 8) {
+		for (let i = 0, _off_groupMotionVel = offset + 665600; i < 256; i++, _off_groupMotionVel += 8) {
 			_arr_groupMotionVel[i] = ({ x: view.getUint32(_off_groupMotionVel, true), y: view.getUint32(_off_groupMotionVel + 4, true) });
 		}
 		const _arr_tangled = new Array(2048);
-		for (let i = 0, _off_tangled = offset + 664576; i < 2048; i++, _off_tangled += 4) {
+		for (let i = 0, _off_tangled = offset + 667648; i < 2048; i++, _off_tangled += 4) {
 			_arr_tangled[i] = view.getUint32(_off_tangled, true);
 		}
 		const _arr_dynamicCells = new Array(128);
-		for (let i = 0, _off_dynamicCells = offset + 672768; i < 128; i++, _off_dynamicCells += 4) {
+		for (let i = 0, _off_dynamicCells = offset + 675840; i < 128; i++, _off_dynamicCells += 4) {
 			_arr_dynamicCells[i] = view.getUint32(_off_dynamicCells, true);
 		}
 		const _arr_groupContacts = new Array(5120);
-		for (let i = 0, _off_groupContacts = offset + 673280; i < 5120; i++, _off_groupContacts += 4) {
+		for (let i = 0, _off_groupContacts = offset + 676352; i < 5120; i++, _off_groupContacts += 4) {
 			_arr_groupContacts[i] = view.getUint32(_off_groupContacts, true);
 		}
 		const _arr_contactReport = new Array(8);
-		for (let i = 0, _off_contactReport = offset + 693760; i < 8; i++, _off_contactReport += 4) {
+		for (let i = 0, _off_contactReport = offset + 696832; i < 8; i++, _off_contactReport += 4) {
 			_arr_contactReport[i] = view.getUint32(_off_contactReport, true);
 		}
 		const _arr_groupTraction = new Array(2048);
-		for (let i = 0, _off_groupTraction = offset + 693792; i < 2048; i++, _off_groupTraction += 4) {
+		for (let i = 0, _off_groupTraction = offset + 696864; i < 2048; i++, _off_groupTraction += 4) {
 			_arr_groupTraction[i] = view.getUint32(_off_groupTraction, true);
 		}
 		const _arr_collisionGhost = new Array(8);
-		for (let i = 0, _off_collisionGhost = offset + 701984; i < 8; i++, _off_collisionGhost += 4) {
+		for (let i = 0, _off_collisionGhost = offset + 705056; i < 8; i++, _off_collisionGhost += 4) {
 			_arr_collisionGhost[i] = view.getUint32(_off_collisionGhost, true);
 		}
 		const _arr_dropThrough = new Array(8);
-		for (let i = 0, _off_dropThrough = offset + 702016; i < 8; i++, _off_dropThrough += 4) {
+		for (let i = 0, _off_dropThrough = offset + 705088; i < 8; i++, _off_dropThrough += 4) {
 			_arr_dropThrough[i] = view.getUint32(_off_dropThrough, true);
 		}
 		const _arr_collisionFilter = new Array(2048);
-		for (let i = 0, _off_collisionFilter = offset + 702048; i < 2048; i++, _off_collisionFilter += 4) {
+		for (let i = 0, _off_collisionFilter = offset + 705120; i < 2048; i++, _off_collisionFilter += 4) {
 			_arr_collisionFilter[i] = view.getUint32(_off_collisionFilter, true);
 		}
 		const _arr_groupMpmCoupling = new Array(512);
-		for (let i = 0, _off_groupMpmCoupling = offset + 710240; i < 512; i++, _off_groupMpmCoupling += 4) {
+		for (let i = 0, _off_groupMpmCoupling = offset + 713312; i < 512; i++, _off_groupMpmCoupling += 4) {
 			_arr_groupMpmCoupling[i] = view.getUint32(_off_groupMpmCoupling, true);
 		}
 		const _arr_inside = new Array(32768);
-		for (let i = 0, _off_inside = offset + 712288; i < 32768; i++, _off_inside += 4) {
+		for (let i = 0, _off_inside = offset + 715360; i < 32768; i++, _off_inside += 4) {
 			_arr_inside[i] = view.getUint32(_off_inside, true);
 		}
 		return {
@@ -2569,7 +2569,7 @@ export function deserializeXpbdAccumulators(view: DataView, offset: number, outO
 			thermal: _arr_thermal,
 			groupSum: _arr_groupSum,
 			groupCount: _arr_groupCount,
-			groupLow: _arr_groupLow,
+			shelfBelow: _arr_shelfBelow,
 			groupMotionMass: _arr_groupMotionMass,
 			groupMotionPos: _arr_groupMotionPos,
 			groupMotionVel: _arr_groupMotionVel,
@@ -2605,60 +2605,60 @@ export function deserializeXpbdAccumulators(view: DataView, offset: number, outO
 	for (let i = 0, _off_groupCount = offset + 657408; i < 256; i++, _off_groupCount += 4) {
 		_arr_groupCount[i] = view.getUint32(_off_groupCount, true);
 	}
-	const _arr_groupLow = new Array(256);
-	for (let i = 0, _off_groupLow = offset + 658432; i < 256; i++, _off_groupLow += 4) {
-		_arr_groupLow[i] = view.getUint32(_off_groupLow, true);
+	const _arr_shelfBelow = new Array(1024);
+	for (let i = 0, _off_shelfBelow = offset + 658432; i < 1024; i++, _off_shelfBelow += 4) {
+		_arr_shelfBelow[i] = view.getUint32(_off_shelfBelow, true);
 	}
 	const _arr_groupMotionMass = new Array(256);
-	for (let i = 0, _off_groupMotionMass = offset + 659456; i < 256; i++, _off_groupMotionMass += 4) {
+	for (let i = 0, _off_groupMotionMass = offset + 662528; i < 256; i++, _off_groupMotionMass += 4) {
 		_arr_groupMotionMass[i] = view.getUint32(_off_groupMotionMass, true);
 	}
 	const _arr_groupMotionPos = new Array(256);
-	for (let i = 0, _off_groupMotionPos = offset + 660480; i < 256; i++, _off_groupMotionPos += 8) {
+	for (let i = 0, _off_groupMotionPos = offset + 663552; i < 256; i++, _off_groupMotionPos += 8) {
 		_arr_groupMotionPos[i] = ({ x: view.getUint32(_off_groupMotionPos, true), y: view.getUint32(_off_groupMotionPos + 4, true) });
 	}
 	const _arr_groupMotionVel = new Array(256);
-	for (let i = 0, _off_groupMotionVel = offset + 662528; i < 256; i++, _off_groupMotionVel += 8) {
+	for (let i = 0, _off_groupMotionVel = offset + 665600; i < 256; i++, _off_groupMotionVel += 8) {
 		_arr_groupMotionVel[i] = ({ x: view.getUint32(_off_groupMotionVel, true), y: view.getUint32(_off_groupMotionVel + 4, true) });
 	}
 	const _arr_tangled = new Array(2048);
-	for (let i = 0, _off_tangled = offset + 664576; i < 2048; i++, _off_tangled += 4) {
+	for (let i = 0, _off_tangled = offset + 667648; i < 2048; i++, _off_tangled += 4) {
 		_arr_tangled[i] = view.getUint32(_off_tangled, true);
 	}
 	const _arr_dynamicCells = new Array(128);
-	for (let i = 0, _off_dynamicCells = offset + 672768; i < 128; i++, _off_dynamicCells += 4) {
+	for (let i = 0, _off_dynamicCells = offset + 675840; i < 128; i++, _off_dynamicCells += 4) {
 		_arr_dynamicCells[i] = view.getUint32(_off_dynamicCells, true);
 	}
 	const _arr_groupContacts = new Array(5120);
-	for (let i = 0, _off_groupContacts = offset + 673280; i < 5120; i++, _off_groupContacts += 4) {
+	for (let i = 0, _off_groupContacts = offset + 676352; i < 5120; i++, _off_groupContacts += 4) {
 		_arr_groupContacts[i] = view.getUint32(_off_groupContacts, true);
 	}
 	const _arr_contactReport = new Array(8);
-	for (let i = 0, _off_contactReport = offset + 693760; i < 8; i++, _off_contactReport += 4) {
+	for (let i = 0, _off_contactReport = offset + 696832; i < 8; i++, _off_contactReport += 4) {
 		_arr_contactReport[i] = view.getUint32(_off_contactReport, true);
 	}
 	const _arr_groupTraction = new Array(2048);
-	for (let i = 0, _off_groupTraction = offset + 693792; i < 2048; i++, _off_groupTraction += 4) {
+	for (let i = 0, _off_groupTraction = offset + 696864; i < 2048; i++, _off_groupTraction += 4) {
 		_arr_groupTraction[i] = view.getUint32(_off_groupTraction, true);
 	}
 	const _arr_collisionGhost = new Array(8);
-	for (let i = 0, _off_collisionGhost = offset + 701984; i < 8; i++, _off_collisionGhost += 4) {
+	for (let i = 0, _off_collisionGhost = offset + 705056; i < 8; i++, _off_collisionGhost += 4) {
 		_arr_collisionGhost[i] = view.getUint32(_off_collisionGhost, true);
 	}
 	const _arr_dropThrough = new Array(8);
-	for (let i = 0, _off_dropThrough = offset + 702016; i < 8; i++, _off_dropThrough += 4) {
+	for (let i = 0, _off_dropThrough = offset + 705088; i < 8; i++, _off_dropThrough += 4) {
 		_arr_dropThrough[i] = view.getUint32(_off_dropThrough, true);
 	}
 	const _arr_collisionFilter = new Array(2048);
-	for (let i = 0, _off_collisionFilter = offset + 702048; i < 2048; i++, _off_collisionFilter += 4) {
+	for (let i = 0, _off_collisionFilter = offset + 705120; i < 2048; i++, _off_collisionFilter += 4) {
 		_arr_collisionFilter[i] = view.getUint32(_off_collisionFilter, true);
 	}
 	const _arr_groupMpmCoupling = new Array(512);
-	for (let i = 0, _off_groupMpmCoupling = offset + 710240; i < 512; i++, _off_groupMpmCoupling += 4) {
+	for (let i = 0, _off_groupMpmCoupling = offset + 713312; i < 512; i++, _off_groupMpmCoupling += 4) {
 		_arr_groupMpmCoupling[i] = view.getUint32(_off_groupMpmCoupling, true);
 	}
 	const _arr_inside = new Array(32768);
-	for (let i = 0, _off_inside = offset + 712288; i < 32768; i++, _off_inside += 4) {
+	for (let i = 0, _off_inside = offset + 715360; i < 32768; i++, _off_inside += 4) {
 		_arr_inside[i] = view.getUint32(_off_inside, true);
 	}
 	outObj.forces = _arr_forces;
@@ -2666,7 +2666,7 @@ export function deserializeXpbdAccumulators(view: DataView, offset: number, outO
 	outObj.thermal = _arr_thermal;
 	outObj.groupSum = _arr_groupSum;
 	outObj.groupCount = _arr_groupCount;
-	outObj.groupLow = _arr_groupLow;
+	outObj.shelfBelow = _arr_shelfBelow;
 	outObj.groupMotionMass = _arr_groupMotionMass;
 	outObj.groupMotionPos = _arr_groupMotionPos;
 	outObj.groupMotionVel = _arr_groupMotionVel;
@@ -2689,20 +2689,20 @@ export function serializeXpbdAccumulators(val: XpbdAccumulators, view: DataView,
 	{ for (let i = 0, __o = offset + 524288; i < 32768; i++, __o += 4) { const __e = val.thermal[i]!; view.setUint32(__o, __e, true); } }
 	{ for (let i = 0, __o = offset + 655360; i < 256; i++, __o += 8) { const __e = val.groupSum[i]!; { view.setUint32(__o, __e.x, true); view.setUint32(__o + 4, __e.y, true); } } }
 	{ for (let i = 0, __o = offset + 657408; i < 256; i++, __o += 4) { const __e = val.groupCount[i]!; view.setUint32(__o, __e, true); } }
-	{ for (let i = 0, __o = offset + 658432; i < 256; i++, __o += 4) { const __e = val.groupLow[i]!; view.setUint32(__o, __e, true); } }
-	{ for (let i = 0, __o = offset + 659456; i < 256; i++, __o += 4) { const __e = val.groupMotionMass[i]!; view.setUint32(__o, __e, true); } }
-	{ for (let i = 0, __o = offset + 660480; i < 256; i++, __o += 8) { const __e = val.groupMotionPos[i]!; { view.setUint32(__o, __e.x, true); view.setUint32(__o + 4, __e.y, true); } } }
-	{ for (let i = 0, __o = offset + 662528; i < 256; i++, __o += 8) { const __e = val.groupMotionVel[i]!; { view.setUint32(__o, __e.x, true); view.setUint32(__o + 4, __e.y, true); } } }
-	{ for (let i = 0, __o = offset + 664576; i < 2048; i++, __o += 4) { const __e = val.tangled[i]!; view.setUint32(__o, __e, true); } }
-	{ for (let i = 0, __o = offset + 672768; i < 128; i++, __o += 4) { const __e = val.dynamicCells[i]!; view.setUint32(__o, __e, true); } }
-	{ for (let i = 0, __o = offset + 673280; i < 5120; i++, __o += 4) { const __e = val.groupContacts[i]!; view.setUint32(__o, __e, true); } }
-	{ view.setUint32(offset + 693760, val.contactReport[0]!, true); view.setUint32(offset + 693764, val.contactReport[1]!, true); view.setUint32(offset + 693768, val.contactReport[2]!, true); view.setUint32(offset + 693772, val.contactReport[3]!, true); view.setUint32(offset + 693776, val.contactReport[4]!, true); view.setUint32(offset + 693780, val.contactReport[5]!, true); view.setUint32(offset + 693784, val.contactReport[6]!, true); view.setUint32(offset + 693788, val.contactReport[7]!, true); }
-	{ for (let i = 0, __o = offset + 693792; i < 2048; i++, __o += 4) { const __e = val.groupTraction[i]!; view.setUint32(__o, __e, true); } }
-	{ view.setUint32(offset + 701984, val.collisionGhost[0]!, true); view.setUint32(offset + 701988, val.collisionGhost[1]!, true); view.setUint32(offset + 701992, val.collisionGhost[2]!, true); view.setUint32(offset + 701996, val.collisionGhost[3]!, true); view.setUint32(offset + 702000, val.collisionGhost[4]!, true); view.setUint32(offset + 702004, val.collisionGhost[5]!, true); view.setUint32(offset + 702008, val.collisionGhost[6]!, true); view.setUint32(offset + 702012, val.collisionGhost[7]!, true); }
-	{ view.setUint32(offset + 702016, val.dropThrough[0]!, true); view.setUint32(offset + 702020, val.dropThrough[1]!, true); view.setUint32(offset + 702024, val.dropThrough[2]!, true); view.setUint32(offset + 702028, val.dropThrough[3]!, true); view.setUint32(offset + 702032, val.dropThrough[4]!, true); view.setUint32(offset + 702036, val.dropThrough[5]!, true); view.setUint32(offset + 702040, val.dropThrough[6]!, true); view.setUint32(offset + 702044, val.dropThrough[7]!, true); }
-	{ for (let i = 0, __o = offset + 702048; i < 2048; i++, __o += 4) { const __e = val.collisionFilter[i]!; view.setUint32(__o, __e, true); } }
-	{ for (let i = 0, __o = offset + 710240; i < 512; i++, __o += 4) { const __e = val.groupMpmCoupling[i]!; view.setUint32(__o, __e, true); } }
-	{ for (let i = 0, __o = offset + 712288; i < 32768; i++, __o += 4) { const __e = val.inside[i]!; view.setUint32(__o, __e, true); } }
+	{ for (let i = 0, __o = offset + 658432; i < 1024; i++, __o += 4) { const __e = val.shelfBelow[i]!; view.setUint32(__o, __e, true); } }
+	{ for (let i = 0, __o = offset + 662528; i < 256; i++, __o += 4) { const __e = val.groupMotionMass[i]!; view.setUint32(__o, __e, true); } }
+	{ for (let i = 0, __o = offset + 663552; i < 256; i++, __o += 8) { const __e = val.groupMotionPos[i]!; { view.setUint32(__o, __e.x, true); view.setUint32(__o + 4, __e.y, true); } } }
+	{ for (let i = 0, __o = offset + 665600; i < 256; i++, __o += 8) { const __e = val.groupMotionVel[i]!; { view.setUint32(__o, __e.x, true); view.setUint32(__o + 4, __e.y, true); } } }
+	{ for (let i = 0, __o = offset + 667648; i < 2048; i++, __o += 4) { const __e = val.tangled[i]!; view.setUint32(__o, __e, true); } }
+	{ for (let i = 0, __o = offset + 675840; i < 128; i++, __o += 4) { const __e = val.dynamicCells[i]!; view.setUint32(__o, __e, true); } }
+	{ for (let i = 0, __o = offset + 676352; i < 5120; i++, __o += 4) { const __e = val.groupContacts[i]!; view.setUint32(__o, __e, true); } }
+	{ view.setUint32(offset + 696832, val.contactReport[0]!, true); view.setUint32(offset + 696836, val.contactReport[1]!, true); view.setUint32(offset + 696840, val.contactReport[2]!, true); view.setUint32(offset + 696844, val.contactReport[3]!, true); view.setUint32(offset + 696848, val.contactReport[4]!, true); view.setUint32(offset + 696852, val.contactReport[5]!, true); view.setUint32(offset + 696856, val.contactReport[6]!, true); view.setUint32(offset + 696860, val.contactReport[7]!, true); }
+	{ for (let i = 0, __o = offset + 696864; i < 2048; i++, __o += 4) { const __e = val.groupTraction[i]!; view.setUint32(__o, __e, true); } }
+	{ view.setUint32(offset + 705056, val.collisionGhost[0]!, true); view.setUint32(offset + 705060, val.collisionGhost[1]!, true); view.setUint32(offset + 705064, val.collisionGhost[2]!, true); view.setUint32(offset + 705068, val.collisionGhost[3]!, true); view.setUint32(offset + 705072, val.collisionGhost[4]!, true); view.setUint32(offset + 705076, val.collisionGhost[5]!, true); view.setUint32(offset + 705080, val.collisionGhost[6]!, true); view.setUint32(offset + 705084, val.collisionGhost[7]!, true); }
+	{ view.setUint32(offset + 705088, val.dropThrough[0]!, true); view.setUint32(offset + 705092, val.dropThrough[1]!, true); view.setUint32(offset + 705096, val.dropThrough[2]!, true); view.setUint32(offset + 705100, val.dropThrough[3]!, true); view.setUint32(offset + 705104, val.dropThrough[4]!, true); view.setUint32(offset + 705108, val.dropThrough[5]!, true); view.setUint32(offset + 705112, val.dropThrough[6]!, true); view.setUint32(offset + 705116, val.dropThrough[7]!, true); }
+	{ for (let i = 0, __o = offset + 705120; i < 2048; i++, __o += 4) { const __e = val.collisionFilter[i]!; view.setUint32(__o, __e, true); } }
+	{ for (let i = 0, __o = offset + 713312; i < 512; i++, __o += 4) { const __e = val.groupMpmCoupling[i]!; view.setUint32(__o, __e, true); } }
+	{ for (let i = 0, __o = offset + 715360; i < 32768; i++, __o += 4) { const __e = val.inside[i]!; view.setUint32(__o, __e, true); } }
 }
 
 export function patchXpbdAccumulators(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -2727,47 +2727,47 @@ export function patchXpbdAccumulators(path: (string | number)[], pathIdx: number
 		case "groupCount":
 			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 657408; i < 256; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 657408 + (idx * 4), val, true); }
 			break;
-		case "groupLow":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 658432; i < 256; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 658432 + (idx * 4), val, true); }
+		case "shelfBelow":
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 658432; i < 1024; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 658432 + (idx * 4), val, true); }
 			break;
 		case "groupMotionMass":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 659456; i < 256; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 659456 + (idx * 4), val, true); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 662528; i < 256; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 662528 + (idx * 4), val, true); }
 			break;
 		case "groupMotionPos":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 660480; i < 256; i++, __o += 8) { const __e = val[i]!; { view.setUint32(__o, __e.x, true); view.setUint32(__o + 4, __e.y, true); } } } return; } { const idx = path[pathIdx + 1] as number; patchAtomicVec2i(path, pathIdx + 2, val, view, offset + 660480 + (idx * 8)); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 663552; i < 256; i++, __o += 8) { const __e = val[i]!; { view.setUint32(__o, __e.x, true); view.setUint32(__o + 4, __e.y, true); } } } return; } { const idx = path[pathIdx + 1] as number; patchAtomicVec2i(path, pathIdx + 2, val, view, offset + 663552 + (idx * 8)); }
 			break;
 		case "groupMotionVel":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 662528; i < 256; i++, __o += 8) { const __e = val[i]!; { view.setUint32(__o, __e.x, true); view.setUint32(__o + 4, __e.y, true); } } } return; } { const idx = path[pathIdx + 1] as number; patchAtomicVec2i(path, pathIdx + 2, val, view, offset + 662528 + (idx * 8)); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 665600; i < 256; i++, __o += 8) { const __e = val[i]!; { view.setUint32(__o, __e.x, true); view.setUint32(__o + 4, __e.y, true); } } } return; } { const idx = path[pathIdx + 1] as number; patchAtomicVec2i(path, pathIdx + 2, val, view, offset + 665600 + (idx * 8)); }
 			break;
 		case "tangled":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 664576; i < 2048; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 664576 + (idx * 4), val, true); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 667648; i < 2048; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 667648 + (idx * 4), val, true); }
 			break;
 		case "dynamicCells":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 672768; i < 128; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 672768 + (idx * 4), val, true); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 675840; i < 128; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 675840 + (idx * 4), val, true); }
 			break;
 		case "groupContacts":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 673280; i < 5120; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 673280 + (idx * 4), val, true); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 676352; i < 5120; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 676352 + (idx * 4), val, true); }
 			break;
 		case "contactReport":
-			if (pathIdx + 1 >= path.length) { { view.setUint32(offset + 693760, val[0]!, true); view.setUint32(offset + 693764, val[1]!, true); view.setUint32(offset + 693768, val[2]!, true); view.setUint32(offset + 693772, val[3]!, true); view.setUint32(offset + 693776, val[4]!, true); view.setUint32(offset + 693780, val[5]!, true); view.setUint32(offset + 693784, val[6]!, true); view.setUint32(offset + 693788, val[7]!, true); } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 693760 + (idx * 4), val, true); }
+			if (pathIdx + 1 >= path.length) { { view.setUint32(offset + 696832, val[0]!, true); view.setUint32(offset + 696836, val[1]!, true); view.setUint32(offset + 696840, val[2]!, true); view.setUint32(offset + 696844, val[3]!, true); view.setUint32(offset + 696848, val[4]!, true); view.setUint32(offset + 696852, val[5]!, true); view.setUint32(offset + 696856, val[6]!, true); view.setUint32(offset + 696860, val[7]!, true); } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 696832 + (idx * 4), val, true); }
 			break;
 		case "groupTraction":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 693792; i < 2048; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 693792 + (idx * 4), val, true); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 696864; i < 2048; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 696864 + (idx * 4), val, true); }
 			break;
 		case "collisionGhost":
-			if (pathIdx + 1 >= path.length) { { view.setUint32(offset + 701984, val[0]!, true); view.setUint32(offset + 701988, val[1]!, true); view.setUint32(offset + 701992, val[2]!, true); view.setUint32(offset + 701996, val[3]!, true); view.setUint32(offset + 702000, val[4]!, true); view.setUint32(offset + 702004, val[5]!, true); view.setUint32(offset + 702008, val[6]!, true); view.setUint32(offset + 702012, val[7]!, true); } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 701984 + (idx * 4), val, true); }
+			if (pathIdx + 1 >= path.length) { { view.setUint32(offset + 705056, val[0]!, true); view.setUint32(offset + 705060, val[1]!, true); view.setUint32(offset + 705064, val[2]!, true); view.setUint32(offset + 705068, val[3]!, true); view.setUint32(offset + 705072, val[4]!, true); view.setUint32(offset + 705076, val[5]!, true); view.setUint32(offset + 705080, val[6]!, true); view.setUint32(offset + 705084, val[7]!, true); } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 705056 + (idx * 4), val, true); }
 			break;
 		case "dropThrough":
-			if (pathIdx + 1 >= path.length) { { view.setUint32(offset + 702016, val[0]!, true); view.setUint32(offset + 702020, val[1]!, true); view.setUint32(offset + 702024, val[2]!, true); view.setUint32(offset + 702028, val[3]!, true); view.setUint32(offset + 702032, val[4]!, true); view.setUint32(offset + 702036, val[5]!, true); view.setUint32(offset + 702040, val[6]!, true); view.setUint32(offset + 702044, val[7]!, true); } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 702016 + (idx * 4), val, true); }
+			if (pathIdx + 1 >= path.length) { { view.setUint32(offset + 705088, val[0]!, true); view.setUint32(offset + 705092, val[1]!, true); view.setUint32(offset + 705096, val[2]!, true); view.setUint32(offset + 705100, val[3]!, true); view.setUint32(offset + 705104, val[4]!, true); view.setUint32(offset + 705108, val[5]!, true); view.setUint32(offset + 705112, val[6]!, true); view.setUint32(offset + 705116, val[7]!, true); } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 705088 + (idx * 4), val, true); }
 			break;
 		case "collisionFilter":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 702048; i < 2048; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 702048 + (idx * 4), val, true); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 705120; i < 2048; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 705120 + (idx * 4), val, true); }
 			break;
 		case "groupMpmCoupling":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 710240; i < 512; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 710240 + (idx * 4), val, true); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 713312; i < 512; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 713312 + (idx * 4), val, true); }
 			break;
 		case "inside":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 712288; i < 32768; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 712288 + (idx * 4), val, true); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 715360; i < 32768; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 715360 + (idx * 4), val, true); }
 			break;
 		default: break;
 	}
@@ -2780,15 +2780,15 @@ export function deserializeXpbdWorkspace(view: DataView, offset: number, outObj?
 			_arr_particlesSnap[i] = ({ pos: [view.getFloat32(_off_particlesSnap, true), view.getFloat32(_off_particlesSnap + 4, true)], prevPos: [view.getFloat32(_off_particlesSnap + 8, true), view.getFloat32(_off_particlesSnap + 12, true)], topoIndex: [view.getFloat32(_off_particlesSnap + 16, true), view.getFloat32(_off_particlesSnap + 20, true)], mass: view.getFloat32(_off_particlesSnap + 24, true), friction: view.getFloat32(_off_particlesSnap + 28, true), radius: view.getFloat32(_off_particlesSnap + 32, true), isStatic: (view.getUint8(_off_particlesSnap + 36) !== 0), flags: view.getUint32(_off_particlesSnap + 40, true), temp: view.getFloat32(_off_particlesSnap + 44, true), kind: "particle", material: deserializeSolidType(view, _off_particlesSnap + 49), objectId: view.getUint8(_off_particlesSnap + 50), collisionGroupId: view.getUint8(_off_particlesSnap + 51), wetness: view.getUint8(_off_particlesSnap + 52), salinity: view.getUint8(_off_particlesSnap + 53), damage: view.getUint8(_off_particlesSnap + 54) });
 		}
 		const _arr_structuralDegreeSnapshot = new Array(32768);
-		for (let i = 0, _off_structuralDegreeSnapshot = offset + 2809440; i < 32768; i++, _off_structuralDegreeSnapshot += 4) {
+		for (let i = 0, _off_structuralDegreeSnapshot = offset + 2812512; i < 32768; i++, _off_structuralDegreeSnapshot += 4) {
 			_arr_structuralDegreeSnapshot[i] = view.getUint32(_off_structuralDegreeSnapshot, true);
 		}
 		return {
 			particlesSnap: _arr_particlesSnap,
 			acc: deserializeXpbdAccumulators(view, offset + 1835008),
-			structuralDegree: deserializeStructuralDegrees(view, offset + 2678368),
+			structuralDegree: deserializeStructuralDegrees(view, offset + 2681440),
 			structuralDegreeSnapshot: _arr_structuralDegreeSnapshot,
-			alloc: deserializeXpbdAllocator(view, offset + 2940512),
+			alloc: deserializeXpbdAllocator(view, offset + 2943584),
 		} as any;
 	}
 	const _arr_particlesSnap = new Array(32768);
@@ -2796,23 +2796,23 @@ export function deserializeXpbdWorkspace(view: DataView, offset: number, outObj?
 		_arr_particlesSnap[i] = ({ pos: [view.getFloat32(_off_particlesSnap, true), view.getFloat32(_off_particlesSnap + 4, true)], prevPos: [view.getFloat32(_off_particlesSnap + 8, true), view.getFloat32(_off_particlesSnap + 12, true)], topoIndex: [view.getFloat32(_off_particlesSnap + 16, true), view.getFloat32(_off_particlesSnap + 20, true)], mass: view.getFloat32(_off_particlesSnap + 24, true), friction: view.getFloat32(_off_particlesSnap + 28, true), radius: view.getFloat32(_off_particlesSnap + 32, true), isStatic: (view.getUint8(_off_particlesSnap + 36) !== 0), flags: view.getUint32(_off_particlesSnap + 40, true), temp: view.getFloat32(_off_particlesSnap + 44, true), kind: "particle", material: deserializeSolidType(view, _off_particlesSnap + 49), objectId: view.getUint8(_off_particlesSnap + 50), collisionGroupId: view.getUint8(_off_particlesSnap + 51), wetness: view.getUint8(_off_particlesSnap + 52), salinity: view.getUint8(_off_particlesSnap + 53), damage: view.getUint8(_off_particlesSnap + 54) });
 	}
 	const _arr_structuralDegreeSnapshot = new Array(32768);
-	for (let i = 0, _off_structuralDegreeSnapshot = offset + 2809440; i < 32768; i++, _off_structuralDegreeSnapshot += 4) {
+	for (let i = 0, _off_structuralDegreeSnapshot = offset + 2812512; i < 32768; i++, _off_structuralDegreeSnapshot += 4) {
 		_arr_structuralDegreeSnapshot[i] = view.getUint32(_off_structuralDegreeSnapshot, true);
 	}
 	outObj.particlesSnap = _arr_particlesSnap;
 	outObj.acc = deserializeXpbdAccumulators(view, offset + 1835008);
-	outObj.structuralDegree = deserializeStructuralDegrees(view, offset + 2678368);
+	outObj.structuralDegree = deserializeStructuralDegrees(view, offset + 2681440);
 	outObj.structuralDegreeSnapshot = _arr_structuralDegreeSnapshot;
-	outObj.alloc = deserializeXpbdAllocator(view, offset + 2940512);
+	outObj.alloc = deserializeXpbdAllocator(view, offset + 2943584);
 	return outObj;
 }
 
 export function serializeXpbdWorkspace(val: XpbdWorkspace, view: DataView, offset: number): void {
 	{ for (let i = 0, __o = offset; i < 32768; i++, __o += 56) { const __e = val.particlesSnap[i]!; { { view.setFloat32(__o, __e.pos[0]!, true); view.setFloat32(__o + 4, __e.pos[1]!, true); } { view.setFloat32(__o + 8, __e.prevPos[0]!, true); view.setFloat32(__o + 12, __e.prevPos[1]!, true); } { view.setFloat32(__o + 16, __e.topoIndex[0]!, true); view.setFloat32(__o + 20, __e.topoIndex[1]!, true); } view.setFloat32(__o + 24, __e.mass, true); view.setFloat32(__o + 28, __e.friction, true); view.setFloat32(__o + 32, __e.radius, true); view.setUint8(__o + 36, (__e.isStatic ? 1 : 0)); view.setUint32(__o + 40, __e.flags, true); view.setFloat32(__o + 44, __e.temp, true); view.setUint8(__o + 48, 0); serializeSolidType(__e.material, view, __o + 49); view.setUint8(__o + 50, __e.objectId); view.setUint8(__o + 51, __e.collisionGroupId); view.setUint8(__o + 52, __e.wetness); view.setUint8(__o + 53, __e.salinity); view.setUint8(__o + 54, __e.damage); } } }
 	serializeXpbdAccumulators(val.acc, view, offset + 1835008);
-	serializeStructuralDegrees(val.structuralDegree, view, offset + 2678368);
-	{ for (let i = 0, __o = offset + 2809440; i < 32768; i++, __o += 4) { const __e = val.structuralDegreeSnapshot[i]!; view.setUint32(__o, __e, true); } }
-	serializeXpbdAllocator(val.alloc, view, offset + 2940512);
+	serializeStructuralDegrees(val.structuralDegree, view, offset + 2681440);
+	{ for (let i = 0, __o = offset + 2812512; i < 32768; i++, __o += 4) { const __e = val.structuralDegreeSnapshot[i]!; view.setUint32(__o, __e, true); } }
+	serializeXpbdAllocator(val.alloc, view, offset + 2943584);
 }
 
 export function patchXpbdWorkspace(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -2829,13 +2829,13 @@ export function patchXpbdWorkspace(path: (string | number)[], pathIdx: number, v
 			patchXpbdAccumulators(path, pathIdx + 1, val, view, offset + 1835008);
 			break;
 		case "structuralDegree":
-			patchStructuralDegrees(path, pathIdx + 1, val, view, offset + 2678368);
+			patchStructuralDegrees(path, pathIdx + 1, val, view, offset + 2681440);
 			break;
 		case "structuralDegreeSnapshot":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 2809440; i < 32768; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 2809440 + (idx * 4), val, true); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 2812512; i < 32768; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 2812512 + (idx * 4), val, true); }
 			break;
 		case "alloc":
-			patchXpbdAllocator(path, pathIdx + 1, val, view, offset + 2940512);
+			patchXpbdAllocator(path, pathIdx + 1, val, view, offset + 2943584);
 			break;
 		default: break;
 	}

@@ -672,10 +672,10 @@ export const $ = scope({
     // resolvePenetrations (wspólny kierunek wyjścia bryły z bryły). Liczone raz na substep.
     groupSum: "AtomicVec2i[] == 256",
     groupCount: "au32[] == 256",
-    // Najniższy punkt bryły na początku substepu (min prevPos.y − promień), zakodowany jako atomicMax z (GROUP_LOW_OFFSET − y)
-    // w fixed-point — 0 po czyszczeniu znaczy „brak". Półki (Collider.oneWay) łapią bryłę dopiero,
-    // gdy cała jest nad nimi. Liczone raz na substep, razem z groupSum.
-    groupLow: "au32[] == 256",
+    // Półki (Collider.oneWay), pod których wierzchem była na początku substepu jakaś cząstka bryły
+    // w ich zasięgu (bit g · MAX_COLLIDERS + indeks kolidera). Półka łapie bryłę dopiero, gdy cała
+    // jest nad nią — w układzie półki, więc i pochyłej. Liczone raz na substep, razem z groupSum.
+    shelfBelow: `au32[] == ${(256 * ENGINE.MAX_COLLIDERS) / 32}`,
     // Ruch brył pod polem „spin": Σ m (fixed-point GROUP_MOTION_SCALE), Σ m·pozycja i Σ m·prędkość
     // per grupa kolizji, tylko dla obiektów z włączoną strefą spin. accumulateGroupMotion przed
     // applyZonesXpbd, co substep od nowa.

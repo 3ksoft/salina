@@ -1,6 +1,7 @@
 // Środki brył (dynamicznych cząstek) per grupa kolizji dla resolvePenetrations: suma pozycji
-// w fixed-point (GROUP_CENTROID_SCALE) i liczba. Akumulatory zeruje czyszczenie xpbd_acc na
-// początku substepu. Czytają je resolvePenetrations i solveColliders (półki).
+// w fixed-point (GROUP_CENTROID_SCALE) i liczba. Do tego półki, pod którymi bryła choć częściowo
+// jest (xpbd_acc.shelfBelow) — dla solveColliders. Akumulatory zeruje czyszczenie xpbd_acc na
+// początku substepu.
 
 @compute @workgroup_size(64)
 fn accumulateGroupCentroids(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -11,7 +12,16 @@ fn accumulateGroupCentroids(@builtin(global_invocation_id) id: vec3<u32>) {
     atomicAdd(&xpbd_acc.groupSum[g].x, bitcast<u32>(i32(round(p.pos.x * GROUP_CENTROID_SCALE))));
     atomicAdd(&xpbd_acc.groupSum[g].y, bitcast<u32>(i32(round(p.pos.y * GROUP_CENTROID_SCALE))));
     atomicAdd(&xpbd_acc.groupCount[g], 1u);
-    // Najniższy punkt z POCZĄTKU substepu (prevPos), jak test pojedynczej cząstki w półce: z pozycji
-    // po kroku szybko spadająca bryła miała spód już w półce i przelatywała przez nią.
-    atomicMax(&xpbd_acc.groupLow[g], u32(max((GROUP_LOW_OFFSET - (p.prevPos.y - p.radius)) * GROUP_CENTROID_SCALE, 1.0)));
+    // Cząstka w zasięgu półki, która na POCZĄTKU substepu (prevPos) nie była cała nad jej wierzchem —
+    // ten sam test co dla pojedynczej cząstki w solveColliders. Z pozycji po kroku szybko spadająca
+    // bryła miała spód już w półce i przelatywała przez nią.
+    let count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
+    for (var k = 0u; k < count; k++) {
+        let c0 = simulation.colliders[k];
+        if (c0.enabled == 0u || c0.oneWay == 0u || c0.passXpbd != 0u) { continue; }
+        let s = colliderShelf(colliderPlaced(c0), p.prevPos, p.radius);
+        if (s.y == 0.0 || s.x >= p.radius - ONE_WAY_SLOP) { continue; }
+        let bit = g * SIMULATION_COLLIDERS_LEN + k;
+        atomicOr(&xpbd_acc.shelfBelow[bit >> 5u], 1u << (bit & 31u));
+    }
 }
