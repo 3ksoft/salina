@@ -40,13 +40,35 @@ fn fs_fluid_composite(in: FullscreenOut) -> vec4<f32> {
 	return vec4<f32>(rgb, alpha);
 }
 
-// Miękka chmura gazu: bez progu i konturu, krycie rośnie z gęstością do GAS_ALPHA_MAX.
-// smoothstep od GAS_ALPHA_MIN_D odcina szumowy ogon pojedynczych rozedrganych cząstek.
+// Samocień gazu (jak light march chmur 3D, tylko w płaszczyźnie): głębokość optyczna wzdłuż
+// GAS_LIGHT_DIR do GAS_SHADOW_REACH wu, odcinki rosną kwadratowo — gęsto przy pikselu, rzadziej
+// dalej. Krok w wu przeliczany na uv z view_proj, więc cień nie zależy od zoomu.
+fn gas_light(uv: vec2<f32>) -> f32 {
+	let vp = view_proj();
+	// Ekran ma y w dół: góra świata to mniejsze uv.y.
+	let uv_per_wu = vec2<f32>(0.5 * vp[0][0], -0.5 * vp[1][1]);
+	let dir = GAS_LIGHT_DIR * uv_per_wu;
+	var tau = 0.0;
+	for (var k = 0; k < GAS_SHADOW_STEPS; k++) {
+		let a = f32(k) / f32(GAS_SHADOW_STEPS);
+		let b = f32(k + 1) / f32(GAS_SHADOW_STEPS);
+		let t0 = GAS_SHADOW_REACH * a * a;
+		let t1 = GAS_SHADOW_REACH * b * b;
+		tau += textureSampleLevel(fluid_tex, fluid_samp, uv + dir * (0.5 * (t0 + t1)), 0.0).a * (t1 - t0);
+	}
+	return exp(-GAS_SHADOW_SIGMA * tau);
+}
+
+// Gaz jako ośrodek pochłaniający, bez izolinii: krycie 1 − exp(−σ·gęstość) do GAS_ALPHA_MAX. Brzeg
+// chmury i dziury w rozrzedzonym gazie przechodzą miękko (ostra izolinia obrysowywała każde pasmo
+// cząstek), gęsty środek się nasyca. smoothstep do GAS_FADE_D wygasza szumowy ogon pojedynczych
+// cząstek. Bryłę daje samocień: strona od światła jasna, głąb i spód chmury ciemniejsze.
 fn fs_gas_composite(in: FullscreenOut) -> vec4<f32> {
 	let s = textureSample(fluid_tex, fluid_samp, in.uv);
 	let d = s.a;
-	let alpha = GAS_ALPHA_MAX * smoothstep(GAS_ALPHA_MIN_D, GAS_ALPHA_FULL_D, d);
+	let alpha = GAS_ALPHA_MAX * (1.0 - exp(-GAS_SIGMA * d)) * smoothstep(0.0, GAS_FADE_D, d);
 	if (alpha <= 0.003) { discard; }
 	let fill = s.rgb / max(d, 1e-4);
-	return vec4<f32>(fill, alpha);
+	let rgb = fill * mix(GAS_SHADE_MIN, GAS_SHADE_MAX, gas_light(in.uv));
+	return vec4<f32>(rgb, alpha);
 }

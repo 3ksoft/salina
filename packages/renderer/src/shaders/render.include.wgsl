@@ -377,7 +377,22 @@ struct MpmOut {
 	alive: u32,
 	temp: f32,
 	color: vec4<f32>,
+	// Slot cząstki — stały przez całe jej życie (bufor MPM nie jest przestawiany), więc kształt
+	// i odcień ziarna z jego hasha nie migają.
+	seed: u32,
 };
+
+// Ziarno sypkiego (widok domyślny) względem promienia cząstki. Promień MPM sięga dalej, niż leżą
+// sąsiednie cząstki, więc pełne dyski zlewały się w płaską plamę o falistym brzegu — mniejsze ziarna
+// z obrysem czytają się jako kupka kamyczków czy wiórów.
+const GRAIN_SCALE: f32 = 0.6;
+const CHIP_SCALE: f32 = 0.85;
+// Obrys ziarna w pikselach ekranu (fwidth — niezależny od zoomu).
+const GRAIN_OUTLINE_PX: f32 = 1.3;
+
+fn is_mpm_grain(m: u32) -> bool {
+	return !is_mpm_fluid(m) && !is_mpm_gas(m);
+}
 
 fn vs_mpm_particle(vi: u32, ii: u32) -> MpmOut {
 	let mp = unpack_mpm_particle(mpm_particles[ii]);
@@ -386,9 +401,13 @@ fn vs_mpm_particle(vi: u32, ii: u32) -> MpmOut {
 		vec2(-1.0,  1.0), vec2(1.0, -1.0), vec2( 1.0, 1.0),
 	);
 	let uv = quad[vi];
-	let r = mp.radius * sqrt(max(mp.J, 0.0)) + 0.02;
+	var r = mp.radius * sqrt(max(mp.J, 0.0)) + 0.02;
+	if (renderParams.overlayMode == OVERLAY_MODE_NONE && is_mpm_grain(mp.material)) {
+		r = mp.radius * select(GRAIN_SCALE, CHIP_SCALE, mp.material == MpmType_splinter);
+	}
 	let world = mp.pos + uv * r;
 	var out: MpmOut;
+	out.seed = ii;
 	out.pos = view_proj() * vec4<f32>(world, 0.0, 1.0);
 	out.uv = uv;
 	out.material = mp.material;
@@ -426,10 +445,10 @@ fn vs_mpm_particle(vi: u32, ii: u32) -> MpmOut {
 // target 1 (osobne pola gęstości: para nie może podbijać gęstości wodzie). Pass 2: tent-blur
 // (gazy dostają szerszy, rozstrzelony — tłumi rozedrganie cząstek gazowych). Pass 3
 // (fullscreen): płyny = próg izopowierzchni + kontur (ciemniejszy fill, spójnie z krawędziami
-// trójkątów XPBD); gazy = miękka chmura bez progu i konturu, alpha ∝ gęstość, rysowana POD
-// płynami. Kanał a (gęstość) zostaje dostępny pod przyszły efekt zależny od głębokości.
-// Sypkie renderują się nadal jako dyski (vs_mpm_particle); w trybach overlay wszystko wraca
-// do dysków (debug ma pokazywać cząstki).
+// trójkątów XPBD); gazy = miękka chmura bez izolinii: krycie Beer–Lambert z gęstości, bryła
+// z samocienia (march po polu ku światłu), rysowane POD płynami.
+// Sypkie renderują się jako osobne ziarna (vs_mpm_particle, grain_color); w trybach overlay wszystko
+// wraca do dysków (debug ma pokazywać cząstki).
 
 fn is_mpm_fluid(m: u32) -> bool {
 	return m == MpmType_water || m == MpmType_oil || m == MpmType_lava;
@@ -442,24 +461,44 @@ fn is_mpm_gas(m: u32) -> bool {
 
 // Promień kernela splatu względem promienia wizualnego cząstki: >1, żeby sąsiednie cząstki
 // zlewały się w ciągłą powierzchnię zanim się dotkną. Gazy szerzej — są rzadsze i rozedrgane,
-// szeroki kernel uśrednia je w spokojną chmurę.
+// szeroki kernel uśrednia je w spokojną chmurę. J rozlanego gazu zostaje ~1 (kernel nie rośnie
+// z rozprężeniem), a cząstki układają się w pasma co ~0.25–0.3 wu: kernel musi je przykryć.
 const FLUID_KERNEL_SCALE: f32 = 3.2;
-const GAS_KERNEL_SCALE: f32 = 4.0;
+const GAS_KERNEL_SCALE: f32 = 6.0;
+// Kernel każdej cząstki gazu innej wielkości (hash slotu, w tych granicach × GAS_KERNEL_SCALE): brzeg
+// chmury składa się z kul różnej wielkości — kłęby, które płyną razem z gazem.
+const GAS_PUFF_MIN: f32 = 0.6;
+const GAS_PUFF_MAX: f32 = 1.4;
 // Próg gęstości izopowierzchni płynu (kernel poly6-like ma 1.0 w centrum cząstki).
 const FLUID_ISO_THRESHOLD: f32 = 0.55;
 // Szerokość konturu w pikselach ekranu (niezależna od zoomu dzięki fwidth).
 const FLUID_STROKE_PX: f32 = 2.5;
-// Gazy: rampa alpha na gęstości (próg widoczności → pełne krycie) i maksymalne krycie chmury.
-const GAS_ALPHA_MIN_D: f32 = 0.12;
-const GAS_ALPHA_FULL_D: f32 = 1.4;
-const GAS_ALPHA_MAX: f32 = 0.5;
+// Gazy: gęstość optyczna krycia (σ), krycie gęstego środka, wygaszenie szumowego ogona.
+const GAS_SIGMA: f32 = 2.5;
+const GAS_ALPHA_MAX: f32 = 0.78;
+const GAS_FADE_D: f32 = 0.08;
+// Samocień: kierunek do światła (świat, jak ziarna — z lewej-góry), zasięg w wu, liczba próbek,
+// gęstość optyczna cienia i jasność od pełnego cienia do pełnego światła.
+const GAS_LIGHT_DIR: vec2<f32> = vec2<f32>(-0.54, 0.84);
+const GAS_SHADOW_REACH: f32 = 1.2;
+const GAS_SHADOW_STEPS: i32 = 6;
+const GAS_SHADOW_SIGMA: f32 = 0.25;
+const GAS_SHADE_MIN: f32 = 0.62;
+const GAS_SHADE_MAX: f32 = 1.12;
 
 struct MpmSplatOut {
 	pos: vec4<f32>,
 	uv: vec2<f32>,
 	color: vec3<f32>,
 	is_gas: u32,
+	// Mnożnik wkładu do pola (gęstość obrazu): para gęstsza niż inne gazy, stygnąc rzednie.
+	weight: f32,
 };
+
+// Para: kłęby widać mocniej niż inne gazy, a stygnąc rzedną (do STEAM_COOL_VIS przy ~45°) — znikają,
+// zanim się skropli, więc widać, skąd bucha.
+const STEAM_VIS: f32 = 3.0;
+const STEAM_COOL_VIS: f32 = 0.45;
 
 struct MpmSplatFrag {
 	fluid: vec4<f32>,
@@ -477,6 +516,7 @@ fn vs_mpm_splat(vi: u32, ii: u32) -> MpmSplatOut {
 		out.uv = vec2<f32>(0.0);
 		out.color = vec3<f32>(0.0);
 		out.is_gas = 0u;
+		out.weight = 0.0;
 		return out;
 	}
 	let quad = array<vec2<f32>, 6>(
@@ -485,7 +525,8 @@ fn vs_mpm_splat(vi: u32, ii: u32) -> MpmSplatOut {
 	);
 	let uv = quad[vi];
 	// Clamp J: gazy przy ekspansji potrafią mocno odjechać — kernel nie może eksplodować.
-	let scale = select(FLUID_KERNEL_SCALE, GAS_KERNEL_SCALE, gas);
+	var scale = select(FLUID_KERNEL_SCALE, GAS_KERNEL_SCALE, gas);
+	if (gas) { scale *= mix(GAS_PUFF_MIN, GAS_PUFF_MAX, hash21(vec2<f32>(f32(ii), 7.0))); }
 	let r = (mp.radius * sqrt(clamp(mp.J, 0.0, 4.0)) + 0.02) * scale;
 	let world = mp.pos + uv * r;
 	out.pos = view_proj() * vec4<f32>(world, 0.0, 1.0);
@@ -496,6 +537,10 @@ fn vs_mpm_splat(vi: u32, ii: u32) -> MpmSplatOut {
 	}
 	out.color = phase_color;
 	out.is_gas = select(0u, 1u, gas);
+	out.weight = 1.0;
+	if (mp.material == MpmType_steam) {
+		out.weight = STEAM_VIS * mix(STEAM_COOL_VIS, 1.0, smoothstep(45.0, 110.0, mp.temp));
+	}
 	return out;
 }
 
@@ -504,7 +549,7 @@ fn fs_mpm_splat(in: MpmSplatOut) -> MpmSplatFrag {
 	if (r2 >= 1.0) { discard; }
 	// Kernel poly6-like: gładki, 1.0 w centrum, 0 na brzegu — pole gęstości bez blura.
 	let t = 1.0 - r2;
-	let w = t * t;
+	let w = t * t * in.weight;
 	let splat = vec4<f32>(in.color * w, w);
 	var out: MpmSplatFrag;
 	// Blend addytywny: zera = brak wkładu do drugiego targetu.
@@ -528,8 +573,50 @@ fn vs_fullscreen(vi: u32) -> FullscreenOut {
 	return out;
 }
 
+// Ziarno sypkiego: kształt i odcień z hasha slotu. Żwir (i złom) — nieregularny kamyczek, drzazgi —
+// wydłużony wiór pod losowym kątem ze słojem. Światło z lewej-góry, ciemny obrys oddziela ziarna
+// w kupce. AA i obrys przez fwidth — w pikselach ekranu.
+fn grain_color(uv: vec2<f32>, seed: u32, m: u32, base: vec3<f32>) -> vec4<f32> {
+	let s = f32(seed);
+	let r0 = hash21(vec2<f32>(s, 1.0));
+	let r1 = hash21(vec2<f32>(s, 2.0));
+	let r2 = hash21(vec2<f32>(s, 3.0));
+	let r3 = hash21(vec2<f32>(s, 4.0));
+	let light = vec2<f32>(-0.54, 0.84);
+	var col = base * (0.86 + 0.28 * r3);
+	var d: f32;
+	if (m == MpmType_splinter) {
+		let a = r0 * 6.2832;
+		let c = cos(a);
+		let sn = sin(a);
+		let p = vec2<f32>(c * uv.x + sn * uv.y, -sn * uv.x + c * uv.y);
+		let half = vec2<f32>(0.78 + 0.17 * r1, 0.26 + 0.12 * r2);
+		d = (length(p / half) - 1.0) * half.y;
+		let grain_line = 1.0 - smoothstep(0.0, 0.2, abs(p.y / half.y - (r1 - 0.5) * 0.7));
+		col *= 1.0 - 0.2 * grain_line;
+	} else {
+		let th = atan2(uv.y, uv.x);
+		let rr = 0.76 * (1.0 + (0.05 + 0.12 * r1) * cos(2.0 * th + r0 * 6.2832) + 0.07 * cos(3.0 * th + r2 * 6.2832));
+		d = length(uv) - rr;
+		let spot = 1.0 - smoothstep(0.08, 0.26, length(uv - light * 0.36));
+		col = mix(col, vec3<f32>(1.0), 0.22 * spot);
+	}
+	col *= 1.0 + 0.16 * clamp(dot(uv, light) / 0.8, -1.0, 1.0);
+	let w = max(fwidth(d), 1e-4);
+	let alpha = clamp(0.5 - d / w, 0.0, 1.0);
+	let rim = clamp((d + GRAIN_OUTLINE_PX * w) / w, 0.0, 1.0);
+	col = mix(col, base * 0.42, rim);
+	return vec4<f32>(col, alpha);
+}
+
 fn fs_mpm_particle(in: MpmOut) -> vec4<f32> {
+	// Ziarno liczone zawsze — fwidth w środku musi być w jednolitym przepływie sterowania.
+	let g = grain_color(in.uv, in.seed, in.material, in.color.rgb);
 	if (in.alive == 0u) { discard; }
+	if (renderParams.overlayMode == OVERLAY_MODE_NONE && is_mpm_grain(in.material)) {
+		if (g.a <= 0.0) { discard; }
+		return g;
+	}
 	let d = length(in.uv) - 1.0;
 	if (d > 0.0) { discard; }
 	let color = in.color.rgb;

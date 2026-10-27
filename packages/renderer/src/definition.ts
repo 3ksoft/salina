@@ -184,6 +184,7 @@ export function defineRenderer(include: string, fieldInclude: string) {
         alive: "f2_u32",
         temp: "l3_f32",
         color: "l4_vec4f",
+        seed: "f5_u32",
       },
       instanced,
     ),
@@ -228,7 +229,7 @@ export function defineRenderer(include: string, fieldInclude: string) {
     mpmSplat: scenePass(
       "mpmSplat",
       { vertex: "vs_mpm_splat", fragment: "fs_mpm_splat", struct: "MpmSplatOut" },
-      { uv: "l0_vec2f", color: "l1_vec3f", is_gas: "f2_u32" },
+      { uv: "l0_vec2f", color: "l1_vec3f", is_gas: "f2_u32", weight: "l3_f32" },
       instanced,
       {
         targets: [SPLAT_TARGET, SPLAT_TARGET],

@@ -76,6 +76,8 @@ export class Renderer {
   /** Składanie płynów (metaballs) w scenie. false — splat i blur dalej się liczą, a pole gęstości
    * (fluidField) składa gra sama, np. na własnej warstwie, która zna teren. */
   compositeFluids = true;
+  /** To samo dla gazów (gasField). */
+  compositeGases = true;
   /** Pole z ostatniego render() jest aktualne (były cząstki płynów, widok domyślny). */
   private fluidFieldFresh = false;
 
@@ -422,6 +424,11 @@ export class Renderer {
     return this.fluidFieldFresh ? this.fields.fluidBlur.gpu : null;
   }
 
+  /** Rozmyte pole gęstości gazów, jak fluidField (kernel szerszy, blur rozstrzelony; para z wagą). */
+  get gasField(): GPUTexture | null {
+    return this.fluidFieldFresh ? this.fields.gasBlur.gpu : null;
+  }
+
   render() {
     if (!this.context)
       throw new Error("Could not get wbgpu context. Does your browser support WebGPU?");
@@ -486,8 +493,10 @@ export class Renderer {
           // Composite gazów i płynów pod obiektami XPBD (mesh/constrainty/cząstki rysują
           // się na wierzchu). Gaz pierwszy — chmura jest ZA taflą płynu.
           if (wantFluid) {
-            pass.setPipeline(this.programs.gasComposite);
-            pass.draw(3, 1, 0, 0);
+            if (this.compositeGases) {
+              pass.setPipeline(this.programs.gasComposite);
+              pass.draw(3, 1, 0, 0);
+            }
             if (this.compositeFluids) {
               pass.setPipeline(this.programs.fluidComposite);
               pass.draw(3, 1, 0, 0);
