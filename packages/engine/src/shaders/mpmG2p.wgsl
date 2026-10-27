@@ -17,6 +17,20 @@ fn grid_mass_above(base_x: i32, base_y: i32, wx: array<f32, 3>, wy: array<f32, 3
     return mass_above;
 }
 
+// Gaz obojętny (dym co i para) nad wierzchem cieczy albo sypkiego: wagi cząstki, wiersze przesunięte
+// o 2 — warstwa gazu tuż nad taflą (komórka wyżej to jeszcze w połowie ciecz). mpmSmotherDensity.
+fn grid_inert_above(base_x: i32, base_y: i32, wx: array<f32, 3>, wy: array<f32, 3>, gridRes: i32) -> f32 {
+    var inert = 0.0;
+    let row_top = gridRes - 1;
+    for (var i = 0; i < 3; i++) {
+        for (var j = 0; j < 3; j++) {
+            let grid_idx = min(base_y + j + 2, row_top) * gridRes + (base_x + i);
+            inert += wx[i] * wy[j] * (bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].co)) + bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].steam)));
+        }
+    }
+    return inert;
+}
+
 // Zwraca (temperature, solidFraction) po doprowadzeniu próbki do temperatury target.
 // Entalpia względem ciekłej fazy w punkcie zamarzania:
 // H = cp * (T - Tf) - L * solidFraction.
@@ -125,6 +139,8 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     var local_steam_mass = 0.0;
     var local_oxygen_mass = 0.0;
     var local_methane_mass = 0.0;
+    var local_co_mass = 0.0;
+    var local_water_mass = 0.0;
     var local_heavy_mass = 0.0;
     var local_heavy_gradient = vec2<f32>(0.0);
     var c00 = 0.0; var c01 = 0.0; var c10 = 0.0; var c11 = 0.0;
@@ -188,6 +204,9 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
 
             let methane_m = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].methane));
             local_methane_mass += weight * methane_m;
+
+            local_co_mass += weight * bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].co));
+            local_water_mass += weight * bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].water));
         }
     }
 
@@ -610,20 +629,34 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         // parowaniu). Zalane wodą albo zasypane nie płonie. Liczone tylko przy paliwie, które może się
         // zapalić.
         let fuel = pt.material;
+        let flammable = fuel == MpmType_methane || fuel == MpmType_oil || fuel == MpmType_splinter;
+        // Mokre paliwo (mpmQuenchWater): woda wokół zabiera mu tlen (też z cząstek) i trzyma je najwyżej
+        // przy 100° — nie płonie i nie zapala sąsiadów (temp_max biorą tylko gorące).
+        let quench = simulation.params.mpmQuenchWater;
+        let wet = flammable && quench > 0.0 && local_water_mass / (dx * dx) >= quench;
+        if (wet) { pt.temp = min(pt.temp, 100.0); }
         var air = 0.0;
-        if (simulation.params.mpmAmbientAir > 0.0 && (fuel == MpmType_methane || fuel == MpmType_oil || fuel == MpmType_splinter) && max(pt.temp, max_neighbor_temp) > 250.0) {
+        if (!wet && simulation.params.mpmAmbientAir > 0.0 && flammable && max(pt.temp, max_neighbor_temp) > 250.0) {
             if (is_gas) {
                 let heavy_occupancy = clamp(local_heavy_mass / max(dx * dx, 1e-6), 0.0, 1.0);
                 air = 1.0 - smoothstep(0.1, 0.5, heavy_occupancy);
             } else if (grid_mass_above(base_x, base_y, wx, wy, gridRes) < EVAPORATION_ABOVE * local_heavy_mass) {
                 air = 1.0;
             }
+            // Dym i para wypierają powietrze (mpmSmotherDensity): od połowy progu gęstości gazu
+            // obojętnego mniej tlenu, przy progu żadnego — ogień dusi się we własnym dymie. Gaz (metan)
+            // — gęstość w jego miejscu, ciecz i trociny — w warstwie gazu nad wierzchem.
+            let smother = simulation.params.mpmSmotherDensity;
+            if (smother > 0.0 && air > 0.0) {
+                let inert_mass = select(grid_inert_above(base_x, base_y, wx, wy, gridRes), local_co_mass + local_steam_mass, is_gas);
+                air *= 1.0 - smoothstep(0.5 * smother, smother, inert_mass / (dx * dx));
+            }
             air *= simulation.params.mpmAmbientAir;
         }
         let center_grid_idx = (base_y + 1) * gridRes + (base_x + 1);
         let burnt = handle_thermodynamics_and_reactions(
             &pt,
-            local_oxygen_density,
+            select(local_oxygen_density, 0.0, wet),
             local_methane_density,
             local_steam_density,
             max_neighbor_temp,
@@ -632,6 +665,8 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
             simulation.params.mpmOilBurnRate,
             simulation.params.mpmSplinterBurnRate,
             simulation.params.mpmMethaneSteamMax,
+            // Ciepło parowania w °C nadwyżki ponad 100 na całą przemianę (L / cp) — tylko woda wrze.
+            simulation.params.mpmBoilHeat / max(mat.specificHeat, 1e-3),
             center_grid_idx
         );
         // Zdarzenie spalania dla gry (Physics.combustionEvents): nadmiar ponad pojemność przepada,

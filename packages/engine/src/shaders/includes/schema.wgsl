@@ -187,6 +187,7 @@ struct MpmGridNode {
 	oxygen: atomic<u32>,
 	methane: atomic<u32>,
 	co: atomic<u32>,
+	water: atomic<u32>,
 	granular: atomic<u32>,
 	temp_max: atomic<u32>,
 };
@@ -698,6 +699,9 @@ struct SimulationParams {
 	mpmBurnRate: f32,
 	mpmOilBurnRate: f32,
 	mpmSplinterBurnRate: f32,
+	mpmSmotherDensity: f32,
+	mpmBoilHeat: f32,
+	mpmQuenchWater: f32,
 	mpmMethaneSteamMax: f32,
 	mpmSmokeFade: f32,
 	mpmFlameCooling: f32,

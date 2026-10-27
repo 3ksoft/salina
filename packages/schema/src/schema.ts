@@ -25,6 +25,8 @@ export const $ = scope({
     oxygen: "au32",
     methane: "au32",
     co: "au32",
+    // Masa wody w węźle — mokre paliwo nie płonie (mpmQuenchWater).
+    water: "au32",
     // Masa sypkiego MPM w węźle (część `mass`) — reakcję na bryłę dzieli się na płyn i sypkie
     // (Physics.setGroupMpmCoupling).
     granular: "au32",
@@ -498,6 +500,19 @@ export const $ = scope({
     // To samo dla trocin (splinter): płoną jak olej (od wierzchu kupki, gdzie jest powietrze), tylko
     // dużo wolniej — kupka tli się długo.
     mpmSplinterBurnRate: "f32",
+    // Dym i para duszą ogień: powietrze z otoczenia (mpmAmbientAir) przy paliwie maleje z gęstością
+    // gazu obojętnego (co + para, masa na pole jak gęstość materiału) — od połowy tej wartości do zera
+    // przy pełnej. Pożar w zamkniętym pokoju gaśnie we własnym dymie, polewanie paruje i dusi. Tlen
+    // z cząstek (oxygen) zostaje. 0 = wyłączone.
+    mpmSmotherDensity: "f32",
+    // Ciepło parowania wody (kJ/kg, prawdziwe ~2257): wrząca woda trzyma 100° i zamienia się w parę
+    // z szansą (T − 100)·cp / to — nadwyżka ciepła idzie w parowanie, więc woda w ogniu długo chłodzi
+    // otoczenie i paruje stopniowo. 0 = jak dotąd: od 100° od razu para.
+    mpmBoilHeat: "f32",
+    // Mokre paliwo nie płonie: olej, trociny i metan z wodą wokół (gęstość wody w jądrze 3×3, masa na
+    // pole — sama woda to 1, co najmniej tyle) nie mają powietrza i nie są cieplejsze niż 100°.
+    // 0 = wyłączone.
+    mpmQuenchWater: "f32",
     // Największy udział pary (pełnego spalania) w produktach metanu — przy dużym zapasie tlenu; reszta
     // to dym (co). Udział rośnie ze stosunkiem tlenu do metanu do tego progu. 0.85 = jak dotąd.
     mpmMethaneSteamMax: "f32",
@@ -877,6 +892,9 @@ export const SimulationParamsDefaults = {
   mpmBurnRate: 1,
   mpmOilBurnRate: 1,
   mpmSplinterBurnRate: 0.15,
+  mpmSmotherDensity: 0,
+  mpmBoilHeat: 0,
+  mpmQuenchWater: 0,
   mpmMethaneSteamMax: 0.85,
   mpmSmokeFade: 0,
   mpmFlameCooling: 0,

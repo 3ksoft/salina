@@ -123,11 +123,28 @@ fn react_oxygen_consumption(
     }
 }
 
-fn react_evaporation(pt: ptr<function, MpmParticle>) {
-    if ((*pt).temp >= 100.0) {
+// Wrzenie od 100°. Bez ciepła parowania (boil_span = 0) od razu para. Z nim (boil_span = L / cp —
+// °C nadwyżki ponad 100 na całą przemianę) wrząca woda trzyma 100°, a w parę zamienia się z szansą
+// (T − 100) / boil_span: nadwyżka ciepła z otoczenia idzie w parowanie, więc woda w ogniu długo
+// trzyma węzeł przy 100° i paruje stopniowo.
+fn react_evaporation(pt: ptr<function, MpmParticle>, boil_span: f32) {
+    if ((*pt).temp < 100.0) { return; }
+    if (boil_span <= 0.0) {
         (*pt).material = GasType_steam;
         (*pt).solidFraction = 0.0;
         (*pt).temp -= 15.0;
+        return;
+    }
+    let chance = ((*pt).temp - 100.0) / boil_span;
+    let boil = get_reaction_rand((*pt).pos, (*pt).temp) < chance;
+    (*pt).temp = 100.0;
+    if (boil) {
+        (*pt).material = GasType_steam;
+        (*pt).solidFraction = 0.0;
+        // Para zaczyna bez ciśnienia cieczy i bez jej pola afinicznego (jak przy parowaniu z tafli).
+        (*pt).J = 1.0;
+        (*pt).C0 = vec2<f32>(0.0);
+        (*pt).C1 = vec2<f32>(0.0);
     }
 }
 
@@ -154,7 +171,8 @@ fn react_condensation(
 
 // `air` — tlen z powietrza dla tej cząstki (mpmAmbientAir × dostęp do powietrza, liczy G2P), dodawany
 // do tlenu z cząstek; `burn_rate` — mpmBurnRate (metan, tlen), `oil_burn_rate` — mpmOilBurnRate,
-// `splinter_burn_rate` — mpmSplinterBurnRate, `methane_steam_max` — mpmMethaneSteamMax.
+// `splinter_burn_rate` — mpmSplinterBurnRate, `methane_steam_max` — mpmMethaneSteamMax, `boil_span` —
+// ciepło parowania wody w °C nadwyżki (mpmBoilHeat / cp; 0 = od razu para).
 // Zwraca masę paliwa, które właśnie spłonęło do końca (metan, olej, trociny), inaczej 0 — G2P zapisuje
 // z tego zdarzenie spalania.
 fn handle_thermodynamics_and_reactions(
@@ -168,6 +186,7 @@ fn handle_thermodynamics_and_reactions(
     oil_burn_rate: f32,
     splinter_burn_rate: f32,
     methane_steam_max: f32,
+    boil_span: f32,
     grid_idx: i32
 ) -> f32 {
     let old_material = (*pt).material;
@@ -183,7 +202,7 @@ fn handle_thermodynamics_and_reactions(
     } else if (old_material == MpmType_oxygen) {
         react_oxygen_consumption(pt, local_oxygen_density, local_methane_density, max_neighbor_temp, burn_rate);
     } else if (old_material == MpmType_water) {
-        react_evaporation(pt);
+        react_evaporation(pt, boil_span);
     } else if (old_material == GasType_steam) {
         react_condensation(pt, local_steam_density);
     }

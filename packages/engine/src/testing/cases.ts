@@ -1131,6 +1131,124 @@ export const ALL_TESTS: UnitTest[] = [
     assert(events.length === wood.length && events.every((e) => e.material === "splinter"), `zdarzenia spalenia trocin: ${events.length} vs ${wood.length}`);
   }),
 
+  test("2.26c dym i para duszą ogień (mpmSmotherDensity): olej pod kocem dymu nie płonie, na wolnym powietrzu tak", async (p) => {
+    // Ta sama gorąca warstwa oleju jak w 2.26b: bez duszenia, z duszeniem pod warstwą zimnego dymu
+    // i z duszeniem bez dymu (własny dym pożaru na otwartym powietrzu nie może go zgasić).
+    const scene = (smother: number, blanket: boolean) => {
+      p.reset();
+      setParams(p, { damping: 1, worldBounds: [-10, -10, 10, 10], substeps: 4 });
+      p.simulation.params.enableReactions = 1;
+      p.simulation.params.mpmAmbientAir = 1;
+      p.simulation.params.mpmOilBurnRate = 10;
+      p.simulation.params.mpmSmotherDensity = smother;
+      p.markSimulationDirty();
+      const sp = 0.1;
+      const parts: S.MpmParticle[] = [];
+      for (let x = -2; x <= 2 + 1e-6; x += sp) {
+        for (let y = 0; y <= 0.5 + 1e-6; y += sp) parts.push(mkMpmParticle([x, y], { material: "oil", mass: 0.9 * sp * sp, radius: sp / 2, temp: 300 }));
+      }
+      const n = parts.length;
+      if (blanket) {
+        for (let x = -2.4; x <= 2.4 + 1e-6; x += sp) {
+          for (let y = 0.6; y <= 1.6 + 1e-6; y += sp) parts.push(mkMpmParticle([x, y], { material: "co", mass: 0.97 * sp * sp, radius: sp / 2 }));
+        }
+      }
+      p.spawnMpm(parts);
+      return n;
+    };
+    const burnt = async (n: number) => {
+      const rb = await p.readMpmParticlesBack();
+      assertFinite(rb, "2.26c");
+      return rb.slice(0, n).filter((q) => q.material !== "oil").length;
+    };
+
+    let n = scene(0, true);
+    stepN(p, 60);
+    const off = await burnt(n);
+    n = scene(0.5, true);
+    stepN(p, 60);
+    const smothered = await burnt(n);
+    n = scene(0.5, false);
+    stepN(p, 60);
+    const open = await burnt(n);
+    assert(off >= 10, `bez duszenia olej pod dymem płonie: ${off}`);
+    assert(smothered < off * 0.3, `pod kocem dymu olej powinien się dusić: ${smothered} vs ${off}`);
+    assert(open >= off * 0.6, `na wolnym powietrzu własny dym nie gasi ognia: ${open} vs ${off}`);
+  }),
+
+  test("2.26d ciepło parowania (mpmBoilHeat): wrząca woda trzyma 100° i paruje stopniowo, bez niego od razu para", async (p) => {
+    const scene = (boilHeat: number) => {
+      p.reset();
+      setParams(p, { damping: 1, worldBounds: [-10, -10, 10, 10], substeps: 4 });
+      p.simulation.params.enableReactions = 1;
+      p.simulation.params.mpmBoilHeat = boilHeat;
+      p.markSimulationDirty();
+      const sp = 0.1;
+      const parts: S.MpmParticle[] = [];
+      for (let x = -1; x <= 1 + 1e-6; x += sp) {
+        for (let y = 0; y <= 0.5 + 1e-6; y += sp) parts.push(mkMpmParticle([x, y], { material: "water", mass: sp * sp, radius: sp / 2, temp: 130 }));
+      }
+      p.spawnMpm(parts);
+      return parts.length;
+    };
+    const n = scene(0);
+    stepN(p, 10);
+    const instant = (await p.readMpmParticlesBack()).slice(0, n).filter((q) => q.material === "water").length;
+    scene(2257);
+    stepN(p, 10);
+    const rb = await p.readMpmParticlesBack();
+    assertFinite(rb, "2.26d");
+    const water = rb.slice(0, n).filter((q) => q.material === "water");
+    assert(instant === 0, `bez ciepła parowania woda 130° od razu paruje: zostało ${instant}`);
+    // Nadwyżka 30° na 540° całej przemiany: paruje ~5%.
+    assert(water.length > n * 0.8, `z ciepłem parowania większość zostaje wodą: ${water.length} z ${n}`);
+    assert(water.length < n, `część wrze: ${water.length} z ${n}`);
+    assert(water.every((q) => q.temp <= 100.5), `wrząca woda trzyma 100°: ${Math.max(...water.map((q) => q.temp)).toFixed(1)}`);
+  }),
+
+  test("2.26e mokre paliwo nie płonie (mpmQuenchWater): gorące trociny z wodą nie płoną i stygną do 100°, suche tak", async (p) => {
+    const scene = (quench: number, wet: boolean) => {
+      p.reset();
+      setParams(p, { damping: 1, worldBounds: [-10, -10, 10, 10], substeps: 4 });
+      p.simulation.params.enableReactions = 1;
+      p.simulation.params.mpmAmbientAir = 1;
+      p.simulation.params.mpmSplinterBurnRate = 3;
+      p.simulation.params.mpmQuenchWater = quench;
+      p.markSimulationDirty();
+      const sp = 0.1;
+      const wood: S.MpmParticle[] = [];
+      const water: S.MpmParticle[] = [];
+      for (let x = -2; x <= 2 + 1e-6; x += sp) {
+        for (let y = 0; y <= 0.5 + 1e-6; y += sp) {
+          // Mokre: co drugie miejsce w szachownicę woda zamiast trocin.
+          const isWater = wet && Math.round(x / sp + y / sp) % 2 !== 0;
+          (isWater ? water : wood).push(mkMpmParticle([x, y], { material: isWater ? "water" : "splinter", mass: (isWater ? 1 : 0.8) * sp * sp, radius: sp / 2, temp: isWater ? 20 : 300 }));
+        }
+      }
+      p.spawnMpm([...wood, ...water]);
+      return wood.length;
+    };
+    const burnt = async (n: number) => (await p.readMpmParticlesBack()).slice(0, n).filter((q) => q.material !== "splinter").length;
+    let n = scene(0.15, false);
+    stepN(p, 60);
+    const dry = await burnt(n);
+    n = scene(0, true);
+    stepN(p, 60);
+    const wetOff = await burnt(n);
+    n = scene(0.15, true);
+    stepN(p, 60);
+    const rb = await p.readMpmParticlesBack();
+    assertFinite(rb, "2.26e");
+    const wood = rb.slice(0, n);
+    const wetOn = wood.filter((q) => q.material !== "splinter").length;
+    assert(dry >= 2, `suche gorące trociny płoną: ${dry}`);
+    assert(wetOff >= 2, `bez mpmQuenchWater mokre też płoną: ${wetOff}`);
+    assert(wetOn === 0, `mokre trociny nie płoną: spłonęło ${wetOn}`);
+    // Pojedyncze ziarna na brzegu, z których woda odciekła albo wyparowała, mogą zostać cieplejsze.
+    const cool = wood.filter((q) => q.temp <= 100.5).length;
+    assert(cool >= n * 0.9, `mokre trociny stygną do 100°: ${cool} z ${n}`);
+  }),
+
   test("2.27 dym (co) rozwiewa się przy mpmSmokeFade, przy 0 zostaje", async (p) => {
     const scene = (fade: number) => {
       p.reset();

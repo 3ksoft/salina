@@ -12,6 +12,8 @@ var<workgroup> p2g_heat_capacity: array<atomic<u32>, 128>;
 var<workgroup> p2g_steam: array<atomic<u32>, 128>;
 var<workgroup> p2g_oxygen: array<atomic<u32>, 128>;
 var<workgroup> p2g_methane: array<atomic<u32>, 128>;
+var<workgroup> p2g_co: array<atomic<u32>, 128>;
+var<workgroup> p2g_water: array<atomic<u32>, 128>;
 var<workgroup> p2g_granular: array<atomic<u32>, 128>;
 var<workgroup> p2g_min_x: atomic<u32>;
 var<workgroup> p2g_max_x: atomic<u32>;
@@ -53,6 +55,8 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
         atomicStore(&p2g_steam[node], 0u);
         atomicStore(&p2g_oxygen[node], 0u);
         atomicStore(&p2g_methane[node], 0u);
+        atomicStore(&p2g_co[node], 0u);
+        atomicStore(&p2g_water[node], 0u);
         atomicStore(&p2g_granular[node], 0u);
     }
     workgroupBarrier();
@@ -229,6 +233,10 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
                     atomicAddF32Workgroup(&p2g_oxygen[local_node], m);
                 } else if (pt.material == MpmType_methane) {
                     atomicAddF32Workgroup(&p2g_methane[local_node], m);
+                } else if (pt.material == MpmType_co) {
+                    atomicAddF32Workgroup(&p2g_co[local_node], m);
+                } else if (pt.material == MpmType_water) {
+                    atomicAddF32Workgroup(&p2g_water[local_node], m);
                 }
             } else {
                 if (mat.phase == MaterialPhase_gas) {
@@ -249,6 +257,12 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
                     atomicAddF32(&mpm_grid[grid_idx].oxygen, m);
                 } else if (pt.material == MpmType_methane) {
                     atomicAddF32(&mpm_grid[grid_idx].methane, m);
+                } else if (pt.material == MpmType_co) {
+                    // Dym (z parą) dusi ogień — G2P, mpmSmotherDensity.
+                    atomicAddF32(&mpm_grid[grid_idx].co, m);
+                } else if (pt.material == MpmType_water) {
+                    // Mokre paliwo nie płonie — G2P, mpmQuenchWater.
+                    atomicAddF32(&mpm_grid[grid_idx].water, m);
                 }
             }
         }
@@ -280,6 +294,8 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
             atomicAddF32(&mpm_grid[grid_idx].steam, bitcast<f32>(atomicLoad(&p2g_steam[local_node])));
             atomicAddF32(&mpm_grid[grid_idx].oxygen, bitcast<f32>(atomicLoad(&p2g_oxygen[local_node])));
             atomicAddF32(&mpm_grid[grid_idx].methane, bitcast<f32>(atomicLoad(&p2g_methane[local_node])));
+            atomicAddF32(&mpm_grid[grid_idx].co, bitcast<f32>(atomicLoad(&p2g_co[local_node])));
+            atomicAddF32(&mpm_grid[grid_idx].water, bitcast<f32>(atomicLoad(&p2g_water[local_node])));
             atomicAddF32(&mpm_grid[grid_idx].granular, bitcast<f32>(atomicLoad(&p2g_granular[local_node])));
         }
     }

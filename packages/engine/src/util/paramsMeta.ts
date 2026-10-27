@@ -197,6 +197,24 @@ const HINTS: Record<string, Hint> = {
     step: 0.05,
     description: "Multiplier of splinter (wood shavings) burn speed: burns like oil, from the top of the pile where there is air, but smoulders much longer; 0.15 = sandbox default",
   }),
+  mpmSmotherDensity: f32("Reactions", {
+    min: 0,
+    max: 4,
+    step: 0.05,
+    description: "Smoke and steam smother fire: ambient air at the fuel fades from half this density of co + steam to none at it (a fire in a closed room dies in its own smoke); 0 = off",
+  }),
+  mpmBoilHeat: f32("Reactions", {
+    min: 0,
+    max: 4000,
+    step: 10,
+    description: "Latent heat of boiling water (kJ/kg, real ~2257): boiling water stays at 100° and turns to steam with chance (T − 100)·cp / this, so water in a fire keeps cooling its surroundings; 0 = instant steam at 100°",
+  }),
+  mpmQuenchWater: f32("Reactions", {
+    min: 0,
+    max: 1,
+    step: 0.01,
+    description: "Wet fuel does not burn: oil, splinter and methane with at least this water density around (3×3 kernel, water alone = 1) get no air and stay at ≤ 100°; 0 = off",
+  }),
   mpmSmokeFade: f32("Reactions", {
     min: 0,
     max: 2,
