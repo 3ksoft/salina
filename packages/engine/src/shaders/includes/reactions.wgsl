@@ -8,8 +8,12 @@ fn reactions_hash(x: u32) -> u32 {
     return a;
 }
 
+// Z numerem kroku (state.tick): cząstka stojąca w miejscu z tą samą temperaturą (leżące trociny,
+// płonące na stałych 700°) losowała inaczej co krok tylko dzięki niemu. W obrębie kroku podkroki
+// losują to samo.
 fn get_reaction_rand(pos: vec2<f32>, temp: f32) -> f32 {
-    let seed = bitcast<u32>(pos.x * 1000.0) ^ bitcast<u32>(pos.y * 1000.0) ^ bitcast<u32>(temp);
+    let tick = unpack_words_to_simulation_state(state_raw).tick;
+    let seed = bitcast<u32>(pos.x * 1000.0) ^ bitcast<u32>(pos.y * 1000.0) ^ bitcast<u32>(temp) ^ (tick * 0x9E3779B9u);
     return f32(reactions_hash(seed) & 0xFFFFu) / 65535.0;
 }
 
@@ -51,8 +55,9 @@ fn react_methane_combustion(
     return 0.0;
 }
 
-// Płonący olej: gorący (sam albo sąsiad > 250°) przy tlenie — z cząstek albo z powietrza na
-// wierzchu plamy. Grzeje się do płomienia i z szansą 0.25·burn_rate na sekundę spala się cały:
+// Płonący olej (i trociny — z własnym, wolniejszym burn_rate): gorący (sam albo sąsiad > 250°) przy
+// tlenie — z cząstek albo z powietrza na wierzchu plamy. Grzeje się do płomienia i z szansą
+// 0.25·burn_rate na sekundę spala się cały:
 // zwykle w dym (co), czasem w parę. Zwraca masę spalonej cząstki albo 0. Dawniej cząstka traciła
 // 6% masy na sekundę i stawała się gazem dopiero przy masie 0.005 — próg bezwzględny, więc drobne
 // cząstki spalały się od razu, a grube kilkanaście sekund.
@@ -77,10 +82,13 @@ fn react_oil_combustion(
         (*pt).material = MpmType_co;
     }
     (*pt).temp += 80.0;
-    // Gaz zaczyna bez ciśnienia cieczy i bez jej pola afinicznego (jak kropla przy skraplaniu).
+    // Gaz zaczyna bez ciśnienia cieczy i bez jej pola afinicznego (jak kropla przy skraplaniu);
+    // trociny (sypkie) — też bez odkształcenia F.
     (*pt).J = 1.0;
     (*pt).C0 = vec2<f32>(0.0);
     (*pt).C1 = vec2<f32>(0.0);
+    (*pt).F0 = vec2<f32>(1.0, 0.0);
+    (*pt).F1 = vec2<f32>(0.0, 1.0);
     return (*pt).mass;
 }
 
@@ -146,9 +154,9 @@ fn react_condensation(
 
 // `air` — tlen z powietrza dla tej cząstki (mpmAmbientAir × dostęp do powietrza, liczy G2P), dodawany
 // do tlenu z cząstek; `burn_rate` — mpmBurnRate (metan, tlen), `oil_burn_rate` — mpmOilBurnRate,
-// `methane_steam_max` — mpmMethaneSteamMax.
-// Zwraca masę paliwa, które właśnie spłonęło do końca (metan, olej), inaczej 0 — G2P zapisuje z tego
-// zdarzenie spalania.
+// `splinter_burn_rate` — mpmSplinterBurnRate, `methane_steam_max` — mpmMethaneSteamMax.
+// Zwraca masę paliwa, które właśnie spłonęło do końca (metan, olej, trociny), inaczej 0 — G2P zapisuje
+// z tego zdarzenie spalania.
 fn handle_thermodynamics_and_reactions(
     pt: ptr<function, MpmParticle>,
     local_oxygen_density: f32,
@@ -158,6 +166,7 @@ fn handle_thermodynamics_and_reactions(
     air: f32,
     burn_rate: f32,
     oil_burn_rate: f32,
+    splinter_burn_rate: f32,
     methane_steam_max: f32,
     grid_idx: i32
 ) -> f32 {
@@ -168,6 +177,9 @@ fn handle_thermodynamics_and_reactions(
         return react_methane_combustion(pt, oxygen, local_methane_density, max_neighbor_temp, burn_rate, methane_steam_max);
     } else if (old_material == MpmType_oil) {
         return react_oil_combustion(pt, oxygen, max_neighbor_temp, oil_burn_rate);
+    } else if (old_material == MpmType_splinter) {
+        // Trociny płoną jak olej (żar, ten sam dym), tylko wolniej — własne tempo.
+        return react_oil_combustion(pt, oxygen, max_neighbor_temp, splinter_burn_rate);
     } else if (old_material == MpmType_oxygen) {
         react_oxygen_consumption(pt, local_oxygen_density, local_methane_density, max_neighbor_temp, burn_rate);
     } else if (old_material == MpmType_water) {

@@ -606,11 +606,12 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
 
     if (simulation.params.enableReactions != 0u) {
         // Powietrze z otoczenia (mpmAmbientAir): tlen dla paliwa z dostępem do powietrza — gaz poza
-        // cieczą i sypkim, ciecz tylko na wierzchu (nad nią prawie pusto, jak przy parowaniu). Zalane
-        // wodą albo zasypane nie płonie. Liczone tylko przy paliwie, które może się zapalić.
+        // cieczą i sypkim, ciecz i trociny tylko na wierzchu (nad nimi prawie pusto, jak przy
+        // parowaniu). Zalane wodą albo zasypane nie płonie. Liczone tylko przy paliwie, które może się
+        // zapalić.
         let fuel = pt.material;
         var air = 0.0;
-        if (simulation.params.mpmAmbientAir > 0.0 && (fuel == MpmType_methane || fuel == MpmType_oil) && max(pt.temp, max_neighbor_temp) > 250.0) {
+        if (simulation.params.mpmAmbientAir > 0.0 && (fuel == MpmType_methane || fuel == MpmType_oil || fuel == MpmType_splinter) && max(pt.temp, max_neighbor_temp) > 250.0) {
             if (is_gas) {
                 let heavy_occupancy = clamp(local_heavy_mass / max(dx * dx, 1e-6), 0.0, 1.0);
                 air = 1.0 - smoothstep(0.1, 0.5, heavy_occupancy);
@@ -629,6 +630,7 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
             air,
             simulation.params.mpmBurnRate,
             simulation.params.mpmOilBurnRate,
+            simulation.params.mpmSplinterBurnRate,
             simulation.params.mpmMethaneSteamMax,
             center_grid_idx
         );

@@ -1090,6 +1090,47 @@ export const ALL_TESTS: UnitTest[] = [
     assert(events.length === open.length && events.every((e) => e.material === "oil"), `zdarzenia spalenia oleju: ${events.length} vs ${open.length}`);
   }),
 
+  test("2.26b trociny płoną jak olej (z wierzchu, w dym), tylko wolniej — mpmSplinterBurnRate", async (p) => {
+    // Ta sama gorąca warstwa raz z oleju, raz z trocin; tempo trocin 0.3 tempa oleju. Leżące trociny
+    // się nie ruszają, więc losują raz na krok (state.tick) — bez niego nie płonęły wcale.
+    const scene = (material: "oil" | "splinter") => {
+      p.reset();
+      setParams(p, { damping: 1, worldBounds: [-10, -10, 10, 10], substeps: 4 });
+      p.simulation.params.enableReactions = 1;
+      p.simulation.params.mpmAmbientAir = 1;
+      p.simulation.params.mpmOilBurnRate = 10;
+      p.simulation.params.mpmSplinterBurnRate = 3;
+      p.markSimulationDirty();
+      const sp = 0.1;
+      const density = material === "oil" ? 0.9 : S.DEFAULT_FLUID_MATERIALS.splinter.density;
+      const parts: S.MpmParticle[] = [];
+      for (let x = -2; x <= 2 + 1e-6; x += sp) {
+        for (let y = 0; y <= 0.5 + 1e-6; y += sp) parts.push(mkMpmParticle([x, y], { material, mass: density * sp * sp, radius: sp / 2, temp: 300 }));
+      }
+      p.spawnMpm(parts);
+      return parts.length;
+    };
+    const burnt = async (n: number, material: string) => {
+      const rb = await p.readMpmParticlesBack();
+      assertFinite(rb, "2.26b");
+      return rb.slice(0, n).filter((q) => q.material !== material);
+    };
+
+    const nOil = scene("oil");
+    stepN(p, 60);
+    const oil = await burnt(nOil, "oil");
+
+    const nWood = scene("splinter");
+    stepN(p, 60);
+    const wood = await burnt(nWood, "splinter");
+    assert(wood.length >= 2, `gorące trociny z dostępem do powietrza powinny płonąć: spłonęło ${wood.length} z ${nWood}`);
+    assert(wood.length < oil.length * 0.6, `trociny płoną wolniej niż olej: ${wood.length} vs ${oil.length}`);
+    const smoke = wood.filter((q) => q.material === "co").length;
+    assert(smoke >= wood.length * 0.6, `trociny spalają się głównie w dym: ${smoke} z ${wood.length}`);
+    const events = await p.readCombustionEvents();
+    assert(events.length === wood.length && events.every((e) => e.material === "splinter"), `zdarzenia spalenia trocin: ${events.length} vs ${wood.length}`);
+  }),
+
   test("2.27 dym (co) rozwiewa się przy mpmSmokeFade, przy 0 zostaje", async (p) => {
     const scene = (fade: number) => {
       p.reset();

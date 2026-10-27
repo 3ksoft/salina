@@ -697,6 +697,7 @@ struct SimulationParams {
 	mpmAmbientAir: f32,
 	mpmBurnRate: f32,
 	mpmOilBurnRate: f32,
+	mpmSplinterBurnRate: f32,
 	mpmMethaneSteamMax: f32,
 	mpmSmokeFade: f32,
 	mpmFlameCooling: f32,
@@ -736,6 +737,7 @@ struct SimulationState {
 	mpmParticleCount: u32,
 	collectSpatialStats: u32,
 	dt: f32,
+	tick: u32,
 };
 
 const SIMULATION_STATE_WORLDBOUNDS_LEN: u32 = 4u;

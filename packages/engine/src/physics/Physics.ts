@@ -1588,6 +1588,7 @@ export class Physics {
       mpmGridCellSize: dx,
       mpmParticleCount: this.mpmParticleCount,
       collectSpatialStats: this.collectSpatialStats ? 1 : 0,
+      tick: this.frameCount >>> 0,
     };
 
     if (this.params.jacobi) {

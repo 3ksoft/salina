@@ -191,6 +191,12 @@ const HINTS: Record<string, Hint> = {
     step: 0.1,
     description: "Multiplier of oil burn speed, separate from methane: a methane blast is fast, a burning oil puddle lasts; 1 = sandbox default",
   }),
+  mpmSplinterBurnRate: f32("Reactions", {
+    min: 0,
+    max: 40,
+    step: 0.05,
+    description: "Multiplier of splinter (wood shavings) burn speed: burns like oil, from the top of the pile where there is air, but smoulders much longer; 0.15 = sandbox default",
+  }),
   mpmSmokeFade: f32("Reactions", {
     min: 0,
     max: 2,

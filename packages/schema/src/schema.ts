@@ -495,6 +495,9 @@ export const $ = scope({
     mpmBurnRate: "f32",
     // To samo dla oleju, osobno: wybuch metanu ma być szybki, a płonąca plama oleju — długa.
     mpmOilBurnRate: "f32",
+    // To samo dla trocin (splinter): płoną jak olej (od wierzchu kupki, gdzie jest powietrze), tylko
+    // dużo wolniej — kupka tli się długo.
+    mpmSplinterBurnRate: "f32",
     // Największy udział pary (pełnego spalania) w produktach metanu — przy dużym zapasie tlenu; reszta
     // to dym (co). Udział rośnie ze stosunkiem tlenu do metanu do tego progu. 0.85 = jak dotąd.
     mpmMethaneSteamMax: "f32",
@@ -556,6 +559,9 @@ export const $ = scope({
     mpmParticleCount: "u32",
     collectSpatialStats: "u32",
     dt: "f32",
+    // Numer kroku (physics.frameCount) — do losowania reakcji: cząstka, która stoi w miejscu (kupka
+    // trocin), losowała z samej pozycji i temperatury co krok to samo i nie płonęła nigdy.
+    tick: "u32",
   },
 
   Simulation: {
@@ -870,6 +876,7 @@ export const SimulationParamsDefaults = {
   mpmAmbientAir: 0,
   mpmBurnRate: 1,
   mpmOilBurnRate: 1,
+  mpmSplinterBurnRate: 0.15,
   mpmMethaneSteamMax: 0.85,
   mpmSmokeFade: 0,
   mpmFlameCooling: 0,
@@ -908,4 +915,5 @@ export const SimulationStateDefaults = {
   mpmParticleCount: 0,
   collectSpatialStats: 0,
   dt: 0,
+  tick: 0,
 } satisfies typeof schema.SimulationState.infer;

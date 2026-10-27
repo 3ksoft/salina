@@ -1179,25 +1179,26 @@ fn unpack_words_to_simulation_params(raw: array<u32, 60>) -> SimulationParams {
 	out.mpmAmbientAir = bitcast<f32>(raw[36u]);
 	out.mpmBurnRate = bitcast<f32>(raw[37u]);
 	out.mpmOilBurnRate = bitcast<f32>(raw[38u]);
-	out.mpmMethaneSteamMax = bitcast<f32>(raw[39u]);
-	out.mpmSmokeFade = bitcast<f32>(raw[40u]);
-	out.mpmFlameCooling = bitcast<f32>(raw[41u]);
-	out.enableReactions = bitcast<u32>(raw[42u]);
-	out.enableDistanceConstraints = bitcast<u32>(raw[43u]);
-	out.enableBendingConstraints = bitcast<u32>(raw[44u]);
-	out.enableAreaConstraints = bitcast<u32>(raw[45u]);
-	out.enableAnchorConstraints = bitcast<u32>(raw[46u]);
-	out.enableAngleConstraints = bitcast<u32>(raw[47u]);
-	out.isPaused = bitcast<u32>(raw[48u]);
-	out.phase = bitcast<u32>(raw[49u]);
-	out.dt = bitcast<f32>(raw[50u]);
-	out.depenetrationSpeed = bitcast<f32>(raw[51u]);
-	out.maxParticleRadius = bitcast<f32>(raw[52u]);
-	out.contactFriction = bitcast<f32>(raw[53u]);
-	out.jacobi = bitcast<u32>(raw[54u]);
-	out.jacobiRelaxation = bitcast<f32>(raw[55u]);
-	out.chebyshevRho = bitcast<f32>(raw[56u]);
-	out.chebyshevDelay = bitcast<u32>(raw[57u]);
+	out.mpmSplinterBurnRate = bitcast<f32>(raw[39u]);
+	out.mpmMethaneSteamMax = bitcast<f32>(raw[40u]);
+	out.mpmSmokeFade = bitcast<f32>(raw[41u]);
+	out.mpmFlameCooling = bitcast<f32>(raw[42u]);
+	out.enableReactions = bitcast<u32>(raw[43u]);
+	out.enableDistanceConstraints = bitcast<u32>(raw[44u]);
+	out.enableBendingConstraints = bitcast<u32>(raw[45u]);
+	out.enableAreaConstraints = bitcast<u32>(raw[46u]);
+	out.enableAnchorConstraints = bitcast<u32>(raw[47u]);
+	out.enableAngleConstraints = bitcast<u32>(raw[48u]);
+	out.isPaused = bitcast<u32>(raw[49u]);
+	out.phase = bitcast<u32>(raw[50u]);
+	out.dt = bitcast<f32>(raw[51u]);
+	out.depenetrationSpeed = bitcast<f32>(raw[52u]);
+	out.maxParticleRadius = bitcast<f32>(raw[53u]);
+	out.contactFriction = bitcast<f32>(raw[54u]);
+	out.jacobi = bitcast<u32>(raw[55u]);
+	out.jacobiRelaxation = bitcast<f32>(raw[56u]);
+	out.chebyshevRho = bitcast<f32>(raw[57u]);
+	out.chebyshevDelay = bitcast<u32>(raw[58u]);
 	return out;
 }
 
@@ -1247,25 +1248,26 @@ fn pack_simulation_params_to_words(unpacked: SimulationParams) -> array<u32, 60>
 	out[36u] = bitcast<u32>(unpacked.mpmAmbientAir);
 	out[37u] = bitcast<u32>(unpacked.mpmBurnRate);
 	out[38u] = bitcast<u32>(unpacked.mpmOilBurnRate);
-	out[39u] = bitcast<u32>(unpacked.mpmMethaneSteamMax);
-	out[40u] = bitcast<u32>(unpacked.mpmSmokeFade);
-	out[41u] = bitcast<u32>(unpacked.mpmFlameCooling);
-	out[42u] = bitcast<u32>(unpacked.enableReactions);
-	out[43u] = bitcast<u32>(unpacked.enableDistanceConstraints);
-	out[44u] = bitcast<u32>(unpacked.enableBendingConstraints);
-	out[45u] = bitcast<u32>(unpacked.enableAreaConstraints);
-	out[46u] = bitcast<u32>(unpacked.enableAnchorConstraints);
-	out[47u] = bitcast<u32>(unpacked.enableAngleConstraints);
-	out[48u] = bitcast<u32>(unpacked.isPaused);
-	out[49u] = bitcast<u32>(unpacked.phase);
-	out[50u] = bitcast<u32>(unpacked.dt);
-	out[51u] = bitcast<u32>(unpacked.depenetrationSpeed);
-	out[52u] = bitcast<u32>(unpacked.maxParticleRadius);
-	out[53u] = bitcast<u32>(unpacked.contactFriction);
-	out[54u] = bitcast<u32>(unpacked.jacobi);
-	out[55u] = bitcast<u32>(unpacked.jacobiRelaxation);
-	out[56u] = bitcast<u32>(unpacked.chebyshevRho);
-	out[57u] = bitcast<u32>(unpacked.chebyshevDelay);
+	out[39u] = bitcast<u32>(unpacked.mpmSplinterBurnRate);
+	out[40u] = bitcast<u32>(unpacked.mpmMethaneSteamMax);
+	out[41u] = bitcast<u32>(unpacked.mpmSmokeFade);
+	out[42u] = bitcast<u32>(unpacked.mpmFlameCooling);
+	out[43u] = bitcast<u32>(unpacked.enableReactions);
+	out[44u] = bitcast<u32>(unpacked.enableDistanceConstraints);
+	out[45u] = bitcast<u32>(unpacked.enableBendingConstraints);
+	out[46u] = bitcast<u32>(unpacked.enableAreaConstraints);
+	out[47u] = bitcast<u32>(unpacked.enableAnchorConstraints);
+	out[48u] = bitcast<u32>(unpacked.enableAngleConstraints);
+	out[49u] = bitcast<u32>(unpacked.isPaused);
+	out[50u] = bitcast<u32>(unpacked.phase);
+	out[51u] = bitcast<u32>(unpacked.dt);
+	out[52u] = bitcast<u32>(unpacked.depenetrationSpeed);
+	out[53u] = bitcast<u32>(unpacked.maxParticleRadius);
+	out[54u] = bitcast<u32>(unpacked.contactFriction);
+	out[55u] = bitcast<u32>(unpacked.jacobi);
+	out[56u] = bitcast<u32>(unpacked.jacobiRelaxation);
+	out[57u] = bitcast<u32>(unpacked.chebyshevRho);
+	out[58u] = bitcast<u32>(unpacked.chebyshevDelay);
 	return out;
 }
 
@@ -1273,7 +1275,7 @@ fn pack_simulation_params(unpacked: SimulationParams) -> array<u32, 60> {
 	return pack_simulation_params_to_words(unpacked);
 }
 
-fn unpack_words_to_simulation_state(raw: array<u32, 20>) -> SimulationState {
+fn unpack_words_to_simulation_state(raw: array<u32, 24>) -> SimulationState {
 	var out: SimulationState;
 	out.worldBounds = vec4<f32>(bitcast<f32>(raw[0u + 0u]), bitcast<f32>(raw[0u + 1u]), bitcast<f32>(raw[0u + 2u]), bitcast<f32>(raw[0u + 3u]));
 	out.domainOffset = vec2<f32>(bitcast<f32>(raw[4u + 0u]), bitcast<f32>(raw[4u + 1u]));
@@ -1290,16 +1292,17 @@ fn unpack_words_to_simulation_state(raw: array<u32, 20>) -> SimulationState {
 	out.mpmParticleCount = bitcast<u32>(raw[17u]);
 	out.collectSpatialStats = bitcast<u32>(raw[18u]);
 	out.dt = bitcast<f32>(raw[19u]);
+	out.tick = bitcast<u32>(raw[20u]);
 	return out;
 }
 
-fn unpack_simulation_state(raw: array<u32, 20>) -> SimulationState {
+fn unpack_simulation_state(raw: array<u32, 24>) -> SimulationState {
 	return unpack_words_to_simulation_state(raw);
 }
 
-fn pack_simulation_state_to_words(unpacked: SimulationState) -> array<u32, 20> {
-	var out: array<u32, 20>;
-	for (var w = 0u; w < 20u; w++) { out[w] = 0u; }
+fn pack_simulation_state_to_words(unpacked: SimulationState) -> array<u32, 24> {
+	var out: array<u32, 24>;
+	for (var w = 0u; w < 24u; w++) { out[w] = 0u; }
 	out[0u + 0u] = bitcast<u32>(unpacked.worldBounds.x);
 		out[0u + 1u] = bitcast<u32>(unpacked.worldBounds.y);
 		out[0u + 2u] = bitcast<u32>(unpacked.worldBounds.z);
@@ -1320,10 +1323,11 @@ fn pack_simulation_state_to_words(unpacked: SimulationState) -> array<u32, 20> {
 	out[17u] = bitcast<u32>(unpacked.mpmParticleCount);
 	out[18u] = bitcast<u32>(unpacked.collectSpatialStats);
 	out[19u] = bitcast<u32>(unpacked.dt);
+	out[20u] = bitcast<u32>(unpacked.tick);
 	return out;
 }
 
-fn pack_simulation_state(unpacked: SimulationState) -> array<u32, 20> {
+fn pack_simulation_state(unpacked: SimulationState) -> array<u32, 24> {
 	return pack_simulation_state_to_words(unpacked);
 }
 
