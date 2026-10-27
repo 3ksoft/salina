@@ -2549,6 +2549,44 @@ export const ALL_TESTS: UnitTest[] = [
     }
   }),
 
+  test("5.52 objectId z puli zaczyna z domyślnym stanem grupy: duch i wyłączona para po poprzedniej bryle znikają", async (p, device) => {
+    // Maski grup są per objectId, a gra zwalnia bryłę, zerując masę — następna bryła z puli dostaje to
+    // samo id. Dziedziczyła ducha (mniam: puszka po dłoni-duchu przelatywała przez inne puszki).
+    setParams(p, { damping: 1, collisionIterations: 1, worldBounds: [-20, -20, 20, 20] });
+    setGlobalForce(p, [0, -9.81]);
+    const ground = mkGridMesh([-4, -3], 16, 2, 0.5, { isStatic: true, radius: 0.1 });
+    spawnMesh(p, ground.particles, ground.constraints, ground.faces);
+    const ng = ground.particles.length;
+    const plank = mkGridMesh([-2, 0], 8, 1, 0.5, { radius: 0.1 });
+    spawnMesh(p, plank.particles, plank.constraints, plank.faces);
+    const np = plank.particles.length;
+    const plankGroup = p.particles[ng]!.collisionGroupId;
+    // Poprzednia bryła z tym id: duch, bez zderzeń z płytą — i zwolniona (masa 0, jak w grze).
+    spawnMesh(p, [mkParticle([8, 3], { radius: 0.15 })]);
+    const old = ng + np;
+    const id = p.particles[old]!.objectId;
+    p.setGroupGhost(id, true);
+    p.setGroupsCollide(id, plankGroup, false);
+    p.particles[old]!.mass = 0;
+    const staging = new ArrayBuffer(S.SIZEOF_Particle);
+    S.serializeParticle(p.particles[old]!, new DataView(staging), 0);
+    p.notifyXpbdWrite();
+    device.queue.writeBuffer(p.buffers.particlesBuffer, old * S.SIZEOF_Particle, staging);
+    // Pula wraca do tego id (w grze po pełnym obrocie licznika).
+    (p as unknown as { nextObjectId: number }).nextObjectId = id;
+    spawnMesh(p, [mkParticle([0, 3], { radius: 0.15 })]);
+    const fresh = old + 1;
+    assert(p.particles[fresh]!.objectId === id, `nowa bryła powinna dostać zwolnione id ${id}, ma ${p.particles[fresh]!.objectId}`);
+    assert(p.groupsCollide(id, plankGroup), "para wyłączona dla poprzedniej bryły powinna się zderzać");
+    stepN(p, 120);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.52");
+    const y = rb[fresh]!.pos[1];
+    // Płyta osiada na gruncie (wierzch ≈-1.3): cząstka na płycie leży przy ≈-1.05; duch albo
+    // wyłączona para — przeleciałaby na grunt (≈-1.75), jak w 5.16.
+    assert(y > -1.3 && y < -0.8, `nowa bryła powinna leżeć na płycie, y=${y.toFixed(2)}`);
+  }),
+
   test("5.20 półka: duża kula przelatująca od dołu nie dostaje kopa, potem na niej ląduje", async (p) => {
     setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 20], substeps: 4 });
     setGlobalForce(p, [0, -9.81]);

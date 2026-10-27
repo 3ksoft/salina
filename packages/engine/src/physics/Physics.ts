@@ -2148,6 +2148,9 @@ export class Physics {
       return;
     }
     if (useProvided) this.nextObjectId = objectId === 255 ? 1 : objectId + 1;
+    // Id z puli może pamiętać poprzednią bryłę — nowa zaczyna z domyślnym stanem grupy. Id od loadera
+    // zostaje (dokłada się nim do istniejącej bryły, np. chunki terenu).
+    else this.resetGroup(objectId);
     for (const p of activeParticles) {
       p.objectId = objectId;
       p.collisionGroupId = objectId;
@@ -2445,6 +2448,33 @@ export class Physics {
     c[k] = fluid;
     c[k + 1] = granular;
     this.device.queue.writeBuffer(this.buffers.xpbdAccBuffer, COUPLING_OFFSET + k * 4, c, k, 2);
+  }
+
+  /**
+   * Domyślny stan grupy: bez ducha, przelatywania przez półki, raportu kontaktów, napędu
+   * i odsprzężenia od MPM, zderza się ze wszystkimi grupami. Maski grup są trwałe i zwolnienie bryły
+   * ich nie zdejmuje — bryła z tym samym objectId z puli dziedziczyła je po poprzedniej (puszka po
+   * dłoni-duchu przelatywała przez inne bryły).
+   */
+  private resetGroup(group: number) {
+    this.setGroupGhost(group, false);
+    this.setGroupDropThrough(group, false);
+    this.setGroupContactReport(group, false);
+    this.setGroupTraction(group, null);
+    this.setGroupMpmCoupling(group, null);
+    let lo = Infinity;
+    let hi = -1;
+    for (let other = 1; other <= 255; other++) {
+      if (other === group) continue;
+      const key = Math.min(group, other) * 256 + Math.max(group, other);
+      const word = key >> 5;
+      const bit = 1 << (key & 31);
+      if ((this.collisionFilter[word]! & bit) === 0) continue;
+      this.collisionFilter[word] = this.collisionFilter[word]! & ~bit;
+      lo = Math.min(lo, word);
+      hi = Math.max(hi, word);
+    }
+    if (hi >= 0) this.device.queue.writeBuffer(this.buffers.xpbdAccBuffer, FILTER_OFFSET + lo * 4, this.collisionFilter, lo, hi - lo + 1);
   }
 
   public groupsCollide(groupA: number, groupB: number): boolean {
