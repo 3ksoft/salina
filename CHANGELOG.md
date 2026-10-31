@@ -14,8 +14,35 @@ Numeracja (semver, przed 1.0):
 Salina zależy od `@sandblaster/core` (`../sandblaster`, `link:`) — każde wydanie zapisuje, z jakim
 commitem sandblastera było sprawdzone.
 
-## Niewydane
+## 0.2.0 — 2026-10-27
 
+Sprawdzona z sandblasterem `d9a03a7` (jak 0.1.0). Wydanie pod pierwsze demo mniam (0.1.0).
+
+Zmiany zachowania fizyki, które gra może zauważyć (stąd 0.x.0):
+
+- Kontakt z CCD: punkt–odcinek i róg kolidera–krawędź rozwiązują przejście przez krawędź w czasie
+  podkroku (edgeCrossing), szybka cząstka staje przed wejściem w kolider — napięta lina, szybka bryła
+  i rzut w cienką ściankę nie przeskakują już na drugą stronę. Test 5.49, ławka (rodzina 7: bryły
+  z gry).
+- Półka (Collider.oneWay) łapie bryłę w swoim układzie (xpbd_acc.shelfBelow zamiast groupLow) —
+  pochyła rampa nie przepuszcza leżącej bryły. Test 5.48.
+- MPM nie zbiega się w punkty: kolider, grunt i ściany świata wypychają na losowy ułamek (½–1)
+  odległości kontaktu, nowy przebieg mpmDeclump rozsuwa pary bliżej niż params.mpmDeclumpSpacing
+  odstępu spoczynkowego. Testy 5.50, 5.51.
+- Losowanie reakcji (spalanie, tlen) z numerem kroku (SimulationState.tick): cząstka stojąca w miejscu
+  ze stałą temperaturą losowała co krok to samo. Inna sekwencja losowa wszystkich reakcji.
+- Siatka MPM ma kanały co i water (MpmGridNode) — pod duszenie i mokre paliwo.
+
+Nowe (bez zmian dla gier, które ich nie włączą):
+
+- Reakcje: trociny płoną jak olej, tylko wolniej (mpmSplinterBurnRate, domyślnie 0.15); dym i para
+  duszą ogień (mpmSmotherDensity), ciepło parowania wody (mpmBoilHeat), mokre paliwo nie płonie
+  (mpmQuenchWater) — trzy ostatnie domyślnie wyłączone. Testy 2.26b–e.
+- Solver więzów Jacobiego z przyspieszeniem Czebyszewa (params.jacobi, domyślnie wyłączony — kolory
+  jak dotąd) i ławka lin (`bun run bench`).
+- Render: sypkie jako osobne ziarna (kamyczek, wiór), gaz jako miękka chmura (krycie Beer–Lambert,
+  samocień) zamiast izolinii; Renderer.compositeGases / gasField jak compositeFluids / fluidField.
+  W trybie obiektów cząstka ma prawdziwy promień.
 - Nowy pakiet `@salina/kit` (bez zależności od fizyki): wejście kilku graczy (pady w układzie
   „standard", klawiatura z osobnym układem na gracza, mysz), mapa akcji z warstwami (ważniejsza
   przesłania źródła słabszej), przyciski, spusty i osie, zbocza bez gubienia tapnięć między odczytami;
