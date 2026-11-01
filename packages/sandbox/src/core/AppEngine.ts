@@ -43,6 +43,9 @@ export class AppEngine {
    * rozjeżdżało się z symulacją. Z limitem zaległy czas przepada: symulacja zwalnia, ale
    * opóźnienie GPU↔CPU zostaje ograniczone. */
   maxStepsInFlight = 6;
+  /** Czy można już zlecić następny krok (np. dotarł raport z poprzedniego — lockstep CPU↔GPU). Gdy nie,
+   * zaległy czas przepada: symulacja zwalnia, ale logika gry nigdy nie liczy kilku kroków na starym stanie. */
+  stepGate: (() => boolean) | null = null;
 
   private lastTime = performance.now();
   private accumulator = 0;
@@ -170,7 +173,13 @@ export class AppEngine {
     const maxInFlight = this.maxStepsInFlight > 0 ? this.maxStepsInFlight : Infinity;
     // Zapas na błąd zaokrąglenia: przy przyciągniętym czasie klatki akumulator rośnie dokładnie
     // o krok, a reszta bliska zera nie może zjechać poniżej i zgubić kroku w klatce.
+    const open = () => this.isPaused || !this.stepGate || this.stepGate();
+    let gated = false;
     while (this.accumulator >= this.dt - 1e-6 && steps < 5 && this.stepsInFlight < maxInFlight) {
+      if (!open()) {
+        gated = true;
+        break;
+      }
       this.physics.step(this.dt, this.isPaused);
       this.stepsInFlight++;
       void this.device.queue.onSubmittedWorkDone().then(() => this.stepsInFlight--);
@@ -178,7 +187,7 @@ export class AppEngine {
       steps++;
     }
     // GPU nie nadąża — nie nadrabiamy zaległości kolejnymi krokami w kolejce.
-    if (this.stepsInFlight >= maxInFlight) this.accumulator = Math.min(this.accumulator, this.dt);
+    if (gated || this.stepsInFlight >= maxInFlight) this.accumulator = Math.min(this.accumulator, this.dt);
 
     // Ukryty pane (view mode editor) → clientWidth 0; render na zerowym canvasie rzuca błędami.
     if (this.canvas.clientWidth > 0 && this.canvas.clientHeight > 0) {
