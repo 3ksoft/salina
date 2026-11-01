@@ -14,8 +14,15 @@ export class ZoneSystem extends BaseSystem {
   private absorbers = this.world.with("transform", "absorber");
   private heaters = this.world.with("transform", "heater");
   private forces = this.world.with("transform", "force");
-  /** Ile stref siły nie zmieściło się w slotach przy ostatnim zgłoszeniu (ostrzeżenie przy zmianie). */
-  private forcesDropped = 0;
+  /** Ile stref nie zmieściło się w slotach przy ostatnim zgłoszeniu (ostrzeżenie przy zmianie). */
+  private dropped = { absorber: 0, heater: 0, force: 0 };
+
+  private reportDropped(kind: "absorber" | "heater" | "force", enabled: number, slots: number) {
+    const dropped = Math.max(0, enabled - slots);
+    if (dropped === this.dropped[kind]) return;
+    if (dropped > 0) console.warn(`[salina] ${enabled} ${kind} zones > ${slots} slots, ${dropped} dropped`);
+    this.dropped[kind] = dropped;
+  }
 
   update(_dt: number) {
     const sim = this.physics.simulation;
@@ -28,8 +35,11 @@ export class ZoneSystem extends BaseSystem {
     forceZones.fill(NONE);
 
     let ai = 0;
+    let absorbersEnabled = 0;
     for (const e of this.absorbers) {
-      if (!e.absorber.enabled || ai >= absorbers.length) continue;
+      if (!e.absorber.enabled) continue;
+      absorbersEnabled++;
+      if (ai >= absorbers.length) continue;
       absorbers[ai++] = {
         kind: "absorber",
         shape: e.absorber.shape,
@@ -44,9 +54,14 @@ export class ZoneSystem extends BaseSystem {
       };
     }
 
+    this.reportDropped("absorber", absorbersEnabled, absorbers.length);
+
     let hi = 0;
+    let heatersEnabled = 0;
     for (const e of this.heaters) {
-      if (!e.heater.enabled || hi >= heaters.length) continue;
+      if (!e.heater.enabled) continue;
+      heatersEnabled++;
+      if (hi >= heaters.length) continue;
       heaters[hi++] = {
         kind: "heater",
         shape: e.heater.shape,
@@ -61,16 +76,14 @@ export class ZoneSystem extends BaseSystem {
       };
     }
 
+    this.reportDropped("heater", heatersEnabled, heaters.length);
+
     // Najpierw strefy globalne (objectId 0: grawitacja, wiatr), potem przypięte do obiektów. Nadmiar
     // przepada w kolejności zapytania ECS — po wczytaniu gry grawitacja wypadała ostatnia i przy
     // >32 włączonych strefach co kilka kroków znikała dla wszystkich brył.
     const enabled = [...this.forces].filter((e) => e.force.enabled);
     enabled.sort((a, b) => Number((a.force.objectId ?? 0) !== 0) - Number((b.force.objectId ?? 0) !== 0));
-    const dropped = Math.max(0, enabled.length - forceZones.length);
-    if (dropped !== this.forcesDropped) {
-      if (dropped > 0) console.warn(`[salina] ${enabled.length} force zones > ${forceZones.length} slots, ${dropped} dropped`);
-      this.forcesDropped = dropped;
-    }
+    this.reportDropped("force", enabled.length, forceZones.length);
     let fi = 0;
     for (const e of enabled) {
       if (fi >= forceZones.length) break;

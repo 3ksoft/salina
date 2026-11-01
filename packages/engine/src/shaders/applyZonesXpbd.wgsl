@@ -54,6 +54,7 @@ fn applyZonesXpbd(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // 2. Heaters
     for (var k = 0u; k < SIMULATION_HEATERS_LEN; k++) {
+        if (get_game_object_tag(simulation.heaters[k]) != GameObjectTag_Heater) { continue; }
         let heat = unpack_game_object_as_heater(simulation.heaters[k]);
         if (heat.enabled == 0u || heat.affectXpbd == 0u) { continue; }
         if (sdfInside(p.pos, heat.pos, heat.rotation, heat.shape, heat.size)) {

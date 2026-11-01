@@ -8,6 +8,7 @@ fn applyZonesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // 1. Absorbers
     for (var i = 0u; i < SIMULATION_ABSORBERS_LEN; i++) {
+        if (get_game_object_tag(simulation.absorbers[i]) != GameObjectTag_Absorber) { continue; }
         let abs = unpack_game_object_as_absorber(simulation.absorbers[i]);
         if (abs.enabled == 0u) { continue; }
         if (sdfInside(pt.pos, abs.pos, abs.rotation, abs.shape, abs.size)) {
@@ -25,6 +26,7 @@ fn applyZonesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // 2. Heaters
     for (var i = 0u; i < SIMULATION_HEATERS_LEN; i++) {
+        if (get_game_object_tag(simulation.heaters[i]) != GameObjectTag_Heater) { continue; }
         let heat = unpack_game_object_as_heater(simulation.heaters[i]);
         if (heat.enabled == 0u || heat.affectMpm == 0u) { continue; }
         if (sdfInside(pt.pos, heat.pos, heat.rotation, heat.shape, heat.size)) {
