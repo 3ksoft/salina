@@ -3877,6 +3877,25 @@ export const ALL_TESTS: UnitTest[] = [
     assert(on.triggered === true, "włączony sensor wyzwala");
   }),
 
+  test("10.12 spawnMpm bierze martwe sloty z odczytu i nie nadpisuje żywych", async (p) => {
+    setParams(p, { substeps: 1, worldBounds: [-10, -10, 10, 10] });
+    const absorber = (enabled: boolean): S.GameObject => ({ kind: "absorber", shape: "box", size: [1, 1, 0, 0], pos: [0.5, 0.5], rotation: 0, filterGas: 0xffffffff, enabled, tally: 0 });
+    p.simulation.absorbers[0] = absorber(true);
+    p.markSimulationDirty();
+    p.spawnMpm([mkMpmParticle([0.5, 0.5]), mkMpmParticle([-6, 6]), mkMpmParticle([0.5, 0.5])]);
+    stepN(p, 5);
+    p.simulation.absorbers[0] = absorber(false);
+    p.markSimulationDirty();
+    const first = await p.readMpmParticlesBack();
+    assert(first.filter((q) => q.mass > 0).length === 1, `absorber kasuje dwie z trzech, żyje ${first.filter((q) => q.mass > 0).length}`);
+    // Dwie nowe wchodzą w dwa martwe sloty, trzecia dopiero za koniec.
+    p.spawnMpm([mkMpmParticle([3, 6]), mkMpmParticle([4, 6]), mkMpmParticle([5, 6])]);
+    assert(p.mpmParticleCount === 4, `bufor rośnie tylko o jedną, jest ${p.mpmParticleCount}`);
+    const second = await p.readMpmParticlesBack();
+    assert(second.length === 4 && second.every((q) => q.mass > 0), "wszystkie cztery sloty żywe");
+    assert(second[1]!.pos[0] < -5, `żywa cząstka została w swoim slocie, x=${second[1]!.pos[0]}`);
+  }),
+
   test("10.10 AbsorbSensor liczy cząstki MPM skasowane przez absorbery z tym samym tally", async (p) => {
     setParams(p);
     const absorber = (pos: [number, number], tally: number): S.GameObject => ({

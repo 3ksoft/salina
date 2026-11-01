@@ -483,6 +483,12 @@ export class Physics {
 
   public mpmParticleCount = 0;
   private mpmWriteCursor = 0;
+  /** Martwe sloty MPM (mass 0) z ostatniego odczytu: spawnMpm bierze je pierwsze, żeby nie nadpisywać
+   * żywych cząstek. Numer spawnu każdego slotu odsiewa te zajęte już po kopii, która trwa w mapAsync. */
+  private mpmFreeSlots: number[] = [];
+  private mpmSpawnSerial = 0;
+  private mpmFreeSerial = 0;
+  private mpmSlotSerial = new Uint32Array(S.ENGINE.MPM_MAX_PARTICLES);
   public meshTriangleCount = 0;
   public zoneCount = 0;
   // Licznik wykonanych kroków symulacji (nie inkrementuje gdy pauza). Do schedulingu
@@ -2560,27 +2566,43 @@ export class Physics {
     for (let i = 0; i < batch.length; i++) {
       S.serializeMpmParticle(batch[i], view, i * S.SIZEOF_MpmParticle);
     }
-    const firstCount = Math.min(batch.length, maxParticles - this.mpmWriteCursor);
-    this.device.queue.writeBuffer(
-      this.buffers.mpmParticlesBuffer,
-      this.mpmWriteCursor * S.SIZEOF_MpmParticle,
-      staging,
-      0,
-      firstCount * S.SIZEOF_MpmParticle,
-    );
-    const wrappedCount = batch.length - firstCount;
-    if (wrappedCount > 0) {
+    const slots = this.takeMpmSlots(batch.length);
+    const serial = ++this.mpmSpawnSerial;
+    let run = 0;
+    for (let k = 1; k <= slots.length; k++) {
+      this.mpmSlotSerial[slots[k - 1]!] = serial;
+      if (k < slots.length && slots[k] === slots[k - 1]! + 1) continue;
       this.device.queue.writeBuffer(
         this.buffers.mpmParticlesBuffer,
-        0,
+        slots[run]! * S.SIZEOF_MpmParticle,
         staging,
-        firstCount * S.SIZEOF_MpmParticle,
-        wrappedCount * S.SIZEOF_MpmParticle,
+        run * S.SIZEOF_MpmParticle,
+        (k - run) * S.SIZEOF_MpmParticle,
       );
+      run = k;
     }
+  }
 
-    this.mpmWriteCursor = (this.mpmWriteCursor + batch.length) % maxParticles;
-    this.mpmParticleCount = Math.min(maxParticles, this.mpmParticleCount + batch.length);
+  /** Sloty na n nowych cząstek: martwe z odczytu, potem nieużyte za końcem; dopiero przy pełnym
+   * buforze bez znanych martwych nadpisuje po kolei (najstarsze). */
+  private takeMpmSlots(n: number): number[] {
+    const maxParticles = S.ENGINE.MPM_MAX_PARTICLES;
+    const slots = this.mpmFreeSlots.splice(Math.max(0, this.mpmFreeSlots.length - n));
+    while (slots.length < n && this.mpmParticleCount < maxParticles) slots.push(this.mpmParticleCount++);
+    while (slots.length < n) {
+      slots.push(this.mpmWriteCursor);
+      this.mpmWriteCursor = (this.mpmWriteCursor + 1) % maxParticles;
+    }
+    return slots;
+  }
+
+  /** Bufor MPM pusty: zapomina sloty (odczyt w locie opisuje poprzedni świat). */
+  private clearMpmSlots() {
+    this.mpmParticleCount = 0;
+    this.mpmWriteCursor = 0;
+    this.mpmFreeSlots = [];
+    this.mpmFreeSerial = ++this.mpmSpawnSerial;
+    this.mpmSlotSerial.fill(0);
   }
 
   private xpbdMaterialToMpm(material: S.SolidType): S.MpmType {
@@ -3069,6 +3091,7 @@ export class Physics {
     // mpmParticleCount ponad rozmiar stagingu.
     const count = this.mpmParticleCount;
     if (count === 0) return [];
+    const serial = this.mpmSpawnSerial;
     const staging = this.device.createBuffer({
       label: "mpm_staging_readback",
       size: count * S.SIZEOF_MpmParticle,
@@ -3088,11 +3111,18 @@ export class Physics {
     await staging.mapAsync(GPUMapMode.READ);
     const view = new DataView(staging.getMappedRange());
     const list: S.MpmParticle[] = [];
+    const free: number[] = [];
     for (let i = 0; i < count; i++) {
-      list.push(S.deserializeMpmParticle(view, i * S.SIZEOF_MpmParticle));
+      const q = S.deserializeMpmParticle(view, i * S.SIZEOF_MpmParticle);
+      list.push(q);
+      if (q.mass <= 0 && this.mpmSlotSerial[i]! <= serial) free.push(i);
     }
     staging.unmap();
     staging.destroy();
+    if (serial >= this.mpmFreeSerial) {
+      this.mpmFreeSlots = free;
+      this.mpmFreeSerial = serial;
+    }
     return list;
   }
 
@@ -3260,8 +3290,7 @@ export class Physics {
     const enc = this.device.createCommandEncoder();
     enc.clearBuffer(this.buffers.mpmParticlesBuffer);
     this.device.queue.submit([enc.finish()]);
-    this.mpmParticleCount = 0;
-    this.mpmWriteCursor = 0;
+    this.clearMpmSlots();
     const list: S.MpmParticle[] = [];
     for (const r of snap.particles) {
       const q = restoreRecord<S.MpmParticle>(S.MpmParticle, r, MPM_FALLBACK);
@@ -3291,8 +3320,7 @@ export class Physics {
     this.physicsPaused = false;
     this.orphanScanEpoch++;
     this.meshTriangleCount = 0;
-    this.mpmParticleCount = 0;
-    this.mpmWriteCursor = 0;
+    this.clearMpmSlots();
     this.zoneCount = 0;
     this.frameCount = 0;
     this.particles = [];
