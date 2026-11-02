@@ -3025,9 +3025,9 @@ export const ALL_TESTS: UnitTest[] = [
     const subDt = 0.016 / 4;
     const n = 12;
     const R = 0.5;
-    const ring = (center: [number, number]) => {
+    const ring = (center: [number, number], o: { mass?: number; vel?: [number, number] } = {}) => {
       const pts = Array.from({ length: n }, (_, i) =>
-        mkParticle([center[0] + Math.cos((2 * Math.PI * i) / n) * R, center[1] + Math.sin((2 * Math.PI * i) / n) * R], { radius: 0.1, friction: 0.8 }),
+        mkParticle([center[0] + Math.cos((2 * Math.PI * i) / n) * R, center[1] + Math.sin((2 * Math.PI * i) / n) * R], { radius: 0.1, friction: 0.8, ...o }),
       );
       const chord = (k: number) => 2 * R * Math.sin((Math.PI * k) / n);
       const cons: S.Constraint[] = [];
@@ -3083,6 +3083,21 @@ export const ALL_TESTS: UnitTest[] = [
     const roll = motion(rb2, ground.count);
     assert(roll.v[0] > 2.4 && roll.v[0] < 4.2, `koło kręcone spinem powinno toczyć się w prawo ~3.6 wu/s, było ${roll.v[0].toFixed(2)}`);
     assert(Math.abs(roll.w + 6) < 1, `na podłożu ω powinna trzymać się zadanej (−6), było ${roll.w.toFixed(2)}`);
+    // 3. Lekka bryła w locie (masa cząstki jak postać theminer: m·GROUP_MOTION_SCALE ≈ 72.5): serwo z ω = 0
+    // i dużym wzmocnieniem trzyma obrót, a prędkości nie zmienia. Gdy Σ m i Σ m·v zaokrąglały się osobno,
+    // średnia prędkość bryły wychodziła za duża i serwo ją rozpędzało.
+    p.reset();
+    setParams(p, { damping: 1, substeps: 4, collisionIterations: 3, worldBounds: [-30, -30, 30, 30] });
+    ring([-10, 0], { mass: 0.0177, vel: [3 * subDt, 0] });
+    setForce(p, 0, { field: "spin", force: [0, 0], size: [100, 100, 0, 0], objectId: p.particles[0]!.objectId, driveGain: 900 });
+    stepN(p, 60);
+    const rb3 = await p.readParticlesBack();
+    assertFinite(rb3, "5.33 lekka bryła");
+    const coast = motion(rb3, 0);
+    assert(
+      Math.abs(coast.v[0] - 3) < 0.03 && Math.abs(coast.v[1]) < 0.03 && Math.abs(coast.w) < 0.05,
+      `spin z ω = 0 nie może rozpędzać lekkiej bryły: v (${coast.v.map((x) => x.toFixed(3))}), ω ${coast.w.toFixed(3)}`,
+    );
   }),
 
   test("5.34 raport kontaktów grupy: podpora z normalną, ściana z boku, sufit, żwir i woda — tylko dla włączonych grup", async (p) => {

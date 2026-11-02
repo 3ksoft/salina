@@ -21,8 +21,12 @@ fn accumulateGroupMotion(@builtin(global_invocation_id) id: vec3<u32>) {
     if (!spun) { return; }
     let g = min(p.collisionGroupId, 255u);
     let v = (p.pos - p.prevPos) / state.dt;
-    let s = p.mass * GROUP_MOTION_SCALE;
-    atomicAdd(&xpbd_acc.groupMotionMass[g], u32(round(s)));
+    // Jedna zaokrąglona waga w Σ m, Σ m·x i Σ m·v: średnie to wtedy średnie ważone tymi samymi wagami, więc
+    // bryła w ruchu postępowym ma średnią prędkość równą swojej. Gdy masa i momenty zaokrąglały się osobno,
+    // przy lekkich cząstkach (m·SCALE ≈ 72) suma mas wychodziła o ~0.2% za mała, średnia prędkość o tyle
+    // za duża, a serwo spin pchało bryłę w stronę ruchu (ujemne tłumienie ~0.3/s, test 5.33).
+    let s = round(p.mass * GROUP_MOTION_SCALE);
+    atomicAdd(&xpbd_acc.groupMotionMass[g], u32(s));
     atomicAdd(&xpbd_acc.groupMotionPos[g].x, bitcast<u32>(i32(round(p.pos.x * s))));
     atomicAdd(&xpbd_acc.groupMotionPos[g].y, bitcast<u32>(i32(round(p.pos.y * s))));
     atomicAdd(&xpbd_acc.groupMotionVel[g].x, bitcast<u32>(i32(round(v.x * s))));
