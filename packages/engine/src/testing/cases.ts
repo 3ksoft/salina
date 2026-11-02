@@ -3433,6 +3433,47 @@ export const ALL_TESTS: UnitTest[] = [
     assert(Math.abs(y - 1) < 0.1, `bryła wisi na łodydze, szczyt y=${y.toFixed(2)}`);
   }),
 
+  test("5.53 rozszczepianie wierzchołków nie zrywa więzów cząstki spoza ścianek (piasta kapsuły), skan sierot jej nie zabiera", async (p) => {
+    // theminer: kapsuła postaci ma ścianki tylko na obwódce, piasta jest poza nimi i trzyma się szprych.
+    // Zrywalna bryła gdzie indziej włącza maszynerię; co 16 klatek rewriteSplitConstraints brał szprychy
+    // za przekątne — piasta nie ma komponentu, więc wszystkie pękały, a skan sierot zamieniał piastę w MPM.
+    setParams(p, { damping: 1, substeps: 4, worldBounds: [-30, -30, 30, 30] });
+    const glass = mkGridMesh([-3, 0], 2, 2, 0.25, { radius: 0.05, mass: 0.05 });
+    for (const c of glass.constraints) (c as S.DistanceConstraint).breakThreshold = 0.5;
+    spawnMesh(p, glass.particles, glass.constraints, glass.faces);
+    const ring: [number, number][] = [
+      [1, 0],
+      [2, 0],
+      [1.5, 0.8],
+    ];
+    const hubPos: [number, number] = [1.5, 0.3];
+    const capStart = p.particleCount;
+    const hub = capStart + 3;
+    const capC = p.constraintCount;
+    spawnMesh(
+      p,
+      [...ring.map((q) => mkParticle(q, { radius: 0.05, mass: 0.1 })), mkParticle(hubPos, { radius: 0.2, mass: 0.5 })],
+      [
+        ...[0, 1, 2].map((i) => mkDistance(i, (i + 1) % 3, Math.hypot(ring[(i + 1) % 3]![0] - ring[i]![0], ring[(i + 1) % 3]![1] - ring[i]![1]), { isBoundary: true })),
+        ...[0, 1, 2].map((i) => mkDistance(3, i, Math.hypot(ring[i]![0] - hubPos[0], ring[i]![1] - hubPos[1]))),
+      ],
+      [{ idxA: 0, idxB: 1, idxC: 2, objectId: 0, alive: true }],
+    );
+    let lost = false;
+    p.onXpbdCompacted = (particles) => {
+      if ((particles[hub] ?? -1) < 0) lost = true;
+    };
+    // Kilka pełnych cykli faceComponentPhase (16 klatek) i skanów sierot (co 15); odczyty dają czas obietnicom skanu.
+    for (let k = 0; k < 4; k++) {
+      stepN(p, 16);
+      await p.readParticlesBack();
+    }
+    const cs = await p.readConstraintsBack(p.constraintCount);
+    const spokes = [3, 4, 5].map((k) => cs[capC + k] as S.DistanceConstraint);
+    assert(spokes.every((c) => c.kind === "distance_constraint" && !c.broken), `szprychy piasty zerwane: broken=[${spokes.map((c) => c.broken).join(", ")}]`);
+    assert(!lost, "piasta usunięta przy kompaktowaniu (skan sierot)");
+  }),
+
   test("5.43 zapis i wczytanie stanu: exportXpbd/importXpbd (te same indeksy, maski grup) i exportMpm/importMpm", async (p) => {
     // Save/load gry: stan po nazwach pól, wczytany pod tymi samymi indeksami. Bryła ze ściankami na
     // łodydze (zrywalny więz do statycznej kotwicy), grupa-duch, para bez kolizji, krople wody.

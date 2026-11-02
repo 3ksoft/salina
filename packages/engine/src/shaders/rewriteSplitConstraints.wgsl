@@ -29,7 +29,14 @@ fn findRewriteEdge(a: u32, b: u32) -> u32 {
 // Zwraca newParticleIdx+1 dla danego fragmentu; 0 oznacza, że particle nie
 // należy do komponentu. Komponent podstawowy zachowuje oryginalny indeks,
 // pozostałe są publikowane przez planVertexSplit w split mapie.
+// Particle bez komponentu (nie leży w żadnym żywym face, np. piasta kapsuły ze ściankami tylko na
+// obwódce) nie mógł zostać rozszczepiony — zostaje sobą w każdym komponencie. Inaczej każdy jego
+// więz wyglądał jak przekątna między komponentami i pękał przy każdym przebiegu (test 5.53).
 fn componentVertex(sourceIdx: u32, component: u32) -> u32 {
+    if (sourceIdx < MESH_TOPOLOGY_PRIMARYCOMPONENT_LEN &&
+        atomicLoad(&mesh_topology.primaryComponent[sourceIdx]) == 0xffffffffu) {
+        return sourceIdx + 1u;
+    }
     if (component == 0xffffffffu || sourceIdx >= MESH_TOPOLOGY_PRIMARYCOMPONENT_LEN) { return 0u; }
     if (atomicLoad(&mesh_topology.primaryComponent[sourceIdx]) == component) {
         return sourceIdx + 1u;
