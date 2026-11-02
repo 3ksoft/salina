@@ -92,6 +92,12 @@ export function resetState(p: Physics): void {
   p.simulation.heaters.fill(none);
   p.simulation.forces.fill(none);
   Object.assign(p.simulation.params, S.SimulationParamsDefaults);
+  p.simulation.params.worldBounds = [...S.SimulationParamsDefaults.worldBounds];
+  // Komórka MPM, rozpad XPBD i materiały też: test, który je zmienia (sandboxProfile, skala gry),
+  // nie może ich zostawić następnym.
+  p.mpmCellSize = Physics.DEFAULT_MPM_CELL_SIZE;
+  p.degradeGrainSpacing = Physics.DEFAULT_DEGRADE_GRAIN_SPACING;
+  p.resetMaterials();
   p.markSimulationDirty();
 }
 

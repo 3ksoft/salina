@@ -35,6 +35,10 @@ export interface CombustionEvent {
 const MPM_TYPE_BY_ID: S.MpmType[] = Array.from({ length: S.SIMULATION_MATERIALS_LEN }, (_, v) =>
   S.deserializeMpmType(new DataView(Uint8Array.of(v).buffer), 0),
 );
+/** Nazwa materiału XPBD po numerze (FaceDeath.material). */
+const SOLID_TYPE_BY_ID: S.SolidType[] = Array.from({ length: S.SIMULATION_XPBD_MATERIALS_LEN }, (_, v) =>
+  S.deserializeSolidType(new DataView(Uint8Array.of(v).buffer), 0),
+);
 /** Pierścień spalań (Spatials.burns) — ostatnie pole Spatials, patrz schema. */
 const BURNS_OFFSET = S.SIZEOF_Spatials - S.SIZEOF_MpmBurns;
 
@@ -101,15 +105,17 @@ const createDefaultSimulation = (): S.Simulation => {
     DEFAULT_SOLID_MATERIALS.wood,
   ];
 
+  // Kopie: parametry i materiały zmienia się w biegu (gra, sandbox, testy), a bez kopii zmiana
+  // nadpisywała po cichu domyślne (wspólne obiekty) — kolejny świat startował z cudzymi.
   return S.Simulation.assert({
     absorbers: emptyArray(S.SIMULATION_ABSORBERS_LEN),
     heaters: emptyArray(S.SIMULATION_HEATERS_LEN),
     forces: emptyArray(S.SIMULATION_FORCES_LEN),
     colliders: Array.from({ length: S.SIMULATION_COLLIDERS_LEN }, emptyCollider),
     colliderCount: 0,
-    params: S.SimulationParamsDefaults,
-    materials: mpmMaterials,
-    xpbd_materials: xpbdMaterials,
+    params: { ...S.SimulationParamsDefaults, worldBounds: [...S.SimulationParamsDefaults.worldBounds] },
+    materials: mpmMaterials.map((m) => ({ ...m })),
+    xpbd_materials: xpbdMaterials.map((m) => ({ ...m })),
     xpbd_particles: 0,
   });
 };
@@ -453,11 +459,22 @@ function assignSolidSides(
 }
 
 export class Physics {
+  /** Domyślne mpmCellSize i degradeGrainSpacing (opisy przy polach). */
+  static readonly DEFAULT_MPM_CELL_SIZE = 0.25;
+  static readonly DEFAULT_DEGRADE_GRAIN_SPACING = 0.085;
   private device!: GPUDevice;
 
   // Struktura symulacji opisywana przez schemę
   public simulation = createDefaultSimulation();
   public ready = false;
+
+  /** Tablice materiałów MPM i XPBD z powrotem domyślne (świeże kopie). */
+  public resetMaterials() {
+    const fresh = createDefaultSimulation();
+    this.simulation.materials = fresh.materials;
+    this.simulation.xpbd_materials = fresh.xpbd_materials;
+    this.markSimulationDirty();
+  }
 
   // Silnik zbudowany z artefaktu (bufory, bind groupy, pipeline'y) — patrz physics.runtime.ts
   private runtime!: PhysicsRuntime;
@@ -554,6 +571,33 @@ export class Physics {
    */
   public combustionEvents = false;
   public combustionOverflow = 0;
+  /**
+   * Pękająca siatka sypie MPM tam, gdzie umarła jej ścianka (markDeadFaces → pierścień FaceDeaths):
+   * ziarna losowo w trójkącie z chwili śmierci, tyle, ile mieści jego pole (pole / degradeGrainSpacing²),
+   * z jego prędkością. Skan sierot usuwa wtedy osierocone wierzchołki bez MPM — ich masa już się
+   * wysypała ze ścianek. Wcześniej sieroty (promień cząstki, bez kolizji z własną bryłą) wpadały
+   * w bryłę i dopiero tam zamieniały się w ziarna. false — dawniej: sierota → MPM w jej miejscu.
+   * Nadmiar ponad pojemność pierścienia w kroku przepada (faceDeathOverflow).
+   */
+  public fractureGrains = true;
+  /** Jaka część pola martwej ścianki wysypuje się ziarnami (theminer: przy 1 sypało się trochę za dużo). */
+  public fractureGrainFill = 0.92;
+  /** Kawałki rozciętej siatki dostają osobne grupy kolizji (splitFragmentGroups) — inaczej przenikały się
+   * nawzajem. Sprawdzane przy kolejnych skanach sierot po śmierci ścianek (fragmentChecks), tylko w grupach,
+   * w których ścianki umarły — grupa złożona z kilku części z założenia (np. chunki terenu) zostaje. */
+  public fragmentGroups = true;
+  /** Odcięty kawałek statycznej siatki staje się ruchomy (reszta, największy kawałek, zostaje): ze statycznego
+   * złoża wycina się bloki, które potem spadają. */
+  public releaseStaticFragments = true;
+  /** Ile jeszcze skanów sierot (co 15 klatek) sprawdza podział na kawałki. Po śmierci ścianek kilka: kawałki
+   * połączone samym wierzchołkiem rozdziela dopiero rozszczepienie (co 16 klatek). Zrzut stoi krok, więc nie
+   * robimy go stale. */
+  private fragmentChecks = 0;
+  /** Grupy kolizji z martwymi ściankami od ostatniego podziału (FaceDeath.group). */
+  private fragmentCandidates = new Set<number>();
+  public faceDeathOverflow = 0;
+  private faceReadbackSlots: AudioReadbackSlot[] = [];
+  private faceEpoch = 0;
   private burnReadbackSlots: AudioReadbackSlot[] = [];
   private burnQueue: CombustionEvent[] = [];
   private burnEpoch = 0;
@@ -594,11 +638,19 @@ export class Physics {
   /** Diagnostyczny przełącznik A/B. Counting jest właściwą ścieżką dla małej domeny gridu XPBD. */
   public xpbdGridStrategy: "counting" | "radix" = "counting";
   /** Bok komórki siatki MPM (wu). Woda trzyma kształt z dokładnością do ~komórki: rozpływa się
-   * na odległość jednej od ścian, a kropla mniejsza niż dwie komórki leci jak galareta. Gra
-   * w mniejszej skali bierze drobniejszą siatkę. Rozdzielczość = MPM_DOMAIN / mpmCellSize,
+   * na odległość jednej od ścian, a kropla mniejsza niż dwie komórki leci jak galareta. 0.25 jak
+   * w mniam (skala 0.5; przy 0.5 woda trzymała się ~komórkę od ścian, a staw szerokości 3 wu stał
+   * jak poduszka). Rozdzielczość = MPM_DOMAIN / mpmCellSize,
    * najwyżej ENGINE.MPM_GRID_RES (wtedy domena maleje). Wolno zmieniać w biegu — grid i klucze
-   * sortowania liczą się od nowa w każdym substepie. Cząstek na komórkę powinno być ~4–9. */
-  public mpmCellSize = 0.5;
+   * sortowania liczą się od nowa w każdym substepie. Cząstek na komórkę powinno być ~4–12 (woda
+   * w mniam: co 0.07 przy 0.25 — ~12). */
+  public mpmCellSize = Physics.DEFAULT_MPM_CELL_SIZE;
+  /** Odstęp ziaren MPM (wu) z rozpadu XPBD (degradeXpbd*, skan sierot). 0 — 1 cząstka XPBD → 1 MPM z jej masą
+   * i promieniem (drobna cząstka siatki daje ziarno rzadsze niż komórka: MPM zachowuje się wtedy jak gaz).
+   * Inaczej cząstka rozpada się na kratkę k×k ziaren co ten odstęp, wypełniającą jej pole (masa / gęstość
+   * XPBD); ziarno ma masę gęstość MPM × odstęp² i promień (kontakt z bryłami) 1.4 × odstęp. 0.085 — trociny
+   * w mniam (promień 0.12) przy komórce 0.25. */
+  public degradeGrainSpacing = Physics.DEFAULT_DEGRADE_GRAIN_SPACING;
   /** Rozdzielczość siatki MPM z ostatniego uploadu stanu (dispatch i czyszczenie gridu). */
   private mpmGridRes = 256;
 
@@ -692,6 +744,14 @@ export class Physics {
       buffer: this.device.createBuffer({
         label: `mpm_burns_staging_${i}`,
         size: S.SIZEOF_MpmBurns,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      }),
+      pending: false,
+    }));
+    this.faceReadbackSlots = Array.from({ length: 3 }, (_, i) => ({
+      buffer: this.device.createBuffer({
+        label: `face_deaths_staging_${i}`,
+        size: S.SIZEOF_FaceDeaths,
         usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
       }),
       pending: false,
@@ -1252,7 +1312,20 @@ export class Physics {
       }
     }
 
+    // Martwe ścianki z tego kroku — jak zerwane więzy. Bez wolnego slotu pierścień zbiera dalej.
+    let faceReadback: AudioReadbackSlot | undefined;
+    if (this.hasBreakableMeshConstraints && !this.disableFractureMachinery && !isPaused) {
+      faceReadback = this.fractureGrains ? this.faceReadbackSlots.find((slot) => !slot.pending) : undefined;
+      if (faceReadback) {
+        faceReadback.pending = true;
+        enc.copyBufferToBuffer(this.buffers.faceDeathsBuffer, 0, faceReadback.buffer, 0, S.SIZEOF_FaceDeaths);
+      }
+      // Bez fractureGrains pierścień tylko czyścimy — po włączeniu nie wysypie starych ścianek.
+      if (faceReadback || !this.fractureGrains) enc.clearBuffer(this.buffers.faceDeathsBuffer, 0, S.SIZEOF_FaceDeaths);
+    }
+
     dev.queue.submit([enc.finish()]);
+    if (faceReadback) void this.readFaceDeaths(faceReadback, this.faceEpoch);
     if (audioReadback) void this.readAudioImpacts(audioReadback, this.audioReadbackEpoch);
     if (breakReadback) void this.readBreaks(breakReadback, this.xpbdLayoutEpoch);
     if (burnReadback) void this.readBurns(burnReadback, this.burnEpoch);
@@ -1393,6 +1466,72 @@ export class Physics {
     } finally {
       slot.pending = false;
     }
+  }
+
+  /** Ziarna MPM na trójkątach martwych ścianek z kopii pierścienia (fractureGrains). */
+  private async readFaceDeaths(slot: AudioReadbackSlot, epoch: number) {
+    try {
+      await slot.buffer.mapAsync(GPUMapMode.READ);
+      const copy = slot.buffer.getMappedRange().slice(0);
+      slot.buffer.unmap();
+      // Reset w międzyczasie: trójkąty ze starego świata.
+      if (epoch !== this.faceEpoch) return;
+      const snap = S.deserializeFaceDeaths(new DataView(copy), 0);
+      const total = snap.cursor >>> 0;
+      const count = Math.min(total, snap.events.length);
+      this.faceDeathOverflow += total - count;
+      if (total > 0) this.fragmentChecks = 3;
+      const grains: S.MpmParticle[] = [];
+      for (let k = 0; k < count; k++) {
+        const e = snap.events[k]!;
+        if (e.group > 0) this.fragmentCandidates.add(e.group);
+        grains.push(...this.faceGrains(e));
+      }
+      if (grains.length > 0 && this.mpmParticleCount + grains.length <= S.ENGINE.MPM_MAX_PARTICLES) this.spawnMpm(grains);
+    } catch {
+      // Urządzenie zniknęło albo bufor zniszczony przy resecie — nic do zrobienia.
+    } finally {
+      slot.pending = false;
+    }
+  }
+
+  /** Ziarna na trójkącie martwej ścianki: pole × fractureGrainFill / odstęp² (zaokrąglone losowo), w losowych
+   * punktach trójkąta, masa i promień jak przy rozpadzie (degradeGrainSpacing). */
+  private faceGrains(e: S.FaceDeath): S.MpmParticle[] {
+    const sp = this.degradeGrainSpacing > 0 ? this.degradeGrainSpacing : this.mpmCellSize / 3;
+    const area = Math.abs((e.bx - e.ax) * (e.cy - e.ay) - (e.by - e.ay) * (e.cx - e.ax)) / 2;
+    const expected = (area * this.fractureGrainFill) / (sp * sp);
+    const n = Math.floor(expected + Math.random());
+    if (n === 0) return [];
+    const material = this.xpbdMaterialToMpm(SOLID_TYPE_BY_ID[e.material] ?? "rock");
+    const mass = this.mpmDensity(material) * sp * sp;
+    const h = Math.max(this.params.dt, 1e-6) / Math.max(1, this.params.substeps);
+    const out: S.MpmParticle[] = [];
+    for (let k = 0; k < n; k++) {
+      let u = Math.random();
+      let v = Math.random();
+      if (u + v > 1) {
+        u = 1 - u;
+        v = 1 - v;
+      }
+      out.push({
+        kind: "mpm_particle",
+        material,
+        pos: [e.ax + (e.bx - e.ax) * u + (e.cx - e.ax) * v, e.ay + (e.by - e.ay) * u + (e.cy - e.ay) * v],
+        vel: [e.dx / h, e.dy / h],
+        C0: [0, 0],
+        C1: [0, 0],
+        F0: [1, 0],
+        F1: [0, 1],
+        mass,
+        radius: 1.4 * sp,
+        temp: 20,
+        J: 1,
+        solidFraction: 1,
+        idle: 0,
+      });
+    }
+    return out;
   }
 
   /** Spalania od poprzedniego wywołania (combustionEvents musi być włączone). */
@@ -1954,10 +2093,11 @@ export class Physics {
   /** Rezerwuje niezerowy identyfikator mieszczący się w polu Particle.objectId (u8). */
   private allocateObjectId(): number | null {
     const used = new Uint8Array(256);
+    // Grupy kolizji też: kawałek rozciętej bryły ma własną (splitFragmentGroups), a nowa bryła dostaje
+    // grupę równą objectId — z tym samym numerem by się z kawałkiem nie zderzała.
     for (const particle of this.particles) {
-      if (particle.mass > 0 && particle.objectId > 0 && particle.objectId <= 255) {
-        used[particle.objectId] = 1;
-      }
+      if (particle.mass > 0 && particle.objectId > 0 && particle.objectId <= 255) used[particle.objectId] = 1;
+      if (particle.mass > 0 && particle.collisionGroupId > 0 && particle.collisionGroupId <= 255) used[particle.collisionGroupId] = 1;
     }
 
     for (let offset = 0; offset < 255; offset++) {
@@ -2608,6 +2748,13 @@ export class Physics {
     this.mpmSlotSerial.fill(0);
   }
 
+  /** Gęstość materiału MPM z bieżącej tablicy (gra może ją podmienić): indeks = wartość enuma MpmType. */
+  private mpmDensity(material: S.MpmType): number {
+    const v = new DataView(new ArrayBuffer(1));
+    S.serializeMpmType(material, v, 0);
+    return this.simulation.materials[v.getUint8(0)]?.density ?? 1;
+  }
+
   private xpbdMaterialToMpm(material: S.SolidType): S.MpmType {
     switch (material) {
       case "ice":
@@ -2650,9 +2797,13 @@ export class Physics {
             degraded.push(i);
           }
         }
-        if (degraded.length > 0 && !this.xpbdConversionInProgress && scanStillCurrent()) {
+        // Ścianki umarły albo wierzchołki się rozszczepiły — siatka mogła się rozpaść na kawałki (fragmentGroups).
+        const regroup = this.fragmentGroups && this.fragmentChecks > 0;
+        if ((degraded.length > 0 || regroup) && !this.xpbdConversionInProgress && scanStillCurrent()) {
           const indices = new Set(degraded);
-          void this.degradeXpbdWhere((_particle, index) => indices.has(index), scanStillCurrent);
+          if (regroup) this.fragmentChecks--;
+          // Przy fractureGrains masa sierot wysypała się już z ich martwych ścianek — tylko je usuwamy.
+          void this.degradeXpbdWhere((_particle, index) => indices.has(index), scanStillCurrent, !this.fractureGrains, regroup);
         }
       })
       .catch((error) => {
@@ -2666,7 +2817,7 @@ export class Physics {
   }
 
   /**
-   * Najprostszy wariant XPBD→MPM: snapshot GPU, 1 cząstka XPBD → 1 MPM, a następnie
+   * Najprostszy wariant XPBD→MPM: snapshot GPU, 1 cząstka XPBD → 1 MPM (albo kratka ziaren, degradeGrainSpacing), a następnie
    * kompaktowanie pozostałego XPBD. Podczas readbacku step() jest wstrzymany, żeby snapshot
    * pozycji/constraintów był spójny. Zwraca false, jeśli brak obiektu lub pojemności MPM.
    */
@@ -2685,6 +2836,10 @@ export class Physics {
   private async degradeXpbdWhere(
     selected: (particle: S.Particle, index: number) => boolean,
     shouldContinue: () => boolean = () => true,
+    // false — wybrane cząstki znikają bez MPM (sieroty przy fractureGrains).
+    toMpm = true,
+    // Kawałki rozciętych siatek w osobne grupy kolizji (splitFragmentGroups) — także bez cząstek do usunięcia.
+    regroup = false,
   ): Promise<boolean> {
     if (!this.ready || this.xpbdConversionInProgress || !shouldContinue()) return false;
 
@@ -2704,6 +2859,8 @@ export class Physics {
       // Inaczej te zapisy by przepadły; skan sierot ponowi próbę za 15 klatek. Od tego miejsca
       // nie ma już awaitów, więc nic nie wejdzie między ten test a podmianę buforów.
       if (!shouldContinue() || layoutEpoch !== this.xpbdLayoutEpoch || cpuWrites !== this.xpbdCpuWrites) {
+        // Podział na kawałki sprawdzimy przy następnym skanie.
+        if (regroup) this.fragmentChecks++;
         return false;
       }
       const selectedIndices = new Set<number>();
@@ -2714,26 +2871,46 @@ export class Physics {
           converted.push(particle);
         }
       });
-      if (converted.length === 0) return false;
-      if (this.mpmParticleCount + converted.length > S.ENGINE.MPM_MAX_PARTICLES) return false;
+      if (converted.length === 0 && !regroup) return false;
 
       const dt = Math.max(this.params.dt, 1e-6);
-      const spawned: S.MpmParticle[] = converted.map((p) => ({
-        kind: "mpm_particle",
-        material: this.xpbdMaterialToMpm(p.material),
-        pos: [p.pos[0], p.pos[1]],
-        vel: [(p.pos[0] - p.prevPos[0]) / dt, (p.pos[1] - p.prevPos[1]) / dt],
-        C0: [0, 0],
-        C1: [0, 0],
-        F0: [1, 0],
-        F1: [0, 1],
-        mass: p.mass,
-        radius: p.radius,
-        temp: p.temp,
-        J: 1,
-        solidFraction: 1,
-        idle: 0,
-      }));
+      const sp = this.degradeGrainSpacing;
+      const spawned: S.MpmParticle[] = [];
+      for (const p of toMpm ? converted : []) {
+        const material = this.xpbdMaterialToMpm(p.material);
+        const grain = (x: number, y: number, mass: number, radius: number): S.MpmParticle => ({
+          kind: "mpm_particle",
+          material,
+          pos: [x, y],
+          vel: [(p.pos[0] - p.prevPos[0]) / dt, (p.pos[1] - p.prevPos[1]) / dt],
+          C0: [0, 0],
+          C1: [0, 0],
+          F0: [1, 0],
+          F1: [0, 1],
+          mass,
+          radius,
+          temp: p.temp,
+          J: 1,
+          solidFraction: 1,
+          idle: 0,
+        });
+        if (sp <= 0) {
+          spawned.push(grain(p.pos[0], p.pos[1], p.mass, p.radius));
+          continue;
+        }
+        // Pole cząstki z masy skupionej siatki (gęstość × pole), kratka ziaren na nim, wokół jej środka.
+        const area = p.mass / Math.max(S.DEFAULT_SOLID_MATERIALS[p.material].density, 1e-6);
+        const k = Math.max(1, Math.round(Math.sqrt(area) / sp));
+        const mass = this.mpmDensity(material) * sp * sp;
+        for (let a = 0; a < k; a++) {
+          for (let b = 0; b < k; b++) {
+            const x = p.pos[0] + (a - (k - 1) / 2) * sp + (Math.random() - 0.5) * sp * 0.25;
+            const y = p.pos[1] + (b - (k - 1) / 2) * sp + (Math.random() - 0.5) * sp * 0.25;
+            spawned.push(grain(x, y, mass, 1.4 * sp));
+          }
+        }
+      }
+      if (this.mpmParticleCount + spawned.length > S.ENGINE.MPM_MAX_PARTICLES) return false;
 
       const remap = new Int32Array(gpuParticles.length).fill(-1);
       const particles: S.Particle[] = [];
@@ -2777,6 +2954,9 @@ export class Physics {
         if (a < 0 || b < 0 || c < 0) continue;
         meshFaces.push({ ...source, idxA: a, idxB: b, idxC: c });
       }
+      const fragments = regroup ? this.splitFragmentGroups(particles, meshFaces) : [];
+      // Sam podział bez zmian i bez usuniętych cząstek — nie ma czego przepisywać.
+      if (converted.length === 0 && fragments.length === 0) return false;
 
       this.particleColors.forEach((set) => set.clear());
       this.colorCounts.fill(0);
@@ -2834,13 +3014,14 @@ export class Physics {
       this.simulation.xpbd_particles = particles.length;
       this.simulationDirty = true;
       this.syncXpbdAllocatorCounts();
-      this.spawnMpm(spawned);
+      if (spawned.length > 0) this.spawnMpm(spawned);
       // Indeksy sprzed kompaktowania nic już nie znaczą: odczyty alokatora w locie idą do kosza,
       // a host dostaje mapę stary → nowy, żeby przepiąć trzymane indeksy.
       this.xpbdLayoutEpoch++;
       // Zdarzenia zerwań: kolejka na nowe indeksy, pierścień na GPU (stare indeksy) od zera.
       this.breakQueue = this.breakQueue.map((i) => constraintRemap[i] ?? -1).filter((i) => i >= 0);
       this.device.queue.writeBuffer(this.buffers.constraintBreaksBuffer, 0, new Uint8Array(S.SIZEOF_ConstraintBreaks));
+      for (const [from, to] of fragments) this.copyGroup(from, to);
       try {
         this.onXpbdCompacted?.(remap, constraintRemap);
       } catch (error) {
@@ -2850,6 +3031,82 @@ export class Physics {
     } finally {
       this.xpbdConversionInProgress = false;
     }
+  }
+
+  /**
+   * Rozcięta siatka: kawałki jednej grupy kolizji (spójne po żywych ściankach) nie zderzałyby się ze sobą —
+   * w grupie siatka pomija kontakt z sobą (topoIndex), a „wewnątrz grupy" (resolvePenetrations) liczy się po
+   * numerze grupy. Największy kawałek zostaje przy swojej grupie, reszta dostaje wolne numery (ani objectId,
+   * ani grupy żadnej żywej cząstki); objectId bez zmian (kolor, raport obiektu). Zmienia `particles` w miejscu
+   * i zwraca pary [stara, nowa] grupa — ustawienia grupy przechodzą potem na nową (copyGroup). Cząstki bez
+   * ścianek (sieroty, piasty) zostają w swojej grupie. Tylko grupy z fragmentCandidates; odcięty kawałek
+   * statycznej siatki puszcza (releaseStaticFragments).
+   */
+  private splitFragmentGroups(particles: S.Particle[], faces: S.MeshFace[]): [number, number][] {
+    const candidates = this.fragmentCandidates;
+    // Ostatnie sprawdzenie po tej serii pęknięć — kolejne zbierają grupy od nowa.
+    if (this.fragmentChecks === 0) this.fragmentCandidates = new Set();
+    const root = Int32Array.from(particles, (_, i) => i);
+    const find = (i: number): number => {
+      while (root[i] !== i) {
+        root[i] = root[root[i]!]!;
+        i = root[i]!;
+      }
+      return i;
+    };
+    const inFace = new Uint8Array(particles.length);
+    for (const f of faces) {
+      inFace[f.idxA] = inFace[f.idxB] = inFace[f.idxC] = 1;
+      root[find(f.idxB)] = find(f.idxA);
+      root[find(f.idxC)] = find(f.idxA);
+    }
+    const used = new Uint8Array(256);
+    const pieces = new Map<number, Map<number, number[]>>();
+    particles.forEach((p, i) => {
+      if (p.mass <= 0) return;
+      used[p.objectId] = used[p.collisionGroupId] = 1;
+      if (!inFace[i] || !candidates.has(p.collisionGroupId)) return;
+      const byRoot = pieces.get(p.collisionGroupId) ?? pieces.set(p.collisionGroupId, new Map()).get(p.collisionGroupId)!;
+      const r = find(i);
+      (byRoot.get(r) ?? byRoot.set(r, []).get(r)!).push(i);
+    });
+    const out: [number, number][] = [];
+    let next = 1;
+    for (const [group, byRoot] of pieces) {
+      if (byRoot.size < 2) continue;
+      const sorted = [...byRoot.values()].sort((a, b) => b.length - a.length);
+      for (const piece of sorted.slice(1)) {
+        while (next <= 255 && used[next]) next++;
+        if (next > 255) {
+          console.warn("[PHYS] splitFragmentGroups: no free collision group for a fragment");
+          return out;
+        }
+        used[next] = 1;
+        for (const i of piece) {
+          particles[i]!.collisionGroupId = next;
+          if (this.releaseStaticFragments) particles[i]!.isStatic = false;
+        }
+        out.push([group, next]);
+      }
+    }
+    return out;
+  }
+
+  /** Grupa `to` dostaje ustawienia grupy `from`: duch, półki, raport kontaktów, napęd, sprzężenie z MPM i to,
+   * z kim się nie zderza (ze sobą nawzajem się zderzają — to kawałki jednej bryły). */
+  private copyGroup(from: number, to: number) {
+    const has = (bits: Uint32Array) => (bits[from >> 5]! & (1 << (from & 31))) !== 0;
+    this.setGroupGhost(to, has(this.collisionGhost));
+    this.setGroupDropThrough(to, has(this.dropThrough));
+    this.setGroupContactReport(to, has(this.contactReport));
+    this.groupTraction.copyWithin(to * TRACTION_WORDS, from * TRACTION_WORDS, (from + 1) * TRACTION_WORDS);
+    this.device.queue.writeBuffer(this.buffers.xpbdAccBuffer, TRACTION_OFFSET + to * TRACTION_WORDS * 4, this.groupTraction, to * TRACTION_WORDS, TRACTION_WORDS);
+    this.groupMpmCoupling.copyWithin(to * 2, from * 2, from * 2 + 2);
+    this.device.queue.writeBuffer(this.buffers.xpbdAccBuffer, COUPLING_OFFSET + to * 8, this.groupMpmCoupling, to * 2, 2);
+    for (let other = 1; other <= 255; other++) {
+      if (other !== to && other !== from) this.setGroupsCollide(to, other, this.groupsCollide(from, other));
+    }
+    this.setGroupsCollide(to, from, true);
   }
 
   /** DEBUG: odczyt GPU simulation.forces[0] + params.dt/worldBounds (weryfikacja serializacji). */
@@ -3312,6 +3569,10 @@ export class Physics {
     this.device.queue.writeBuffer(this.buffers.constraintBreaksBuffer, 0, new Uint8Array(S.SIZEOF_ConstraintBreaks));
     this.burnEpoch++;
     this.burnQueue = [];
+    this.faceEpoch++;
+    this.fragmentChecks = 0;
+    this.fragmentCandidates = new Set();
+    this.device.queue.writeBuffer(this.buffers.faceDeathsBuffer, 0, new Uint8Array(S.SIZEOF_FaceDeaths));
     this.objectReportEpoch++;
     this.objectReport = null;
     this.lastTelemetry = null;

@@ -48,6 +48,9 @@ export interface SolidMeshOptions {
   shearConstraints?: boolean;
   areaConstraints?: boolean;
   bendingConstraints?: boolean;
+  // Cross-brace (w grupie shear): false — bez nich, tylko krawędzie siatki. Grubej bryle nie są potrzebne,
+  // a to ~+50% więzów odległości (duże bryły z terenu mieszczą się wtedy w MAX_CONSTRAINTS).
+  crossBrace?: boolean;
   collidesWithMpm?: boolean;
 }
 
@@ -198,7 +201,15 @@ export function buildSolidMesh(polygon: Vec2[], opts: SolidMeshOptions): BuiltMe
   const holePolys = (opts.holes ?? []).map((h) => orientPolygon(h).slice().reverse());
   const mesh = createGridMeshFromPolygons([oriented, ...holePolys], opts.polyDensity);
   if (mesh.points.length === 0) return null;
+  return buildTriangleMesh(mesh.points, mesh.indices, opts);
+}
 
+// Bryła z gotowej triangulacji (punkty world-space + indeksy trójkątów): ta sama fizyka co
+// buildSolidMesh, np. dla siatki wyciętej z terenu węzeł po węźle. `polyDensity` = krok siatki
+// (próg diagonali shear). Trójkąty dowolnie nawinięte — area bierze pole ze znakiem z spawnu.
+export function buildTriangleMesh(points: Vec2[], indices: ArrayLike<number>, opts: SolidMeshOptions): BuiltMesh | null {
+  if (points.length === 0 || indices.length < 3) return null;
+  const mesh = { points, indices };
   const matProps = DEFAULT_SOLID_MATERIALS[opts.material];
   // Lumped vertex mass: każdy trójkąt rozdziela density * area równo na trzy wierzchołki.
   // Dzięki temu całkowita masa = density * pole mesha i nie zależy od polyDensity ani radius.
@@ -341,7 +352,7 @@ export function buildSolidMesh(polygon: Vec2[], opts: SolidMeshOptions): BuiltMe
   // nie zmieniając ani długości krawędzi, ani pól. Brace zamienia zgięcie w rozciąganie
   // diagonali → belka trzyma linię. isBoundary=false, breakThreshold jak krawędzie.
   // Koszt: ~+50% distance constraints. Grupa: shear.
-  if (shearOn) {
+  if (shearOn && opts.crossBrace !== false) {
     for (const [key, opposite] of edgeOpposite) {
       if (edgeUseCount.get(key) === 2 && opposite.length === 2 && opposite[0] !== opposite[1]) {
         addEdge(opposite[0]!, opposite[1]!, true);

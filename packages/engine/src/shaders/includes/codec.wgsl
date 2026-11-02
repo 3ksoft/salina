@@ -1885,3 +1885,42 @@ fn pack_render_params(unpacked: RenderParams) -> array<u32, 24> {
 	return pack_render_params_to_words(unpacked);
 }
 
+fn unpack_words_to_face_death(raw: array<u32, 10>) -> FaceDeath {
+	var out: FaceDeath;
+	out.ax = bitcast<f32>(raw[0u]);
+	out.ay = bitcast<f32>(raw[1u]);
+	out.bx = bitcast<f32>(raw[2u]);
+	out.by = bitcast<f32>(raw[3u]);
+	out.cx = bitcast<f32>(raw[4u]);
+	out.cy = bitcast<f32>(raw[5u]);
+	out.dx = bitcast<f32>(raw[6u]);
+	out.dy = bitcast<f32>(raw[7u]);
+	out.material = bitcast<u32>(raw[8u]);
+	out.group = bitcast<u32>(raw[9u]);
+	return out;
+}
+
+fn unpack_face_death(raw: array<u32, 10>) -> FaceDeath {
+	return unpack_words_to_face_death(raw);
+}
+
+fn pack_face_death_to_words(unpacked: FaceDeath) -> array<u32, 10> {
+	var out: array<u32, 10>;
+	for (var w = 0u; w < 10u; w++) { out[w] = 0u; }
+	out[0u] = bitcast<u32>(unpacked.ax);
+	out[1u] = bitcast<u32>(unpacked.ay);
+	out[2u] = bitcast<u32>(unpacked.bx);
+	out[3u] = bitcast<u32>(unpacked.by);
+	out[4u] = bitcast<u32>(unpacked.cx);
+	out[5u] = bitcast<u32>(unpacked.cy);
+	out[6u] = bitcast<u32>(unpacked.dx);
+	out[7u] = bitcast<u32>(unpacked.dy);
+	out[8u] = bitcast<u32>(unpacked.material);
+	out[9u] = bitcast<u32>(unpacked.group);
+	return out;
+}
+
+fn pack_face_death(unpacked: FaceDeath) -> array<u32, 10> {
+	return pack_face_death_to_words(unpacked);
+}
+

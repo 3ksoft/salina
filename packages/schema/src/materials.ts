@@ -245,7 +245,10 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     phase: "solid",
     blend: 0.85,
     bulkModulus: 1800,
-    gamma: 8,
+    // Z mniam: przy gamma 8 fala ciśnienia (√(bulk·gamma/gęstość) ≈ 73 wu/s) przechodziła w podkroku
+    // więcej niż komórkę i zrzucona kupka wybuchała; rozpędzone ziarno w zbitej kupce to zalążek
+    // takiego wybuchu — stąd limit prędkości.
+    gamma: 4,
     negativePressureScale: 0,
     pressureMultMax: 8,
     density: 2.7,            // Fizyczna gęstość granitu/kwarcu
@@ -254,7 +257,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     viscosity: 0.0,          // Ciało sypkie nie ma lepkości płynnej
     latentHeat: 0.0,
     gasExpansion: 0,
-    maxSpeed: 0,
+    maxSpeed: 10,
     // Sypkość z Druckera–Pragera (mpmP2g/mpmG2p): granica = kohezja + √2·friction·docisk.
     // friction = tan φ, ale na grubym gridzie (kupka ~6 komórek) numeryczny kąt wychodzi
     // niższy niż atan(μ): 0.9 daje zmierzone ~31° przy zawaleniu kolumny (granular-check),
@@ -293,7 +296,9 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     // Drzazgi i odpadki drewniane
     phase: "solid",
     blend: 0.7,
-    bulkModulus: 800,
+    // Z mniam: przy 800 bez limitu kupka spadająca na wodę albo olej wybuchała — lekkie ziarna
+    // wylatywały z ~40 wu/s; przy 300 z limitem 10 lądują spokojnie (własny ciężar ściska kupkę ~1%).
+    bulkModulus: 300,
     gamma: 4,
     // Drzazgi zahaczają o siebie (wysokie tarcie), ale nie kleją się: przy 0.1 rozciągania
     // i kohezji 20 kupka stała kolumną pod kątem ~70°.
@@ -305,7 +310,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     viscosity: 0.0,
     latentHeat: 0.0,
     gasExpansion: 0,
-    maxSpeed: 0,
+    maxSpeed: 10,
     shearModulus: 180,
     yieldStrength: 3,
     // Pełniejsza projekcja plastyczna: przy 0.65 nadmiar odkształcenia zostawał w pamięci
@@ -316,7 +321,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
   oil: {
     phase: "fluid",
     blend: 0.9,           // Ogólna płynność (APIC). Gęstość ścinania steruje osobno `viscosity`.
-    bulkModulus: 700,
+    bulkModulus: 300,     // Jak woda (mniam): przy 700 rozrzucało rzadkie cząstki oleju z rozerwanych owoców.
     gamma: 6,
     negativePressureScale: 0.05,
     pressureMultMax: 4,
@@ -336,7 +341,9 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     // Płynna skała o wysokiej lepkości
     phase: "fluid",
     blend: 0.8,           // Najgęstsza z fluidów — najniższy blend (dalej w skali niż dawna lava)
-    bulkModulus: 1500,
+    // Jak woda (mniam): przy 1500 spadająca kropla ściskała się przy lądowaniu i wybuchała, rozrzucając
+    // lawę do ~50 wu/s.
+    bulkModulus: 300,
     gamma: 7,
     negativePressureScale: 0.2,
     pressureMultMax: 8,
@@ -355,7 +362,10 @@ export const DEFAULT_FLUID_MATERIALS: Record<
   water: {
     phase: "fluid",
     blend: 0.98,          // Kalibracja: blend 0.999 marginalne (JDev~0.22, flipuje). 0.98 = zapas (JDev~0.11), wciąż płynne.
-    bulkModulus: 1500,     // bulk>650 niestabilny przy wysokim blend; 650 = max stabilny stiffness (nieściśliwość wody).
+    // Z mniam: przy 1500 rozpędzone, rzadkie cząstki (strumień, rozbryzg) zderzały się w jednej komórce
+    // i równanie stanu (gamma 7) rozrzucało je z 50–100 wu/s; przy 300 spokojnie, a ściśliwość na dnie
+    // stawu wciąż poniżej 1%. Limit prędkości: rozpędzona kropla przeskakiwała komórki siatki.
+    bulkModulus: 300,
     gamma: 7,
     negativePressureScale: 0.005,  // Density-based J trzyma wodę razem; negP tylko kapuje ekspansję brzegu przy rozlewaniu (małe = mało kohezji).
     pressureMultMax: 5,
@@ -365,7 +375,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     viscosity: 0,          // Niska lepkość (szybki przepływ)
     latentHeat: 334,         // kJ/kg, ciepło topnienia/krzepnięcia wody
     gasExpansion: 0,
-    maxSpeed: 0,
+    maxSpeed: 15,
     shearModulus: 600,       // aktywowane proporcjonalnie do solidFraction
     yieldStrength: 120,
     plasticFlow: 0,
@@ -376,7 +386,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     // zamarzanie i parowanie w G2P są tylko dla wody.
     phase: "fluid",
     blend: 0.98,
-    bulkModulus: 1500,
+    bulkModulus: 300,
     gamma: 7,
     negativePressureScale: 0.005,
     pressureMultMax: 5,
@@ -386,7 +396,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     viscosity: 0.2,
     latentHeat: 0,
     gasExpansion: 0,
-    maxSpeed: 0,
+    maxSpeed: 15,
     shearModulus: 600,
     yieldStrength: 120,
     plasticFlow: 0,
@@ -422,15 +432,18 @@ export const DEFAULT_GAS_MATERIALS: Record<
   typeof materials.MpmMaterial.infer
 > = {
   methane: {
+    // Gęstość i limit prędkości z mniam. Bez limitu gorące produkty wybuchu rozlatywały się po pół
+    // ekranu w trzy klatki (przy 6 kula ognia ma ~2–3 wu, potem dym wznosi się chmurą) — dym i para tak samo.
     phase: "gas",
     gasExpansion: 0.4,
-    maxSpeed: 0,
+    maxSpeed: 6,
     blend: 0.85,          // Kalibracja gazów: blend 0.85 najstabilniejszy
     bulkModulus: 60,      // Lekki gaz — wyższy stiffness by nie rozdmuchiwał się przy damp 0.995
     gamma: 1.3,
     negativePressureScale: 5.0,
     pressureMultMax: 2,
-    density: 0.55,           // Wyraźnie lżejszy od powietrza (szybko unosi się w górę)
+    // Lżejszy od powietrza: wypór g·(1 − 1/gęstość). Przy 0.55 wznosił się z 0.8 g i uciekał spod iskry (mniam).
+    density: 0.85,
     conductivity: 0.03,
     specificHeat: 2.22,
     viscosity: 0.01,         // Bardzo niska oporność ruchu
@@ -443,10 +456,11 @@ export const DEFAULT_GAS_MATERIALS: Record<
   co: {
     // Tlenek węgla (czad) / dym — produkt spalania oleju i niepełnego spalania metanu. Ciśnienie jak
     // para: z pełnym rozprężaniem i bez podciśnienia dym wypełniał otwartą przestrzeń jak próżnię
-    // i w ułamku sekundy rozlatywał się na pojedyncze cząstki po całym ekranie.
+    // i w ułamku sekundy rozlatywał się na pojedyncze cząstki po całym ekranie. Rozprężanie 0.1 (mniam):
+    // chmura ciaśniejsza i gęstsza (ciemniejsza), wolniej się rozłazi.
     phase: "gas",
-    gasExpansion: 0.4,
-    maxSpeed: 0,
+    gasExpansion: 0.1,
+    maxSpeed: 6,
     blend: 0.85,
     bulkModulus: 60,
     gamma: 1.4,
@@ -469,7 +483,7 @@ export const DEFAULT_GAS_MATERIALS: Record<
     // gorąca dalej rozpręża się od temperatury.
     phase: "gas",
     gasExpansion: 0.4,
-    maxSpeed: 0,
+    maxSpeed: 6,
     blend: 0.85,
     bulkModulus: 60,      // Jak metan — wyższy stiffness, by nie rozdmuchiwała się przy damp 0.995
     gamma: 1.33,

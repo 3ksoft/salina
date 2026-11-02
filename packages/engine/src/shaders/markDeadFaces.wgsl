@@ -58,4 +58,15 @@ fn markDeadFaces(@builtin(global_invocation_id) id: vec3<u32>) {
     face.alive = 0u;
     mesh_faces[faceIdx] = pack_mesh_face(face);
     atomicStore(&mesh_topology.faceAlive[faceIdx], 0u);
+
+    // Zdarzenie dla Physics.fractureGrains: trójkąt teraz (zanim osierocone wierzchołki odpadną i wpadną
+    // w bryłę — z własną bryłą się nie zderzają) i przesunięcie jego środka w tym podkroku.
+    let pa = unpack_particle(particles[face.idxA]);
+    let pb = unpack_particle(particles[face.idxB]);
+    let pc = unpack_particle(particles[face.idxC]);
+    let slot = atomicAdd(&faceDeaths.cursor, 1u);
+    if (slot < FACE_DEATHS_EVENTS_LEN) {
+        let d = ((pa.pos - pa.prevPos) + (pb.pos - pb.prevPos) + (pc.pos - pc.prevPos)) / 3.0;
+        faceDeaths.events[slot] = pack_face_death(FaceDeath(pa.pos.x, pa.pos.y, pb.pos.x, pb.pos.y, pc.pos.x, pc.pos.y, d.x, d.y, u32(pa.material), u32(pa.collisionGroupId)));
+    }
 }

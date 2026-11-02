@@ -13,6 +13,8 @@ import {
   mkParticle,
   pointInPolygon,
   readSensorsOnce,
+  breakConstraints,
+  sandboxProfile,
   setForce,
   setGlobalForce,
   setParams,
@@ -582,6 +584,7 @@ export const ALL_TESTS: UnitTest[] = [
   }),
 
   test("2.8 blok MPM pod grawitacją zachowuje objętość", async (p) => {
+    sandboxProfile(p);
     // Parametry odpowiadają loaderowi sandboxa: spacing=0.5, stała masa=0.0225.
     const spawnBlock = (shiftX: number) => {
       setParams(p, { worldBounds: [-10, 0, 10, 20] });
@@ -741,6 +744,7 @@ export const ALL_TESTS: UnitTest[] = [
   }),
 
   test("2.10 gorąca mieszanina CH4/O2 podtrzymuje reakcję bez utraty masy", async (p) => {
+    sandboxProfile(p);
     setParams(p, { worldBounds: [-10, -10, 10, 10] });
     p.simulation.params.enableReactions = 1;
     p.markSimulationDirty();
@@ -863,6 +867,7 @@ export const ALL_TESTS: UnitTest[] = [
   }),
 
   test("2.22 skroplona para nie wybija wody: w klatce przemiany cząstka zachowuje prędkość pary", async (p) => {
+    sandboxProfile(p);
     // Skraplanie ustawiało wodzie J = 0.8 — 20% ściśnięcia, czyli przy gamma 7 ciśnienie ~3.8·bulk.
     // Świeża kropla i woda wokół dostawały po 10–90 wu/s, skroplona woda bryzgała jak dawniej para.
     // Teraz kropla zaczyna bez ciśnienia (J = 1) i bez afinicznego pola prędkości gazu.
@@ -948,6 +953,7 @@ export const ALL_TESTS: UnitTest[] = [
   }),
 
   test("2.24 samotne krople i ziarna znikają po mpmIsolatedLifetime, zwarta woda zostaje; 0 = nic nie znika", async (p) => {
+    sandboxProfile(p);
     // Pojedyncze cząstki MPM (krople po chlapnięciu, ziarna obok utwardzonej kupki) leżały na ziemi
     // na zawsze. Samotna (małe upakowanie w jądrze 3×3) po mpmIsolatedLifetime s znika.
     const scene = (lifetime: number) => {
@@ -991,6 +997,7 @@ export const ALL_TESTS: UnitTest[] = [
   }),
 
   test("2.25 metan płonie w powietrzu (mpmAmbientAir) bez cząstek tlenu: płomień od jednej gorącej cząstki idzie przez chmurę, gra dostaje zdarzenia", async (p) => {
+    sandboxProfile(p);
     // Gra bez atmosfery z cząstek tlenu: spalanie bierze tlen z powietrza. Średnia temperatura węzła
     // rozmywała jedną gorącą cząstkę wśród zimnych — zapłon od sąsiada idzie po temp_max węzła.
     const scene = (air: number) => {
@@ -1581,6 +1588,7 @@ export const ALL_TESTS: UnitTest[] = [
   }),
 
   test("5.4c szybka cząstka MPM nie tuneluje przez granicę XPBD", async (p) => {
+    sandboxProfile(p);
     setParams(p, { worldBounds: [-10, -10, 10, 10] });
     const boundary = {
       ...mkDistance(0, 1, 6, { compliance: 1e-8, breakThreshold: 0 }),
@@ -2305,6 +2313,7 @@ export const ALL_TESTS: UnitTest[] = [
 
 
   test("5.41 mpmWallDrag: cienka warstwa wody na zboczu (kontur jak teren) spływa wolniej niż bez oporu", async (p) => {
+    sandboxProfile(p);
     // Woda ma friction 0, a Coulomb i tak ledwo hamuje warstwę, która prawie nie naciska — bez oporu
     // przy ścianie tafla zjeżdżała po zboczu jak po lodzie.
     const slide = async (drag: number) => {
@@ -3101,6 +3110,7 @@ export const ALL_TESTS: UnitTest[] = [
   }),
 
   test("5.34 raport kontaktów grupy: podpora z normalną, ściana z boku, sufit, żwir i woda — tylko dla włączonych grup", async (p) => {
+    sandboxProfile(p);
     // Gra zgadywała kontakt sondami geometrii: ściana obok albo coś nad głową psuło „stoi" i skok,
     // a żwiru (MPM) sondy nie widziały wcale. Salina zbiera prawdziwe kontakty grupy przez krok.
     const n = 12;
@@ -3266,6 +3276,7 @@ export const ALL_TESTS: UnitTest[] = [
   }),
 
   test("5.37 sprzężenie grupy z MPM: odsprzężona od płynu bryła tonie, ale wody nie przenika; od żwiru nie — stoi na nim", async (p) => {
+    sandboxProfile(p);
     // Siatka MPM trzyma wodę komórkę od krawędzi ciała: wypór był zawyżony, a pod ciałem na dnie
     // wody nie było wcale (słup wody dociskał je do dna). Postać może z płynem nie wymieniać sił
     // (pływanie liczy gra), a na żwirze dalej stać.
@@ -3496,7 +3507,104 @@ export const ALL_TESTS: UnitTest[] = [
     stepN(p, 2);
     assert(await p.degradeXpbdParticles([0]), "degradacja cząstki soli");
     const grains = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
-    assert(grains.length === 1 && grains[0]!.material === "saltgrain", `sól → ${grains.map((q) => q.material).join(", ")}`);
+    assert(grains.length > 0 && grains.every((q) => q.material === "saltgrain"), `sól → ${grains.map((q) => q.material).join(", ")}`);
+  }),
+
+  test("5.56 fractureGrains: martwe ścianki sypią MPM na swoim trójkącie (ilość z pola), sierota znika bez MPM", async (p, device) => {
+    // Siatka 3×3 komórek co 0.25 bez grawitacji; więzy środkowego węzła (0.25, 0.25) są zrywane zaraz po spawnie (jak
+    // kilofem w theminer, bez szarpnięcia), więc 6 ścianek wokół niego traci po dwa boki i umiera.
+    // Pole 6 × 0.03125 = 0.1875, przy odstępie 0.085 średnio ~26 ziaren — w kwadracie [0, 0.5]², nie w środku
+    // bryły po opadnięciu. Węzeł zostaje sierotą: skan go usuwa, nie dosypując nic więcej.
+    setParams(p, { damping: 1, substeps: 4, worldBounds: [-30, -30, 30, 30] });
+    const g = mkGridMesh([0, 0], 3, 3, 0.25, { radius: 0.025, mass: 0.05, material: "salt" });
+    const center = g.particles.findIndex((q) => Math.hypot(q.pos[0] - 0.25, q.pos[1] - 0.25) < 1e-6);
+    for (const c of g.constraints) {
+      const d = c as S.DistanceConstraint;
+      d.breakThreshold = 0.5;
+    }
+    const start = p.particleCount;
+    const cStart = p.constraintCount;
+    spawnMesh(p, g.particles, g.constraints, g.faces);
+    breakConstraints(p, device, g.constraints.flatMap((c, k) => ((c as S.DistanceConstraint).idxA === center || (c as S.DistanceConstraint).idxB === center ? [cStart + k] : [])));
+    let removed = false;
+    p.onXpbdCompacted = (particles) => {
+      if ((particles[start + center] ?? -1) < 0) removed = true;
+    };
+    const grainsNow = async () => (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+    stepN(p, 4);
+    await p.readParticlesBack();
+    stepN(p, 4);
+    const early = await grainsNow();
+    // Kilka skanów sierot (co 15 klatek); odczyty dają czas obietnicom.
+    for (let k = 0; k < 4; k++) {
+      stepN(p, 16);
+      await p.readParticlesBack();
+    }
+    const late = await grainsNow();
+    assert(early.length >= 14 && early.length <= 40, `ziaren z 6 ścianek (oczekiwane ~26): ${early.length}`);
+    assert(early.every((q) => q.material === "saltgrain"), "ziarna nie z soli");
+    assert(early.every((q) => q.pos[0] > -0.05 && q.pos[0] < 0.55 && q.pos[1] > -0.05 && q.pos[1] < 0.55), `ziarno poza martwymi ściankami: x ${Math.min(...early.map((q) => q.pos[0])).toFixed(2)}..${Math.max(...early.map((q) => q.pos[0])).toFixed(2)}, y ${Math.min(...early.map((q) => q.pos[1])).toFixed(2)}..${Math.max(...early.map((q) => q.pos[1])).toFixed(2)}, v ${Math.max(...early.map((q) => Math.hypot(q.vel[0], q.vel[1]))).toFixed(2)}`);
+    assert(removed, "sierota (środkowy węzeł) nie została usunięta");
+    assert(late.length === early.length, `sierota dosypała MPM: ${early.length} → ${late.length}`);
+  }),
+
+  test("5.57 rozcięta statyczna siatka: kawałki w osobnych grupach (zderzają się), mniejszy puszcza, objectId wspólny; nowa bryła nie bierze ich numeru", async (p, device) => {
+    // Statyczny pas 5×2 komórek co 0.25; więzy węzłów kolumny x = 0.5 zrywane zaraz po spawnie — ścianki wokół niej
+    // umierają, węzły kolumny zostają sierotami (skan je usuwa), a lewy (2 kolumny) i prawy (3) kawałek nie mają już
+    // wspólnego wierzchołka. Większy prawy zostaje statyczny, odcięty lewy spada (releaseStaticFragments).
+    setParams(p, { damping: 1, substeps: 4, worldBounds: [-30, -30, 30, 30] });
+    const g = mkGridMesh([0, 0], 5, 2, 0.25, { radius: 0.025, mass: 0.05, material: "salt", isStatic: true });
+    const cut = new Set(g.particles.flatMap((q, i) => (Math.abs(q.pos[0] - 0.5) < 1e-6 ? [i] : [])));
+    for (const c of g.constraints) {
+      const d = c as S.DistanceConstraint;
+      d.breakThreshold = 0.5;
+    }
+    const cStart = p.constraintCount;
+    spawnMesh(p, g.particles, g.constraints, g.faces);
+    breakConstraints(p, device, g.constraints.flatMap((c, k) => (cut.has((c as S.DistanceConstraint).idxA) || cut.has((c as S.DistanceConstraint).idxB) ? [cStart + k] : [])));
+    for (let k = 0; k < 5; k++) {
+      stepN(p, 16);
+      await p.readParticlesBack();
+    }
+    const rb = (await p.readParticlesBack()).filter((q) => q.mass > 0);
+    const left = rb.filter((q) => q.pos[0] < 0.4);
+    const right = rb.filter((q) => q.pos[0] > 0.6);
+    assert(left.length > 0 && right.length > 0, `kawałki: ${left.length} / ${right.length}`);
+    const groups = (list: S.Particle[]) => [...new Set(list.map((q) => q.collisionGroupId))];
+    assert(groups(left).length === 1 && groups(right).length === 1, `grupy w kawałku: ${groups(left)} / ${groups(right)}`);
+    assert(groups(left)[0] !== groups(right)[0], `oba kawałki w grupie ${groups(left)[0]}`);
+    assert(new Set(rb.map((q) => q.objectId)).size === 1, "kawałki zmieniły objectId");
+    assert(p.groupsCollide(groups(left)[0]!, groups(right)[0]!), "kawałki nie zderzają się ze sobą");
+    assert(left.every((q) => !q.isStatic) && right.every((q) => q.isStatic), "odcięty mniejszy kawałek powinien puścić, reszta zostać");
+    const other = mkGridMesh([3, 0], 1, 1, 0.25, { radius: 0.025, mass: 0.05 });
+    const start = p.particleCount;
+    spawnMesh(p, other.particles, other.constraints, other.faces);
+    const fresh = (await p.readParticlesBack())[start]!;
+    assert(![...groups(left), ...groups(right)].includes(fresh.collisionGroupId), `nowa bryła w grupie kawałka: ${fresh.collisionGroupId}`);
+  }),
+
+  test("5.55 rozpad XPBD z degradeGrainSpacing: cząstka siatki → kratka ziaren na jej polu, masa i promień z odstępu", async (p) => {
+    // Cząstka soli z siatki co 0.25 (masa = gęstość × 0.25²) przy odstępie 0.085 → 3×3 ziarna saltgrain co 0.085
+    // wokół niej (±12.5% odstępu rozrzutu), każde z masą gęstość saltgrain × 0.085² i promieniem 1.4 × 0.085.
+    const sp = 0.085;
+    const prev = p.degradeGrainSpacing;
+    p.degradeGrainSpacing = sp;
+    try {
+      setParams(p, { damping: 1, substeps: 4, worldBounds: [-30, -30, 30, 30] });
+      spawnMesh(p, [mkParticle([1, 2], { radius: 0.025, mass: S.DEFAULT_SOLID_MATERIALS.salt.density * 0.0625, material: "salt" })]);
+      stepN(p, 2);
+      assert(await p.degradeXpbdParticles([0]), "degradacja cząstki soli");
+      const grains = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+      assert(grains.length === 9, `ziaren: ${grains.length}`);
+      const mass = S.DEFAULT_FLUID_MATERIALS.saltgrain.density * sp * sp;
+      for (const q of grains) {
+        assert(q.material === "saltgrain", `materiał ${q.material}`);
+        assert(Math.abs(q.mass - mass) < 1e-6 && Math.abs(q.radius - 1.4 * sp) < 1e-6, `masa ${q.mass}, promień ${q.radius}`);
+        assert(Math.abs(q.pos[0] - 1) < sp * 1.2 && Math.abs(q.pos[1] - 2) < sp * 1.2, `ziarno poza polem cząstki: ${q.pos}`);
+      }
+    } finally {
+      p.degradeGrainSpacing = prev;
+    }
   }),
 
   test("5.43 zapis i wczytanie stanu: exportXpbd/importXpbd (te same indeksy, maski grup) i exportMpm/importMpm", async (p) => {

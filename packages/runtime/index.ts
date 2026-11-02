@@ -9,7 +9,7 @@ export { ZoneSystem } from "../sandbox/src/systems/ZoneSystem";
 export type { Entity } from "../sandbox/src/types";
 
 // Bryły XPBD: siatka z wielokąta, masa i bazowe podatności materiałów.
-export { buildSolidMesh, resamplePerimeter, type BuiltMesh, type SolidMeshOptions } from "../sandbox/src/loader/solidMesh";
+export { buildSolidMesh, buildTriangleMesh, resamplePerimeter, type BuiltMesh, type SolidMeshOptions } from "../sandbox/src/loader/solidMesh";
 export {
   AREA_CONSTRAINT_BASE_COMPLIANCE,
   BENDING_BASE_COMPLIANCE,

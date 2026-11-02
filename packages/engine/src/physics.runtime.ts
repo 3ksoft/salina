@@ -42,6 +42,7 @@ export const BUFFER_FIELDS = {
   audioSignals: "audioSignalsBuffer",
   sensors: "sensorsBuffer",
   constraintBreaks: "constraintBreaksBuffer",
+  faceDeaths: "faceDeathsBuffer",
   object_report: "objectReportBuffer",
 } as const satisfies Record<PhysicsBufferName, `${string}Buffer`>;
 

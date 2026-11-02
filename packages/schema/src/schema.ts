@@ -818,6 +818,28 @@ export const $ = scope({
     ids: "u32[] == 256",
   },
 
+  // Ścianka siatki umarła (markDeadFaces): trójkąt w chwili śmierci (wierzchołki a, b, c), przesunięcie
+  // jego środka w tym podkroku (d — prędkość × h) i materiał (SolidType). Physics sypie na nim MPM
+  // (Physics.fractureGrains) — ilość z pola, bo to ta powierzchnia przestała być bryłą.
+  // group — grupa kolizji: tylko w takich grupach Physics szuka potem kawałków (fragmentGroups).
+  FaceDeath: {
+    ax: "f32",
+    ay: "f32",
+    bx: "f32",
+    by: "f32",
+    cx: "f32",
+    cy: "f32",
+    dx: "f32",
+    dy: "f32",
+    material: "u32",
+    group: "u32",
+  },
+  // Pierścień jak ConstraintBreaks; nadmiar przepada (kursor liczy dalej — Physics zlicza utracone).
+  FaceDeaths: {
+    cursor: "au32",
+    events: "FaceDeath[] == 1024",
+  },
+
   // Raport obiektów (Physics.objectReports): stan każdej bryły (objectId) z końca kroku, liczony
   // redukcją na GPU zamiast kopiowania pozycji wszystkich cząstek na CPU. Tylko ruchome cząstki
   // (teren i kotwice statyczne nie wchodzą). Sumy fixed-point jak w xpbd_acc (stałe OBJECT_REPORT_*
@@ -858,22 +880,25 @@ export const $ = scope({
 
 export const schema = $.export();
 
+// Parametry MPM, reakcji i spalania z mniam (strojone w grze w skali 0.5, komórka MPM 0.25 — opisy przy polach
+// w mniam/src/tuning.ts: water, fire): spalanie tlenem z powietrza (mpmAmbientAir) zamiast cząstek tlenu,
+// duszenie dymem i parą, gaszenie wodą. Wsiąkanie (mpmSeepage*) zależy od geometrii świata — zostaje wyłączone.
 export const SimulationParamsDefaults = {
   substeps: 4,
   constraintIterations: 8,
   collisionIterations: 1,
   globalDamping: 0.99999,
   mpmDamping: 0.99995,
-  mpmGasDamping: 0.995,
+  mpmGasDamping: 0.985,
   mpmDrag: 10,
-  mpmGasJitter: 2.5,
+  mpmGasJitter: 1.25,
   mpmAmbientTemp: 20,
-  mpmAmbientCooling: 0,
-  mpmIsolatedLifetime: 0,
+  mpmAmbientCooling: 0.3,
+  mpmIsolatedLifetime: 4,
   mpmIsolatedPacking: 0.01,
-  mpmEvaporationRate: 0,
+  mpmEvaporationRate: 0.003,
   mpmEvaporationTemp: 70,
-  mpmEvaporationThin: 0,
+  mpmEvaporationThin: 4,
   mpmSeepageRate: 0,
   mpmSeepageTop: 0,
   mpmFluidDiffusion: 0,
@@ -883,24 +908,24 @@ export const SimulationParamsDefaults = {
   mpmXpbdStiffness: 50,
   mpmXpbdMaxForce: 150,
   mpmXpbdGasResponse: 0.2,
-  mpmXpbdFluidResponse: 1,
+  mpmXpbdFluidResponse: 0.1,
   mpmXpbdSolidResponse: 2,
-  mpmWallDrag: 0,
-  mpmEdgeSkin: 1,
-  mpmSparseFluid: 0,
+  mpmWallDrag: 6,
+  mpmEdgeSkin: 0.5,
+  mpmSparseFluid: 0.3,
   mpmFluidJitter: 0,
-  mpmFluidJitterVertical: 1,
+  mpmFluidJitterVertical: 0,
   mpmDeclumpSpacing: 0.5,
-  mpmAmbientAir: 0,
-  mpmBurnRate: 1,
-  mpmOilBurnRate: 1,
-  mpmSplinterBurnRate: 0.15,
-  mpmSmotherDensity: 0,
-  mpmBoilHeat: 0,
-  mpmQuenchWater: 0,
-  mpmMethaneSteamMax: 0.85,
-  mpmSmokeFade: 0,
-  mpmFlameCooling: 0,
+  mpmAmbientAir: 1.6,
+  mpmBurnRate: 10,
+  mpmOilBurnRate: 2.5,
+  mpmSplinterBurnRate: 1,
+  mpmSmotherDensity: 0.14,
+  mpmBoilHeat: 2257,
+  mpmQuenchWater: 0.15,
+  mpmMethaneSteamMax: 0.68,
+  mpmSmokeFade: 0.1,
+  mpmFlameCooling: 3000,
   enableReactions: 1,
   enableDistanceConstraints: 1,
   enableBendingConstraints: 1,
@@ -911,7 +936,7 @@ export const SimulationParamsDefaults = {
   isPaused: 0,
   phase: 0,
   dt: 0,
-  depenetrationSpeed: 5,
+  depenetrationSpeed: 2.5,
   maxParticleRadius: 0.5,
   contactFriction: 1,
   jacobi: 0,

@@ -49,6 +49,8 @@ export const PHYSICS_BUFFERS = {
   audioSignals: { group: 3, type: "AudioSignals" },
   sensors: { group: 3, type: "Sensor", count: ENGINE.MAX_SENSORS },
   constraintBreaks: { group: 3, type: "ConstraintBreaks" },
+  // Martwe ścianki siatek (markDeadFaces) — Physics sypie w ich miejscu MPM (fractureGrains).
+  faceDeaths: { group: 3, type: "FaceDeaths" },
   // Raport obiektów (Physics.objectReports) — redukcja per objectId, kopiowana na CPU zamiast pozycji.
   object_report: { group: 3, type: "ObjectReports" },
 } as const satisfies Record<string, PhysicsBufferSpec>;
@@ -106,7 +108,7 @@ export const PHYSICS_PROGRAMS = {
   buildMeshTopology: ["mesh_faces", "mesh_topology"],
   attachMeshTopologyConstraints: ["constraints", "mesh_topology"],
   updateMeshBoundaries: ["particles", "constraints", "mesh_faces", "mesh_topology"],
-  markDeadFaces: ["constraints", "mesh_faces", "mesh_topology"],
+  markDeadFaces: ["particles", "constraints", "mesh_faces", "mesh_topology", "faceDeaths"],
   initFaceComponents: ["mesh_topology"],
   unionFaceComponents: ["constraints", "mesh_topology"],
   compressFaceComponents: ["mesh_topology"],

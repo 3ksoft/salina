@@ -945,6 +945,27 @@ struct ConstraintBreaks {
 
 const CONSTRAINT_BREAKS_IDS_LEN: u32 = 256u;
 
+struct FaceDeath {
+	ax: f32,
+	ay: f32,
+	bx: f32,
+	by: f32,
+	cx: f32,
+	cy: f32,
+	dx: f32,
+	dy: f32,
+	material: u32,
+	group: u32,
+};
+
+
+struct FaceDeaths {
+	cursor: atomic<u32>,
+	events: array<array<u32, 10>, 1024>,
+};
+
+const FACE_DEATHS_EVENTS_LEN: u32 = 1024u;
+
 struct ObjectReport {
 	center: vec2<f32>,
 	velocity: vec2<f32>,

@@ -64,6 +64,8 @@ export const {
 	RenderParams,
 	AudioSignals,
 	ConstraintBreaks,
+	FaceDeath,
+	FaceDeaths,
 	ObjectReport,
 	ObjectReports,
 } = $.export();
@@ -128,6 +130,8 @@ export type AudioImpact = typeof AudioImpact.infer;
 export type RenderParams = typeof RenderParams.infer;
 export type AudioSignals = typeof AudioSignals.infer;
 export type ConstraintBreaks = typeof ConstraintBreaks.infer;
+export type FaceDeath = typeof FaceDeath.infer;
+export type FaceDeaths = typeof FaceDeaths.infer;
 export type ObjectReport = typeof ObjectReport.infer;
 export type ObjectReports = typeof ObjectReports.infer;
 
@@ -281,6 +285,9 @@ export const SIZEOF_AudioSignals = 776;
 export const AUDIO_SIGNALS_IMPACTS_LEN = 32;
 export const SIZEOF_ConstraintBreaks = 1028;
 export const CONSTRAINT_BREAKS_IDS_LEN = 256;
+export const SIZEOF_FaceDeath = 40;
+export const SIZEOF_FaceDeaths = 40964;
+export const FACE_DEATHS_EVENTS_LEN = 1024;
 export const SIZEOF_ObjectReport = 88;
 export const OBJECT_REPORT_CENTER_LEN = 2;
 export const OBJECT_REPORT_VELOCITY_LEN = 2;
@@ -5202,6 +5209,130 @@ export function patchConstraintBreaks(path: (string | number)[], pathIdx: number
 			break;
 		case "ids":
 			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 4; i < 256; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 4 + (idx * 4), val, true); }
+			break;
+		default: break;
+	}
+}
+
+export function deserializeFaceDeath(view: DataView, offset: number, outObj?: any): FaceDeath {
+	if (!outObj) {
+		return {
+			ax: view.getFloat32(offset, true),
+			ay: view.getFloat32(offset + 4, true),
+			bx: view.getFloat32(offset + 8, true),
+			by: view.getFloat32(offset + 12, true),
+			cx: view.getFloat32(offset + 16, true),
+			cy: view.getFloat32(offset + 20, true),
+			dx: view.getFloat32(offset + 24, true),
+			dy: view.getFloat32(offset + 28, true),
+			material: view.getUint32(offset + 32, true),
+			group: view.getUint32(offset + 36, true),
+		} as any;
+	}
+	outObj.ax = view.getFloat32(offset, true);
+	outObj.ay = view.getFloat32(offset + 4, true);
+	outObj.bx = view.getFloat32(offset + 8, true);
+	outObj.by = view.getFloat32(offset + 12, true);
+	outObj.cx = view.getFloat32(offset + 16, true);
+	outObj.cy = view.getFloat32(offset + 20, true);
+	outObj.dx = view.getFloat32(offset + 24, true);
+	outObj.dy = view.getFloat32(offset + 28, true);
+	outObj.material = view.getUint32(offset + 32, true);
+	outObj.group = view.getUint32(offset + 36, true);
+	return outObj;
+}
+
+export function serializeFaceDeath(val: FaceDeath, view: DataView, offset: number): void {
+	view.setFloat32(offset, val.ax, true);
+	view.setFloat32(offset + 4, val.ay, true);
+	view.setFloat32(offset + 8, val.bx, true);
+	view.setFloat32(offset + 12, val.by, true);
+	view.setFloat32(offset + 16, val.cx, true);
+	view.setFloat32(offset + 20, val.cy, true);
+	view.setFloat32(offset + 24, val.dx, true);
+	view.setFloat32(offset + 28, val.dy, true);
+	view.setUint32(offset + 32, val.material, true);
+	view.setUint32(offset + 36, val.group, true);
+}
+
+export function patchFaceDeath(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
+	if (pathIdx >= path.length) {
+		serializeFaceDeath(val, view, offset);
+		return;
+	}
+	const key = path[pathIdx];
+	switch(key) {
+		case "ax":
+			view.setFloat32(offset + 0, val, true);
+			break;
+		case "ay":
+			view.setFloat32(offset + 4, val, true);
+			break;
+		case "bx":
+			view.setFloat32(offset + 8, val, true);
+			break;
+		case "by":
+			view.setFloat32(offset + 12, val, true);
+			break;
+		case "cx":
+			view.setFloat32(offset + 16, val, true);
+			break;
+		case "cy":
+			view.setFloat32(offset + 20, val, true);
+			break;
+		case "dx":
+			view.setFloat32(offset + 24, val, true);
+			break;
+		case "dy":
+			view.setFloat32(offset + 28, val, true);
+			break;
+		case "material":
+			view.setUint32(offset + 32, val, true);
+			break;
+		case "group":
+			view.setUint32(offset + 36, val, true);
+			break;
+		default: break;
+	}
+}
+
+export function deserializeFaceDeaths(view: DataView, offset: number, outObj?: any): FaceDeaths {
+	if (!outObj) {
+		const _arr_events = new Array(1024);
+		for (let i = 0, _off_events = offset + 4; i < 1024; i++, _off_events += 40) {
+			_arr_events[i] = ({ ax: view.getFloat32(_off_events, true), ay: view.getFloat32(_off_events + 4, true), bx: view.getFloat32(_off_events + 8, true), by: view.getFloat32(_off_events + 12, true), cx: view.getFloat32(_off_events + 16, true), cy: view.getFloat32(_off_events + 20, true), dx: view.getFloat32(_off_events + 24, true), dy: view.getFloat32(_off_events + 28, true), material: view.getUint32(_off_events + 32, true), group: view.getUint32(_off_events + 36, true) });
+		}
+		return {
+			cursor: view.getUint32(offset, true),
+			events: _arr_events,
+		} as any;
+	}
+	const _arr_events = new Array(1024);
+	for (let i = 0, _off_events = offset + 4; i < 1024; i++, _off_events += 40) {
+		_arr_events[i] = ({ ax: view.getFloat32(_off_events, true), ay: view.getFloat32(_off_events + 4, true), bx: view.getFloat32(_off_events + 8, true), by: view.getFloat32(_off_events + 12, true), cx: view.getFloat32(_off_events + 16, true), cy: view.getFloat32(_off_events + 20, true), dx: view.getFloat32(_off_events + 24, true), dy: view.getFloat32(_off_events + 28, true), material: view.getUint32(_off_events + 32, true), group: view.getUint32(_off_events + 36, true) });
+	}
+	outObj.cursor = view.getUint32(offset, true);
+	outObj.events = _arr_events;
+	return outObj;
+}
+
+export function serializeFaceDeaths(val: FaceDeaths, view: DataView, offset: number): void {
+	view.setUint32(offset, val.cursor, true);
+	{ for (let i = 0, __o = offset + 4; i < 1024; i++, __o += 40) { const __e = val.events[i]!; { view.setFloat32(__o, __e.ax, true); view.setFloat32(__o + 4, __e.ay, true); view.setFloat32(__o + 8, __e.bx, true); view.setFloat32(__o + 12, __e.by, true); view.setFloat32(__o + 16, __e.cx, true); view.setFloat32(__o + 20, __e.cy, true); view.setFloat32(__o + 24, __e.dx, true); view.setFloat32(__o + 28, __e.dy, true); view.setUint32(__o + 32, __e.material, true); view.setUint32(__o + 36, __e.group, true); } } }
+}
+
+export function patchFaceDeaths(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
+	if (pathIdx >= path.length) {
+		serializeFaceDeaths(val, view, offset);
+		return;
+	}
+	const key = path[pathIdx];
+	switch(key) {
+		case "cursor":
+			view.setUint32(offset + 0, val, true);
+			break;
+		case "events":
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 4; i < 1024; i++, __o += 40) { const __e = val[i]!; { view.setFloat32(__o, __e.ax, true); view.setFloat32(__o + 4, __e.ay, true); view.setFloat32(__o + 8, __e.bx, true); view.setFloat32(__o + 12, __e.by, true); view.setFloat32(__o + 16, __e.cx, true); view.setFloat32(__o + 20, __e.cy, true); view.setFloat32(__o + 24, __e.dx, true); view.setFloat32(__o + 28, __e.dy, true); view.setUint32(__o + 32, __e.material, true); view.setUint32(__o + 36, __e.group, true); } } } return; } { const idx = path[pathIdx + 1] as number; patchFaceDeath(path, pathIdx + 2, val, view, offset + 4 + (idx * 40)); }
 			break;
 		default: break;
 	}

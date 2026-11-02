@@ -393,6 +393,68 @@ export function setParams(
   p.markSimulationDirty();
 }
 
+/** Dawne domyślne sandboksa (przed przejęciem strojenia z mniam): komórka MPM 0.5, MPM bez oporu przy
+ * ścianach, samotnych kropel, parowania i limitów prędkości, spalanie z cząstek tlenu bez duszenia. Dla testów
+ * mechanizmów skalibrowanych w tej skali (rozstaw cząstek ~komórka, progi z pomiarów przy tych parametrach).
+ * resetState przywraca potem domyślne. */
+export function sandboxProfile(p: Physics): void {
+  p.mpmCellSize = 0.5;
+  Object.assign(p.simulation.params, {
+    mpmGasDamping: 0.995,
+    mpmGasJitter: 2.5,
+    mpmAmbientCooling: 0,
+    mpmIsolatedLifetime: 0,
+    mpmEvaporationRate: 0,
+    mpmEvaporationThin: 0,
+    mpmXpbdFluidResponse: 1,
+    mpmWallDrag: 0,
+    mpmEdgeSkin: 1,
+    mpmSparseFluid: 0,
+    mpmFluidJitterVertical: 1,
+    mpmAmbientAir: 0,
+    mpmBurnRate: 1,
+    mpmOilBurnRate: 1,
+    mpmSplinterBurnRate: 0.15,
+    mpmSmotherDensity: 0,
+    mpmBoilHeat: 0,
+    mpmQuenchWater: 0,
+    mpmMethaneSteamMax: 0.85,
+    mpmSmokeFade: 0,
+    mpmFlameCooling: 0,
+    depenetrationSpeed: 5,
+  });
+  const set = (m: S.MpmType, o: Partial<S.MpmMaterial>) => {
+    const v = new DataView(new ArrayBuffer(1));
+    S.serializeMpmType(m, v, 0);
+    const k = v.getUint8(0);
+    p.simulation.materials[k] = { ...p.simulation.materials[k]!, ...o };
+  };
+  set("water", { bulkModulus: 1500, maxSpeed: 0 });
+  set("brine", { bulkModulus: 1500, maxSpeed: 0 });
+  set("oil", { bulkModulus: 700 });
+  set("lava", { bulkModulus: 1500 });
+  set("gravel", { gamma: 8, maxSpeed: 0 });
+  set("splinter", { bulkModulus: 800, maxSpeed: 0 });
+  set("methane", { density: 0.55, maxSpeed: 0 });
+  set("co", { gasExpansion: 0.4, maxSpeed: 0 });
+  set("steam", { maxSpeed: 0 });
+  p.markSimulationDirty();
+}
+
+/** Zrywa wgrane już więzy (jak gra kilofem): broken na kopii CPU i zapis na GPU. Więz zerwany przed spawnem
+ * nie trafia do bufora (spawnMeshObject go pomija), więc topologia siatki nie widzi, że krawędź pękła. */
+export function breakConstraints(p: Physics, device: GPUDevice, indices: Iterable<number>): void {
+  p.notifyXpbdWrite();
+  for (const k of indices) {
+    const c = p.constraints[k] as S.DistanceConstraint | undefined;
+    if (!c || c.kind !== "distance_constraint") continue;
+    c.broken = true;
+    const raw = new ArrayBuffer(S.SIZEOF_Constraint);
+    S.serializeConstraint(c, new DataView(raw), 0);
+    device.queue.writeBuffer(p.buffers.constraintsBuffer, k * S.SIZEOF_Constraint, raw);
+  }
+}
+
 export function stepN(p: Physics, n: number, dt = 0.016): void {
   for (let i = 0; i < n; i++) p.step(dt, false);
 }
