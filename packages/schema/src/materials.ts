@@ -4,8 +4,8 @@ export const $materials = scope({
   ...binary.import(),
 
   MaterialPhase: "'fluid' | 'solid' | 'gas'",
-  SolidType: "'rock' | 'metal' | 'wood' | 'plastic' | 'glass'| 'ice'| 'rubber'| 'styrofoam'| 'jello'",
-  FluidType: "'gravel' | 'junk' | 'splinter'| 'oil' | 'lava' | 'water'",
+  SolidType: "'rock' | 'metal' | 'wood' | 'plastic' | 'glass'| 'ice'| 'rubber'| 'styrofoam'| 'jello' | 'salt'",
+  FluidType: "'gravel' | 'junk' | 'splinter'| 'oil' | 'lava' | 'water' | 'brine' | 'saltgrain'",
   GasType: " 'methane'| 'co' | 'steam' | 'oxygen' | 'nitrogen'",
   MpmType: "GasType | FluidType",
 
@@ -215,6 +215,25 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     plasticityRate: 0,
     damagePropagation: 0,
   },
+  salt: {
+    // Sól kamienna (theminer): na wzór szkła — krucha, łupie się — ale cięższa od niego (gra; prawdziwy
+    // halit ma 2.17) i mniej katastrofalna: pęknięcie biegnie dalej, ale nie przez całą bryłę naraz.
+    // Zdegradowana do MPM staje się sypką solą (saltgrain).
+    density: 3.0,
+    complianceScale: 1.4,  // E≈35 GPa — między szkłem a skałą
+    breakScale: 0.4,       // krucha: ~0.4% strain
+    compressionBreakScale: 4.0,
+    areaBreakScale: 1.3,
+    damageRate: 25.0,
+    damageRecoveryRate: 0.0,
+    fracturePropagationRate: 18.0,
+    friction: 0.7,
+    conductivity: 6.0,     // Halit dobrze przewodzi ciepło jak na kryształ
+    specificHeat: 0.88,
+    yieldThreshold: 0.95,
+    plasticityRate: 0.0,
+    damagePropagation: 0.8,
+  },
 };
 
 export const DEFAULT_FLUID_MATERIALS: Record<
@@ -351,6 +370,50 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     yieldStrength: 120,
     plasticFlow: 0,
     friction: 0,            // Jedyny płyn całkowicie bez tarcia — woda ślizga się swobodnie po ściankach/obstacle i meshu XPBD.
+  },
+  brine: {
+    // Solanka (theminer): woda, tylko gęstsza (nasycona ~1.2) i trochę lepka. Bez ciepła utajonego —
+    // zamarzanie i parowanie w G2P są tylko dla wody.
+    phase: "fluid",
+    blend: 0.98,
+    bulkModulus: 1500,
+    gamma: 7,
+    negativePressureScale: 0.005,
+    pressureMultMax: 5,
+    density: 1.2,
+    conductivity: 0.6,
+    specificHeat: 3.3,
+    viscosity: 0.2,
+    latentHeat: 0,
+    gasExpansion: 0,
+    maxSpeed: 0,
+    shearModulus: 600,
+    yieldStrength: 120,
+    plasticFlow: 0,
+    friction: 0,
+  },
+  saltgrain: {
+    // Sypka sól (theminer): granulat jak drzazgi, ale ciężki (kryształy halitu) i niepalny.
+    // Sztywność, wykładnik i limit prędkości ze strojenia żwiru w mniam (podobna gęstość): przy
+    // gamma 8 i bez limitu fala ciśnienia przechodziła w podkroku więcej niż komórkę i zrzucona
+    // kupka wybuchała; rozpędzone ziarno w zbitej kupce to zalążek takiego wybuchu.
+    phase: "solid",
+    blend: 0.7,
+    bulkModulus: 1800,
+    gamma: 4,
+    negativePressureScale: 0.02,
+    pressureMultMax: 5,
+    density: 2.17,
+    conductivity: 6.0,
+    specificHeat: 0.88,
+    viscosity: 0.0,
+    latentHeat: 0.0,
+    gasExpansion: 0,
+    maxSpeed: 10,
+    shearModulus: 180,
+    yieldStrength: 3,
+    plasticFlow: 0.9,
+    friction: 0.65,
   },
 };
 

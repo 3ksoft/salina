@@ -592,8 +592,9 @@ export const $ = scope({
     colliders: `Collider[] == ${ENGINE.MAX_COLLIDERS}`,
     colliderCount: "u32 = 0",
     params: "SimulationParams",
-    materials: "MpmMaterial[] == 11",
-    xpbd_materials: "XpbdMaterial[] == 9",
+    // Po jednym na wartość MpmType i SolidType (Physics.ts układa je w kolejności enuma).
+    materials: "MpmMaterial[] == 13",
+    xpbd_materials: "XpbdMaterial[] == 10",
     xpbd_particles: "u32=0",
   },
 

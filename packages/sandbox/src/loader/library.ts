@@ -155,6 +155,7 @@ const solids: {
   { name: "Rubber block", hue: "violet", label: "Rubber", material: "rubber" },
   { name: "Jello block", hue: "red", label: "Jello", material: "jello" },
   { name: "Ice block", hue: "teal", label: "Ice", material: "ice" },
+  { name: "Salt block", hue: "pink", label: "Salt", material: "salt" },
   { name: "Clay block", hue: "orange", label: "Clay", material: "rock" },
   {
     name: "Styrofoam block",
@@ -194,6 +195,7 @@ const solidItems: LibraryItem[] = solids.map((s, i) => {
 // zostają wyłącznie dla czytelności w Excalidraw.
 const fluids: { name: string; hue: Hue; label: string; material: MpmType }[] = [
   { name: "Water blob", hue: "blue", label: "Water", material: "water" },
+  { name: "Brine blob", hue: "teal", label: "Brine", material: "brine" },
   { name: "Oil blob", hue: "yellow", label: "Oil", material: "oil" },
   { name: "Steam cloud", hue: "gray", label: "Steam", material: "steam" },
   { name: "Methane cloud", hue: "violet", label: "Methane", material: "methane" },

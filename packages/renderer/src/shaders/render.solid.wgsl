@@ -25,6 +25,8 @@ fn material_color_solid(m: u32) -> vec3<f32> {
 		case SolidType_jello: { return vec3<f32>(0.90, 0.36, 0.42); }
 		case SolidType_ice: { return vec3<f32>(0.74, 0.92, 0.94); }
 		case SolidType_styrofoam: { return vec3<f32>(0.94, 0.94, 0.91); }
+		// Sól kamienna: szarobiała, lekko ciepła.
+		case SolidType_salt: { return vec3<f32>(0.80, 0.78, 0.74); }
 		default: { return vec3<f32>(0.80, 0.82, 0.88); }
 	}
 }
@@ -114,6 +116,15 @@ fn material_texture(m: u32, p_in: vec2<f32>, seed: f32) -> f32 {
 			let e = fract(cell) - 0.5;
 			let gap = smoothstep(0.38, 0.5, max(abs(e.x), abs(e.y)));
 			return 0.96 + g * 0.05 - gap * 0.06;
+		}
+		case SolidType_salt: {
+			// Kryształy: duże komórki o różnej jasności (ściany łupliwości) i ciemniejsze wtrącenia.
+			let cell = p * 1.3;
+			let g = hash21(floor(cell));
+			let e = fract(cell) - 0.5;
+			let seam = smoothstep(0.44, 0.5, max(abs(e.x), abs(e.y)));
+			let speck = step(0.95, hash21(floor(p * 5.0)));
+			return 0.90 + g * 0.14 - seam * 0.05 - speck * 0.12;
 		}
 		default: {
 			return 0.97 + value_noise(p * 0.8) * 0.06;

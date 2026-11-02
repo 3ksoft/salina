@@ -3474,6 +3474,31 @@ export const ALL_TESTS: UnitTest[] = [
     assert(!lost, "piasta usunięta przy kompaktowaniu (skan sierot)");
   }),
 
+  test("5.54 tablice materiałów w kolejności enumów (sól, solanka, sypka sól); sól degraduje się do sypkiej soli", async (p) => {
+    // Shader czyta materials[MpmType] i xpbd_materials[SolidType]; Physics.ts układa je ręcznie, a nowe
+    // nazwy przesuwają indeksy (enum sortowany alfabetycznie) — każdy materiał musi czytać swoje parametry.
+    const view = new DataView(new ArrayBuffer(1));
+    const mpm = { ...S.DEFAULT_GAS_MATERIALS, ...S.DEFAULT_FLUID_MATERIALS };
+    assert(p.simulation.materials.length === Object.keys(mpm).length, `materials: ${p.simulation.materials.length} zamiast ${Object.keys(mpm).length}`);
+    for (const [name, m] of Object.entries(mpm)) {
+      S.serializeMpmType(name as S.MpmType, view, 0);
+      const got = p.simulation.materials[view.getUint8(0)]!;
+      assert(got.density === m.density && got.viscosity === m.viscosity && got.phase === m.phase, `${name}: indeks ${view.getUint8(0)} czyta cudze parametry`);
+    }
+    assert(p.simulation.xpbd_materials.length === Object.keys(S.DEFAULT_SOLID_MATERIALS).length, "xpbd_materials: zła długość");
+    for (const [name, m] of Object.entries(S.DEFAULT_SOLID_MATERIALS)) {
+      S.serializeSolidType(name as S.SolidType, view, 0);
+      const got = p.simulation.xpbd_materials[view.getUint8(0)]!;
+      assert(got.density === m.density && got.breakScale === m.breakScale, `${name}: indeks ${view.getUint8(0)} czyta cudze parametry`);
+    }
+    setParams(p, { damping: 1, substeps: 4, worldBounds: [-30, -30, 30, 30] });
+    spawnMesh(p, [mkParticle([0, 0], { radius: 0.05, mass: 0.1, material: "salt" })]);
+    stepN(p, 2);
+    assert(await p.degradeXpbdParticles([0]), "degradacja cząstki soli");
+    const grains = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+    assert(grains.length === 1 && grains[0]!.material === "saltgrain", `sól → ${grains.map((q) => q.material).join(", ")}`);
+  }),
+
   test("5.43 zapis i wczytanie stanu: exportXpbd/importXpbd (te same indeksy, maski grup) i exportMpm/importMpm", async (p) => {
     // Save/load gry: stan po nazwach pól, wczytany pod tymi samymi indeksami. Bryła ze ściankami na
     // łodydze (zrywalny więz do statycznej kotwicy), grupa-duch, para bez kolizji, krople wody.

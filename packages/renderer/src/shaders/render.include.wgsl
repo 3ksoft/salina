@@ -332,7 +332,7 @@ fn vs_particle(vi: u32, ii: u32) -> VertexOutput {
 	return out;
 }
 
-// Paleta MPM na kanonicznym MpmType (co=0 … water=10). Rozgrzane >400° przechodzi w żar
+// Paleta MPM na kanonicznym MpmType (brine=0 … water=12). Rozgrzane >400° przechodzi w żar
 // niezależnie od materiału (lava w spoczynku ~1200° = hot-path).
 fn material_color_mpm(m: u32, temp: f32) -> vec3<f32> {
 	if (temp > 400.0) {
@@ -345,12 +345,15 @@ fn material_color_mpm(m: u32, temp: f32) -> vec3<f32> {
 	switch (m) {
 		// Płyny
 		case MpmType_water: { return vec3<f32>(0.392, 0.710, 0.965); }
+		// Solanka: woda, tylko ciemniejsza i mniej nasycona.
+		case MpmType_brine: { return vec3<f32>(0.235, 0.440, 0.590); }
 		case MpmType_oil: { return vec3<f32>(0.820, 0.640, 0.220); }
 		case MpmType_lava: { return vec3<f32>(0.850, 0.300, 0.050); }
 		// Granulaty
 		case MpmType_gravel: { return vec3<f32>(0.560, 0.560, 0.590); }
 		case MpmType_junk: { return vec3<f32>(0.470, 0.430, 0.400); }
 		case MpmType_splinter: { return vec3<f32>(0.720, 0.550, 0.350); }
+		case MpmType_saltgrain: { return vec3<f32>(0.900, 0.890, 0.860); }
 		// Gazy (pastelowe; fs obniża im alpha)
 		case MpmType_steam: { return vec3<f32>(0.914, 0.925, 0.937); }
 		case MpmType_oxygen: { return vec3<f32>(0.698, 0.949, 0.733); }
@@ -451,7 +454,7 @@ fn vs_mpm_particle(vi: u32, ii: u32) -> MpmOut {
 // wraca do dysków (debug ma pokazywać cząstki).
 
 fn is_mpm_fluid(m: u32) -> bool {
-	return m == MpmType_water || m == MpmType_oil || m == MpmType_lava;
+	return m == MpmType_water || m == MpmType_brine || m == MpmType_oil || m == MpmType_lava;
 }
 
 fn is_mpm_gas(m: u32) -> bool {

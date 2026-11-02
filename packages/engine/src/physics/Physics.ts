@@ -69,6 +69,7 @@ const createDefaultSimulation = (): S.Simulation => {
   // Object.values({ ...gases, ...fluids }) grupował materiały według źródłowych obiektów,
   // przez co prawie każdy typ poza `co` i `water` czytał parametry innego materiału.
   const mpmMaterials: S.MpmMaterial[] = [
+    DEFAULT_FLUID_MATERIALS.brine,
     DEFAULT_GAS_MATERIALS.co,
     DEFAULT_FLUID_MATERIALS.gravel,
     DEFAULT_FLUID_MATERIALS.junk,
@@ -77,6 +78,7 @@ const createDefaultSimulation = (): S.Simulation => {
     DEFAULT_GAS_MATERIALS.nitrogen,
     DEFAULT_FLUID_MATERIALS.oil,
     DEFAULT_GAS_MATERIALS.oxygen,
+    DEFAULT_FLUID_MATERIALS.saltgrain,
     DEFAULT_FLUID_MATERIALS.splinter,
     DEFAULT_GAS_MATERIALS.steam,
     DEFAULT_FLUID_MATERIALS.water,
@@ -94,6 +96,7 @@ const createDefaultSimulation = (): S.Simulation => {
     DEFAULT_SOLID_MATERIALS.plastic,
     DEFAULT_SOLID_MATERIALS.rock,
     DEFAULT_SOLID_MATERIALS.rubber,
+    DEFAULT_SOLID_MATERIALS.salt,
     DEFAULT_SOLID_MATERIALS.styrofoam,
     DEFAULT_SOLID_MATERIALS.wood,
   ];
@@ -2614,6 +2617,8 @@ export class Physics {
         return "gravel";
       case "wood":
         return "splinter";
+      case "salt":
+        return "saltgrain";
       default:
         return "junk";
     }
