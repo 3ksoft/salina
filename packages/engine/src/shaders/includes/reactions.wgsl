@@ -127,25 +127,38 @@ fn react_oxygen_consumption(
 // °C nadwyżki ponad 100 na całą przemianę) wrząca woda trzyma 100°, a w parę zamienia się z szansą
 // (T − 100) / boil_span: nadwyżka ciepła z otoczenia idzie w parowanie, więc woda w ogniu długo
 // trzyma węzeł przy 100° i paruje stopniowo.
-fn react_evaporation(pt: ptr<function, MpmParticle>, boil_span: f32) {
+// Solanka wrze tak samo, tylko zostaje z niej sypka sól (vaporize).
+fn react_evaporation(pt: ptr<function, MpmParticle>, boil_span: f32, grain: vec2<f32>) {
     if ((*pt).temp < 100.0) { return; }
     if (boil_span <= 0.0) {
-        (*pt).material = GasType_steam;
-        (*pt).solidFraction = 0.0;
+        vaporize(pt, grain);
         (*pt).temp -= 15.0;
         return;
     }
     let chance = ((*pt).temp - 100.0) / boil_span;
     let boil = get_reaction_rand((*pt).pos, (*pt).temp) < chance;
     (*pt).temp = 100.0;
-    if (boil) {
-        (*pt).material = GasType_steam;
-        (*pt).solidFraction = 0.0;
-        // Para zaczyna bez ciśnienia cieczy i bez jej pola afinicznego (jak przy parowaniu z tafli).
-        (*pt).J = 1.0;
-        (*pt).C0 = vec2<f32>(0.0);
-        (*pt).C1 = vec2<f32>(0.0);
+    if (boil) { vaporize(pt, grain); }
+}
+
+// Cząstka paruje (z wierzchu tafli albo wrzeniem): woda w parę, solanka w ziarno sypkiej soli (masa i promień
+// `grain` — x, y — jak z rozpadu XPBD, brine_grain w G2P); woda z solanki znika bez pary, a pozostałe ziarna
+// (mpmBrineGrains − 1) dosypuje Physics ze zdarzenia, które zapisuje G2P. Zaczyna bez ciśnienia cieczy i jej
+// pola afinicznego, ziarno bez odkształcenia F. true — wyszła para.
+fn vaporize(pt: ptr<function, MpmParticle>, grain: vec2<f32>) -> bool {
+    let residue = (*pt).material == MpmType_brine;
+    if (residue) {
+        (*pt).mass = grain.x;
+        (*pt).radius = grain.y;
     }
+    (*pt).material = select(GasType_steam, MpmType_saltgrain, residue);
+    (*pt).solidFraction = 0.0;
+    (*pt).J = 1.0;
+    (*pt).C0 = vec2<f32>(0.0);
+    (*pt).C1 = vec2<f32>(0.0);
+    (*pt).F0 = vec2<f32>(1.0, 0.0);
+    (*pt).F1 = vec2<f32>(0.0, 1.0);
+    return !residue;
 }
 
 fn react_condensation(
@@ -172,7 +185,8 @@ fn react_condensation(
 // `air` — tlen z powietrza dla tej cząstki (mpmAmbientAir × dostęp do powietrza, liczy G2P), dodawany
 // do tlenu z cząstek; `burn_rate` — mpmBurnRate (metan, tlen), `oil_burn_rate` — mpmOilBurnRate,
 // `splinter_burn_rate` — mpmSplinterBurnRate, `methane_steam_max` — mpmMethaneSteamMax, `boil_span` —
-// ciepło parowania wody w °C nadwyżki (mpmBoilHeat / cp; 0 = od razu para).
+// ciepło parowania wody w °C nadwyżki (mpmBoilHeat / cp; 0 = od razu para), `brine_grain` — masa i promień
+// ziarna soli z odparowanej solanki (vaporize).
 // Zwraca masę paliwa, które właśnie spłonęło do końca (metan, olej, trociny), inaczej 0 — G2P zapisuje
 // z tego zdarzenie spalania.
 fn handle_thermodynamics_and_reactions(
@@ -187,6 +201,7 @@ fn handle_thermodynamics_and_reactions(
     splinter_burn_rate: f32,
     methane_steam_max: f32,
     boil_span: f32,
+    brine_grain: vec2<f32>,
     grid_idx: i32
 ) -> f32 {
     let old_material = (*pt).material;
@@ -201,8 +216,8 @@ fn handle_thermodynamics_and_reactions(
         return react_oil_combustion(pt, oxygen, max_neighbor_temp, splinter_burn_rate);
     } else if (old_material == MpmType_oxygen) {
         react_oxygen_consumption(pt, local_oxygen_density, local_methane_density, max_neighbor_temp, burn_rate);
-    } else if (old_material == MpmType_water) {
-        react_evaporation(pt, boil_span);
+    } else if (old_material == MpmType_water || old_material == MpmType_brine) {
+        react_evaporation(pt, boil_span, brine_grain);
     } else if (old_material == GasType_steam) {
         react_condensation(pt, local_steam_density);
     }

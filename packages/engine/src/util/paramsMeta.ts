@@ -215,6 +215,24 @@ const HINTS: Record<string, Hint> = {
     step: 0.01,
     description: "Wet fuel does not burn: oil, splinter and methane with at least this water density around (3×3 kernel, water alone = 1) get no air and stay at ≤ 100°; 0 = off",
   }),
+  mpmDissolveRate: f32("Reactions", {
+    min: 0,
+    max: 1,
+    step: 0.005,
+    description: "Salt dissolving per water–grain neighbour pair: water next to grains turns to brine with probability value · (grains around) · dt per step, a grain next to water vanishes mpmBrineGrains times as often, so each brine particle takes mpmBrineGrains grains; brine does not dissolve more; 0 = off",
+  }),
+  mpmBrineGrains: f32("Reactions", {
+    min: 1,
+    max: 10,
+    step: 0.1,
+    description: "Salt grains in one brine particle (1 water + value salt = 1 brine): evaporating or boiling brine becomes a grain (size from mpmGrainSpacing) and Physics spawns the other value − 1 next to it; its water vanishes without steam",
+  }),
+  mpmGrainSpacing: f32("Reactions", {
+    min: 0.02,
+    max: 0.5,
+    step: 0.005,
+    description: "Spacing of grains made by shader reactions (brine → salt): mass density · value², radius 1.4 · value; Physics sets it from degradeGrainSpacing on every upload",
+  }),
   mpmSmokeFade: f32("Reactions", {
     min: 0,
     max: 2,

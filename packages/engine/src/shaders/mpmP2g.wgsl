@@ -15,6 +15,8 @@ var<workgroup> p2g_methane: array<atomic<u32>, 128>;
 var<workgroup> p2g_co: array<atomic<u32>, 128>;
 var<workgroup> p2g_water: array<atomic<u32>, 128>;
 var<workgroup> p2g_granular: array<atomic<u32>, 128>;
+var<workgroup> p2g_saltgrain: array<atomic<u32>, 128>;
+var<workgroup> p2g_water_n: array<atomic<u32>, 128>;
 var<workgroup> p2g_min_x: atomic<u32>;
 var<workgroup> p2g_max_x: atomic<u32>;
 var<workgroup> p2g_min_y: atomic<u32>;
@@ -58,6 +60,8 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
         atomicStore(&p2g_co[node], 0u);
         atomicStore(&p2g_water[node], 0u);
         atomicStore(&p2g_granular[node], 0u);
+        atomicStore(&p2g_saltgrain[node], 0u);
+        atomicStore(&p2g_water_n[node], 0u);
     }
     workgroupBarrier();
 
@@ -237,6 +241,9 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
                     atomicAddF32Workgroup(&p2g_co[local_node], m);
                 } else if (pt.material == MpmType_water) {
                     atomicAddF32Workgroup(&p2g_water[local_node], m);
+                    atomicAddF32Workgroup(&p2g_water_n[local_node], weight);
+                } else if (pt.material == MpmType_saltgrain) {
+                    atomicAddF32Workgroup(&p2g_saltgrain[local_node], weight);
                 }
             } else {
                 if (mat.phase == MaterialPhase_gas) {
@@ -263,6 +270,10 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
                 } else if (pt.material == MpmType_water) {
                     // Mokre paliwo nie płonie — G2P, mpmQuenchWater.
                     atomicAddF32(&mpm_grid[grid_idx].water, m);
+                    atomicAddF32(&mpm_grid[grid_idx].water_n, weight);
+                } else if (pt.material == MpmType_saltgrain) {
+                    // Woda przy soli rozpuszcza ją — G2P, mpmDissolveRate (pary sąsiadów: wagi, nie masy).
+                    atomicAddF32(&mpm_grid[grid_idx].saltgrain, weight);
                 }
             }
         }
@@ -297,6 +308,8 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
             atomicAddF32(&mpm_grid[grid_idx].co, bitcast<f32>(atomicLoad(&p2g_co[local_node])));
             atomicAddF32(&mpm_grid[grid_idx].water, bitcast<f32>(atomicLoad(&p2g_water[local_node])));
             atomicAddF32(&mpm_grid[grid_idx].granular, bitcast<f32>(atomicLoad(&p2g_granular[local_node])));
+            atomicAddF32(&mpm_grid[grid_idx].saltgrain, bitcast<f32>(atomicLoad(&p2g_saltgrain[local_node])));
+            atomicAddF32(&mpm_grid[grid_idx].water_n, bitcast<f32>(atomicLoad(&p2g_water_n[local_node])));
         }
     }
 }

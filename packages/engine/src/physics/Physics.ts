@@ -967,6 +967,13 @@ export class Physics {
       this.simulationDirty = true;
     }
 
+    // Ziarna z przemian w shaderze (solanka → sól) mają rozmiar jak z rozpadu XPBD (mpmGrainSpacing).
+    const grain = this.degradeGrainSpacing > 0 ? this.degradeGrainSpacing : this.mpmCellSize / 3;
+    if (this.simulation.params.mpmGrainSpacing !== grain) {
+      this.simulation.params.mpmGrainSpacing = grain;
+      this.simulationDirty = true;
+    }
+
     if (this.simulationDirty) {
       S.serializeSimulation(this.simulation, this.simulationDataView, 0);
       dev.queue.writeBuffer(this.buffers.simulationBuffer, 0, this.simulationCpuBuffer);
@@ -1301,9 +1308,10 @@ export class Physics {
       }
     }
 
-    // Spalania z tego kroku — jak zerwane więzy.
+    // Spalania z tego kroku — jak zerwane więzy. Ten sam pierścień niesie odparowaną solankę: kiedy z cząstki
+    // solanki zostaje więcej niż jedno ziarno (mpmBrineGrains), czytamy go też bez combustionEvents.
     let burnReadback: AudioReadbackSlot | undefined;
-    if (this.combustionEvents && !isPaused) {
+    if ((this.combustionEvents || this.simulation.params.mpmBrineGrains > 1) && !isPaused) {
       burnReadback = this.burnReadbackSlots.find((slot) => !slot.pending);
       if (burnReadback) {
         burnReadback.pending = true;
@@ -1440,17 +1448,41 @@ export class Physics {
   }
 
   /** Zdarzenia z kopii pierścienia spalań; nadmiar ponad pojemność dolicza do combustionOverflow. */
+  /** Zdarzenia z pierścienia spalań; odparowana solanka (materiał brine) nie jest spalaniem — z niej dosypuje
+   * ziarna (brineGrains) i jej nie zwraca. */
   private ingestBurns(raw: ArrayBuffer): CombustionEvent[] {
     const snap = S.deserializeMpmBurns(new DataView(raw), 0);
     const total = snap.cursor >>> 0;
     const count = Math.min(total, snap.events.length);
     this.combustionOverflow += total - count;
     const out: CombustionEvent[] = [];
+    const brine: [number, number][] = [];
     for (let k = 0; k < count; k++) {
       const e = snap.events[k]!;
-      out.push({ pos: [e.x, e.y], mass: e.mass, material: MPM_TYPE_BY_ID[e.material] ?? "methane" });
+      const material = MPM_TYPE_BY_ID[e.material] ?? "methane";
+      if (material === "brine") brine.push([e.x, e.y]);
+      else out.push({ pos: [e.x, e.y], mass: e.mass, material });
     }
+    if (brine.length > 0) this.brineGrains(brine);
     return out;
+  }
+
+  /** Reszta soli z odparowanej solanki: w każdym punkcie mpmBrineGrains − 1 ziaren (ułamek — losowo), tuż obok
+   * (do pół odstępu ziaren), masa i promień jak przy rozpadzie (mpmGrainSpacing). Pierwsze ziarno zrobił już
+   * shader z samej cząstki solanki. */
+  private brineGrains(at: readonly [number, number][]) {
+    const sp = this.simulation.params.mpmGrainSpacing;
+    const extra = this.simulation.params.mpmBrineGrains - 1;
+    const mass = this.mpmDensity("saltgrain") * sp * sp;
+    const out: S.MpmParticle[] = [];
+    for (const [x, y] of at) {
+      const n = Math.floor(extra + Math.random());
+      for (let k = 0; k < n; k++) {
+        const pos: [number, number] = [x + (Math.random() - 0.5) * sp, y + (Math.random() - 0.5) * sp];
+        out.push({ kind: "mpm_particle", material: "saltgrain", pos, vel: [0, 0], C0: [0, 0], C1: [0, 0], F0: [1, 0], F1: [0, 1], mass, radius: 1.4 * sp, temp: 20, J: 1, solidFraction: 1, idle: 0 });
+      }
+    }
+    if (out.length > 0 && this.mpmParticleCount + out.length <= S.ENGINE.MPM_MAX_PARTICLES) this.spawnMpm(out);
   }
 
   private async readBurns(slot: AudioReadbackSlot, epoch: number) {
@@ -1460,7 +1492,8 @@ export class Physics {
       slot.buffer.unmap();
       // Reset w międzyczasie: zdarzenia ze starego świata.
       if (epoch !== this.burnEpoch) return;
-      this.burnQueue.push(...this.ingestBurns(copy));
+      const burns = this.ingestBurns(copy);
+      if (this.combustionEvents) this.burnQueue.push(...burns);
     } catch {
       // Urządzenie zniknęło albo bufor zniszczony przy resecie — nic do zrobienia.
     } finally {

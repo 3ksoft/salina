@@ -197,6 +197,8 @@ struct MpmGridNode {
 	co: atomic<u32>,
 	water: atomic<u32>,
 	granular: atomic<u32>,
+	saltgrain: atomic<u32>,
+	water_n: atomic<u32>,
 	temp_max: atomic<u32>,
 };
 
@@ -686,6 +688,9 @@ struct SimulationParams {
 	mpmEvaporationRate: f32,
 	mpmEvaporationTemp: f32,
 	mpmEvaporationThin: f32,
+	mpmDissolveRate: f32,
+	mpmBrineGrains: f32,
+	mpmGrainSpacing: f32,
 	mpmSeepageRate: f32,
 	mpmSeepageTop: f32,
 	mpmFluidDiffusion: f32,

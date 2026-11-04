@@ -16,5 +16,7 @@ fn mpmClearGrid (@builtin(global_invocation_id) id: vec3<u32>) {
     atomicStore(&mpm_grid[idx].co, 0u);
     atomicStore(&mpm_grid[idx].water, 0u);
     atomicStore(&mpm_grid[idx].granular, 0u);
+    atomicStore(&mpm_grid[idx].saltgrain, 0u);
+    atomicStore(&mpm_grid[idx].water_n, 0u);
     atomicStore(&mpm_grid[idx].temp_max, 0u);
 }

@@ -30,6 +30,10 @@ export const $ = scope({
     // Masa sypkiego MPM w węźle (część `mass`) — reakcję na bryłę dzieli się na płyn i sypkie
     // (Physics.setGroupMpmCoupling).
     granular: "au32",
+    // Ziarna sypkiej soli i cząstki wody przy węźle — suma wag P2G (liczba, nie masa): rozpuszczanie
+    // (mpmDissolveRate) liczy pary sąsiadów woda–ziarno.
+    saltgrain: "au32",
+    water_n: "au32",
     // Temperatura najgorętszej cząstki przy węźle (f32 przez bitcast, atomicMax — dodatnie f32
     // rosną jak u32). Pisze ją P2G tylko od gorących cząstek i tylko do najbliższego węzła; reakcje
     // zapalają od niej sąsiadów. Średnia `temp` rozmywała jedną gorącą cząstkę wśród zimnych
@@ -452,6 +456,21 @@ export const $ = scope({
     // upakowanie to masa MPM wokół cząstki względem pełnej wody (1 w głębi, mniej w rzadkiej
     // warstwie). 0 = jak gruba tafla.
     mpmEvaporationThin: "f32",
+    // Rozpuszczanie soli, na parę sąsiadów woda–ziarno (wagi jądra MPM, 1/s): cząstka wody przy ziarnach
+    // z prawdopodobieństwem mpmDissolveRate · (ziarna wokół) · dt na krok staje się solanką, a ziarno przy
+    // wodzie znika z prawdopodobieństwem mpmBrineGrains razy większym na każdą cząstkę wody wokół — pary
+    // liczą się z obu stron tak samo, więc na cząstkę solanki znika średnio mpmBrineGrains ziaren. Solanka
+    // soli już nie rozpuszcza (nasycona), więc osiada przy kupce i ją osłania. 0 = wyłączone.
+    mpmDissolveRate: "f32",
+    // Ile ziaren sypkiej soli jest w cząstce solanki (1 woda + k soli = 1 solanka; ułamek — średnio).
+    // Odparowana cząstka solanki (z wierzchu tafli jak woda albo wrzeniem) zostaje ziarnem (masa i promień
+    // z mpmGrainSpacing), a pozostałe k − 1 ziaren dosypuje Physics obok (zdarzenie w Spatials.burns
+    // z materiałem brine); woda z niej znika bez pary.
+    mpmBrineGrains: "f32",
+    // Odstęp ziaren sypkiego, które powstają w shaderze (solanka → sól): masa gęstość × odstęp², promień
+    // 1.4 × odstęp, jak przy rozpadzie XPBD. Ustawia go Physics z degradeGrainSpacing przy każdym uploadzie
+    // — nie ustawiać ręcznie.
+    mpmGrainSpacing: "f32",
     // Wsiąkanie w grunt: cząstka wody poniżej mpmSeepageTop (y) z prawdopodobieństwem
     // mpmSeepageRate · (mpmSeepageTop − y) · dt na krok znika — im głębiej, tym szybciej (woda nie
     // zbiera się w jeziora w głębi jaskiń, skąd nie ma jak wyparować). 0 = wyłączone.
@@ -676,7 +695,9 @@ export const $ = scope({
   },
 
   // Paliwo MPM, które spłonęło do końca (cząstka zmieniła się w produkt spalania): pozycja, masa
-  // i materiał paliwa (metan — wybuch, olej — pożar). Tylko pola f32/u32, żeby autoSort nie przestawił.
+  // i materiał paliwa (metan — wybuch, olej — pożar). Ten sam pierścień niesie odparowaną solankę
+  // (materiał brine, masa ziarna) — z nich Physics dosypuje ziarna (mpmBrineGrains), do gry nie trafiają.
+  // Tylko pola f32/u32, żeby autoSort nie przestawił.
   MpmBurn: {
     x: "f32",
     y: "f32",
@@ -899,6 +920,9 @@ export const SimulationParamsDefaults = {
   mpmEvaporationRate: 0.003,
   mpmEvaporationTemp: 70,
   mpmEvaporationThin: 4,
+  mpmDissolveRate: 0.05,
+  mpmBrineGrains: 1,
+  mpmGrainSpacing: 0.085,
   mpmSeepageRate: 0,
   mpmSeepageTop: 0,
   mpmFluidDiffusion: 0,

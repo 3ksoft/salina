@@ -3583,6 +3583,85 @@ export const ALL_TESTS: UnitTest[] = [
     assert(![...groups(left), ...groups(right)].includes(fresh.collisionGroupId), `nowa bryła w grupie kawałka: ${fresh.collisionGroupId}`);
   }),
 
+  test("5.58 solanka: 1 woda + k ziaren = 1 solanka (pary sąsiadów), odparowana z tafli i wrzeniem oddaje k ziaren pełnej wielkości", async (p) => {
+    // Bez grawitacji: szachownica ziaren sypkiej soli i wody (każda cząstka ma sąsiadów drugiego rodzaju). Parowanie
+    // wyłączone — liczy się samo rozpuszczanie: na każdą cząstkę wody, która stała się solanką, znika średnio k ziaren
+    // (na krótko, zanim którychś ubędzie). Osobna kupka soli daleko od wody zostaje. Odparowana solanka: ziarno
+    // z samej cząstki i k − 1 dosypane przez Physics (pierścień spalań), rozmiar jak z rozpadu XPBD
+    // (degradeGrainSpacing → mpmGrainSpacing) — tu taki sam jak kratka sceny.
+    const sp = 0.1;
+    const k = 3;
+    const prev = p.degradeGrainSpacing;
+    p.degradeGrainSpacing = sp;
+    try {
+      type Liquid = "saltgrain" | "water" | "brine";
+      const rho = (m: Liquid) => S.DEFAULT_FLUID_MATERIALS[m].density;
+      const block = (x0: number, x1: number, y1: number, pick: (i: number, j: number) => Liquid, temp = 20) => {
+        const out: S.MpmParticle[] = [];
+        for (let i = 0; x0 + i * sp <= x1 + 1e-6; i++) {
+          for (let j = 0; j * sp <= y1 + 1e-6; j++) {
+            const material = pick(i, j);
+            out.push(mkMpmParticle([x0 + i * sp, j * sp], { material, mass: rho(material) * sp * sp, radius: sp / 2, temp }));
+          }
+        }
+        return out;
+      };
+      const scene = (o: { dissolve: number; evaporation: number }) => {
+        p.reset();
+        setParams(p, { damping: 1, worldBounds: [-10, -10, 10, 10], substeps: 4 });
+        Object.assign(p.simulation.params, { enableReactions: 1, mpmDissolveRate: o.dissolve, mpmBrineGrains: k, mpmEvaporationRate: o.evaporation, mpmEvaporationThin: 0, mpmBoilHeat: 0, mpmIsolatedLifetime: 0 });
+        p.markSimulationDirty();
+      };
+      const live = (rb: S.MpmParticle[]) => rb.filter((q) => q.mass > 0);
+      const count = (rb: S.MpmParticle[], m: S.MpmType) => live(rb).filter((q) => q.material === m).length;
+      const grainMass = rho("saltgrain") * sp * sp;
+
+      scene({ dissolve: 0.05, evaporation: 0 });
+      const mixed = block(-3, 3, 1, (i, j) => ((i + j) % 2 === 0 ? "saltgrain" : "water"));
+      const dry = block(-6, -5, 0.5, () => "saltgrain");
+      p.spawnMpm([...mixed, ...dry]);
+      stepN(p, 100);
+      let rb = await p.readMpmParticlesBack();
+      assertFinite(rb, "5.58");
+      const brineMade = rb.slice(0, mixed.length).filter((q, n) => mixed[n]!.material === "water" && q.mass > 0 && q.material === "brine").length;
+      const grainsGone = rb.slice(0, mixed.length).filter((q, n) => mixed[n]!.material === "saltgrain" && q.mass <= 0).length;
+      assert(brineMade >= 30, `solanki z wody: ${brineMade} (ziaren ubyło ${grainsGone})`);
+      assert(count(rb, "steam") === 0, "para bez parowania");
+      const ratio = grainsGone / brineMade;
+      assert(ratio > 0.6 * k && ratio < 1.4 * k, `ziaren na cząstkę solanki ${ratio.toFixed(2)} (${grainsGone} / ${brineMade}), oczekiwane ${k}`);
+      assert(rb.slice(mixed.length).every((q) => q.mass > 0 && q.material === "saltgrain"), "sucha sól się rozpuściła");
+
+      // Cienka warstwa solanki paruje z wierzchu: każda odparowana cząstka oddaje k ziaren pełnej wielkości, bez pary.
+      scene({ dissolve: 0, evaporation: 3 });
+      const brine = block(-2, 2, 0.1, () => "brine");
+      p.spawnMpm(brine);
+      stepN(p, 60);
+      await p.readCombustionEvents();
+      rb = await p.readMpmParticlesBack();
+      let gone = brine.length - count(rb, "brine");
+      let salt = count(rb, "saltgrain");
+      assert(gone >= 30, `odparowało ${gone} z ${brine.length}`);
+      assert(count(rb, "steam") + count(rb, "water") === 0, "solanka nie paruje w parę");
+      assert(Math.abs(salt - k * gone) <= 0.1 * k * gone, `ziaren z odparowanej solanki ${salt}, oczekiwane ${k} × ${gone}`);
+      const grains = live(rb).filter((q) => q.material === "saltgrain");
+      assert(grains.every((q) => Math.abs(q.mass - grainMass) < 1e-6 && Math.abs(q.radius - 1.4 * sp) < 1e-6), `ziarno z solanki: masa ${grains[0]?.mass} (ma ${grainMass}), promień ${grains[0]?.radius}`);
+
+      // Wrząca solanka bez ciepła parowania: od razu cała w sól.
+      scene({ dissolve: 0, evaporation: 0 });
+      const hot = block(-1, 1, 0.5, () => "brine", 130);
+      p.spawnMpm(hot);
+      stepN(p, 4);
+      await p.readCombustionEvents();
+      rb = await p.readMpmParticlesBack();
+      gone = hot.length - count(rb, "brine");
+      salt = count(rb, "saltgrain");
+      assert(gone === hot.length, `wrząca solanka została: ${count(rb, "brine")}`);
+      assert(Math.abs(salt - k * gone) <= 0.1 * k * gone, `ziaren z wrzenia ${salt}, oczekiwane ${k} × ${gone}`);
+    } finally {
+      p.degradeGrainSpacing = prev;
+    }
+  }),
+
   test("5.55 rozpad XPBD z degradeGrainSpacing: cząstka siatki → kratka ziaren na jej polu, masa i promień z odstępu", async (p) => {
     // Cząstka soli z siatki co 0.25 (masa = gęstość × 0.25²) przy odstępie 0.085 → 3×3 ziarna saltgrain co 0.085
     // wokół niej (±12.5% odstępu rozrzutu), każde z masą gęstość saltgrain × 0.085² i promieniem 1.4 × 0.085.
