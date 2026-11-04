@@ -1447,9 +1447,8 @@ export class Physics {
     return out;
   }
 
-  /** Zdarzenia z kopii pierścienia spalań; nadmiar ponad pojemność dolicza do combustionOverflow. */
-  /** Zdarzenia z pierścienia spalań; odparowana solanka (materiał brine) nie jest spalaniem — z niej dosypuje
-   * ziarna (brineGrains) i jej nie zwraca. */
+  /** Zdarzenia z kopii pierścienia spalań; nadmiar ponad pojemność dolicza do combustionOverflow. Odparowana solanka
+   * (materiał brine) nie jest spalaniem — z niej dosypuje ziarna (brineGrains) i jej nie zwraca. */
   private ingestBurns(raw: ArrayBuffer): CombustionEvent[] {
     const snap = S.deserializeMpmBurns(new DataView(raw), 0);
     const total = snap.cursor >>> 0;
