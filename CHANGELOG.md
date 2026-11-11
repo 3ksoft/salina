@@ -50,6 +50,17 @@ Nowe (bez zmian dla gier, które ich nie włączą):
   fizyczne: zużyte powietrze −32, metan 132, CO 9, temperatura 1. Warstwa metanu rozpływa się pod stropem, a zużyte
   powietrze spływa po spągu. Metan (kanał 1) domyślnie unosi się (`drift[1]` −0.06). `patchAirGas` zapisuje
   prostokąt stężeń, na przykład przy wybuchu. Testy 12.10–12.11.
+- Sprzężenie MPM z polem powietrza (gdy `Physics.air.enabled`):
+  - Ogień bierze tlen z pola. Powietrze z otoczenia (`mpmAmbientAir`) i tempo spalania oleju i trocin maleją liniowo
+    do zera przy zużytym powietrzu `air.chokeAt` w węźle paliwa. Wierzch plamy w zamkniętym węźle oddycha powietrzem
+    sąsiada.
+  - Spalone paliwo i rozwiany dym (`mpmSmokeFade`) trafiają do pola: `air.burnGas` i `air.smokeGas`, stężenie na
+    kanał na jednostkę masy.
+  - Gaz MPM (dym, para, metan) dochodzi do prędkości powietrza z oporem `air.gasDrag`, więc leci z przeciągiem.
+  - `MpmGridNode` ma trwałe pola `air_*`. Z polem powietrza siatkę MPM czyści shader `mpmClearGrid` zamiast
+    memsetu, bez pola wszystko zostaje po staremu. Parametry `mpmAirField`, `mpmAirChoke` i `mpmAirDrag` ustawia
+    Physics z `air`.
+  - Testy 12.12–12.14.
 
 ## 0.2.0 — 2026-10-27
 

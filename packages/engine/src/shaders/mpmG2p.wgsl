@@ -657,12 +657,19 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
 
+    // Pole powietrza (mpmAirField): węzeł najbliższy cząstce — tam G2P oddaje spalone paliwo i rozwiany dym.
+    let air_field = simulation.params.mpmAirField != 0u;
+    let center_grid_idx = (base_y + 1) * gridRes + (base_x + 1);
+
     // Dym (co) rozwiewa się (mpmSmokeFade): znika z prawdopodobieństwem fade · dt — pożar nie zapycha
-    // budżetu MPM ani jaskiń.
+    // budżetu MPM ani jaskiń. Z polem powietrza jego masa przechodzi do pola (air_smoke).
     if (simulation.params.mpmSmokeFade > 0.0 && pt.material == MpmType_co) {
         let seed = bitcast<u32>(pt.pos.x) ^ (bitcast<u32>(pt.pos.y) * 7u) ^ (bitcast<u32>(pt.vel.x) * 13u) ^ (bitcast<u32>(pt.vel.y) * 19u) ^ (p * 3266489917u);
         let r = f32(hash(seed) >> 8u) / 16777216.0;
         if (r < simulation.params.mpmSmokeFade * state.dt) {
+            if (air_field) {
+                atomicAdd(&mpm_grid[center_grid_idx].air_smoke, u32(round(pt.mass * MPM_GRID_FP_SCALE)));
+            }
             pt.mass = 0.0;
             pt.vel = vec2<f32>(0.0);
             pt.J = 1.0;
@@ -701,7 +708,15 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
             }
             air *= simulation.params.mpmAmbientAir;
         }
-        let center_grid_idx = (base_y + 1) * gridRes + (base_x + 1);
+        // Tlen z pola powietrza (mpmAirField): powietrze z otoczenia maleje liniowo do zera przy zużyciu
+        // mpmAirChoke, olej i trociny płoną wolniej w tej samej proporcji (ich spalanie nie zależy od ilości tlenu,
+        // tylko od jego obecności). Poza polem (air_stale = 0) świeże.
+        var breath = 1.0;
+        if (air_field) {
+            let stale = bitcast<f32>(atomicLoad(&mpm_grid[center_grid_idx].air_stale)) - 1.0;
+            if (stale >= 0.0) { breath = clamp(1.0 - stale / max(simulation.params.mpmAirChoke, 1e-3), 0.0, 1.0); }
+            air *= breath;
+        }
         let burnt = handle_thermodynamics_and_reactions(
             &pt,
             select(local_oxygen_density, 0.0, wet),
@@ -710,8 +725,8 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
             max_neighbor_temp,
             air,
             simulation.params.mpmBurnRate,
-            simulation.params.mpmOilBurnRate,
-            simulation.params.mpmSplinterBurnRate,
+            simulation.params.mpmOilBurnRate * breath,
+            simulation.params.mpmSplinterBurnRate * breath,
             simulation.params.mpmMethaneSteamMax,
             // Ciepło parowania w °C nadwyżki ponad 100 na całą przemianę (L / cp) — wrze woda i solanka.
             simulation.params.mpmBoilHeat / max(mat.specificHeat, 1e-3),
@@ -720,6 +735,9 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         );
         // Zdarzenie spalania dla gry (Physics.combustionEvents): nadmiar ponad pojemność przepada,
         // kursor liczy dalej.
+        if (burnt > 0.0 && air_field) {
+            atomicAdd(&mpm_grid[center_grid_idx].air_burn, u32(round(burnt * MPM_GRID_FP_SCALE)));
+        }
         if (burnt > 0.0) {
             let slot = atomicAdd(&spatials.burns.cursor, 1u);
             if (slot < MPM_BURNS_EVENTS_LEN) {

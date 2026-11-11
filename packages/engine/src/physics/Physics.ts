@@ -638,6 +638,16 @@ export class Physics {
     /** Stygnięcie do otoczenia (1/s): za każdą ściankę ze skałą i wszędzie. */
     wallCooling: 0.05,
     airCooling: 0.01,
+    /** Sprzężenie z MPM. Ogień bierze tlen z pola: powietrze z otoczenia (mpmAmbientAir) i tempo oleju i trocin maleją
+     * liniowo do zera przy zużytym powietrzu chokeAt w węźle paliwa (ognisko w ślepym chodniku dusi się, w ciągu
+     * płonie). */
+    chokeAt: 0.25,
+    /** Gaz MPM (dym, para, metan) dochodzi do prędkości powietrza z oporem gasDrag (1/s) — leci z przeciągiem. */
+    gasDrag: 2,
+    /** Spalone paliwo MPM i rozwiany dym (mpmSmokeFade) do pola: stężenie na kanał na jednostkę masy na pole węzła
+     * (dx²). Spalanie zużywa tlen (kanał 0), dym to już spaliny. */
+    burnGas: [1, 0, 0, 0] as [number, number, number, number],
+    smokeGas: [0, 0, 0, 0] as [number, number, number, number],
   };
   private device!: GPUDevice;
 
@@ -1165,6 +1175,16 @@ export class Physics {
       this.simulationDirty = true;
     }
 
+    // Sprzężenie MPM z polem powietrza (mpmAir*) idzie z Physics.air.
+    const p = this.simulation.params;
+    const airField = this.air.enabled ? 1 : 0;
+    if (p.mpmAirField !== airField || p.mpmAirChoke !== this.air.chokeAt || p.mpmAirDrag !== this.air.gasDrag) {
+      p.mpmAirField = airField;
+      p.mpmAirChoke = this.air.chokeAt;
+      p.mpmAirDrag = this.air.gasDrag;
+      this.simulationDirty = true;
+    }
+
     if (this.simulationDirty) {
       S.serializeSimulation(this.simulation, this.simulationDataView, 0);
       dev.queue.writeBuffer(this.buffers.simulationBuffer, 0, this.simulationCpuBuffer);
@@ -1269,12 +1289,18 @@ export class Physics {
         // Lista niepustych komórek służy tylko diagnostyce (readMpmActiveCells) — żaden przebieg
         // jej nie czyta, a jedna grupa robocza skanująca całą siatkę kosztowała ~0.5 ms na substep.
         if (this.collectSpatialStats) this.runCompute(enc, "compactMpmActiveCells");
-        // Tylko używana część gridu (rozdzielczość z mpmCellSize, bufor ma pojemność 512²).
-        enc.clearBuffer(
-          this.buffers.mpmGridBuffer,
-          0,
-          S.SIZEOF_MpmGridNode * this.mpmGridRes * this.mpmGridRes,
-        );
+        // Tylko używana część gridu (rozdzielczość z mpmCellSize, bufor ma pojemność 512²). Z polem powietrza
+        // shader, który zostawia trwałe pola węzła (air_*: prędkość i zużycie powietrza z airGas, liczniki
+        // spalania dla airPrepare) — memset by je kasował.
+        if (this.air.enabled) {
+          this.runCompute(enc, "mpmClearGrid");
+        } else {
+          enc.clearBuffer(
+            this.buffers.mpmGridBuffer,
+            0,
+            S.SIZEOF_MpmGridNode * this.mpmGridRes * this.mpmGridRes,
+          );
+        }
 
 
         this.runCompute(enc, "mpmP2g");
@@ -2013,6 +2039,8 @@ export class Physics {
     enc.clearBuffer(this.buffers.airPortsBuffer);
     enc.clearBuffer(this.buffers.airGasBuffer);
     enc.clearBuffer(this.buffers.airGasTmpBuffer);
+    // Pole powietrza w węzłach MPM (air_*): reszta węzła i tak czyści się co podkrok.
+    enc.clearBuffer(this.buffers.mpmGridBuffer);
     this.device.queue.submit([enc.finish()]);
   }
 
@@ -2130,6 +2158,8 @@ export class Physics {
           heatCap: a.heatCap,
           wallCooling: a.wallCooling,
           airCooling: a.airCooling,
+          burnGas: [...a.burnGas],
+          smokeGas: [...a.smokeGas],
           sourceCount: this.airSources.length,
           sources: sources as S.AirPass["sources"],
         },

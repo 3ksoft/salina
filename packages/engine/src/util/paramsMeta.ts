@@ -42,7 +42,8 @@ const u32 = (category: string, extra: Partial<Hint> = {}): Hint => ({
 const bool = (category: string): Hint => ({ category, type: "u32", editor: "bool" });
 
 // Pola wewnętrzne / plumbing — nie pokazujemy ich w panelu strojenia.
-const HIDDEN = new Set(["worldBounds", "isPaused", "phase", "maxParticleRadius"]);
+// mpmAir* ustawia Physics z Physics.air przy każdym uploadzie (sprzężenie z polem powietrza).
+const HIDDEN = new Set(["worldBounds", "isPaused", "phase", "maxParticleRadius", "mpmAirField", "mpmAirChoke", "mpmAirDrag"]);
 
 // Overlay UI-hintów. Klucz == nazwa pola w SimulationParams.
 const HINTS: Record<string, Hint> = {

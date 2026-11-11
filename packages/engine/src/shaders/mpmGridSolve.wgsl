@@ -79,6 +79,12 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     // Opór gazu wobec każdej z faz ciężkich osobno.
     if (m_fluid > 1e-6 && m_gas > 1e-6) { dragAgainstGas(&v_fluid, &v_gas, m_fluid, m_gas, state.dt); }
     if (m_grain > 1e-6 && m_gas > 1e-6) { dragAgainstGas(&v_grain, &v_gas, m_grain, m_gas, state.dt); }
+    // Przeciąg (mpmAirField): gaz w otwartym węźle pola powietrza dochodzi do prędkości powietrza z oporem
+    // mpmAirDrag — dym i para lecą z wentylacją. Niebo i węzły poza polem (air_k = 0) bez oporu.
+    if (simulation.params.mpmAirField != 0u && m_gas > 1e-6 && bitcast<f32>(atomicLoad(&mpm_grid[idx].air_k)) > 0.0) {
+        let v_air = vec2<f32>(bitcast<f32>(atomicLoad(&mpm_grid[idx].air_velX)), bitcast<f32>(atomicLoad(&mpm_grid[idx].air_velY)));
+        v_gas = v_air + (v_gas - v_air) * exp(-simulation.params.mpmAirDrag * state.dt);
+    }
 
     let cx = idx % gridRes;
     let cy = idx / gridRes;

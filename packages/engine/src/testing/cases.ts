@@ -5025,4 +5025,123 @@ export const ALL_TESTS: UnitTest[] = [
     assert(layered.roof > 3 * plain.roof, `pod stropem po drugiej stronie więcej z wyporem: ${layered.roof.toFixed(4)} przy ${plain.roof.toFixed(4)} bez`);
     assert(layered.roof > 2 * layered.floor, `pod stropem, nie przy spągu: ${layered.roof.toFixed(4)} / ${layered.floor.toFixed(4)}`);
   }),
+
+  test("12.12 powietrze: ogień bierze tlen z pola — olej zużywa powietrze w komorze, w zużytym (chokeAt) się dusi", async (p) => {
+    // Plama gorącego oleju jak w 2.26 w zamkniętej komorze pola powietrza, które startuje z zużyciem `stale`.
+    const scene = (stale: number) => {
+      p.reset();
+      setParams(p, { damping: 1, worldBounds: [-10, -10, 10, 10], substeps: 4 });
+      p.simulation.params.enableReactions = 1;
+      p.simulation.params.mpmAmbientAir = 1;
+      p.simulation.params.mpmOilBurnRate = 10;
+      p.simulation.params.mpmSmotherDensity = 0;
+      p.simulation.params.mpmSmokeFade = 0;
+      p.markSimulationDirty();
+      p.air.enabled = true;
+      p.air.iterations = 8;
+      setAirScene(p, (x, y) => (inBox(x, y, -3, 3, -1, 2) ? AIR_OPEN : 0));
+      const g = p.airGrid;
+      const gas = new Float32Array(g.w * g.h * 4);
+      for (let k = 0; k < g.w * g.h; k++) gas[k * 4] = stale;
+      p.patchAirGas(g.x0, g.y0, g.w, g.h, gas);
+      const sp = 0.1;
+      const parts: S.MpmParticle[] = [];
+      for (let x = -1; x <= 1 + 1e-6; x += sp) {
+        for (let y = 0; y <= 0.5 + 1e-6; y += sp) parts.push(mkMpmParticle([x, y], { material: "oil", mass: 0.9 * sp * sp, radius: sp / 2, temp: 300 }));
+      }
+      p.spawnMpm(parts);
+      return parts.length;
+    };
+    const burnt = async (n: number) => {
+      const rb = await p.readMpmParticlesBack();
+      assertFinite(rb, "12.12");
+      return rb.slice(0, n).filter((q) => q.material !== "oil").length;
+    };
+    let n = scene(0);
+    stepN(p, 60);
+    const fresh = await burnt(n);
+    const air = await p.readAirField({ flow: false });
+    let used = 0;
+    for (let x = -3; x <= 3 + 1e-6; x += air.grid.dx) for (let y = -1; y <= 2 + 1e-6; y += air.grid.dx) used += air.sample(x, y);
+    n = scene(0.5 * p.air.chokeAt);
+    stepN(p, 60);
+    const half = await burnt(n);
+    n = scene(1.2 * p.air.chokeAt);
+    stepN(p, 60);
+    const choked = await burnt(n);
+    assert(fresh >= 10, `w świeżym powietrzu olej płonie: ${fresh}`);
+    assert(used > 0.05 * fresh, `spalanie zużywa powietrze w komorze (burnGas): ${used.toFixed(3)} w węzłach przy ${fresh} spalonych`);
+    assert(half < 0.8 * fresh && half > 0.2 * fresh, `w powietrzu zużytym do połowy chokeAt płonie wolniej: ${half} przy ${fresh}`);
+    assert(choked <= 0.1 * fresh, `w zużytym powietrzu (ponad chokeAt) się dusi: ${choked} przy ${fresh}`);
+  }),
+
+  test("12.13 powietrze: gaz MPM leci z przeciągiem (air.gasDrag), bez pola stoi", async (p) => {
+    const drift = async (drag: number) => {
+      p.reset();
+      airLoopSetup(p);
+      p.setAirPort(1, { fixed: true, pressure: 40 });
+      p.air.gasDrag = drag;
+      p.simulation.params.mpmSmokeFade = 0;
+      p.markSimulationDirty();
+      setAirScene(p, airLoop);
+      stepN(p, 8);
+      p.air.iterations = 24;
+      const sp = 0.1;
+      const parts: S.MpmParticle[] = [];
+      for (let x = -3.2; x <= -2.8 + 1e-6; x += sp) {
+        for (let y = -5.7; y <= -5.3 + 1e-6; y += sp) parts.push(mkMpmParticle([x, y], { material: "co", mass: 0.97 * sp * sp, radius: sp / 2 }));
+      }
+      p.spawnMpm(parts);
+      stepN(p, 60);
+      const rb = await p.readMpmParticlesBack();
+      assertFinite(rb, "12.13");
+      const live = rb.slice(0, parts.length).filter((q) => q.mass > 0);
+      return live.reduce((sum, q) => sum + q.pos[0], 0) / live.length + 3;
+    };
+    const air = await (async () => {
+      p.reset();
+      airLoopSetup(p);
+      p.setAirPort(1, { fixed: true, pressure: 40 });
+      setAirScene(p, airLoop);
+      stepN(p, 8);
+      return p.readAirField();
+    })();
+    const v = air.velocity(...air.node(-3, -5.5))[0];
+    const still = await drift(0);
+    const carried = await drift(2);
+    assert(v > 0.3, `chodnikiem wieje w prawo: ${v.toFixed(3)} wu/s`);
+    assert(Math.abs(still) < 0.15, `bez oporu powietrza dym stoi: ${still.toFixed(3)} wu`);
+    assert(carried > 0.4 * v * 0.96, `z oporem leci z wiatrem: ${carried.toFixed(3)} wu w 0.96 s przy ${v.toFixed(3)} wu/s`);
+  }),
+
+  test("12.14 powietrze: rozwiany dym MPM (mpmSmokeFade) przechodzi do pola (air.smokeGas)", async (p) => {
+    const fade = async (smokeGas: number) => {
+      p.reset();
+      setParams(p, { damping: 1, worldBounds: [-10, -10, 10, 10], substeps: 4 });
+      p.simulation.params.mpmSmokeFade = 3;
+      p.markSimulationDirty();
+      p.air.enabled = true;
+      p.air.iterations = 8;
+      p.air.gasDrag = 0;
+      p.air.smokeGas = [smokeGas, 0, 0, 0];
+      setAirScene(p, (x, y) => (inBox(x, y, -3, 3, -1, 1) ? AIR_OPEN : 0));
+      const sp = 0.1;
+      const parts: S.MpmParticle[] = [];
+      for (let x = -0.5; x <= 0.5 + 1e-6; x += sp) {
+        for (let y = -0.3; y <= 0.3 + 1e-6; y += sp) parts.push(mkMpmParticle([x, y], { material: "co", mass: 0.97 * sp * sp, radius: sp / 2 }));
+      }
+      p.spawnMpm(parts);
+      stepN(p, 60);
+      const left = (await p.readMpmParticlesBack()).slice(0, parts.length).filter((q) => q.mass > 0).length;
+      const air = await p.readAirField({ flow: false });
+      let sum = 0;
+      for (let x = -3; x <= 3 + 1e-6; x += air.grid.dx) for (let y = -1; y <= 1 + 1e-6; y += air.grid.dx) sum += air.sample(x, y);
+      return { n: parts.length, left, sum };
+    };
+    const off = await fade(0);
+    const on = await fade(1);
+    assert(on.left < 0.3 * on.n, `dym się rozwiewa: zostało ${on.left} z ${on.n}`);
+    assert(off.sum === 0, `bez smokeGas pole czyste: ${off.sum}`);
+    assert(on.sum > 0.5, `rozwiany dym w polu: ${on.sum.toFixed(3)}`);
+  }),
 ];

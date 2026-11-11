@@ -102,7 +102,7 @@ export const PHYSICS_PROGRAMS = {
   prepareTransfers: ["simulation", "state_raw", "spatials", "mpm_grid"],
   airPrepare: ["mpm_grid", "air_cells", "air_k", "air_phi", "air_ports", "air_pass", "air_gas"],
   airSolve: ["air_cells", "air_k", "air_phi", "air_ports", "air_pass", "air_gas"],
-  airGas: ["air_cells", "air_k", "air_phi", "air_ports", "air_pass", "air_gas", "air_gas_tmp"],
+  airGas: ["mpm_grid", "air_cells", "air_k", "air_phi", "air_ports", "air_pass", "air_gas", "air_gas_tmp"],
   applyZonesMpm: ["simulation", "state_raw", "spatials", "mpm_particles"],
   processQueriesMpm: ["mpm_particles", "queries"],
   processQueriesXpbd: ["simulation", "state_raw", "spatials", "particles", "constraints", "queries"],

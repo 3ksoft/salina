@@ -44,6 +44,18 @@ export const $ = scope({
     // zapalają od niej sąsiadów. Średnia `temp` rozmywała jedną gorącą cząstkę wśród zimnych
     // i płomień nie szedł przez gęstą chmurę metanu.
     temp_max: "au32",
+    // Pole powietrza w węźle dla MPM (Physics.air, airGas pisze raz na krok; mpmClearGrid ich nie czyści):
+    // prędkość powietrza (f32 przez bitcast) i przewodność węzła (0 — ściana, niebo albo poza polem: gaz MPM bez
+    // oporu powietrza), zużyte powietrze + 1 (0 — poza polem, świeże). Dla zamkniętego węzła (ciecz, sypkie)
+    // zużycie najgorszego otwartego sąsiada — wierzch plamy oleju oddycha powietrzem nad nią.
+    air_velX: "au32",
+    air_velY: "au32",
+    air_k: "au32",
+    air_stale: "au32",
+    // Liczniki od G2P do airPrepare (stały przecinek MPM_GRID_FP_SCALE): masa spalonego paliwa i rozwianego dymu
+    // od ostatniego kroku pola. airPrepare zamienia je na stężenia i zeruje.
+    air_burn: "au32",
+    air_smoke: "au32",
   },
 
   none: {
@@ -452,6 +464,10 @@ export const $ = scope({
     heatCap: "f32",
     wallCooling: "f32",
     airCooling: "f32",
+    // Spalanie w polu: masa spalonego paliwa i rozwianego dymu MPM (liczniki węzła) na jednostkę stężenia na pole
+    // węzła — kanał po kanale, z nasyceniem jak źródła (x–z), temperatura bez.
+    burnGas: "vec4f",
+    smokeGas: "vec4f",
     sourceCount: "u32",
     sources: `AirSource[] == ${ENGINE.AIR_SOURCES}`,
   },
@@ -650,6 +666,13 @@ export const $ = scope({
     // mpmFlameCooling · ((T/1000 K)⁴ − (473/1000 K)⁴). Gazowi J wraca do 1, więc gorący rozpycha
     // się, póki jest gorący. 0 = wyłączone (gorące produkty spalania stygną tylko do otoczenia).
     mpmFlameCooling: "f32",
+    // Sprzężenie MPM z polem powietrza (Physics ustawia z Physics.air przy każdym uploadzie): mpmAirField ≠ 0 —
+    // spalanie bierze tlen z pola (powietrze z otoczenia maleje liniowo do zera przy zużyciu mpmAirChoke, tempo
+    // oleju i trocin też), spalone paliwo i rozwiany dym trafiają do pola (air_burn, air_smoke), a gaz MPM
+    // dochodzi do prędkości powietrza z oporem mpmAirDrag (1/s).
+    mpmAirField: "u32",
+    mpmAirChoke: "f32",
+    mpmAirDrag: "f32",
     enableReactions: "u32",
     enableDistanceConstraints: "u32",
     enableBendingConstraints: "u32",
@@ -1074,6 +1097,9 @@ export const SimulationParamsDefaults = {
   mpmMethaneSteamMax: 0.68,
   mpmSmokeFade: 0.1,
   mpmFlameCooling: 3000,
+  mpmAirField: 0,
+  mpmAirChoke: 0.25,
+  mpmAirDrag: 2,
   enableReactions: 1,
   enableDistanceConstraints: 1,
   enableBendingConstraints: 1,

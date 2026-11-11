@@ -1047,47 +1047,49 @@ fn pack_air_source(unpacked: AirSource) -> array<u32, 8> {
 	return pack_air_source_to_words(unpacked);
 }
 
-fn unpack_words_to_air_pass(raw: array<u32, 544>) -> AirPass {
+fn unpack_words_to_air_pass(raw: array<u32, 552>) -> AirPass {
 	var out: AirPass;
 	out.diffusion = vec4<f32>(bitcast<f32>(raw[0u + 0u]), bitcast<f32>(raw[0u + 1u]), bitcast<f32>(raw[0u + 2u]), bitcast<f32>(raw[0u + 3u]));
 	out.drift = vec4<f32>(bitcast<f32>(raw[4u + 0u]), bitcast<f32>(raw[4u + 1u]), bitcast<f32>(raw[4u + 2u]), bitcast<f32>(raw[4u + 3u]));
 	out.lift = vec4<f32>(bitcast<f32>(raw[8u + 0u]), bitcast<f32>(raw[8u + 1u]), bitcast<f32>(raw[8u + 2u]), bitcast<f32>(raw[8u + 3u]));
+	out.burnGas = vec4<f32>(bitcast<f32>(raw[12u + 0u]), bitcast<f32>(raw[12u + 1u]), bitcast<f32>(raw[12u + 2u]), bitcast<f32>(raw[12u + 3u]));
+	out.smokeGas = vec4<f32>(bitcast<f32>(raw[16u + 0u]), bitcast<f32>(raw[16u + 1u]), bitcast<f32>(raw[16u + 2u]), bitcast<f32>(raw[16u + 3u]));
 	for (var i_0 = 0u; i_0 < 64u; i_0++) {
 		{
 		var tmp: array<u32, 8>;
-		for (var j_1 = 0u; j_1 < 8u; j_1++) { tmp[j_1] = raw[12u + (i_0 * 8u) + j_1]; }
+		for (var j_1 = 0u; j_1 < 8u; j_1++) { tmp[j_1] = raw[20u + (i_0 * 8u) + j_1]; }
 		out.sources[i_0] = unpack_words_to_air_source(tmp);
 	}
 	}
-	out.origin = vec2<f32>(bitcast<f32>(raw[524u + 0u]), bitcast<f32>(raw[524u + 1u]));
-	out.parity = bitcast<u32>(raw[526u]);
-	out.res = bitcast<u32>(raw[527u]);
-	out.x0 = bitcast<u32>(raw[528u]);
-	out.y0 = bitcast<u32>(raw[529u]);
-	out.w = bitcast<u32>(raw[530u]);
-	out.h = bitcast<u32>(raw[531u]);
-	out.omega = bitcast<f32>(raw[532u]);
-	out.fluidBlocking = bitcast<f32>(raw[533u]);
-	out.grainBlocking = bitcast<f32>(raw[534u]);
-	out.dt = bitcast<f32>(raw[535u]);
-	out.dx = bitcast<f32>(raw[536u]);
-	out.buoyancy = bitcast<f32>(raw[537u]);
-	out.ambient = bitcast<f32>(raw[538u]);
-	out.fireHeat = bitcast<f32>(raw[539u]);
-	out.heatCap = bitcast<f32>(raw[540u]);
-	out.wallCooling = bitcast<f32>(raw[541u]);
-	out.airCooling = bitcast<f32>(raw[542u]);
-	out.sourceCount = bitcast<u32>(raw[543u]);
+	out.origin = vec2<f32>(bitcast<f32>(raw[532u + 0u]), bitcast<f32>(raw[532u + 1u]));
+	out.parity = bitcast<u32>(raw[534u]);
+	out.res = bitcast<u32>(raw[535u]);
+	out.x0 = bitcast<u32>(raw[536u]);
+	out.y0 = bitcast<u32>(raw[537u]);
+	out.w = bitcast<u32>(raw[538u]);
+	out.h = bitcast<u32>(raw[539u]);
+	out.omega = bitcast<f32>(raw[540u]);
+	out.fluidBlocking = bitcast<f32>(raw[541u]);
+	out.grainBlocking = bitcast<f32>(raw[542u]);
+	out.dt = bitcast<f32>(raw[543u]);
+	out.dx = bitcast<f32>(raw[544u]);
+	out.buoyancy = bitcast<f32>(raw[545u]);
+	out.ambient = bitcast<f32>(raw[546u]);
+	out.fireHeat = bitcast<f32>(raw[547u]);
+	out.heatCap = bitcast<f32>(raw[548u]);
+	out.wallCooling = bitcast<f32>(raw[549u]);
+	out.airCooling = bitcast<f32>(raw[550u]);
+	out.sourceCount = bitcast<u32>(raw[551u]);
 	return out;
 }
 
-fn unpack_air_pass(raw: array<u32, 544>) -> AirPass {
+fn unpack_air_pass(raw: array<u32, 552>) -> AirPass {
 	return unpack_words_to_air_pass(raw);
 }
 
-fn pack_air_pass_to_words(unpacked: AirPass) -> array<u32, 544> {
-	var out: array<u32, 544>;
-	for (var w = 0u; w < 544u; w++) { out[w] = 0u; }
+fn pack_air_pass_to_words(unpacked: AirPass) -> array<u32, 552> {
+	var out: array<u32, 552>;
+	for (var w = 0u; w < 552u; w++) { out[w] = 0u; }
 	out[0u + 0u] = bitcast<u32>(unpacked.diffusion.x);
 		out[0u + 1u] = bitcast<u32>(unpacked.diffusion.y);
 		out[0u + 2u] = bitcast<u32>(unpacked.diffusion.z);
@@ -1100,36 +1102,44 @@ fn pack_air_pass_to_words(unpacked: AirPass) -> array<u32, 544> {
 		out[8u + 1u] = bitcast<u32>(unpacked.lift.y);
 		out[8u + 2u] = bitcast<u32>(unpacked.lift.z);
 		out[8u + 3u] = bitcast<u32>(unpacked.lift.w);
+			out[12u + 0u] = bitcast<u32>(unpacked.burnGas.x);
+		out[12u + 1u] = bitcast<u32>(unpacked.burnGas.y);
+		out[12u + 2u] = bitcast<u32>(unpacked.burnGas.z);
+		out[12u + 3u] = bitcast<u32>(unpacked.burnGas.w);
+			out[16u + 0u] = bitcast<u32>(unpacked.smokeGas.x);
+		out[16u + 1u] = bitcast<u32>(unpacked.smokeGas.y);
+		out[16u + 2u] = bitcast<u32>(unpacked.smokeGas.z);
+		out[16u + 3u] = bitcast<u32>(unpacked.smokeGas.w);
 			for (var i_0 = 0u; i_0 < 64u; i_0++) {
 			{
 		let tmp = pack_air_source_to_words(unpacked.sources[i_0]);
-		for (var j_1 = 0u; j_1 < 8u; j_1++) { out[12u + (i_0 * 8u) + j_1] = tmp[j_1]; }
+		for (var j_1 = 0u; j_1 < 8u; j_1++) { out[20u + (i_0 * 8u) + j_1] = tmp[j_1]; }
 	}
 		}
-	out[524u + 0u] = bitcast<u32>(unpacked.origin.x);
-		out[524u + 1u] = bitcast<u32>(unpacked.origin.y);
-			out[526u] = bitcast<u32>(unpacked.parity);
-	out[527u] = bitcast<u32>(unpacked.res);
-	out[528u] = bitcast<u32>(unpacked.x0);
-	out[529u] = bitcast<u32>(unpacked.y0);
-	out[530u] = bitcast<u32>(unpacked.w);
-	out[531u] = bitcast<u32>(unpacked.h);
-	out[532u] = bitcast<u32>(unpacked.omega);
-	out[533u] = bitcast<u32>(unpacked.fluidBlocking);
-	out[534u] = bitcast<u32>(unpacked.grainBlocking);
-	out[535u] = bitcast<u32>(unpacked.dt);
-	out[536u] = bitcast<u32>(unpacked.dx);
-	out[537u] = bitcast<u32>(unpacked.buoyancy);
-	out[538u] = bitcast<u32>(unpacked.ambient);
-	out[539u] = bitcast<u32>(unpacked.fireHeat);
-	out[540u] = bitcast<u32>(unpacked.heatCap);
-	out[541u] = bitcast<u32>(unpacked.wallCooling);
-	out[542u] = bitcast<u32>(unpacked.airCooling);
-	out[543u] = bitcast<u32>(unpacked.sourceCount);
+	out[532u + 0u] = bitcast<u32>(unpacked.origin.x);
+		out[532u + 1u] = bitcast<u32>(unpacked.origin.y);
+			out[534u] = bitcast<u32>(unpacked.parity);
+	out[535u] = bitcast<u32>(unpacked.res);
+	out[536u] = bitcast<u32>(unpacked.x0);
+	out[537u] = bitcast<u32>(unpacked.y0);
+	out[538u] = bitcast<u32>(unpacked.w);
+	out[539u] = bitcast<u32>(unpacked.h);
+	out[540u] = bitcast<u32>(unpacked.omega);
+	out[541u] = bitcast<u32>(unpacked.fluidBlocking);
+	out[542u] = bitcast<u32>(unpacked.grainBlocking);
+	out[543u] = bitcast<u32>(unpacked.dt);
+	out[544u] = bitcast<u32>(unpacked.dx);
+	out[545u] = bitcast<u32>(unpacked.buoyancy);
+	out[546u] = bitcast<u32>(unpacked.ambient);
+	out[547u] = bitcast<u32>(unpacked.fireHeat);
+	out[548u] = bitcast<u32>(unpacked.heatCap);
+	out[549u] = bitcast<u32>(unpacked.wallCooling);
+	out[550u] = bitcast<u32>(unpacked.airCooling);
+	out[551u] = bitcast<u32>(unpacked.sourceCount);
 	return out;
 }
 
-fn pack_air_pass(unpacked: AirPass) -> array<u32, 544> {
+fn pack_air_pass(unpacked: AirPass) -> array<u32, 552> {
 	return pack_air_pass_to_words(unpacked);
 }
 
@@ -1372,7 +1382,7 @@ fn pack_mpm_particle(unpacked: MpmParticle) -> array<u32, 20> {
 	return pack_mpm_particle_to_words(unpacked);
 }
 
-fn unpack_words_to_simulation_params(raw: array<u32, 68>) -> SimulationParams {
+fn unpack_words_to_simulation_params(raw: array<u32, 72>) -> SimulationParams {
 	var out: SimulationParams;
 	out.worldBounds = vec4<f32>(bitcast<f32>(raw[0u + 0u]), bitcast<f32>(raw[0u + 1u]), bitcast<f32>(raw[0u + 2u]), bitcast<f32>(raw[0u + 3u]));
 	out.substeps = bitcast<u32>(raw[4u]);
@@ -1422,32 +1432,35 @@ fn unpack_words_to_simulation_params(raw: array<u32, 68>) -> SimulationParams {
 	out.mpmMethaneSteamMax = bitcast<f32>(raw[48u]);
 	out.mpmSmokeFade = bitcast<f32>(raw[49u]);
 	out.mpmFlameCooling = bitcast<f32>(raw[50u]);
-	out.enableReactions = bitcast<u32>(raw[51u]);
-	out.enableDistanceConstraints = bitcast<u32>(raw[52u]);
-	out.enableBendingConstraints = bitcast<u32>(raw[53u]);
-	out.enableAreaConstraints = bitcast<u32>(raw[54u]);
-	out.enableAnchorConstraints = bitcast<u32>(raw[55u]);
-	out.enableAngleConstraints = bitcast<u32>(raw[56u]);
-	out.isPaused = bitcast<u32>(raw[57u]);
-	out.phase = bitcast<u32>(raw[58u]);
-	out.dt = bitcast<f32>(raw[59u]);
-	out.depenetrationSpeed = bitcast<f32>(raw[60u]);
-	out.maxParticleRadius = bitcast<f32>(raw[61u]);
-	out.contactFriction = bitcast<f32>(raw[62u]);
-	out.jacobi = bitcast<u32>(raw[63u]);
-	out.jacobiRelaxation = bitcast<f32>(raw[64u]);
-	out.chebyshevRho = bitcast<f32>(raw[65u]);
-	out.chebyshevDelay = bitcast<u32>(raw[66u]);
+	out.mpmAirField = bitcast<u32>(raw[51u]);
+	out.mpmAirChoke = bitcast<f32>(raw[52u]);
+	out.mpmAirDrag = bitcast<f32>(raw[53u]);
+	out.enableReactions = bitcast<u32>(raw[54u]);
+	out.enableDistanceConstraints = bitcast<u32>(raw[55u]);
+	out.enableBendingConstraints = bitcast<u32>(raw[56u]);
+	out.enableAreaConstraints = bitcast<u32>(raw[57u]);
+	out.enableAnchorConstraints = bitcast<u32>(raw[58u]);
+	out.enableAngleConstraints = bitcast<u32>(raw[59u]);
+	out.isPaused = bitcast<u32>(raw[60u]);
+	out.phase = bitcast<u32>(raw[61u]);
+	out.dt = bitcast<f32>(raw[62u]);
+	out.depenetrationSpeed = bitcast<f32>(raw[63u]);
+	out.maxParticleRadius = bitcast<f32>(raw[64u]);
+	out.contactFriction = bitcast<f32>(raw[65u]);
+	out.jacobi = bitcast<u32>(raw[66u]);
+	out.jacobiRelaxation = bitcast<f32>(raw[67u]);
+	out.chebyshevRho = bitcast<f32>(raw[68u]);
+	out.chebyshevDelay = bitcast<u32>(raw[69u]);
 	return out;
 }
 
-fn unpack_simulation_params(raw: array<u32, 68>) -> SimulationParams {
+fn unpack_simulation_params(raw: array<u32, 72>) -> SimulationParams {
 	return unpack_words_to_simulation_params(raw);
 }
 
-fn pack_simulation_params_to_words(unpacked: SimulationParams) -> array<u32, 68> {
-	var out: array<u32, 68>;
-	for (var w = 0u; w < 68u; w++) { out[w] = 0u; }
+fn pack_simulation_params_to_words(unpacked: SimulationParams) -> array<u32, 72> {
+	var out: array<u32, 72>;
+	for (var w = 0u; w < 72u; w++) { out[w] = 0u; }
 	out[0u + 0u] = bitcast<u32>(unpacked.worldBounds.x);
 		out[0u + 1u] = bitcast<u32>(unpacked.worldBounds.y);
 		out[0u + 2u] = bitcast<u32>(unpacked.worldBounds.z);
@@ -1499,26 +1512,29 @@ fn pack_simulation_params_to_words(unpacked: SimulationParams) -> array<u32, 68>
 	out[48u] = bitcast<u32>(unpacked.mpmMethaneSteamMax);
 	out[49u] = bitcast<u32>(unpacked.mpmSmokeFade);
 	out[50u] = bitcast<u32>(unpacked.mpmFlameCooling);
-	out[51u] = bitcast<u32>(unpacked.enableReactions);
-	out[52u] = bitcast<u32>(unpacked.enableDistanceConstraints);
-	out[53u] = bitcast<u32>(unpacked.enableBendingConstraints);
-	out[54u] = bitcast<u32>(unpacked.enableAreaConstraints);
-	out[55u] = bitcast<u32>(unpacked.enableAnchorConstraints);
-	out[56u] = bitcast<u32>(unpacked.enableAngleConstraints);
-	out[57u] = bitcast<u32>(unpacked.isPaused);
-	out[58u] = bitcast<u32>(unpacked.phase);
-	out[59u] = bitcast<u32>(unpacked.dt);
-	out[60u] = bitcast<u32>(unpacked.depenetrationSpeed);
-	out[61u] = bitcast<u32>(unpacked.maxParticleRadius);
-	out[62u] = bitcast<u32>(unpacked.contactFriction);
-	out[63u] = bitcast<u32>(unpacked.jacobi);
-	out[64u] = bitcast<u32>(unpacked.jacobiRelaxation);
-	out[65u] = bitcast<u32>(unpacked.chebyshevRho);
-	out[66u] = bitcast<u32>(unpacked.chebyshevDelay);
+	out[51u] = bitcast<u32>(unpacked.mpmAirField);
+	out[52u] = bitcast<u32>(unpacked.mpmAirChoke);
+	out[53u] = bitcast<u32>(unpacked.mpmAirDrag);
+	out[54u] = bitcast<u32>(unpacked.enableReactions);
+	out[55u] = bitcast<u32>(unpacked.enableDistanceConstraints);
+	out[56u] = bitcast<u32>(unpacked.enableBendingConstraints);
+	out[57u] = bitcast<u32>(unpacked.enableAreaConstraints);
+	out[58u] = bitcast<u32>(unpacked.enableAnchorConstraints);
+	out[59u] = bitcast<u32>(unpacked.enableAngleConstraints);
+	out[60u] = bitcast<u32>(unpacked.isPaused);
+	out[61u] = bitcast<u32>(unpacked.phase);
+	out[62u] = bitcast<u32>(unpacked.dt);
+	out[63u] = bitcast<u32>(unpacked.depenetrationSpeed);
+	out[64u] = bitcast<u32>(unpacked.maxParticleRadius);
+	out[65u] = bitcast<u32>(unpacked.contactFriction);
+	out[66u] = bitcast<u32>(unpacked.jacobi);
+	out[67u] = bitcast<u32>(unpacked.jacobiRelaxation);
+	out[68u] = bitcast<u32>(unpacked.chebyshevRho);
+	out[69u] = bitcast<u32>(unpacked.chebyshevDelay);
 	return out;
 }
 
-fn pack_simulation_params(unpacked: SimulationParams) -> array<u32, 68> {
+fn pack_simulation_params(unpacked: SimulationParams) -> array<u32, 72> {
 	return pack_simulation_params_to_words(unpacked);
 }
 
@@ -1578,7 +1594,7 @@ fn pack_simulation_state(unpacked: SimulationState) -> array<u32, 24> {
 	return pack_simulation_state_to_words(unpacked);
 }
 
-fn unpack_words_to_simulation(raw: array<u32, 13376>) -> Simulation {
+fn unpack_words_to_simulation(raw: array<u32, 13380>) -> Simulation {
 	var out: Simulation;
 	for (var i_0 = 0u; i_0 < 32u; i_0++) {
 		for (var j_1 = 0u; j_1 < 24u; j_1++) { out.absorbers[i_0][j_1] = raw[0u + (i_0 * 24u) + j_1]; }
@@ -1604,37 +1620,37 @@ fn unpack_words_to_simulation(raw: array<u32, 13376>) -> Simulation {
 	}
 	}
 	{
-		var tmp: array<u32, 68>;
-		for (var j_0 = 0u; j_0 < 68u; j_0++) { tmp[j_0] = raw[12928u + j_0]; }
+		var tmp: array<u32, 72>;
+		for (var j_0 = 0u; j_0 < 72u; j_0++) { tmp[j_0] = raw[12928u + j_0]; }
 		out.params = unpack_words_to_simulation_params(tmp);
 	}
-	out.colliderCount = bitcast<u32>(raw[12996u]);
-	out.transferCount = bitcast<u32>(raw[12997u]);
+	out.colliderCount = bitcast<u32>(raw[13000u]);
+	out.transferCount = bitcast<u32>(raw[13001u]);
 	for (var i_0 = 0u; i_0 < 13u; i_0++) {
 		{
 		var tmp: array<u32, 18>;
-		for (var j_1 = 0u; j_1 < 18u; j_1++) { tmp[j_1] = raw[12998u + (i_0 * 18u) + j_1]; }
+		for (var j_1 = 0u; j_1 < 18u; j_1++) { tmp[j_1] = raw[13002u + (i_0 * 18u) + j_1]; }
 		out.materials[i_0] = unpack_words_to_mpm_material(tmp);
 	}
 	}
 	for (var i_0 = 0u; i_0 < 10u; i_0++) {
 		{
 		var tmp: array<u32, 14>;
-		for (var j_1 = 0u; j_1 < 14u; j_1++) { tmp[j_1] = raw[13232u + (i_0 * 14u) + j_1]; }
+		for (var j_1 = 0u; j_1 < 14u; j_1++) { tmp[j_1] = raw[13236u + (i_0 * 14u) + j_1]; }
 		out.xpbd_materials[i_0] = unpack_words_to_xpbd_material(tmp);
 	}
 	}
-	out.xpbd_particles = bitcast<u32>(raw[13372u]);
+	out.xpbd_particles = bitcast<u32>(raw[13376u]);
 	return out;
 }
 
-fn unpack_simulation(raw: array<u32, 13376>) -> Simulation {
+fn unpack_simulation(raw: array<u32, 13380>) -> Simulation {
 	return unpack_words_to_simulation(raw);
 }
 
-fn pack_simulation_to_words(unpacked: Simulation) -> array<u32, 13376> {
-	var out: array<u32, 13376>;
-	for (var w = 0u; w < 13376u; w++) { out[w] = 0u; }
+fn pack_simulation_to_words(unpacked: Simulation) -> array<u32, 13380> {
+	var out: array<u32, 13380>;
+	for (var w = 0u; w < 13380u; w++) { out[w] = 0u; }
 	for (var i_0 = 0u; i_0 < 32u; i_0++) {
 			for (var j_1 = 0u; j_1 < 24u; j_1++) { out[0u + (i_0 * 24u) + j_1] = unpacked.absorbers[i_0][j_1]; }
 		}
@@ -1658,27 +1674,27 @@ fn pack_simulation_to_words(unpacked: Simulation) -> array<u32, 13376> {
 		}
 	{
 		let tmp = pack_simulation_params_to_words(unpacked.params);
-		for (var j_0 = 0u; j_0 < 68u; j_0++) { out[12928u + j_0] = tmp[j_0]; }
+		for (var j_0 = 0u; j_0 < 72u; j_0++) { out[12928u + j_0] = tmp[j_0]; }
 	}
-	out[12996u] = bitcast<u32>(unpacked.colliderCount);
-	out[12997u] = bitcast<u32>(unpacked.transferCount);
+	out[13000u] = bitcast<u32>(unpacked.colliderCount);
+	out[13001u] = bitcast<u32>(unpacked.transferCount);
 	for (var i_0 = 0u; i_0 < 13u; i_0++) {
 			{
 		let tmp = pack_mpm_material_to_words(unpacked.materials[i_0]);
-		for (var j_1 = 0u; j_1 < 18u; j_1++) { out[12998u + (i_0 * 18u) + j_1] = tmp[j_1]; }
+		for (var j_1 = 0u; j_1 < 18u; j_1++) { out[13002u + (i_0 * 18u) + j_1] = tmp[j_1]; }
 	}
 		}
 	for (var i_0 = 0u; i_0 < 10u; i_0++) {
 			{
 		let tmp = pack_xpbd_material_to_words(unpacked.xpbd_materials[i_0]);
-		for (var j_1 = 0u; j_1 < 14u; j_1++) { out[13232u + (i_0 * 14u) + j_1] = tmp[j_1]; }
+		for (var j_1 = 0u; j_1 < 14u; j_1++) { out[13236u + (i_0 * 14u) + j_1] = tmp[j_1]; }
 	}
 		}
-	out[13372u] = bitcast<u32>(unpacked.xpbd_particles);
+	out[13376u] = bitcast<u32>(unpacked.xpbd_particles);
 	return out;
 }
 
-fn pack_simulation(unpacked: Simulation) -> array<u32, 13376> {
+fn pack_simulation(unpacked: Simulation) -> array<u32, 13380> {
 	return pack_simulation_to_words(unpacked);
 }
 
