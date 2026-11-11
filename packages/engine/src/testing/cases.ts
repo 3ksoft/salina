@@ -1,7 +1,7 @@
 // Case'y testów fizyki — patrz docs/physics-tests.md. Kolejność od podstaw.
 import { assert, assertApprox, assertFinite, assertPos, type UnitTest, test } from "./harness";
 import * as S from "../util";
-import { CONTACT_FLAGS, decodeGroupContacts } from "../physics/Physics";
+import { CONTACT_FLAGS, decodeGroupContacts, type Physics } from "../physics/Physics";
 import {
   jointAngle,
   mkAnchor,
@@ -32,6 +32,15 @@ const distance2 = (a: readonly number[], b: readonly number[]): number =>
 const asRegion = (sensor: S.Sensor | undefined, what: string): S.RegionSensor => {
   if (sensor?.kind !== "region_sensor") throw new Error(`${what}: oczekiwano region_sensor, było ${sensor?.kind}`);
   return sensor;
+};
+const asAbsorb = (sensor: S.Sensor | undefined, what: string): S.AbsorbSensor => {
+  if (sensor?.kind !== "absorb_sensor") throw new Error(`${what}: oczekiwano absorb_sensor, było ${sensor?.kind}`);
+  return sensor;
+};
+// Ustawia sensory i czeka na pierwszy odczyt (kroki symulacji robi readSensorsOnce).
+const readSensorsOnceAfter = (p: Physics, list: S.Sensor[]): Promise<S.Sensor[]> => {
+  p.setSensors(list);
+  return readSensorsOnce(p);
 };
 // Czeka, aż odczyty alokatora zlecone wcześniej wrócą i ich `.then` się wykona: mapAsync
 // rozwiązują się w kolejności zgłoszeń, a makrotask domyka łańcuchy promise'ów.
@@ -75,15 +84,18 @@ const transfer = (pos: [number, number], half: [number, number], outlet: [number
   filterMaterials: 0,
   rate: 0,
   maxPacking: 0,
+  tally: 0,
   ...o,
 });
 
-// Bit materiału MPM w masce (1 << MpmType): indeks z wygenerowanego enuma.
-const mpmBit = (material: S.MpmType): number => {
+// Indeks materiału MPM (MpmType) z wygenerowanego enuma i jego bit w masce (1 << MpmType).
+const mpmIdx = (material: S.MpmType): number => {
   const view = new DataView(new ArrayBuffer(4));
   S.serializeMpmType(material, view, 0);
-  return 1 << view.getUint8(0);
+  return view.getUint8(0);
 };
+const mpmBit = (material: S.MpmType): number => 1 << mpmIdx(material);
+const mpmMaterials = Object.keys({ ...S.DEFAULT_GAS_MATERIALS, ...S.DEFAULT_FLUID_MATERIALS }) as S.MpmType[];
 
 // Statyczna łamana-podłoże jak teren gry: prosta pod kątem `deg` przez (0,0), od −half do +half,
 // bryła pod spodem. at(s, r) = punkt s wzdłuż stoku, na którym leży cząstka o promieniu r.
@@ -4344,7 +4356,7 @@ export const ALL_TESTS: UnitTest[] = [
 
   test("10.12 spawnMpm bierze martwe sloty z odczytu i nie nadpisuje żywych", async (p) => {
     setParams(p, { substeps: 1, worldBounds: [-10, -10, 10, 10] });
-    const absorber = (enabled: boolean): S.GameObject => ({ kind: "absorber", shape: "box", size: [1, 1, 0, 0], pos: [0.5, 0.5], rotation: 0, filterGas: 0xffffffff, enabled, tally: 0 });
+    const absorber = (enabled: boolean): S.GameObject => ({ kind: "absorber", shape: "box", size: [1, 1, 0, 0], pos: [0.5, 0.5], rotation: 0, filterMaterials: 0, enabled, tally: 0 });
     p.simulation.absorbers[0] = absorber(true);
     p.markSimulationDirty();
     p.spawnMpm([mkMpmParticle([0.5, 0.5]), mkMpmParticle([-6, 6]), mkMpmParticle([0.5, 0.5])]);
@@ -4369,14 +4381,14 @@ export const ALL_TESTS: UnitTest[] = [
       size: [0.5, 0.5, 0, 0],
       pos,
       rotation: 0,
-      filterGas: 0xffffffff,
+      filterMaterials: 0,
       enabled: true,
       tally,
     });
     p.simulation.absorbers[0] = absorber([0.5, 0.5], 2);
     p.simulation.absorbers[1] = absorber([4.5, 0.5], 0);
     p.simulation.absorbers[2] = absorber([8.5, 0.5], 2);
-    // Ostatni licznik (SPATIALS_ABSORBED_LEN = 64, dawniej 16).
+    // Ostatni licznik (ENGINE.ABSORB_TALLIES = 64, dawniej 16).
     p.simulation.absorbers[3] = absorber([2.5, 3.5], 64);
     p.markSimulationDirty();
     p.spawnMpm([
@@ -4539,6 +4551,90 @@ export const ALL_TESTS: UnitTest[] = [
     assert(alive.length === water.length, `nic nie zginęło: ${alive.length} z ${water.length}`);
     const per = basins.map(({ cx, y }) => alive.filter((q) => Math.abs(q.pos[0] - cx) < 2 && q.pos[1] > y - 0.2 && q.pos[1] < y + 2).length);
     assert(per[3]! >= water.length * 0.95, `woda w górnej niecce: ${per[3]} z ${water.length} (niecki ${per.join(" / ")})`);
+  }),
+
+  test("10.17 maska absorbera: kasuje tylko materiały z maski, reszta zostaje", async (p) => {
+    setParams(p, { substeps: 1, worldBounds: [-10, -10, 10, 10] });
+    const sp = 0.1;
+    const at = (pos: [number, number], material: S.MpmType) => mkMpmParticle(pos, { material, mass: sp * sp, radius: sp / 2 });
+    p.simulation.absorbers[0] = {
+      kind: "absorber", shape: "box", size: [0.5, 0.5, 0, 0], pos: [0.5, 0.5], rotation: 0, enabled: true, tally: 3,
+      filterMaterials: mpmBit("water") | mpmBit("brine"),
+    };
+    p.markSimulationDirty();
+    // brine to MpmType 0 — dawniej filtr 0 znaczył „tylko ten materiał”, teraz maska 0 to „każdy”.
+    p.spawnMpm([
+      at([0.3, 0.5], "water"), at([0.7, 0.5], "water"), at([0.5, 0.3], "brine"),
+      at([0.5, 0.7], "saltgrain"), at([0.5, 0.5], "gravel"),
+    ]);
+    const got = await readSensorsOnceAfter(p, [S.Sensor.assert({ kind: "absorb_sensor", tally: 3 })]);
+    const ab = asAbsorb(got[0], "10.17");
+    assert(ab.count === 3, `skasowane 3 (dwie wody, solanka), było ${ab.count}`);
+    assert(ab.counts[mpmIdx("water")] === 2 && ab.counts[mpmIdx("brine")] === 1, `po materiale: woda ${ab.counts[mpmIdx("water")]}, solanka ${ab.counts[mpmIdx("brine")]}`);
+    const alive = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0).map((q) => q.material).sort();
+    assert(alive.join() === "gravel,saltgrain", `zostają sól i żwir spoza maski, zostało ${alive.join()}`);
+  }),
+
+  test("10.18 AbsorbSensor po materiale: counts[MpmType] z wszystkich absorberów tally, count = suma", async (p) => {
+    setParams(p, { substeps: 1, worldBounds: [-10, -10, 10, 10] });
+    const sp = 0.1;
+    const at = (pos: [number, number], material: S.MpmType) => mkMpmParticle(pos, { material, mass: sp * sp, radius: sp / 2 });
+    const absorber = (pos: [number, number], tally: number): S.GameObject => ({
+      kind: "absorber", shape: "box", size: [0.5, 0.5, 0, 0], pos, rotation: 0, enabled: true, tally, filterMaterials: 0,
+    });
+    p.simulation.absorbers[0] = absorber([0.5, 0.5], 5);
+    p.simulation.absorbers[1] = absorber([4.5, 0.5], 5);
+    // Ostatnia komórka liczników: tally 64 × water (ostatni MpmType).
+    p.simulation.absorbers[2] = absorber([2.5, 3.5], 64);
+    p.markSimulationDirty();
+    p.spawnMpm([
+      at([0.3, 0.5], "water"), at([0.7, 0.5], "water"), at([0.5, 0.5], "gravel"),
+      at([4.3, 0.5], "water"), at([4.7, 0.5], "oil"),
+      at([2.5, 3.5], "water"),
+    ]);
+    const sensors = [
+      S.Sensor.assert({ kind: "absorb_sensor", tally: 5 }),
+      S.Sensor.assert({ kind: "absorb_sensor", tally: 64 }),
+      S.Sensor.assert({ kind: "absorb_sensor", tally: 5, enabled: false }),
+    ];
+    const read = async (got: S.Sensor[]) => got.map((s, i) => asAbsorb(s, `10.18 sensor ${i}`));
+    assert(mpmMaterials.length === S.ENGINE.MPM_MATERIALS, `ENGINE.MPM_MATERIALS = ${S.ENGINE.MPM_MATERIALS}, a MpmType ma ${mpmMaterials.length}`);
+    const [five, last, off] = await read(await readSensorsOnceAfter(p, sensors));
+    const expect: Partial<Record<S.MpmType, number>> = { water: 3, gravel: 1, oil: 1 };
+    for (const [m, i] of mpmMaterials.map((m) => [m, mpmIdx(m)] as const)) {
+      assert(five!.counts[i] === (expect[m] ?? 0), `tally 5, ${m}: ${expect[m] ?? 0}, było ${five!.counts[i]}`);
+    }
+    assert(five!.count === 5, `tally 5: count = suma 5, było ${five!.count}`);
+    assert(last!.count === 1 && last!.counts[mpmIdx("water")] === 1, `tally 64 × water: 1, było ${last!.counts[mpmIdx("water")]}`);
+    assert(off!.count === 0 && off!.counts.every((n) => n === 0), `wyłączony sensor czyta zera: ${off!.counts.join()}`);
+    const [again] = await read(await readSensorsOnce(p));
+    assert(again!.count === 5 && again!.counts[mpmIdx("water")] === 3, `liczniki narastające, martwych nie liczą drugi raz: ${again!.count}`);
+  }),
+
+  test("10.19 pompa z tally: AbsorbSensor liczy przeniesione po materiale, dokładnie tyle, ile przeszło", async (p) => {
+    setParams(p, { substeps: 4, worldBounds: [-10, -10, 10, 10] });
+    p.simulation.params.mpmIsolatedLifetime = 0;
+    p.markSimulationDirty();
+    const sp = 0.1;
+    const block: S.MpmParticle[] = [];
+    for (let x = 0; x <= 1 + 1e-6; x += sp) for (let y = 0; y <= 1 + 1e-6; y += sp) block.push(mkMpmParticle([x, y], { material: "water", mass: sp * sp, radius: sp / 2 }));
+    // Żwir we wlocie, poza maską: nie przechodzi i nie liczy się.
+    block.push(mkMpmParticle([0.55, 0.55], { material: "gravel", mass: sp * sp * 2.7, radius: sp / 2 }));
+    p.spawnMpm(block);
+    p.setTransfers([transfer([0.5, 0.5], [1.5, 1.5], [-6, 6], { outletRadius: 1, rate: 30, tally: 7, filterMaterials: mpmBit("water") })]);
+    p.setSensors([S.Sensor.assert({ kind: "absorb_sensor", tally: 7 })]);
+    stepN(p, 40);
+    // Pompa staje, zanim przyjdzie odczyt — liczniki i cząstki widzą ten sam stan. Pierwszy odczyt
+    // może być zleconym jeszcze w trakcie pompowania (stepN nie oddaje pętli zdarzeń), więc przepada.
+    p.setTransfers([]);
+    await readSensorsOnce(p);
+    const ab = asAbsorb((await readSensorsOnce(p))[0], "10.19");
+    const alive = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+    assert(alive.length === block.length, `nic nie zginęło: ${alive.length} z ${block.length}`);
+    const moved = alive.filter((q) => q.pos[0] < -3).length;
+    assert(moved > 10, `pompa przeniosła wodę, ${moved}`);
+    assert(ab.count === moved && ab.counts[mpmIdx("water")] === moved, `licznik = przeniesione (${moved}), było ${ab.count} / woda ${ab.counts[mpmIdx("water")]}`);
+    assert(ab.counts[mpmIdx("gravel")] === 0, `żwir się nie liczy, było ${ab.counts[mpmIdx("gravel")]}`);
   }),
 
   test("11.1 raport obiektów: środek, prędkość, prostokąt, brzeg, pole i ścianki zgadzają się z cząstkami", async (p, device) => {

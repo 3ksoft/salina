@@ -28,6 +28,7 @@ export {
   type MpmSnapshot,
   type Physics,
   type PhysicsAudioImpact,
+  type SensorSpec,
   type XpbdSnapshot,
 } from "../engine/src/physics/Physics";
 export { Soundblaster } from "../engine/src/audio/Soundblaster";

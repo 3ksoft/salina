@@ -1,6 +1,6 @@
 // Sensory — odczyty świata dla gry i edytora (RegionSensor: ułamek populacji wewnątrz
-// kształtu SDF, BreakSensor: ułamek zerwanych więzów, AbsorbSensor: licznik cząstek
-// skasowanych przez absorbery z tym samym tally). Jeden WORKGROUP (64 wątki) na
+// kształtu SDF, BreakSensor: ułamek zerwanych więzów, AbsorbSensor: liczniki cząstek, razem i po materiale,
+// skasowanych przez absorbery albo przeniesionych przez pompy z tym samym tally). Jeden WORKGROUP (64 wątki) na
 // sensor: wątki dzielą między siebie pętlę po cząstkach/więzach, wynik składają atomikami
 // w pamięci workgroupu i wątek 0 zapisuje odczyt do slotu sensora. Dispatch =
 // sensorCount workgroupów (Physics.dispatchWorkgroupsFor). Bariery stoją poza
@@ -103,8 +103,14 @@ fn processSensors(@builtin(global_invocation_id) id: vec3<u32>) {
             sensors[sensorIdx] = pack_sensor_from_break_sensor(bs);
         } else if (tag == SensorTag_AbsorbSensor) {
             var ab = unpack_sensor_as_absorb_sensor(raw);
-            let slot = min(max(ab.tally, 1u), SPATIALS_ABSORBED_LEN) - 1u;
-            ab.count = select(0u, atomicLoad(&spatials.absorbed[slot]), ab.enabled != 0u);
+            // Wyłączony sensor czyta zera.
+            var sum = 0u;
+            for (var m = 0u; m < ABSORB_SENSOR_COUNTS_LEN; m++) {
+                let n = select(0u, atomicLoad(&spatials.absorbed[absorbedSlot(ab.tally, m)]), ab.enabled != 0u);
+                ab.counts[m] = n;
+                sum += n;
+            }
+            ab.count = sum;
             sensors[sensorIdx] = pack_sensor_from_absorb_sensor(ab);
         }
     }

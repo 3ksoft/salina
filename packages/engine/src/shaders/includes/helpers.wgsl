@@ -51,6 +51,19 @@ fn insideGroup(mask: u32, g: u32) -> bool {
         extractBits(mask, 16u, 8u) == g || extractBits(mask, 24u, 8u) == g;
 }
 
+// Komórka Spatials.absorbed: licznik `tally` (1..ABSORB_TALLIES; 0 i większe przypinamy do
+// skrajnych) przy materiale MPM `material`.
+fn absorbedSlot(tally: u32, material: u32) -> u32 {
+    let tallies = SPATIALS_ABSORBED_LEN / SIMULATION_MATERIALS_LEN;
+    let t = min(max(tally, 1u), tallies) - 1u;
+    return t * SIMULATION_MATERIALS_LEN + min(material, SIMULATION_MATERIALS_LEN - 1u);
+}
+
+// Czy maska materiałów (bity 1 << MpmType, 0 = każdy) wpuszcza materiał.
+fn materialInMask(mask: u32, material: u32) -> bool {
+    return mask == 0u || ((mask >> min(material, 31u)) & 1u) != 0u;
+}
+
 fn getCellIDClamp(pos: vec2<f32>) -> vec2<u32> {
     // cellSize musi być >= maksymalna odległość interakcji (radius * 2 = 1.0).
     // Dla pionowych granic świata 102.4 ([-51.2, 51.2]) ustawiamy cellSize = 1.6,

@@ -371,7 +371,7 @@ struct Absorber {
 	size: vec4<f32>,
 	pos: vec2<f32>,
 	rotation: f32,
-	filterGas: u32,
+	filterMaterials: u32,
 	enabled: u32,
 	tally: u32,
 	kind: AbsorberKind,
@@ -611,6 +611,7 @@ struct Transfer {
 	filterMaterials: u32,
 	rate: f32,
 	maxPacking: f32,
+	tally: u32,
 	shape: SdfShape,
 };
 
@@ -661,11 +662,13 @@ struct AbsorbSensor {
 	enabled: u32,
 	tally: u32,
 	count: u32,
+	counts: array<u32, 13>,
 	kind: AbsorbSensorKind,
 };
 
+const ABSORB_SENSOR_COUNTS_LEN: u32 = 13u;
 
-alias Sensor = array<u32, 20>;
+alias Sensor = array<u32, 24>;
 
 alias MpmParticleKind = u32;
 const MpmParticleKind_mpm_particle: MpmParticleKind = 0u;
@@ -914,7 +917,7 @@ struct Spatials {
 	collision_next: array<u32, 32768>,
 	constraint_grid: array<atomic<u32>, 4096>,
 	constraint_next: array<u32, 65536>,
-	absorbed: array<atomic<u32>, 64>,
+	absorbed: array<atomic<u32>, 832>,
 	transferCells: array<atomic<u32>, 128>,
 	transferBudget: array<u32, 256>,
 	transferTaken: array<atomic<u32>, 256>,
@@ -926,7 +929,7 @@ const SPATIALS_COLLISION_GRID_LEN: u32 = 4096u;
 const SPATIALS_COLLISION_NEXT_LEN: u32 = 32768u;
 const SPATIALS_CONSTRAINT_GRID_LEN: u32 = 4096u;
 const SPATIALS_CONSTRAINT_NEXT_LEN: u32 = 65536u;
-const SPATIALS_ABSORBED_LEN: u32 = 64u;
+const SPATIALS_ABSORBED_LEN: u32 = 832u;
 const SPATIALS_TRANSFERCELLS_LEN: u32 = 128u;
 const SPATIALS_TRANSFERBUDGET_LEN: u32 = 256u;
 const SPATIALS_TRANSFERTAKEN_LEN: u32 = 256u;

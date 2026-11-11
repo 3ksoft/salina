@@ -14,6 +14,24 @@ Numeracja (semver, przed 1.0):
 Salina zależy od `@sandblaster/core` (`../sandblaster`, `link:`) — każde wydanie zapisuje, z jakim
 commitem sandblastera było sprawdzone.
 
+## Niewydane (0.3.0)
+
+Zmiana API (stąd 0.x.0):
+
+- Absorber: `filterGas` (jeden materiał albo 0xFFFFFFFF) zastępuje maska `filterMaterials` — bity
+  `1 << MpmType`, 0 = każdy, jak w Force i Transfer. Gry: `filterGas: mpmIndex(m)` →
+  `filterMaterials: 1 << mpmIndex(m)`, a `0xFFFFFFFF` → 0 (domyślne). Uwaga: dawne 0 znaczyło „tylko
+  MpmType 0”, nowe 0 to każdy materiał. Test 10.17.
+
+Nowe (bez zmian dla gier, które ich nie włączą):
+
+- Liczniki tally po materiale: `Spatials.absorbed` ma ENGINE.ABSORB_TALLIES (64) × ENGINE.MPM_MATERIALS
+  (13) komórek, AbsorbSensor oddaje `counts[MpmType]` obok `count` (sumy) — jeden absorber z maską
+  i jeden sensor wiedzą, ile czego wessały. `counts` to odczyt: `Physics.setSensors` przyjmuje
+  `SensorSpec` (eksport `@salina/runtime`) bez niego. Test 10.18.
+- `Transfer.tally`: pompa dolicza przeniesione cząstki do tych samych liczników (po materiale), np. do
+  animacji koła. Test 10.19.
+
 ## 0.2.0 — 2026-10-27
 
 Sprawdzona z sandblasterem `d9a03a7` (jak 0.1.0). Wydanie pod pierwsze demo mniam (0.1.0).

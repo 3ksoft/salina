@@ -46,9 +46,7 @@ export class ZoneSystem extends BaseSystem {
         size: e.absorber.size,
         rotation: e.absorber.rotation,
         pos: [e.transform.pos.x, e.transform.pos.y],
-        // 0xFFFFFFFF = pochłaniaj KAŻDY materiał (shader: filterGas==0xFFFFFFFF || ==material).
-        // Bez tego default 0 znaczyłby "tylko material 0 (CO)" → absorber przepuszczał wodę itd.
-        filterGas: e.absorber.filterGas ?? 0xffffffff,
+        filterMaterials: e.absorber.filterMaterials ?? 0,
         enabled: true,
         tally: e.absorber.tally ?? 0,
       };

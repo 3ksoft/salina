@@ -23,9 +23,10 @@ export type ZoneSdf = {
 
 export type AbsorberComp = ZoneSdf & {
   enabled: boolean;
-  /** Maska filtra gazu (bitfield materiałów MPM), opcjonalna. */
-  filterGas?: number;
-  /** Licznik skasowanych cząstek (1..16) do odczytu AbsorbSensorem; 0/brak = nie liczy. */
+  /** Tylko MPM tych materiałów: maska bitów 1 << MpmType; brak/0 = każdy. */
+  filterMaterials?: number;
+  /** Licznik skasowanych cząstek, po materiale (1..ENGINE.ABSORB_TALLIES), do odczytu AbsorbSensorem;
+   * 0/brak = nie liczy. */
   tally?: number;
 };
 

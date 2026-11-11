@@ -12,9 +12,9 @@ fn applyZonesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
         let abs = unpack_game_object_as_absorber(simulation.absorbers[i]);
         if (abs.enabled == 0u) { continue; }
         if (sdfInside(pt.pos, abs.pos, abs.rotation, abs.shape, abs.size)) {
-            if (abs.filterGas == 0xFFFFFFFFu || abs.filterGas == pt.material) {
+            if (materialInMask(abs.filterMaterials, pt.material)) {
                 if (abs.tally != 0u) {
-                    atomicAdd(&spatials.absorbed[min(abs.tally, SPATIALS_ABSORBED_LEN) - 1u], 1u);
+                    atomicAdd(&spatials.absorbed[absorbedSlot(abs.tally, pt.material)], 1u);
                 }
                 pt.mass = 0.0;
                 pt.vel = vec2<f32>(0.0);
@@ -34,9 +34,12 @@ fn applyZonesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
             for (var i = 0u; i < count; i++) {
                 let t = simulation.transfers[i];
                 if (t.enabled == 0u) { continue; }
-                if (t.filterMaterials != 0u && ((t.filterMaterials >> min(pt.material, 31u)) & 1u) == 0u) { continue; }
+                if (!materialInMask(t.filterMaterials, pt.material)) { continue; }
                 if (!sdfInside(pt.pos, t.pos, t.rotation, t.shape, t.size)) { continue; }
                 if (atomicAdd(&spatials.transferTaken[i], 1u) >= spatials.transferBudget[i]) { continue; }
+                if (t.tally != 0u) {
+                    atomicAdd(&spatials.absorbed[absorbedSlot(t.tally, pt.material)], 1u);
+                }
                 // Losowo w kole wylotu (równomiernie po polu): cząstek w jednym punkcie siatka już nie
                 // rozdzieli.
                 let h1 = hash((p * 747796405u) ^ bitcast<u32>(pt.pos.x) ^ (bitcast<u32>(pt.pos.y) * 2654435761u) ^ state.tick);

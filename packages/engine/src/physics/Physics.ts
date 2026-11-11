@@ -50,6 +50,9 @@ export interface P2gWorkgroupStats {
 
 type AudioReadbackSlot = { buffer: GPUBuffer; pending: boolean };
 
+/** Sensor do Physics.setSensors: liczników po materiale (AbsorbSensor.counts) autor nie podaje. */
+export type SensorSpec = Exclude<S.Sensor, S.AbsorbSensor> | (Omit<S.AbsorbSensor, "counts"> & { counts?: number[] });
+
 const emptyCollider = (): S.Collider => ({
   shape: "box",
   size: [0, 0, 0, 0],
@@ -78,6 +81,7 @@ const emptyTransfer = (): S.Transfer => ({
   filterMaterials: 0,
   rate: 0,
   maxPacking: 0,
+  tally: 0,
 });
 
 const createDefaultSimulation = (): S.Simulation => {
@@ -2185,8 +2189,9 @@ export class Physics {
    * Zastępuje CAŁY zestaw sensorów (edytor pisze go po każdej edycji). Rzuca powyżej
    * ENGINE.MAX_SENSORS zamiast ucinać — ucięty sensor to cicho martwy trigger w grze.
    * Odczyty zaczynają od zera; index w liście = slot na GPU = index w onSensorsUpdated.
+   * Liczników po materiale (AbsorbSensor.counts) autor nie podaje — to odczyt.
    */
-  public setSensors(list: readonly S.Sensor[]) {
+  public setSensors(list: readonly SensorSpec[]) {
     if (list.length > ENGINE.MAX_SENSORS) {
       throw new Error(`setSensors: ${list.length} sensors exceed ENGINE.MAX_SENSORS=${ENGINE.MAX_SENSORS}.`);
     }
@@ -2197,6 +2202,7 @@ export class Physics {
         copy.state = 0;
         copy.triggered = false;
       }
+      if (copy.kind === "absorb_sensor") copy.counts = new Array(ENGINE.MPM_MATERIALS).fill(0);
       return copy;
     });
     this.sensorCount = this.sensors.length;
@@ -2280,7 +2286,10 @@ export class Physics {
         const own = this.sensors[i];
         if (!own || own.kind === "none" || fresh.kind === "none" || fresh.kind !== own.kind) continue;
         own.count = fresh.count;
-        if (own.kind === "absorb_sensor" || fresh.kind === "absorb_sensor") continue;
+        if (own.kind === "absorb_sensor" || fresh.kind === "absorb_sensor") {
+          if (own.kind === "absorb_sensor" && fresh.kind === "absorb_sensor") own.counts = fresh.counts;
+          continue;
+        }
         own.state = fresh.state;
         own.triggered = fresh.triggered;
       }

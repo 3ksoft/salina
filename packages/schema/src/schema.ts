@@ -192,11 +192,12 @@ export const $ = scope({
     kind: "'absorber'",
     pos: ["vec2f", "=", () => [0, 0]],
     rotation: "f32 = 0",
-    filterGas: "u32",
+    // Tylko cząstki MPM tych materiałów: maska bitów 1 << MpmType, 0 = każdy (jak Force i Transfer).
+    filterMaterials: "u32 = 0",
     enabled: "boolean = true",
-    // 0 = nie liczy. k > 0: każda skasowana cząstka MPM dolicza się do licznika k−1
-    // (Spatials.absorbed), który oddaje AbsorbSensor o tym samym `tally` — np. pojemnik,
-    // który wylewa dokładnie tyle, ile wessał.
+    // 0 = nie liczy. k > 0 (do ENGINE.ABSORB_TALLIES): każda skasowana cząstka MPM dolicza się do
+    // licznika k−1 przy swoim materiale (Spatials.absorbed), który oddaje AbsorbSensor o tym samym
+    // `tally` — np. pojemnik, który wie, ile czego wessał, i wylewa dokładnie to samo.
     tally: "u32 = 0",
   },
 
@@ -366,9 +367,9 @@ export const $ = scope({
   // Przeniesienie (pompa): cząstkę MPM, która wejdzie we wlot (kształt SDF w pos), GPU przestawia
   // do wylotu — w losowe miejsce koła outletRadius wokół outlet, z prędkością outletVel. Masa,
   // materiał i temperatura zostają, odkształcenie jak u świeżej cząstki (C = 0, F = I, J = 1):
-  // nic nie ginie ani nie powstaje, bez licznika tally, odczytu i emitera z CPU, więc kaskada pomp
-  // nie zbiera opóźnień. Physics.setTransfers; budżet, zatkanie i mapę komórek wlotów liczy
-  // prepareTransfers, przenosi applyZonesMpm.
+  // nic nie ginie ani nie powstaje, bez odczytu i emitera z CPU, więc kaskada pomp nie zbiera
+  // opóźnień. Physics.setTransfers; budżet, zatkanie i mapę komórek wlotów liczy prepareTransfers,
+  // przenosi applyZonesMpm.
   Transfer: {
     "...": "Sdf",
     pos: ["vec2f", "=", () => [0, 0]],
@@ -386,6 +387,10 @@ export const $ = scope({
     // w mpmG2p (masa z jądra 3×3 / pole komórki · gęstość), względem najlżejszego niegazowego
     // materiału z maski — pełna kałuża to ~1. 0 = bez sprawdzania.
     maxPacking: "f32 = 0",
+    // Jak Absorber.tally: k > 0 — każda przeniesiona cząstka dolicza się do licznika k−1 przy swoim
+    // materiale (np. do animacji koła pompy). Tylko do odczytu przez AbsorbSensor, przeniesienie od
+    // niego nie zależy. 0 = nie liczy.
+    tally: "u32 = 0",
   },
 
   // --- Sensors ---
@@ -427,11 +432,13 @@ export const $ = scope({
   AbsorbSensor: {
     kind: "'absorb_sensor'",
     enabled: "boolean = true",
-    // Licznik absorberów (Absorber.tally), 1..16.
+    // Licznik absorberów i przeniesień (Absorber.tally, Transfer.tally), 1..ENGINE.ABSORB_TALLIES.
     tally: "u32 = 1",
-    // Odczyt: ile cząstek MPM skasowały absorbery z tym tally od resetu świata. Narastająco —
-    // odczyt przychodzi co kilka kroków, więc gra liczy różnice między kolejnymi odczytami.
+    // Odczyt: ile cząstek MPM skasowały absorbery (albo przeniosły pompy) z tym tally od resetu
+    // świata — razem i po materiale (counts[MpmType]). Narastająco — odczyt przychodzi co kilka
+    // kroków, więc gra liczy różnice między kolejnymi odczytami.
     count: "u32 = 0",
+    counts: [`u32[] == ${ENGINE.MPM_MATERIALS}`, "=", () => new Array(ENGINE.MPM_MATERIALS).fill(0)],
   },
 
   Sensor: "none | RegionSensor | BreakSensor | AbsorbSensor",
@@ -653,7 +660,7 @@ export const $ = scope({
     transferCount: "u32 = 0",
     params: "SimulationParams",
     // Po jednym na wartość MpmType i SolidType (Physics.ts układa je w kolejności enuma).
-    materials: "MpmMaterial[] == 13",
+    materials: `MpmMaterial[] == ${ENGINE.MPM_MATERIALS}`,
     xpbd_materials: "XpbdMaterial[] == 10",
     xpbd_particles: "u32=0",
   },
@@ -726,9 +733,10 @@ export const $ = scope({
     collision_next: `u32[] == ${ENGINE.MAX_PARTICLES}`,
     constraint_grid: `au32[] == ${ENGINE.COLLISION_GRID_SIZE}`,
     constraint_next: `u32[] == ${ENGINE.MAX_CONSTRAINTS}`,
-    // Liczniki Absorber.tally (applyZonesMpm dodaje, processSensors czyta). Czyści je tylko
-    // reset świata.
-    absorbed: "au32[] == 64",
+    // Liczniki Absorber.tally i Transfer.tally, po materiale: indeks (tally − 1) · MPM_MATERIALS +
+    // MpmType (absorbedSlot w helpers.wgsl). applyZonesMpm dodaje, processSensors czyta. Czyści je
+    // tylko reset świata.
+    absorbed: `au32[] == ${ENGINE.ABSORB_TALLIES * ENGINE.MPM_MATERIALS}`,
     // Przeniesienia (Simulation.transfers), po slocie: prepareTransfers pisze, applyZonesMpm czyta.
     // transferCells — mapa bitów komórek siatki kolizji (getCellIDClamp), w które sięga jakiś wlot:
     // cząstka spoza nich listy nie przegląda. transferBudget — ile cząstek wolno przenieść w tym
