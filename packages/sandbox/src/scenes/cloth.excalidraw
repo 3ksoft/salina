@@ -1,7 +1,7 @@
 {
   "type": "excalidraw",
   "version": 2,
-  "source": "http://localhost:3001",
+  "source": "http://localhost:3000",
   "elements": [
     {
       "id": "3dfigv24x9Nx29BDMgS5x",
@@ -26,7 +26,7 @@
       "version": 2,
       "versionNonce": 630666311,
       "isDeleted": false,
-      "boundElements": null,
+      "boundElements": [],
       "updated": 1784410693644,
       "link": null,
       "locked": false,
@@ -41,8 +41,8 @@
     {
       "id": "Q9IJptlOYmhNPSQ1Q3RY9",
       "type": "rectangle",
-      "x": -288.35442615028103,
-      "y": -257.4154843587527,
+      "x": -286.32000232215603,
+      "y": -259.7779416341433,
       "width": 600,
       "height": 520,
       "angle": 0,
@@ -58,8 +58,8 @@
       "index": "a1",
       "roundness": null,
       "seed": 363747529,
-      "version": 62,
-      "versionNonce": 966636361,
+      "version": 68,
+      "versionNonce": 446943918,
       "isDeleted": false,
       "boundElements": [
         {
@@ -67,9 +67,9 @@
           "id": "SvLc__HW0r1oIrcbXAICn"
         }
       ],
-      "updated": 1784411997026,
+      "updated": 1794079409601,
       "link": null,
-      "locked": false,
+      "locked": true,
       "customData": {
         "salina": {
           "version": 1,
@@ -91,8 +91,8 @@
     {
       "id": "SvLc__HW0r1oIrcbXAICn",
       "type": "text",
-      "x": 6.185597653429909,
-      "y": -6.165484358752678,
+      "x": 8.220021481554909,
+      "y": -8.527941634143303,
       "width": 10.919952392578125,
       "height": 17.5,
       "angle": 0,
@@ -108,13 +108,13 @@
       "index": "a2",
       "roundness": null,
       "seed": 1498878823,
-      "version": 60,
-      "versionNonce": 1543135785,
+      "version": 66,
+      "versionNonce": 809137970,
       "isDeleted": false,
-      "boundElements": null,
-      "updated": 1784411997026,
+      "boundElements": [],
+      "updated": 1794079409601,
       "link": null,
-      "locked": false,
+      "locked": true,
       "text": "G",
       "fontSize": 14,
       "fontFamily": 5,
@@ -175,12 +175,12 @@
       }
     },
     {
-      "id": "65XE5fDFqidfWJX345j_-",
+      "id": "Zmm_UmoWvgd8Mtq0pcwLd",
       "type": "line",
-      "x": -265.91834685495047,
-      "y": -130.38049726096938,
-      "width": 0.8677463472711224,
-      "height": 133.05783706118564,
+      "x": -250.2483117290201,
+      "y": -126.08321683934014,
+      "width": 3.337493896484375,
+      "height": 86.8499755859375,
       "angle": 0,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "transparent",
@@ -191,203 +191,35 @@
       "opacity": 100,
       "groupIds": [],
       "frameId": null,
-      "index": "a4",
-      "roundness": null,
-      "seed": 667090153,
-      "version": 146,
-      "versionNonce": 1785460489,
+      "index": "aE",
+      "roundness": {
+        "type": 2
+      },
+      "seed": 1973057966,
+      "version": 202,
+      "versionNonce": 1273959986,
       "isDeleted": false,
       "boundElements": null,
-      "updated": 1784411156752,
+      "updated": 1794079451666,
       "link": null,
       "locked": false,
       "customData": {
         "salina": {
           "version": 1,
           "kind": "solid",
-          "props": {
-            "material": "metal",
-            "radius": 0.3,
-            "polyDensity": 8,
-            "stiffness": 100,
-            "breakThreshold": 0,
-            "fill": "solid",
-            "structuralConstraints": true,
-            "collidesWithMpm": false,
-            "shearConstraints": false,
-            "areaConstraints": false,
-            "bendingConstraints": false,
-            "isStatic": false,
-            "temp": 20
-          }
-        }
-      },
-      "points": [
-        [
-          0,
-          0
-        ],
-        [
-          -0.8677463472711224,
-          -133.05783706118564
-        ]
-      ],
-      "lastCommittedPoint": null,
-      "startBinding": null,
-      "endBinding": null,
-      "startArrowhead": null,
-      "endArrowhead": null
-    },
-    {
-      "id": "Mo_PYAu0SOdZary6COj2w",
-      "type": "line",
-      "x": 265.874694515966,
-      "y": -127.38049726096938,
-      "width": 0.8677463472711224,
-      "height": 133.05783706118564,
-      "angle": 0,
-      "strokeColor": "#1e1e1e",
-      "backgroundColor": "transparent",
-      "fillStyle": "solid",
-      "strokeWidth": 2,
-      "strokeStyle": "solid",
-      "roughness": 1,
-      "opacity": 100,
-      "groupIds": [],
-      "frameId": null,
-      "index": "a5",
-      "roundness": null,
-      "seed": 1445394473,
-      "version": 334,
-      "versionNonce": 1860718311,
-      "isDeleted": false,
-      "boundElements": [],
-      "updated": 1784411780105,
-      "link": null,
-      "locked": false,
-      "customData": {
-        "salina": {
-          "version": 1,
-          "kind": "solid",
-          "props": {
-            "material": "metal",
-            "radius": 0.3,
-            "polyDensity": 8,
-            "stiffness": 100,
-            "breakThreshold": 0,
-            "fill": "solid",
-            "structuralConstraints": true,
-            "collidesWithMpm": false,
-            "shearConstraints": false,
-            "areaConstraints": false,
-            "bendingConstraints": false,
-            "isStatic": false,
-            "temp": 20
-          }
-        }
-      },
-      "points": [
-        [
-          0,
-          0
-        ],
-        [
-          -0.8677463472711224,
-          -133.05783706118564
-        ]
-      ],
-      "lastCommittedPoint": null,
-      "startBinding": null,
-      "endBinding": null,
-      "startArrowhead": null,
-      "endArrowhead": null
-    },
-    {
-      "id": "I87saaYc_aGIH3g1TAfFJ",
-      "type": "rectangle",
-      "x": -296.2752273199453,
-      "y": -295.6557958106448,
-      "width": 599.4568757493278,
-      "height": 41.57103939560915,
-      "angle": 0,
-      "strokeColor": "#1e1e1e",
-      "backgroundColor": "transparent",
-      "fillStyle": "solid",
-      "strokeWidth": 2,
-      "strokeStyle": "solid",
-      "roughness": 1,
-      "opacity": 100,
-      "groupIds": [],
-      "frameId": null,
-      "index": "a6",
-      "roundness": null,
-      "seed": 647997513,
-      "version": 50,
-      "versionNonce": 1778863145,
-      "isDeleted": false,
-      "boundElements": null,
-      "updated": 1784410789123,
-      "link": null,
-      "locked": false,
-      "customData": {
-        "salina": {
-          "version": 1,
-          "kind": "obstacle",
           "props": {
             "material": "rock",
-            "temp": 20,
-            "heatExchange": false,
-            "enabled": true,
-            "enableOnFrame": -1,
-            "disableOnFrame": -1
-          }
-        }
-      }
-    },
-    {
-      "id": "9wZpkuonvF2fRi33CoP5d",
-      "type": "line",
-      "x": 133.26597448068014,
-      "y": -130.38049726096938,
-      "width": 0.8677463472711224,
-      "height": 133.05783706118564,
-      "angle": 0,
-      "strokeColor": "#1e1e1e",
-      "backgroundColor": "transparent",
-      "fillStyle": "solid",
-      "strokeWidth": 2,
-      "strokeStyle": "solid",
-      "roughness": 1,
-      "opacity": 100,
-      "groupIds": [],
-      "frameId": null,
-      "index": "a7",
-      "roundness": null,
-      "seed": 1962250793,
-      "version": 240,
-      "versionNonce": 301893833,
-      "isDeleted": false,
-      "boundElements": [],
-      "updated": 1784411156753,
-      "link": null,
-      "locked": false,
-      "customData": {
-        "salina": {
-          "version": 1,
-          "kind": "solid",
-          "props": {
-            "material": "metal",
             "radius": 0.3,
-            "polyDensity": 8,
-            "stiffness": 100,
-            "breakThreshold": 0,
+            "polyDensity": 1.5,
+            "stiffness": 1,
+            "breakThreshold": 10,
             "fill": "solid",
             "structuralConstraints": true,
-            "collidesWithMpm": false,
-            "shearConstraints": false,
-            "areaConstraints": false,
+            "collidesWithMpm": true,
+            "shearConstraints": true,
+            "areaConstraints": true,
             "bendingConstraints": false,
-            "isStatic": false,
+            "isStatic": true,
             "temp": 20
           }
         }
@@ -398,8 +230,8 @@
           0
         ],
         [
-          -0.8677463472711224,
-          -133.05783706118564
+          -3.337493896484375,
+          -86.8499755859375
         ]
       ],
       "lastCommittedPoint": null,
@@ -409,12 +241,12 @@
       "endArrowhead": null
     },
     {
-      "id": "spT5z-iilvFeYYsw7HIRY",
+      "id": "HBerSDqn8XG9iwKtE_kY6",
       "type": "line",
-      "x": -132.4553357901693,
-      "y": -130.38049726096938,
-      "width": 0.8677463472711224,
-      "height": 133.05783706118564,
+      "x": 18.8162320264488,
+      "y": -127.26373588169517,
+      "width": 3.337493896484375,
+      "height": 86.8499755859375,
       "angle": 0,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "transparent",
@@ -425,14 +257,16 @@
       "opacity": 100,
       "groupIds": [],
       "frameId": null,
-      "index": "a8",
-      "roundness": null,
-      "seed": 1029195047,
-      "version": 251,
-      "versionNonce": 1822721961,
+      "index": "aF",
+      "roundness": {
+        "type": 2
+      },
+      "seed": 443107506,
+      "version": 234,
+      "versionNonce": 1504673518,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1784411156753,
+      "updated": 1794079474174,
       "link": null,
       "locked": false,
       "customData": {
@@ -440,18 +274,18 @@
           "version": 1,
           "kind": "solid",
           "props": {
-            "material": "metal",
+            "material": "rock",
             "radius": 0.3,
-            "polyDensity": 8,
-            "stiffness": 100,
-            "breakThreshold": 0,
+            "polyDensity": 1.5,
+            "stiffness": 1,
+            "breakThreshold": 10,
             "fill": "solid",
             "structuralConstraints": true,
-            "collidesWithMpm": false,
-            "shearConstraints": false,
-            "areaConstraints": false,
+            "collidesWithMpm": true,
+            "shearConstraints": true,
+            "areaConstraints": true,
             "bendingConstraints": false,
-            "isStatic": false,
+            "isStatic": true,
             "temp": 20
           }
         }
@@ -462,8 +296,8 @@
           0
         ],
         [
-          -0.8677463472711224,
-          -133.05783706118564
+          -3.337493896484375,
+          -86.8499755859375
         ]
       ],
       "lastCommittedPoint": null,
@@ -473,12 +307,12 @@
       "endArrowhead": null
     },
     {
-      "id": "fSxm_bAOyQt6GjzfI4hCX",
+      "id": "ZtSsKDC49jOaJoFbuI7N7",
       "type": "line",
-      "x": -0.2021262699110764,
-      "y": -130.38049726096938,
-      "width": 0.8677463472711224,
-      "height": 133.05783706118564,
+      "x": 260.2162564405113,
+      "y": -125.95123588169517,
+      "width": 3.337493896484375,
+      "height": 86.8499755859375,
       "angle": 0,
       "strokeColor": "#1e1e1e",
       "backgroundColor": "transparent",
@@ -489,14 +323,16 @@
       "opacity": 100,
       "groupIds": [],
       "frameId": null,
-      "index": "a9",
-      "roundness": null,
-      "seed": 2003011049,
-      "version": 232,
-      "versionNonce": 1139255945,
+      "index": "aG",
+      "roundness": {
+        "type": 2
+      },
+      "seed": 2001935214,
+      "version": 236,
+      "versionNonce": 987812466,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1784411156753,
+      "updated": 1794079479055,
       "link": null,
       "locked": false,
       "customData": {
@@ -504,18 +340,18 @@
           "version": 1,
           "kind": "solid",
           "props": {
-            "material": "metal",
+            "material": "rock",
             "radius": 0.3,
-            "polyDensity": 8,
-            "stiffness": 100,
-            "breakThreshold": 0,
+            "polyDensity": 1.5,
+            "stiffness": 1,
+            "breakThreshold": 10,
             "fill": "solid",
             "structuralConstraints": true,
-            "collidesWithMpm": false,
-            "shearConstraints": false,
-            "areaConstraints": false,
+            "collidesWithMpm": true,
+            "shearConstraints": true,
+            "areaConstraints": true,
             "bendingConstraints": false,
-            "isStatic": false,
+            "isStatic": true,
             "temp": 20
           }
         }
@@ -526,264 +362,8 @@
           0
         ],
         [
-          -0.8677463472711224,
-          -133.05783706118564
-        ]
-      ],
-      "lastCommittedPoint": null,
-      "startBinding": null,
-      "endBinding": null,
-      "startArrowhead": null,
-      "endArrowhead": null
-    },
-    {
-      "id": "b-gcruEoNx83UC452q57u",
-      "type": "line",
-      "x": 199.9641281970186,
-      "y": -130.38049726096938,
-      "width": 0.8677463472711224,
-      "height": 133.05783706118564,
-      "angle": 0,
-      "strokeColor": "#1e1e1e",
-      "backgroundColor": "transparent",
-      "fillStyle": "solid",
-      "strokeWidth": 2,
-      "strokeStyle": "solid",
-      "roughness": 1,
-      "opacity": 100,
-      "groupIds": [],
-      "frameId": null,
-      "index": "aA",
-      "roundness": null,
-      "seed": 1805932135,
-      "version": 242,
-      "versionNonce": 751280071,
-      "isDeleted": false,
-      "boundElements": [],
-      "updated": 1784411155214,
-      "link": null,
-      "locked": false,
-      "customData": {
-        "salina": {
-          "version": 1,
-          "kind": "solid",
-          "props": {
-            "material": "metal",
-            "radius": 0.3,
-            "polyDensity": 8,
-            "stiffness": 100,
-            "breakThreshold": 0,
-            "fill": "solid",
-            "structuralConstraints": true,
-            "collidesWithMpm": false,
-            "shearConstraints": false,
-            "areaConstraints": false,
-            "bendingConstraints": false,
-            "isStatic": false,
-            "temp": 20
-          }
-        }
-      },
-      "points": [
-        [
-          0,
-          0
-        ],
-        [
-          -0.8677463472711224,
-          -133.05783706118564
-        ]
-      ],
-      "lastCommittedPoint": null,
-      "startBinding": null,
-      "endBinding": null,
-      "startArrowhead": null,
-      "endArrowhead": null
-    },
-    {
-      "id": "fplaV2okiPXTwmLzhA1I1",
-      "type": "line",
-      "x": -199.4639823431537,
-      "y": -130.38049726096938,
-      "width": 0.8677463472711224,
-      "height": 133.05783706118564,
-      "angle": 0,
-      "strokeColor": "#1e1e1e",
-      "backgroundColor": "transparent",
-      "fillStyle": "solid",
-      "strokeWidth": 2,
-      "strokeStyle": "solid",
-      "roughness": 1,
-      "opacity": 100,
-      "groupIds": [],
-      "frameId": null,
-      "index": "aB",
-      "roundness": null,
-      "seed": 1592809801,
-      "version": 243,
-      "versionNonce": 1350791529,
-      "isDeleted": false,
-      "boundElements": [],
-      "updated": 1784411156753,
-      "link": null,
-      "locked": false,
-      "customData": {
-        "salina": {
-          "version": 1,
-          "kind": "solid",
-          "props": {
-            "material": "metal",
-            "radius": 0.3,
-            "polyDensity": 8,
-            "stiffness": 100,
-            "breakThreshold": 0,
-            "fill": "solid",
-            "structuralConstraints": true,
-            "collidesWithMpm": false,
-            "shearConstraints": false,
-            "areaConstraints": false,
-            "bendingConstraints": false,
-            "isStatic": false,
-            "temp": 20
-          }
-        }
-      },
-      "points": [
-        [
-          0,
-          0
-        ],
-        [
-          -0.8677463472711224,
-          -133.05783706118564
-        ]
-      ],
-      "lastCommittedPoint": null,
-      "startBinding": null,
-      "endBinding": null,
-      "startArrowhead": null,
-      "endArrowhead": null
-    },
-    {
-      "id": "1JS4cHNS_8Q7rEXT-4B-Y",
-      "type": "line",
-      "x": -66.69380506325292,
-      "y": -130.38049726096938,
-      "width": 0.8677463472711224,
-      "height": 133.05783706118564,
-      "angle": 0,
-      "strokeColor": "#1e1e1e",
-      "backgroundColor": "transparent",
-      "fillStyle": "solid",
-      "strokeWidth": 2,
-      "strokeStyle": "solid",
-      "roughness": 1,
-      "opacity": 100,
-      "groupIds": [],
-      "frameId": null,
-      "index": "aC",
-      "roundness": null,
-      "seed": 880702983,
-      "version": 243,
-      "versionNonce": 667114569,
-      "isDeleted": false,
-      "boundElements": [],
-      "updated": 1784411156753,
-      "link": null,
-      "locked": false,
-      "customData": {
-        "salina": {
-          "version": 1,
-          "kind": "solid",
-          "props": {
-            "material": "metal",
-            "radius": 0.3,
-            "polyDensity": 8,
-            "stiffness": 100,
-            "breakThreshold": 0,
-            "fill": "solid",
-            "structuralConstraints": true,
-            "collidesWithMpm": false,
-            "shearConstraints": false,
-            "areaConstraints": false,
-            "bendingConstraints": false,
-            "isStatic": false,
-            "temp": 20
-          }
-        }
-      },
-      "points": [
-        [
-          0,
-          0
-        ],
-        [
-          -0.8677463472711224,
-          -133.05783706118564
-        ]
-      ],
-      "lastCommittedPoint": null,
-      "startBinding": null,
-      "endBinding": null,
-      "startArrowhead": null,
-      "endArrowhead": null
-    },
-    {
-      "id": "1U98LaM8CIYWdOBTewaOs",
-      "type": "line",
-      "x": 67.22000463046098,
-      "y": -130.38049726096938,
-      "width": 0.8677463472711224,
-      "height": 133.05783706118564,
-      "angle": 0,
-      "strokeColor": "#1e1e1e",
-      "backgroundColor": "transparent",
-      "fillStyle": "solid",
-      "strokeWidth": 2,
-      "strokeStyle": "solid",
-      "roughness": 1,
-      "opacity": 100,
-      "groupIds": [],
-      "frameId": null,
-      "index": "aD",
-      "roundness": null,
-      "seed": 1656908713,
-      "version": 243,
-      "versionNonce": 696445737,
-      "isDeleted": false,
-      "boundElements": [],
-      "updated": 1784411156753,
-      "link": null,
-      "locked": false,
-      "customData": {
-        "salina": {
-          "version": 1,
-          "kind": "solid",
-          "props": {
-            "material": "metal",
-            "radius": 0.3,
-            "polyDensity": 8,
-            "stiffness": 100,
-            "breakThreshold": 0,
-            "fill": "solid",
-            "structuralConstraints": true,
-            "collidesWithMpm": false,
-            "shearConstraints": false,
-            "areaConstraints": false,
-            "bendingConstraints": false,
-            "isStatic": false,
-            "temp": 20
-          }
-        }
-      },
-      "points": [
-        [
-          0,
-          0
-        ],
-        [
-          -0.8677463472711224,
-          -133.05783706118564
+          -3.337493896484375,
+          -86.8499755859375
         ]
       ],
       "lastCommittedPoint": null,
