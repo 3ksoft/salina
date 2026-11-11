@@ -5,17 +5,49 @@ fn mpmDecoupling(g: u32) -> vec2<f32> {
     return vec2<f32>(bitcast<f32>(xpbd_acc.groupMpmCoupling[g * 2u]), bitcast<f32>(xpbd_acc.groupMpmCoupling[g * 2u + 1u]));
 }
 
+// Wymiana pędu między dwiema fazami jednego węzła: pęd się zachowuje, prędkość względna maleje o
+// współczynnik `decay` (exp(−k·dt), niejawnie, więc działa przy każdym dt). Każda faza dostaje część
+// ważoną masą drugiej.
+fn exchangePhases(va: ptr<function, vec2<f32>>, vb: ptr<function, vec2<f32>>, ma: f32, mb: f32, decay: f32) {
+    let m = ma + mb;
+    let v_cm = (ma * (*va) + mb * (*vb)) / m;
+    let rel = ((*va) - (*vb)) * decay;
+    *va = v_cm + rel * (mb / m);
+    *vb = v_cm - rel * (ma / m);
+}
+
+// Opór ośrodka (gaz) wobec cięższej fazy: liniowy, ten sam rachunek co dla pojedynczej fazy ciężkiej.
+fn dragAgainstGas(vh: ptr<function, vec2<f32>>, vg: ptr<function, vec2<f32>>, m_phase: f32, m_gas: f32, dt: f32) {
+    let m_pair = m_phase + m_gas;
+    let drag = min(simulation.params.mpmDrag * dt, 1.0);
+    let delta_v = ((*vh) - (*vg)) * drag;
+    let max_transfer = 0.45;
+    let scale_phase = clamp(m_gas / m_pair, 0.0, max_transfer);
+    let scale_gas = clamp(m_phase / m_pair, 0.0, max_transfer);
+    *vh = (*vh) - delta_v * scale_phase;
+    *vg = (*vg) + delta_v * scale_gas;
+}
+
+// Warunek brzegowy: znika składowa normalna prędkości skierowana w brzeg.
+fn clipIntoBoundary(v: vec2<f32>, boundary_vel: vec2<f32>, n: vec2<f32>) -> vec2<f32> {
+    let vn = dot(v - boundary_vel, n);
+    return select(v, v - vn * n, vn < 0.0);
+}
+
 @compute @workgroup_size(64)
 fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     let state = unpack_words_to_simulation_state(state_raw);
     let gridRes = i32(state.mpmGridRes); let idx = i32(id.x); if (idx >= gridRes * gridRes) { return; }
-    let m_heavy = loadGridFixed(&mpm_grid[idx].mass);
+    let m_fluid = loadGridFixed(&mpm_grid[idx].fluid_mass);
+    let m_grain = loadGridFixed(&mpm_grid[idx].grain_mass);
     let m_gas = bitcast<f32>(atomicLoad(&mpm_grid[idx].gas_mass));
-    let m_total = m_heavy + m_gas;
-    
+    let m_total = m_fluid + m_grain + m_gas;
+
     if (m_total <= 1e-6) {
-        atomicStore(&mpm_grid[idx].velX, 0u);
-        atomicStore(&mpm_grid[idx].velY, 0u);
+        atomicStore(&mpm_grid[idx].fluid_velX, 0u);
+        atomicStore(&mpm_grid[idx].fluid_velY, 0u);
+        atomicStore(&mpm_grid[idx].grain_velX, 0u);
+        atomicStore(&mpm_grid[idx].grain_velY, 0u);
         atomicStore(&mpm_grid[idx].gas_velX, 0u);
         atomicStore(&mpm_grid[idx].gas_velY, 0u);
         atomicStore(&mpm_grid[idx].temp, 0u);
@@ -24,37 +56,29 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
 
-    var vx_heavy = 0.0;
-    var vy_heavy = 0.0;
-    if (m_heavy > 1e-6) {
-        vx_heavy = loadGridFixed(&mpm_grid[idx].velX) / m_heavy;
-        vy_heavy = loadGridFixed(&mpm_grid[idx].velY) / m_heavy;
-        vx_heavy *= simulation.params.mpmDamping; vy_heavy *= simulation.params.mpmDamping;
+    var v_fluid = vec2<f32>(0.0);
+    if (m_fluid > 1e-6) {
+        v_fluid = vec2<f32>(loadGridFixed(&mpm_grid[idx].fluid_velX), loadGridFixed(&mpm_grid[idx].fluid_velY)) / m_fluid;
+        v_fluid *= simulation.params.mpmDamping;
     }
-
-    var vx_gas = 0.0;
-    var vy_gas = 0.0;
+    var v_grain = vec2<f32>(0.0);
+    if (m_grain > 1e-6) {
+        v_grain = vec2<f32>(loadGridFixed(&mpm_grid[idx].grain_velX), loadGridFixed(&mpm_grid[idx].grain_velY)) / m_grain;
+        v_grain *= simulation.params.mpmDamping;
+    }
+    var v_gas = vec2<f32>(0.0);
     if (m_gas > 1e-6) {
-        vx_gas = bitcast<f32>(atomicLoad(&mpm_grid[idx].gas_velX)) / m_gas;
-        vy_gas = bitcast<f32>(atomicLoad(&mpm_grid[idx].gas_velY)) / m_gas;
-        vx_gas *= simulation.params.mpmGasDamping; vy_gas *= simulation.params.mpmGasDamping;
+        v_gas = vec2<f32>(bitcast<f32>(atomicLoad(&mpm_grid[idx].gas_velX)), bitcast<f32>(atomicLoad(&mpm_grid[idx].gas_velY))) / m_gas;
+        v_gas *= simulation.params.mpmGasDamping;
     }
 
-    if (m_heavy > 1e-6 && m_gas > 1e-6) {
-        let max_drag = 1.0;
-        let drag = min(simulation.params.mpmDrag * state.dt, max_drag);
-        let delta_v_x = (vx_heavy - vx_gas) * drag;
-        let delta_v_y = (vy_heavy - vy_gas) * drag;
-        
-        let max_transfer = 0.45;
-        let scale_heavy = clamp(m_gas / m_total, 0.0, max_transfer);
-        let scale_gas = clamp(m_heavy / m_total, 0.0, max_transfer);
-
-        vx_heavy -= delta_v_x * scale_heavy;
-        vy_heavy -= delta_v_y * scale_heavy;
-        vx_gas   += delta_v_x * scale_gas;
-        vy_gas   += delta_v_y * scale_gas;
+    // Przesiąkanie: ciecz i sypkie w jednym węźle wymieniają pęd (mpmPorousDrag).
+    if (m_fluid > 1e-6 && m_grain > 1e-6) {
+        exchangePhases(&v_fluid, &v_grain, m_fluid, m_grain, exp(-simulation.params.mpmPorousDrag * state.dt));
     }
+    // Opór gazu wobec każdej z faz ciężkich osobno.
+    if (m_fluid > 1e-6 && m_gas > 1e-6) { dragAgainstGas(&v_fluid, &v_gas, m_fluid, m_gas, state.dt); }
+    if (m_grain > 1e-6 && m_gas > 1e-6) { dragAgainstGas(&v_grain, &v_gas, m_grain, m_gas, state.dt); }
 
     let cx = idx % gridRes;
     let cy = idx / gridRes;
@@ -255,48 +279,34 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
 
-    let heavy_before = vec2<f32>(vx_heavy, vy_heavy);
-    let gas_before = vec2<f32>(vx_gas, vy_gas);
+    let fluid_before = v_fluid;
+    let grain_before = v_grain;
+    let gas_before = v_gas;
     if (minD <= 0.0) {
-        if (m_heavy > 1e-6) {
-            let relative = vec2<f32>(vx_heavy, vy_heavy) - boundary_vel;
-            let vn = dot(relative, bestN);
-            if (vn < 0.0) {
-                vx_heavy -= vn * bestN.x; vy_heavy -= vn * bestN.y;
-            }
-            // Opór płynu przy ścianie (mpmWallDrag): prędkość styczna względem brzegu maleje z czasem,
-            // tylko płynna część masy węzła (sypkie ma własne tarcie na cząstkach).
+        if (m_fluid > 1e-6) {
+            v_fluid = clipIntoBoundary(v_fluid, boundary_vel, bestN);
+            // Opór płynu przy ścianie (mpmWallDrag): prędkość styczna względem brzegu maleje z czasem.
+            // Sypkie ma własne tarcie na cząstkach.
             let drag = simulation.params.mpmWallDrag;
             if (drag > 0.0) {
-                let m_gran = clamp(bitcast<f32>(atomicLoad(&mpm_grid[idx].granular)), 0.0, m_heavy);
-                let rel = vec2<f32>(vx_heavy, vy_heavy) - boundary_vel;
+                let rel = v_fluid - boundary_vel;
                 let vt = rel - dot(rel, bestN) * bestN;
-                let k = (1.0 - exp(-drag * state.dt)) * (1.0 - m_gran / m_heavy);
-                vx_heavy -= vt.x * k; vy_heavy -= vt.y * k;
+                v_fluid -= vt * (1.0 - exp(-drag * state.dt));
             }
         }
-        if (m_gas > 1e-6) {
-            let relative = vec2<f32>(vx_gas, vy_gas) - boundary_vel;
-            let vn = dot(relative, bestN);
-            if (vn < 0.0) {
-                vx_gas -= vn * bestN.x; vy_gas -= vn * bestN.y;
-            }
-        }
+        if (m_grain > 1e-6) { v_grain = clipIntoBoundary(v_grain, boundary_vel, bestN); }
+        if (m_gas > 1e-6) { v_gas = clipIntoBoundary(v_gas, boundary_vel, bestN); }
     }
 
     // Equal-and-opposite momentum exchange for a dynamic XPBD owner. Multiple grid
     // nodes may hit one edge, hence the existing saturating fixed-point accumulator.
     if (boundary_is_xpbd && minD <= 0.0) {
-        // Odsprzężona grupa (Physics.setGroupMpmCoupling): sypka część masy heavy liczy się jak
-        // sypkie, reszta jak płyn, gaz jak płyn. Płyn i tak dostaje warunek brzegowy — bryła go
-        // wypiera, tylko reakcja nie wraca.
+        // Odsprzężona grupa (Physics.setGroupMpmCoupling): płyn z gazem i sypkie liczone osobno.
+        // Każda faza i tak dostaje warunek brzegowy — bryła ją wypiera, tylko reakcja nie wraca.
         let decouple = mpmDecoupling(boundary_group);
-        let m_gran = clamp(bitcast<f32>(atomicLoad(&mpm_grid[idx].granular)), 0.0, m_heavy);
-        let granular_fraction = select(0.0, m_gran / m_heavy, m_heavy > 1e-6);
-        let heavy_scale = 1.0 - mix(decouple.x, decouple.y, granular_fraction);
-        let gas_scale = 1.0 - decouple.x;
-        let delta_momentum = (vec2<f32>(vx_heavy, vy_heavy) - heavy_before) * (m_heavy * heavy_scale)
-            + (vec2<f32>(vx_gas, vy_gas) - gas_before) * (m_gas * gas_scale);
+        let delta_momentum = (v_fluid - fluid_before) * (m_fluid * (1.0 - decouple.x))
+            + (v_grain - grain_before) * (m_grain * (1.0 - decouple.y))
+            + (v_gas - gas_before) * (m_gas * (1.0 - decouple.x));
         let reaction_force = -delta_momentum / max(state.dt, 1e-6);
         let force_a = reaction_force * (1.0 - boundary_t);
         let force_b = reaction_force * boundary_t;
@@ -305,9 +315,10 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
         atomicAddFixedClamped(&xpbd_acc.forces[boundary_idx_b].x, force_b.x, 1e5);
         atomicAddFixedClamped(&xpbd_acc.forces[boundary_idx_b].y, force_b.y, 1e5);
     }
-
-    atomicStore(&mpm_grid[idx].velX, bitcast<u32>(vx_heavy * m_heavy));
-    atomicStore(&mpm_grid[idx].velY, bitcast<u32>(vy_heavy * m_heavy));
-    atomicStore(&mpm_grid[idx].gas_velX, bitcast<u32>(vx_gas * m_gas));
-    atomicStore(&mpm_grid[idx].gas_velY, bitcast<u32>(vy_gas * m_gas));
+    atomicStore(&mpm_grid[idx].fluid_velX, bitcast<u32>(v_fluid.x * m_fluid));
+    atomicStore(&mpm_grid[idx].fluid_velY, bitcast<u32>(v_fluid.y * m_fluid));
+    atomicStore(&mpm_grid[idx].grain_velX, bitcast<u32>(v_grain.x * m_grain));
+    atomicStore(&mpm_grid[idx].grain_velY, bitcast<u32>(v_grain.y * m_grain));
+    atomicStore(&mpm_grid[idx].gas_velX, bitcast<u32>(v_gas.x * m_gas));
+    atomicStore(&mpm_grid[idx].gas_velY, bitcast<u32>(v_gas.y * m_gas));
 }

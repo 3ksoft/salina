@@ -47,6 +47,9 @@ export const $materials = scope({
     // wybuch, spadek z wysoka) leciała balistycznie bez ograniczeń i przy dłuższym podkroku
     // przeskakiwała komórki siatki. 0 = bez limitu.
     maxSpeed: "f32 = 0",
+    // Porowatość sypkiego (0–1): ułamek objętości kupki zajęty porami. Ciecz w porach dostaje tylko
+    // tyle miejsca (kotwica gęstości w G2P), a przez szkielet ziaren przesiąka (mpmPorousDrag). 0 = brak.
+    porosity: "f32 = 0",
   },
 });
 
@@ -243,6 +246,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
   gravel: {
     // Pokruszona skała (granulat)
     phase: "solid",
+    porosity: 0.35,
     blend: 0.85,
     bulkModulus: 1800,
     // Z mniam: przy gamma 8 fala ciśnienia (√(bulk·gamma/gęstość) ≈ 73 wu/s) przechodziła w podkroku
@@ -272,6 +276,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
   junk: {
     // Zniszczone metale / twarde śmieci
     phase: "solid",
+    porosity: 0.4,
     blend: 0.7,
     bulkModulus: 2000,
     gamma: 8,
@@ -295,6 +300,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
   splinter: {
     // Drzazgi i odpadki drewniane
     phase: "solid",
+    porosity: 0.5,
     blend: 0.7,
     // Z mniam: przy 800 bez limitu kupka spadająca na wodę albo olej wybuchała — lekkie ziarna
     // wylatywały z ~40 wu/s; przy 300 z limitem 10 lądują spokojnie (własny ciężar ściska kupkę ~1%).
@@ -320,6 +326,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
   },
   oil: {
     phase: "fluid",
+    porosity: 0,
     blend: 0.9,           // Ogólna płynność (APIC). Gęstość ścinania steruje osobno `viscosity`.
     bulkModulus: 300,     // Jak woda (mniam): przy 700 rozrzucało rzadkie cząstki oleju z rozerwanych owoców.
     gamma: 6,
@@ -340,6 +347,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
   lava: {
     // Płynna skała o wysokiej lepkości
     phase: "fluid",
+    porosity: 0,
     blend: 0.8,           // Najgęstsza z fluidów — najniższy blend (dalej w skali niż dawna lava)
     // Jak woda (mniam): przy 1500 spadająca kropla ściskała się przy lądowaniu i wybuchała, rozrzucając
     // lawę do ~50 wu/s.
@@ -361,6 +369,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
   },
   water: {
     phase: "fluid",
+    porosity: 0,
     blend: 0.98,          // Kalibracja: blend 0.999 marginalne (JDev~0.22, flipuje). 0.98 = zapas (JDev~0.11), wciąż płynne.
     // Z mniam: przy 1500 rozpędzone, rzadkie cząstki (strumień, rozbryzg) zderzały się w jednej komórce
     // i równanie stanu (gamma 7) rozrzucało je z 50–100 wu/s; przy 300 spokojnie, a ściśliwość na dnie
@@ -385,6 +394,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     // Solanka (theminer): woda, tylko gęstsza (nasycona ~1.2) i trochę lepka. Bez ciepła utajonego —
     // zamarzanie i parowanie w G2P są tylko dla wody.
     phase: "fluid",
+    porosity: 0,
     blend: 0.98,
     bulkModulus: 300,
     gamma: 7,
@@ -408,6 +418,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     // gamma 8 i bez limitu fala ciśnienia przechodziła w podkroku więcej niż komórkę i zrzucona
     // kupka wybuchała; rozpędzone ziarno w zbitej kupce to zalążek takiego wybuchu.
     phase: "solid",
+    porosity: 0.4,
     blend: 0.7,
     bulkModulus: 1800,
     gamma: 4,
@@ -435,6 +446,7 @@ export const DEFAULT_GAS_MATERIALS: Record<
     // Gęstość i limit prędkości z mniam. Bez limitu gorące produkty wybuchu rozlatywały się po pół
     // ekranu w trzy klatki (przy 6 kula ognia ma ~2–3 wu, potem dym wznosi się chmurą) — dym i para tak samo.
     phase: "gas",
+    porosity: 0,
     gasExpansion: 0.4,
     maxSpeed: 0,
     blend: 0.85,          // Kalibracja gazów: blend 0.85 najstabilniejszy
@@ -459,6 +471,7 @@ export const DEFAULT_GAS_MATERIALS: Record<
     // i w ułamku sekundy rozlatywał się na pojedyncze cząstki po całym ekranie. Rozprężanie 0.1 (mniam):
     // chmura ciaśniejsza i gęstsza (ciemniejsza), wolniej się rozłazi.
     phase: "gas",
+    porosity: 0,
     gasExpansion: 0.1,
     maxSpeed: 0,
     blend: 0.85,
@@ -482,6 +495,7 @@ export const DEFAULT_GAS_MATERIALS: Record<
     // pojedyncze cząstki, za rzadkie, żeby skroplić się nawet zimne. Podciśnienie trzyma ją w kłębach;
     // gorąca dalej rozpręża się od temperatury.
     phase: "gas",
+    porosity: 0,
     gasExpansion: 0.4,
     maxSpeed: 0,
     blend: 0.85,
@@ -501,6 +515,7 @@ export const DEFAULT_GAS_MATERIALS: Record<
   },
   oxygen: {
     phase: "gas",
+    porosity: 0,
     gasExpansion: 1,
     maxSpeed: 0,
     blend: 0.85,
@@ -521,6 +536,7 @@ export const DEFAULT_GAS_MATERIALS: Record<
   nitrogen: {
     // Gaz neutralny (tło/powietrze)
     phase: "gas",
+    porosity: 0,
     gasExpansion: 1,
     maxSpeed: 0,
     blend: 0.85,

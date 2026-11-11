@@ -24,7 +24,8 @@ fn transferOutletPacking(t: Transfer, state: SimulationState) -> f32 {
     var mass = 0.0;
     for (var i = 0; i < 3; i++) {
         for (var j = 0; j < 3; j++) {
-            mass += wx[i] * wy[j] * loadGridFixed(&mpm_grid[(base_y + j) * gridRes + (base_x + i)].mass);
+            let node = (base_y + j) * gridRes + (base_x + i);
+            mass += wx[i] * wy[j] * (loadGridFixed(&mpm_grid[node].fluid_mass) + loadGridFixed(&mpm_grid[node].grain_mass));
         }
     }
     var density = 1e30;

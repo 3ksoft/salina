@@ -69,6 +69,12 @@ const HINTS: Record<string, Hint> = {
   mpmDamping: f32("MPM", { min: 0, max: 1, step: 0.01 }),
   mpmGasDamping: f32("MPM", { min: 0, max: 1, step: 0.01 }),
   mpmDrag: f32("MPM", { min: 0, max: 5, step: 0.01 }),
+  mpmPorousDrag: f32("MPM", {
+    min: 0,
+    max: 100,
+    step: 0.5,
+    description: "Seepage drag between liquid and granular phases in a node (1/s): relative velocity decays as exp(-value·dt). Steady relative flow ≈ g/value; 0 = phases ignore each other",
+  }),
   mpmGasJitter: f32("MPM", {
     min: 0,
     max: 10,

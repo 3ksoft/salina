@@ -1,9 +1,9 @@
 const P2G_SHARED_NODES: u32 = 128u;
 // Od tej temperatury (°C) cząstka wpisuje się do temp_max węzła — poniżej zapłonu oleju (250°).
 const REACTION_HOT_TEMP: f32 = 200.0;
-var<workgroup> p2g_mass: array<atomic<u32>, 128>;
-var<workgroup> p2g_vel_x: array<atomic<u32>, 128>;
-var<workgroup> p2g_vel_y: array<atomic<u32>, 128>;
+var<workgroup> p2g_fluid_mass: array<atomic<u32>, 128>;
+var<workgroup> p2g_fluid_vel_x: array<atomic<u32>, 128>;
+var<workgroup> p2g_fluid_vel_y: array<atomic<u32>, 128>;
 var<workgroup> p2g_gas_mass: array<atomic<u32>, 128>;
 var<workgroup> p2g_gas_vel_x: array<atomic<u32>, 128>;
 var<workgroup> p2g_gas_vel_y: array<atomic<u32>, 128>;
@@ -14,7 +14,10 @@ var<workgroup> p2g_oxygen: array<atomic<u32>, 128>;
 var<workgroup> p2g_methane: array<atomic<u32>, 128>;
 var<workgroup> p2g_co: array<atomic<u32>, 128>;
 var<workgroup> p2g_water: array<atomic<u32>, 128>;
-var<workgroup> p2g_granular: array<atomic<u32>, 128>;
+var<workgroup> p2g_grain_mass: array<atomic<u32>, 128>;
+var<workgroup> p2g_grain_vel_x: array<atomic<u32>, 128>;
+var<workgroup> p2g_grain_vel_y: array<atomic<u32>, 128>;
+var<workgroup> p2g_grain_solid: array<atomic<u32>, 128>;
 var<workgroup> p2g_saltgrain: array<atomic<u32>, 128>;
 var<workgroup> p2g_water_n: array<atomic<u32>, 128>;
 var<workgroup> p2g_min_x: atomic<u32>;
@@ -46,9 +49,9 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
         atomicStore(&p2g_max_y, 0u);
     }
     for (var node = local_i; node < P2G_SHARED_NODES; node += 64u) {
-        atomicStore(&p2g_mass[node], 0u);
-        atomicStore(&p2g_vel_x[node], 0u);
-        atomicStore(&p2g_vel_y[node], 0u);
+        atomicStore(&p2g_fluid_mass[node], 0u);
+        atomicStore(&p2g_fluid_vel_x[node], 0u);
+        atomicStore(&p2g_fluid_vel_y[node], 0u);
         atomicStore(&p2g_gas_mass[node], 0u);
         atomicStore(&p2g_gas_vel_x[node], 0u);
         atomicStore(&p2g_gas_vel_y[node], 0u);
@@ -59,7 +62,10 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
         atomicStore(&p2g_methane[node], 0u);
         atomicStore(&p2g_co[node], 0u);
         atomicStore(&p2g_water[node], 0u);
-        atomicStore(&p2g_granular[node], 0u);
+        atomicStore(&p2g_grain_mass[node], 0u);
+        atomicStore(&p2g_grain_vel_x[node], 0u);
+        atomicStore(&p2g_grain_vel_y[node], 0u);
+        atomicStore(&p2g_grain_solid[node], 0u);
         atomicStore(&p2g_saltgrain[node], 0u);
         atomicStore(&p2g_water_n[node], 0u);
     }
@@ -137,6 +143,9 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
     // mass = density * restVolume; J skaluje aktualną objętość. Bez dzielenia przez
     // density cięższe materiały dostawały sztucznie większą objętość i stress.
     let volume = (pt.mass / max(mat.density, 1e-6)) * pt.J;
+    let is_grain = mat.phase == MaterialPhase_solid;
+    // Objętość szkieletu ziaren tej cząstki jako ułamek pola komórki (bez porów) — grain_solid w węźle.
+    let grain_skeleton = select(0.0, (pt.mass / max(mat.density, 1e-6)) * (1.0 - mat.porosity) / (dx * dx), is_grain);
     let volDt = state.dt * 4.0 * invDx * invDx * volume;
     let stress00 = volDt * pressure;
     let stress11 = volDt * pressure;
@@ -224,10 +233,19 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
                     atomicAddF32Workgroup(&p2g_gas_vel_x[local_node], vx);
                     atomicAddF32Workgroup(&p2g_gas_vel_y[local_node], vy);
                 } else {
-                    atomicAdd(&p2g_mass[local_node], bitcast<u32>(i32(round(m * MPM_GRID_FP_SCALE))));
-                    atomicAdd(&p2g_vel_x[local_node], bitcast<u32>(i32(round(vx * MPM_GRID_FP_SCALE))));
-                    atomicAdd(&p2g_vel_y[local_node], bitcast<u32>(i32(round(vy * MPM_GRID_FP_SCALE))));
-                    if (mat.phase == MaterialPhase_solid) { atomicAddF32Workgroup(&p2g_granular[local_node], m); }
+                    let fm = bitcast<u32>(i32(round(m * MPM_GRID_FP_SCALE)));
+                    let fvx = bitcast<u32>(i32(round(vx * MPM_GRID_FP_SCALE)));
+                    let fvy = bitcast<u32>(i32(round(vy * MPM_GRID_FP_SCALE)));
+                    if (is_grain) {
+                        atomicAdd(&p2g_grain_mass[local_node], fm);
+                        atomicAdd(&p2g_grain_vel_x[local_node], fvx);
+                        atomicAdd(&p2g_grain_vel_y[local_node], fvy);
+                        atomicAdd(&p2g_grain_solid[local_node], bitcast<u32>(i32(round(weight * grain_skeleton * MPM_GRID_FP_SCALE))));
+                    } else {
+                        atomicAdd(&p2g_fluid_mass[local_node], fm);
+                        atomicAdd(&p2g_fluid_vel_x[local_node], fvx);
+                        atomicAdd(&p2g_fluid_vel_y[local_node], fvy);
+                    }
                 }
                 atomicAddF32Workgroup(&p2g_temp[local_node], t_weighted);
                 atomicAddF32Workgroup(&p2g_heat_capacity[local_node], m * mat.specificHeat);
@@ -251,10 +269,16 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
                     atomicAddF32(&mpm_grid[grid_idx].gas_velX, vx);
                     atomicAddF32(&mpm_grid[grid_idx].gas_velY, vy);
                 } else {
-                    atomicAddGridFixed(&mpm_grid[grid_idx].mass, m);
-                    atomicAddGridFixed(&mpm_grid[grid_idx].velX, vx);
-                    atomicAddGridFixed(&mpm_grid[grid_idx].velY, vy);
-                    if (mat.phase == MaterialPhase_solid) { atomicAddF32(&mpm_grid[grid_idx].granular, m); }
+                    if (is_grain) {
+                        atomicAddGridFixed(&mpm_grid[grid_idx].grain_mass, m);
+                        atomicAddGridFixed(&mpm_grid[grid_idx].grain_velX, vx);
+                        atomicAddGridFixed(&mpm_grid[grid_idx].grain_velY, vy);
+                        atomicAddGridFixed(&mpm_grid[grid_idx].grain_solid, weight * grain_skeleton);
+                    } else {
+                        atomicAddGridFixed(&mpm_grid[grid_idx].fluid_mass, m);
+                        atomicAddGridFixed(&mpm_grid[grid_idx].fluid_velX, vx);
+                        atomicAddGridFixed(&mpm_grid[grid_idx].fluid_velY, vy);
+                    }
                 }
                 atomicAddF32(&mpm_grid[grid_idx].temp, t_weighted);
                 atomicAddF32(&mpm_grid[grid_idx].heat_capacity, m * mat.specificHeat);
@@ -294,9 +318,13 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
             let node_x = i32(tile_min_x + local_node % tile_width);
             let node_y = i32(tile_min_y + local_node / tile_width);
             let grid_idx = node_y * i32(state.mpmGridRes) + node_x;
-            atomicAdd(&mpm_grid[grid_idx].mass, atomicLoad(&p2g_mass[local_node]));
-            atomicAdd(&mpm_grid[grid_idx].velX, atomicLoad(&p2g_vel_x[local_node]));
-            atomicAdd(&mpm_grid[grid_idx].velY, atomicLoad(&p2g_vel_y[local_node]));
+            atomicAdd(&mpm_grid[grid_idx].fluid_mass, atomicLoad(&p2g_fluid_mass[local_node]));
+            atomicAdd(&mpm_grid[grid_idx].fluid_velX, atomicLoad(&p2g_fluid_vel_x[local_node]));
+            atomicAdd(&mpm_grid[grid_idx].fluid_velY, atomicLoad(&p2g_fluid_vel_y[local_node]));
+            atomicAdd(&mpm_grid[grid_idx].grain_mass, atomicLoad(&p2g_grain_mass[local_node]));
+            atomicAdd(&mpm_grid[grid_idx].grain_velX, atomicLoad(&p2g_grain_vel_x[local_node]));
+            atomicAdd(&mpm_grid[grid_idx].grain_velY, atomicLoad(&p2g_grain_vel_y[local_node]));
+            atomicAdd(&mpm_grid[grid_idx].grain_solid, atomicLoad(&p2g_grain_solid[local_node]));
             atomicAddF32(&mpm_grid[grid_idx].gas_mass, bitcast<f32>(atomicLoad(&p2g_gas_mass[local_node])));
             atomicAddF32(&mpm_grid[grid_idx].gas_velX, bitcast<f32>(atomicLoad(&p2g_gas_vel_x[local_node])));
             atomicAddF32(&mpm_grid[grid_idx].gas_velY, bitcast<f32>(atomicLoad(&p2g_gas_vel_y[local_node])));
@@ -307,7 +335,6 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
             atomicAddF32(&mpm_grid[grid_idx].methane, bitcast<f32>(atomicLoad(&p2g_methane[local_node])));
             atomicAddF32(&mpm_grid[grid_idx].co, bitcast<f32>(atomicLoad(&p2g_co[local_node])));
             atomicAddF32(&mpm_grid[grid_idx].water, bitcast<f32>(atomicLoad(&p2g_water[local_node])));
-            atomicAddF32(&mpm_grid[grid_idx].granular, bitcast<f32>(atomicLoad(&p2g_granular[local_node])));
             atomicAddF32(&mpm_grid[grid_idx].saltgrain, bitcast<f32>(atomicLoad(&p2g_saltgrain[local_node])));
             atomicAddF32(&mpm_grid[grid_idx].water_n, bitcast<f32>(atomicLoad(&p2g_water_n[local_node])));
         }

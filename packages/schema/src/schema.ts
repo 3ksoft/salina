@@ -12,9 +12,17 @@ export const $ = scope({
   ...$materials.export(),
 
   MpmGridNode: {
-    mass: "au32",
-    velX: "au32",
-    velY: "au32",
+    // Trzy fazy, każda z własnym pędem: ciecz, sypkie (ziarna), gaz. Ciecz i sypkie w stałym przecinku
+    // (deterministycznie), gaz jak dotąd w f32.
+    fluid_mass: "au32",
+    fluid_velX: "au32",
+    fluid_velY: "au32",
+    grain_mass: "au32",
+    grain_velX: "au32",
+    grain_velY: "au32",
+    // Objętość szkieletu ziaren jako ułamek pola komórki, Σ w·(m/ρ)·(1 − porowatość)/dx² (stały przecinek).
+    // Z niego liczy się miejsce w porach dla cieczy.
+    grain_solid: "au32",
     gas_mass: "au32",
     gas_velX: "au32",
     gas_velY: "au32",
@@ -27,9 +35,6 @@ export const $ = scope({
     co: "au32",
     // Masa wody w węźle — mokre paliwo nie płonie (mpmQuenchWater).
     water: "au32",
-    // Masa sypkiego MPM w węźle (część `mass`) — reakcję na bryłę dzieli się na płyn i sypkie
-    // (Physics.setGroupMpmCoupling).
-    granular: "au32",
     // Ziarna sypkiej soli i cząstki wody przy węźle — suma wag P2G (liczba, nie masa): rozpuszczanie
     // (mpmDissolveRate) liczy pary sąsiadów woda–ziarno.
     saltgrain: "au32",
@@ -457,6 +462,9 @@ export const $ = scope({
     mpmDamping: "f32",
     mpmGasDamping: "f32",
     mpmDrag: "f32",
+    // Opór przesiąkania (1/s): wymiana pędu ciecz ↔ sypkie w węźle, prędkość względna maleje jak
+    // exp(−k·dt). Prędkość ustalona przepływu względnego ≈ g/k — woda przez kupkę i ziarno w wodzie.
+    mpmPorousDrag: "f32",
     // Siła ruchów termicznych gazu (losowy kop prędkości ∝ √T na substep, w wu/s·√s). Skala świata:
     // gra w mniejszej skali niż sandbox (wu = mniej metrów) potrzebuje proporcjonalnie mniejszej.
     mpmGasJitter: "f32",
@@ -955,6 +963,7 @@ export const SimulationParamsDefaults = {
   mpmDamping: 0.99995,
   mpmGasDamping: 0.985,
   mpmDrag: 10,
+  mpmPorousDrag: 20,
   mpmGasJitter: 1.25,
   mpmAmbientTemp: 20,
   mpmAmbientCooling: 0.3,

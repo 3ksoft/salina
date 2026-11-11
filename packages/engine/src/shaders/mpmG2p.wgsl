@@ -2,18 +2,21 @@
 const EVAPORATION_ABOVE: f32 = 0.5;
 // Od tej temperatury (°C) gaz gaśnie przez promieniowanie (mpmFlameCooling).
 const FLAME_COOL_FROM: f32 = 200.0;
+// Najmniejszy ułamek pola komórki, jaki ciecz ma do dyspozycji w porach sypkiego (kotwica gęstości w G2P).
+// 1 = pory wyłączone (ciecz liczy upakowanie względem całej komórki).
+const POROUS_MIN: f32 = 1.0;
 
 // Masa siatki próbkowana komórkę wyżej (wagi cząstki, wiersze przesunięte o 1). Wierzch tafli, gdy
 // to mniej niż EVAPORATION_ABOVE masy w miejscu cząstki — parowanie i płonący olej. `porous` — bez sypkiego
-// (granular): przez skorupę ziaren paruje się dalej (solanka pod solą, którą sama zostawiła).
+// (ziarna): przez skorupę ziaren paruje się dalej (solanka pod solą, którą sama zostawiła).
 fn grid_mass_above(base_x: i32, base_y: i32, wx: array<f32, 3>, wy: array<f32, 3>, gridRes: i32, porous: bool) -> f32 {
     var mass_above = 0.0;
     let row_top = min(base_y + 3, gridRes - 1);
     for (var i = 0; i < 3; i++) {
         for (var j = 0; j < 3; j++) {
             let grid_idx = min(base_y + j + 1, row_top) * gridRes + (base_x + i);
-            let granular = select(0.0, bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].granular)), porous);
-            mass_above += wx[i] * wy[j] * max(loadGridFixed(&mpm_grid[grid_idx].mass) - granular, 0.0);
+            let grain = select(loadGridFixed(&mpm_grid[grid_idx].grain_mass), 0.0, porous);
+            mass_above += wx[i] * wy[j] * (loadGridFixed(&mpm_grid[grid_idx].fluid_mass) + grain);
         }
     }
     return mass_above;
@@ -134,6 +137,7 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     let dwy = array<f32, 3>(fy - 1.5, -2.0 * (fy - 1.0), fy - 0.5);
 
     let is_gas = mat.phase == MaterialPhase_gas;
+    let is_grain = mat.phase == MaterialPhase_solid;
 
     var new_vx = 0.0; var new_vy = 0.0;
     var new_temp = 0.0;
@@ -145,42 +149,48 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     var local_water_mass = 0.0;
     var local_saltgrain_n = 0.0;
     var local_water_n = 0.0;
+    // Zebrane z jądra 3×3: ciecz i sypkie osobno oraz ich suma (local_heavy_*), objętość szkieletu ziaren.
+    var local_fluid_mass = 0.0;
+    var local_grain_mass = 0.0;
+    var local_grain_solid = 0.0;
     var local_heavy_mass = 0.0;
     var local_heavy_gradient = vec2<f32>(0.0);
+    var local_fluid_gradient = vec2<f32>(0.0);
     var c00 = 0.0; var c01 = 0.0; var c10 = 0.0; var c11 = 0.0;
 
     for (var i = 0; i < 3; i++) {
         for (var j = 0; j < 3; j++) {
             let weight = wx[i] * wy[j];
             let grid_idx = (base_y + j) * gridRes + (base_x + i);
-            
-            let m_heavy = loadGridFixed(&mpm_grid[grid_idx].mass);
+            let dweight = vec2<f32>(dwx[i] * wy[j], wx[i] * dwy[j]) * invDx;
+
+            let m_fluid = loadGridFixed(&mpm_grid[grid_idx].fluid_mass);
+            let m_grain = loadGridFixed(&mpm_grid[grid_idx].grain_mass);
             let m_gas = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].gas_mass));
+            let m_heavy = m_fluid + m_grain;
             let m_total = m_heavy + m_gas;
+            local_fluid_mass += weight * m_fluid;
+            local_grain_mass += weight * m_grain;
+            local_grain_solid += weight * loadGridFixed(&mpm_grid[grid_idx].grain_solid);
             local_heavy_mass += weight * m_heavy;
-            local_heavy_gradient += vec2<f32>(dwx[i] * wy[j], wx[i] * dwy[j]) * (m_heavy * invDx);
-            
-            let m_phase = select(m_heavy, m_gas, is_gas);
-            var gvx = 0.0;
-            var gvy = 0.0;
-            
+            local_heavy_gradient += dweight * m_heavy;
+            local_fluid_gradient += dweight * m_fluid;
+
+            // Cząstka zbiera prędkość i C tylko ze swojej fazy.
+            var m_phase = m_fluid;
+            var phase_momentum = vec2<f32>(0.0);
             if (is_gas) {
-                if (m_gas > 1e-6) {
-                    gvx = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].gas_velX)) / m_gas;
-                    gvy = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].gas_velY)) / m_gas;
-                } else if (m_heavy > 1e-6) {
-                    gvx = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].velX)) / m_heavy;
-                    gvy = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].velY)) / m_heavy;
-                }
+                m_phase = m_gas;
+                phase_momentum = vec2<f32>(bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].gas_velX)), bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].gas_velY)));
+            } else if (is_grain) {
+                m_phase = m_grain;
+                phase_momentum = vec2<f32>(bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].grain_velX)), bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].grain_velY)));
             } else {
-                if (m_heavy > 1e-6) {
-                    gvx = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].velX)) / m_heavy;
-                    gvy = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].velY)) / m_heavy;
-                } else if (m_gas > 1e-6) {
-                    gvx = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].gas_velX)) / m_gas;
-                    gvy = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].gas_velY)) / m_gas;
-                }
+                phase_momentum = vec2<f32>(bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].fluid_velX)), bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].fluid_velY)));
             }
+            let gv = select(vec2<f32>(0.0), phase_momentum / max(m_phase, 1e-6), m_phase > 1e-6);
+            let gvx = gv.x;
+            let gvy = gv.y;
 
             if (m_phase > 1e-6) {
                 new_vx += weight * gvx; new_vy += weight * gvy;
@@ -301,11 +311,11 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     // Particle shifting dla cieczy: dyfuzja w dół gradientu gęstości zmienia wyłącznie
     // pozycję próbek, nie ich prędkość. Clamp ogranicza przesunięcie do części komórki na sekundę.
     if (mat.phase == MaterialPhase_fluid && pt.solidFraction < 0.999 && simulation.params.mpmFluidDiffusion > 0.0) {
-        let gradient_length = length(local_heavy_gradient);
-        if (gradient_length > 1e-8 && local_heavy_mass > 1e-8) {
-            let relative_gradient = clamp(gradient_length * dx / local_heavy_mass, 0.0, 1.0);
+        let gradient_length = length(local_fluid_gradient);
+        if (gradient_length > 1e-8 && local_fluid_mass > 1e-8) {
+            let relative_gradient = clamp(gradient_length * dx / local_fluid_mass, 0.0, 1.0);
             let shift = simulation.params.mpmFluidDiffusion * (1.0 - pt.solidFraction) * dx * state.dt * relative_gradient;
-            pt.pos -= (local_heavy_gradient / gradient_length) * shift;
+            pt.pos -= (local_fluid_gradient / gradient_length) * shift;
         }
     }
 
@@ -455,7 +465,7 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     // Relaksacja pozostaje dla gazów oraz trwałej kompakcji materiałów granularnych.
     let relaxation = clamp(state.dt * simulation.params.jRelaxationRate, 0.0, 1.0);
     if (mat.phase == MaterialPhase_solid) {
-        let local_heavy_density = local_heavy_mass / (dx * dx);
+        let local_heavy_density = local_grain_mass / (dx * dx);
         if (local_heavy_density > mat.density) {
             let compacted_target = clamp(mat.density / max(local_heavy_density, 1e-6), simulation.params.jMin, 1.0);
             pt.J = mix(pt.J, compacted_target, relaxation);
@@ -540,7 +550,9 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         // 0.94-1.05× rest już od ~0.5·dx — deficyt kernela istnieje tylko w najbliższym
         // paśmie, które i tak kryje gałąź gated-up. Kompensacja (÷0.87) nadkorygowała:
         // sztuczne nadciśnienie przy ścianie → stały ciąg w górę wzdłuż ścian.
-        let packing = local_heavy_mass / (dx * dx * max(mat.density, 1e-6));
+        // Upakowanie cieczy względem miejsca w porach: komórka minus szkielet ziaren (min POROUS_MIN).
+        let pore_space = max(1.0 - local_grain_solid, POROUS_MIN);
+        let packing = local_fluid_mass / (dx * dx * pore_space * max(mat.density, 1e-6));
         if (packing > 1e-4) {
             let measured_target = clamp(1.0 / packing, simulation.params.jMin, simulation.params.jMax);
             // The grid-density estimate jitters by a few percent even at rest. Feeding
@@ -596,7 +608,7 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         if (grid_mass_above(base_x, base_y, wx, wy, gridRes, was_brine) < EVAPORATION_ABOVE * local_heavy_mass) {
             let seed = bitcast<u32>(pt.pos.x) ^ (bitcast<u32>(pt.pos.y) * 3u) ^ (bitcast<u32>(pt.vel.x) * 7u) ^ (bitcast<u32>(pt.vel.y) * 13u) ^ (p * 2654435761u);
             let r = f32(hash(seed) >> 8u) / 16777216.0;
-            let packing = clamp(local_heavy_mass / (dx * dx * max(mat.density, 1e-6)), 0.0, 1.0);
+            let packing = clamp(local_fluid_mass / (dx * dx * max(mat.density, 1e-6)), 0.0, 1.0);
             let thin = 1.0 + simulation.params.mpmEvaporationThin * (1.0 - packing);
             if (r < evaporation_rate * thin * state.dt) {
                 if (vaporize(&pt, brine_grain)) {
