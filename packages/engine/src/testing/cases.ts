@@ -5075,13 +5075,15 @@ export const ALL_TESTS: UnitTest[] = [
     assert(choked <= 0.1 * fresh, `w zużytym powietrzu (ponad chokeAt) się dusi: ${choked} przy ${fresh}`);
   }),
 
-  test("12.13 powietrze: gaz MPM leci z przeciągiem (air.gasDrag), bez pola stoi", async (p) => {
-    const drift = async (drag: number) => {
+  test("12.13 powietrze: gaz MPM leci z przeciągiem (air.gasDrag, tłumienie względem wiatru)", async (p) => {
+    const damping = p.simulation.params.mpmGasDamping;
+    const drift = async (drag: number, gasDamping: number) => {
       p.reset();
       airLoopSetup(p);
       p.setAirPort(1, { fixed: true, pressure: 40 });
       p.air.gasDrag = drag;
       p.simulation.params.mpmSmokeFade = 0;
+      p.simulation.params.mpmGasDamping = gasDamping;
       p.markSimulationDirty();
       setAirScene(p, airLoop);
       stepN(p, 8);
@@ -5107,11 +5109,13 @@ export const ALL_TESTS: UnitTest[] = [
       return p.readAirField();
     })();
     const v = air.velocity(...air.node(-3, -5.5))[0];
-    const still = await drift(0);
-    const carried = await drift(2);
+    // Bez oporu i bez tłumienia nic gazu do wiatru nie ciągnie.
+    const still = await drift(0, 1);
+    const carried = await drift(2, damping);
     assert(v > 0.3, `chodnikiem wieje w prawo: ${v.toFixed(3)} wu/s`);
-    assert(Math.abs(still) < 0.15, `bez oporu powietrza dym stoi: ${still.toFixed(3)} wu`);
-    assert(carried > 0.4 * v * 0.96, `z oporem leci z wiatrem: ${carried.toFixed(3)} wu w 0.96 s przy ${v.toFixed(3)} wu/s`);
+    assert(Math.abs(still) < 0.15, `bez oporu i tłumienia dym stoi: ${still.toFixed(3)} wu`);
+    // Tłumienie gazu (mpmGasDamping) liczy się względem wiatru — dym dochodzi do prędkości powietrza w ułamku sekundy.
+    assert(carried > 0.55 * v * 0.96, `z oporem leci z wiatrem: ${carried.toFixed(3)} wu w 0.96 s przy ${v.toFixed(3)} wu/s`);
   }),
 
   test("12.14 powietrze: rozwiany dym MPM (mpmSmokeFade) przechodzi do pola (air.smokeGas)", async (p) => {

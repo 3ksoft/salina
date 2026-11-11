@@ -66,10 +66,15 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
         v_grain = vec2<f32>(loadGridFixed(&mpm_grid[idx].grain_velX), loadGridFixed(&mpm_grid[idx].grain_velY)) / m_grain;
         v_grain *= simulation.params.mpmDamping;
     }
+    // Wiatr (mpmAirField): prędkość powietrza w otwartym węźle pola; niebo i węzły poza polem (air_k = 0) — spokojne.
+    let in_air = simulation.params.mpmAirField != 0u && bitcast<f32>(atomicLoad(&mpm_grid[idx].air_k)) > 0.0;
+    let v_air = select(vec2<f32>(0.0), vec2<f32>(bitcast<f32>(atomicLoad(&mpm_grid[idx].air_velX)), bitcast<f32>(atomicLoad(&mpm_grid[idx].air_velY))), in_air);
     var v_gas = vec2<f32>(0.0);
     if (m_gas > 1e-6) {
         v_gas = vec2<f32>(bitcast<f32>(atomicLoad(&mpm_grid[idx].gas_velX)), bitcast<f32>(atomicLoad(&mpm_grid[idx].gas_velY))) / m_gas;
-        v_gas *= simulation.params.mpmGasDamping;
+        // Tłumienie gazu to opór powietrza — względem wiatru, nie względem nieruchomego tła (inaczej hamowało dym
+        // w przeciągu do ~1/3 prędkości powietrza).
+        v_gas = v_air + (v_gas - v_air) * simulation.params.mpmGasDamping;
     }
 
     // Przesiąkanie: ciecz i sypkie w jednym węźle wymieniają pęd (mpmPorousDrag).
@@ -81,8 +86,7 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     if (m_grain > 1e-6 && m_gas > 1e-6) { dragAgainstGas(&v_grain, &v_gas, m_grain, m_gas, state.dt); }
     // Przeciąg (mpmAirField): gaz w otwartym węźle pola powietrza dochodzi do prędkości powietrza z oporem
     // mpmAirDrag — dym i para lecą z wentylacją. Niebo i węzły poza polem (air_k = 0) bez oporu.
-    if (simulation.params.mpmAirField != 0u && m_gas > 1e-6 && bitcast<f32>(atomicLoad(&mpm_grid[idx].air_k)) > 0.0) {
-        let v_air = vec2<f32>(bitcast<f32>(atomicLoad(&mpm_grid[idx].air_velX)), bitcast<f32>(atomicLoad(&mpm_grid[idx].air_velY)));
+    if (in_air && m_gas > 1e-6) {
         v_gas = v_air + (v_gas - v_air) * exp(-simulation.params.mpmAirDrag * state.dt);
     }
 

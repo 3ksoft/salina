@@ -57,6 +57,8 @@ Nowe (bez zmian dla gier, które ich nie włączą):
   - Spalone paliwo i rozwiany dym (`mpmSmokeFade`) trafiają do pola: `air.burnGas` i `air.smokeGas`, stężenie na
     kanał na jednostkę masy.
   - Gaz MPM (dym, para, metan) dochodzi do prędkości powietrza z oporem `air.gasDrag`, więc leci z przeciągiem.
+    Tłumienie gazu (`mpmGasDamping`) liczy się w polu względem wiatru, nie względem nieruchomego tła, bo inaczej
+    trzymało dym na ~1/3 prędkości powietrza. Poza polem bez zmian.
   - `MpmGridNode` ma trwałe pola `air_*`. Z polem powietrza siatkę MPM czyści shader `mpmClearGrid` zamiast
     memsetu, bez pola wszystko zostaje po staremu. Parametry `mpmAirField`, `mpmAirChoke` i `mpmAirDrag` ustawia
     Physics z `air`.
