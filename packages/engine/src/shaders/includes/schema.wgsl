@@ -631,6 +631,7 @@ struct AirPort {
 	pressure: f32,
 	source: f32,
 	maxPressure: f32,
+	pair: u32,
 };
 
 

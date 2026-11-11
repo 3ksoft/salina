@@ -70,7 +70,7 @@ const emptyCollider = (): S.Collider => ({
 });
 
 /** Port pola powietrza bez działania (domyślne pól jak w schemacie). */
-const emptyAirPort = (): S.AirPort => ({ fixed: false, pressure: 0, source: 0, maxPressure: 20 });
+const emptyAirPort = (): S.AirPort => ({ fixed: false, pressure: 0, source: 0, maxPressure: 20, pair: 0 });
 
 const emptyTransfer = (): S.Transfer => ({
   shape: "box",

@@ -7,7 +7,8 @@
 //    albo przy spągu nasyca się do 1, a nie ponad,
 //  - źródła (AirPass.sources): objętość rate·dt rozłożona na koło radius, z nasyceniem (kanały x–z),
 //  - świeże powietrze: porty o stałym ciśnieniu (niebo, łapacz) trzymają 0, miech rozcieńcza węzeł wdmuchiwanym
-//    świeżym powietrzem. Ściana (k = 0) ma 0, więc świeżo przekopany węzeł zaczyna od świeżego powietrza,
+//    powietrzem — świeżym, a miech z dwóch portów (AirPort.pair) tym, co zassał jego wlot; wydatek z charakterystyki
+//    (maxPressure), jak w airSolve. Ściana (k = 0) ma 0, więc świeżo przekopany węzeł zaczyna od świeżego powietrza,
 //  - temperatura (kanał w, ponad otoczenie) płynie z prędkością z wyporem (jak w airSolve) i stygnie: wallCooling za
 //    każdą ściankę ze skałą, airCooling wszędzie,
 //  - dla MPM (MpmGridNode.air_*): prędkość powietrza w węźle (średnia ścianek), przewodność i zużyte powietrze po kroku.
@@ -80,6 +81,7 @@ fn airGas(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let port = (air_cells[idx] >> 8u) & 0xFFu;
     var fresh = 0.0;
+    var inject = vec4<f32>(0.0);
     if (port != 0u) {
         let p = air_ports.ports[port];
         if (p.fixed != 0u) {
@@ -87,7 +89,13 @@ fn airGas(@builtin(global_invocation_id) id: vec3<u32>) {
             air_gas_tmp[idx] = vec4<f32>(0.0);
             return;
         }
-        fresh = max(p.source, 0.0);
+        if (p.source > 0.0) {
+            var flow = p.source;
+            let back = select(0.0, air_phi[p.pair], p.pair != 0u);
+            if (p.maxPressure > 0.0) { flow *= 1.0 - (air_phi[idx] - back) / p.maxPressure; }
+            fresh = max(flow, 0.0);
+            if (p.pair != 0u) { inject = air_gas[p.pair]; }
+        }
     }
     let dx = air_pass.dx;
     let c = air_gas[idx];
@@ -105,8 +113,8 @@ fn airGas(@builtin(global_invocation_id) id: vec3<u32>) {
     if (hasD) { vD = faceVelocity(idx - res, kc, c, phi, -1.0); dc += gasThroughFace(idx - res, kc, c, vD, -1.0); walls += select(0.0, 1.0, air_k[idx - res] <= 0.0); } else { walls += 1.0; }
     if (hasU) { vU = faceVelocity(idx + res, kc, c, phi, 1.0); dc += gasThroughFace(idx + res, kc, c, vU, 1.0); walls += select(0.0, 1.0, air_k[idx + res] <= 0.0); } else { walls += 1.0; }
     dc.w -= c.w * (air_pass.wallCooling * walls + air_pass.airCooling);
-    // Miech wdmuchuje świeże powietrze: objętość fresh·dt na pole węzła dx².
-    dc -= c * (fresh / (dx * dx));
+    // Miech wdmuchuje powietrze o składzie inject: objętość fresh·dt na pole węzła dx².
+    dc += (inject - c) * (fresh / (dx * dx));
     let pos = air_pass.origin + vec2<f32>(f32(x), f32(y)) * dx;
     let room = vec4<f32>(1.0 - c.xyz, 1.0);
     for (var s = 0u; s < min(air_pass.sourceCount, AIR_PASS_SOURCES_LEN); s++) {

@@ -420,6 +420,10 @@ export const $ = scope({
     // (przy ssaniu φ = −maxPressure). Zamknięta komora z miechem staje na tym ciśnieniu zamiast rosnąć
     // bez końca. 0 = źródło idealne (wtedy port musi mieć ujście).
     maxPressure: "f32 = 20",
+    // Miech z dwóch portów (wylot wdmuchuje, wlot ssie): węzeł drugiej strony (indeks siatki, 0 — brak). Charakterystyka
+    // liczy się wtedy od różnicy ciśnień między stronami, a nie od zera — w kopalni pod ciśnieniem łapacza wylot nie
+    // zaczyna ssać — a wylot wdmuchuje powietrze o składzie węzła pair (tego, co wlot zassał), nie świeże.
+    pair: "u32 = 0",
   },
   AirPorts: {
     ports: `AirPort[] == ${ENGINE.AIR_PORTS}`,

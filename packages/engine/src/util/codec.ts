@@ -238,8 +238,8 @@ export const TRANSFER_SIZE_LEN = 4;
 export const TRANSFER_POS_LEN = 2;
 export const TRANSFER_OUTLET_LEN = 2;
 export const TRANSFER_OUTLETVEL_LEN = 2;
-export const SIZEOF_AirPort = 16;
-export const SIZEOF_AirPorts = 4096;
+export const SIZEOF_AirPort = 20;
+export const SIZEOF_AirPorts = 5120;
 export const AIR_PORTS_PORTS_LEN = 256;
 export const SIZEOF_AirSource = 32;
 export const AIR_SOURCE_RATE_LEN = 4;
@@ -3414,12 +3414,14 @@ export function deserializeAirPort(view: DataView, offset: number, outObj?: any)
 			pressure: view.getFloat32(offset + 4, true),
 			source: view.getFloat32(offset + 8, true),
 			maxPressure: view.getFloat32(offset + 12, true),
+			pair: view.getUint32(offset + 16, true),
 		} as any;
 	}
 	outObj.fixed = (view.getUint8(offset) !== 0);
 	outObj.pressure = view.getFloat32(offset + 4, true);
 	outObj.source = view.getFloat32(offset + 8, true);
 	outObj.maxPressure = view.getFloat32(offset + 12, true);
+	outObj.pair = view.getUint32(offset + 16, true);
 	return outObj;
 }
 
@@ -3428,6 +3430,7 @@ export function serializeAirPort(val: AirPort, view: DataView, offset: number): 
 	view.setFloat32(offset + 4, val.pressure, true);
 	view.setFloat32(offset + 8, val.source, true);
 	view.setFloat32(offset + 12, val.maxPressure, true);
+	view.setUint32(offset + 16, val.pair, true);
 }
 
 export function patchAirPort(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -3449,6 +3452,9 @@ export function patchAirPort(path: (string | number)[], pathIdx: number, val: an
 		case "maxPressure":
 			view.setFloat32(offset + 12, val, true);
 			break;
+		case "pair":
+			view.setUint32(offset + 16, val, true);
+			break;
 		default: break;
 	}
 }
@@ -3456,23 +3462,23 @@ export function patchAirPort(path: (string | number)[], pathIdx: number, val: an
 export function deserializeAirPorts(view: DataView, offset: number, outObj?: any): AirPorts {
 	if (!outObj) {
 		const _arr_ports = new Array(256);
-		for (let i = 0, _off_ports = offset; i < 256; i++, _off_ports += 16) {
-			_arr_ports[i] = ({ fixed: (view.getUint8(_off_ports) !== 0), pressure: view.getFloat32(_off_ports + 4, true), source: view.getFloat32(_off_ports + 8, true), maxPressure: view.getFloat32(_off_ports + 12, true) });
+		for (let i = 0, _off_ports = offset; i < 256; i++, _off_ports += 20) {
+			_arr_ports[i] = ({ fixed: (view.getUint8(_off_ports) !== 0), pressure: view.getFloat32(_off_ports + 4, true), source: view.getFloat32(_off_ports + 8, true), maxPressure: view.getFloat32(_off_ports + 12, true), pair: view.getUint32(_off_ports + 16, true) });
 		}
 		return {
 			ports: _arr_ports,
 		} as any;
 	}
 	const _arr_ports = new Array(256);
-	for (let i = 0, _off_ports = offset; i < 256; i++, _off_ports += 16) {
-		_arr_ports[i] = ({ fixed: (view.getUint8(_off_ports) !== 0), pressure: view.getFloat32(_off_ports + 4, true), source: view.getFloat32(_off_ports + 8, true), maxPressure: view.getFloat32(_off_ports + 12, true) });
+	for (let i = 0, _off_ports = offset; i < 256; i++, _off_ports += 20) {
+		_arr_ports[i] = ({ fixed: (view.getUint8(_off_ports) !== 0), pressure: view.getFloat32(_off_ports + 4, true), source: view.getFloat32(_off_ports + 8, true), maxPressure: view.getFloat32(_off_ports + 12, true), pair: view.getUint32(_off_ports + 16, true) });
 	}
 	outObj.ports = _arr_ports;
 	return outObj;
 }
 
 export function serializeAirPorts(val: AirPorts, view: DataView, offset: number): void {
-	{ for (let i = 0, __o = offset; i < 256; i++, __o += 16) { const __e = val.ports[i]!; { view.setUint8(__o, (__e.fixed ? 1 : 0)); view.setFloat32(__o + 4, __e.pressure, true); view.setFloat32(__o + 8, __e.source, true); view.setFloat32(__o + 12, __e.maxPressure, true); } } }
+	{ for (let i = 0, __o = offset; i < 256; i++, __o += 20) { const __e = val.ports[i]!; { view.setUint8(__o, (__e.fixed ? 1 : 0)); view.setFloat32(__o + 4, __e.pressure, true); view.setFloat32(__o + 8, __e.source, true); view.setFloat32(__o + 12, __e.maxPressure, true); view.setUint32(__o + 16, __e.pair, true); } } }
 }
 
 export function patchAirPorts(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -3483,7 +3489,7 @@ export function patchAirPorts(path: (string | number)[], pathIdx: number, val: a
 	const key = path[pathIdx];
 	switch(key) {
 		case "ports":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset; i < 256; i++, __o += 16) { const __e = val[i]!; { view.setUint8(__o, (__e.fixed ? 1 : 0)); view.setFloat32(__o + 4, __e.pressure, true); view.setFloat32(__o + 8, __e.source, true); view.setFloat32(__o + 12, __e.maxPressure, true); } } } return; } { const idx = path[pathIdx + 1] as number; patchAirPort(path, pathIdx + 2, val, view, offset + 0 + (idx * 16)); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset; i < 256; i++, __o += 20) { const __e = val[i]!; { view.setUint8(__o, (__e.fixed ? 1 : 0)); view.setFloat32(__o + 4, __e.pressure, true); view.setFloat32(__o + 8, __e.source, true); view.setFloat32(__o + 12, __e.maxPressure, true); view.setUint32(__o + 16, __e.pair, true); } } } return; } { const idx = path[pathIdx + 1] as number; patchAirPort(path, pathIdx + 2, val, view, offset + 0 + (idx * 20)); }
 			break;
 		default: break;
 	}

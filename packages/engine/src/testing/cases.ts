@@ -5188,4 +5188,52 @@ export const ALL_TESTS: UnitTest[] = [
     assert(fresh.burnt >= 10 && starved.burnt >= 3, `płonie w obu: ${fresh.burnt} i ${starved.burnt}`);
     assert(starved.co > 2 * fresh.co, `w zużytym powietrzu więcej CO na spalone paliwo: ${starved.co.toFixed(4)} przy ${fresh.co.toFixed(4)}`);
   }),
+
+  test("12.16 powietrze: miech z dwóch portów (AirPort.pair) przenosi powietrze wlotu na wylot, pod ciśnieniem tła też", async (p) => {
+    // Zamknięta komora: wlot (port 3) na lewym końcu, w metanie, wylot (port 2) na prawym, w zużytym powietrzu.
+    const run = async (background: number) => {
+      p.reset();
+      setParams(p, { worldBounds: [-10, -10, 10, 10] });
+      p.air.enabled = true;
+      p.air.iterations = 40;
+      const g = p.airGrid;
+      const node = (x: number, y: number) => Math.round((y - g.origin[1]) / g.dx) * g.res + Math.round((x - g.origin[0]) / g.dx);
+      // Port 4 (stałe ciśnienie tła) w kominku nad środkiem komory — cała komora stoi na tym ciśnieniu.
+      setAirScene(p, (x, y) => {
+        if (inBox(x, y, 0, 0, 0.5, 0.75)) return airPort(4);
+        if (!inBox(x, y, -3, 3, -0.5, 0.5)) return 0;
+        if (x >= 2.5 - 1e-6) return airPort(2);
+        if (x <= -2.5 + 1e-6) return airPort(3);
+        return AIR_OPEN;
+      });
+      p.setAirPort(4, { fixed: true, pressure: background });
+      const ports = (x0: number, x1: number) => {
+        let n = 0;
+        for (let x = x0; x <= x1 + 1e-6; x += g.dx) for (let y = -0.5; y <= 0.5 + 1e-6; y += g.dx) n++;
+        return n;
+      };
+      const q = 0.3;
+      p.setAirPort(2, { source: q / ports(2.5, 3), maxPressure: 4, pair: node(-2.75, 0) });
+      p.setAirPort(3, { source: -q / ports(-3, -2.5), maxPressure: 4, pair: node(2.75, 0) });
+      const gas = new Float32Array(g.w * g.h * 4);
+      for (let j = 0; j < g.h; j++) {
+        for (let i = 0; i < g.w; i++) {
+          const x = g.origin[0] + (g.x0 + i) * g.dx;
+          const k = (j * g.w + i) * 4;
+          if (x < 0) gas[k + 1] = 0.2;
+          else gas[k] = 0.5;
+        }
+      }
+      p.patchAirGas(g.x0, g.y0, g.w, g.h, gas);
+      stepN(p, 600);
+      return p.readAirField();
+    };
+    for (const background of [0, 10]) {
+      const air = await run(background);
+      const back = air.flux(0, 0, -0.5, 0.5);
+      assert(back < -0.15, `przy tle ${background}: powietrze wraca komorą od wylotu do wlotu: ${back.toFixed(3)}`);
+      assert(air.sample(2.75, 0, 0) < 0.2, `przy tle ${background}: przy wylocie zużyte powietrze wymienione: ${air.sample(2.75, 0, 0).toFixed(3)}`);
+      assert(air.sample(2.75, 0, 1) > 0.03, `przy tle ${background}: wylot wdmuchuje metan zassany wlotem: ${air.sample(2.75, 0, 1).toFixed(3)}`);
+    }
+  }),
 ];

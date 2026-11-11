@@ -63,6 +63,10 @@ Nowe (bez zmian dla gier, które ich nie włączą):
     memsetu, bez pola wszystko zostaje po staremu. Parametry `mpmAirField`, `mpmAirChoke` i `mpmAirDrag` ustawia
     Physics z `air`.
   - Testy 12.12–12.14.
+- Miech z dwóch portów: `AirPort.pair` to węzeł drugiej strony (wlot ssie, wylot wdmuchuje). Charakterystyka liczy się
+  od różnicy ciśnień między stronami, więc w kopalni pod ciśnieniem łapacza wylot nie zaczyna ssać. Wylot wdmuchuje
+  powietrze o składzie węzła `pair`, czyli tym, co zassał wlot, a nie świeże. Rozcieńczanie przy wylocie idzie
+  z wydatku po charakterystyce (zdławiony miech wdmuchuje mniej). Test 12.16.
 - Niedotleniony ogień dymi czadem: `air.burnStarved` to produkty spalania przy zużyciu `air.chokeAt` w węźle paliwa,
   między świeżym powietrzem (`air.burnGas`) a nim liniowo. Domyślnie takie same jak `burnGas`. Test 12.15.
 

@@ -5,7 +5,7 @@
 // się (v = −k·(∇φ − b)), więc ognisko na dnie szybu ciągnie przez niego powietrze w górę. Pozioma różnica gęstości
 // daje krążenie — warstwa metanu rozpływa się pod stropem, zużyte powietrze spływa po spągu do dołków. Ściana (k = 0) zamyka ściankę, więc warunek Neumanna wychodzi sam. Wydatek
 // miecha maleje z ciśnieniem (AirPort.maxPressure), więc zamknięta komora z miechem staje na skończonym
-// ciśnieniu. Węzły portów o stałym ciśnieniu stoją (φ ustawia airPrepare), poza prostokątem przebiegu
+// ciśnieniu; miech z dwóch portów (AirPort.pair) liczy je od ciśnienia drugiej strony: s·(1 − sign(s)·(φ_i − φ_pair) / maxPressure). Węzły portów o stałym ciśnieniu stoją (φ ustawia airPrepare), poza prostokątem przebiegu
 // nie ma sąsiadów.
 
 fn airFace(kc: f32, kn: f32) -> f32 {
@@ -29,7 +29,10 @@ fn airSolve(@builtin(global_invocation_id) id: vec3<u32>) {
         let p = air_ports.ports[port];
         if (p.fixed != 0u) { return; }
         source = p.source;
-        if (p.maxPressure > 0.0) { sum_k = abs(p.source) / p.maxPressure; }
+        if (p.maxPressure > 0.0) {
+            sum_k = abs(p.source) / p.maxPressure;
+            if (p.pair != 0u) { source += sum_k * air_phi[p.pair]; }
+        }
     }
     var sum = 0.0;
     if (x > air_pass.x0) {
