@@ -4972,4 +4972,57 @@ export const ALL_TESTS: UnitTest[] = [
     assert(air.sample(0, 0, 3) > 50, `przy gorącej cząstce ciepło: ${air.sample(0, 0, 3).toFixed(1)}°`);
     assert(air.sample(-2.5, 0, 3) < 1, `z daleka zimno: ${air.sample(-2.5, 0, 3).toFixed(2)}°`);
   }),
+
+  test("12.10 powietrze: metan (kanał 1) zbiera się pod stropem; patchAirGas zeruje go w prostokącie", async (p) => {
+    setParams(p, { worldBounds: [-10, -10, 10, 10] });
+    p.air.enabled = true;
+    p.air.iterations = 1;
+    setAirScene(p, (x, y) => (inBox(x, y, -1.5, 1.5, -1, 1) ? AIR_OPEN : 0));
+    p.setAirSources([{ pos: [0, 0], radius: 0.5, rate: [0, 0.05, 0, 0] }]);
+    stepN(p, 120);
+    p.setAirSources([]);
+    stepN(p, 1500);
+    let air = await p.readAirField({ flow: false });
+    const row = (f: typeof air, y: number) => {
+      let sum = 0;
+      for (let x = -1.5; x <= 1.5 + 1e-6; x += f.grid.dx) sum += f.gasAt(...f.node(x, y), 1);
+      return sum;
+    };
+    assert(row(air, 1) > 1.5 * row(air, -1), `pod stropem więcej niż przy spągu: ${row(air, 1).toFixed(3)} / ${row(air, -1).toFixed(3)}`);
+    // Górna połowa komory: metan do zera, zużyte powietrze 0.5 — reszta pola zostaje.
+    const [i0, j0] = air.node(-1.5, 0.25);
+    const [i1, j1] = air.node(1.5, 1);
+    const w = i1 - i0 + 1;
+    const h = j1 - j0 + 1;
+    const patch = new Float32Array(w * h * 4);
+    for (let k = 0; k < w * h; k++) patch[k * 4] = 0.5;
+    const below = row(air, -1);
+    p.patchAirGas(i0, j0, w, h, patch);
+    air = await p.readAirField({ flow: false });
+    assert(row(air, 1) === 0 && air.gasAt(...air.node(0, 1), 0) === 0.5, "w prostokącie to, co wpisane");
+    assert(row(air, -1) === below, "pod prostokątem bez zmian");
+  }),
+
+  test("12.11 powietrze: lżejszy metan rozpływa się pod stropem zamkniętego chodnika (wypór od składu, air.lift)", async (p) => {
+    setParams(p, { worldBounds: [-10, -10, 10, 10] });
+    p.air.enabled = true;
+    p.air.iterations = 40;
+    const far = async (lift: [number, number, number, number]) => {
+      p.clearAir();
+      p.air.lift = lift;
+      setAirScene(p, (x, y) => (inBox(x, y, -3, 3, -0.5, 0.75) ? AIR_OPEN : 0));
+      p.setAirSources([{ pos: [2.5, 0.5], radius: 0.4, rate: [0, 0.05, 0, 0] }]);
+      stepN(p, 300);
+      p.setAirSources([]);
+      stepN(p, 3450);
+      const air = await p.readAirField({ flow: false });
+      return { roof: air.sample(-2, 0.75, 1), floor: air.sample(-2, -0.5, 1) };
+    };
+    const plain = await far([0, 0, 0, 1]);
+    // Przepływ potencjalny nie ma bezwładności (jak przez porowaty ośrodek), więc prąd grawitacyjny jest w nim wolny —
+    // gra stroi metan wyżej niż fizyczne 132 (theminer: 1000).
+    const layered = await far([-32, 1000, 9, 1]);
+    assert(layered.roof > 3 * plain.roof, `pod stropem po drugiej stronie więcej z wyporem: ${layered.roof.toFixed(4)} przy ${plain.roof.toFixed(4)} bez`);
+    assert(layered.roof > 2 * layered.floor, `pod stropem, nie przy spągu: ${layered.roof.toFixed(4)} / ${layered.floor.toFixed(4)}`);
+  }),
 ];

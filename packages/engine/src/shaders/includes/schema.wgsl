@@ -646,6 +646,7 @@ const AIR_SOURCE_POS_LEN: u32 = 2u;
 struct AirPass {
 	diffusion: vec4<f32>,
 	drift: vec4<f32>,
+	lift: vec4<f32>,
 	sources: array<AirSource, 64>,
 	origin: vec2<f32>,
 	parity: u32,
@@ -670,6 +671,7 @@ struct AirPass {
 
 const AIR_PASS_DIFFUSION_LEN: u32 = 4u;
 const AIR_PASS_DRIFT_LEN: u32 = 4u;
+const AIR_PASS_LIFT_LEN: u32 = 4u;
 const AIR_PASS_SOURCES_LEN: u32 = 64u;
 const AIR_PASS_ORIGIN_LEN: u32 = 2u;
 

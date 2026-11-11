@@ -444,6 +444,9 @@ export const $ = scope({
     // ogień (temp_max węzła MPM) grzeje powietrze w tempie fireHeat (1/s) do najwyżej heatCap ponad otoczenie;
     // stygnięcie do otoczenia: wallCooling (1/s) za każdą ściankę ze skałą i airCooling (1/s) wszędzie.
     buoyancy: "f32",
+    // Wypór od składu powietrza: b = buoyancy·dot(lift, air_gas) — °C „ciepła równoważnego” na jednostkę kanału.
+    // Lekki metan unosi jak ciepło, cięższe zużyte powietrze ciągnie w dół; kanał temperatury ma 1.
+    lift: "vec4f",
     ambient: "f32",
     fireHeat: "f32",
     heatCap: "f32",

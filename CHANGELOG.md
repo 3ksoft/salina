@@ -46,6 +46,10 @@ Nowe (bez zmian dla gier, które ich nie włączą):
   w solverze i w przenoszeniu (ciąg kominowy). Ogień, czyli cząstki MPM ponad progiem reakcji (`temp_max`
   węzła), grzeje powietrze (`fireHeat`, `heatCap`), a powietrze stygnie przy skale (`wallCooling`)
   i wszędzie (`airCooling`). Źródła ciepła także przez `setAirSources` (`rate[3]`). Testy 12.8–12.9.
+- Skład powietrza w wyporze: `air.lift` (°C ciepła równoważnego na jednostkę każdego kanału). Domyślnie proporcje
+  fizyczne: zużyte powietrze −32, metan 132, CO 9, temperatura 1. Warstwa metanu rozpływa się pod stropem, a zużyte
+  powietrze spływa po spągu. Metan (kanał 1) domyślnie unosi się (`drift[1]` −0.06). `patchAirGas` zapisuje
+  prostokąt stężeń, na przykład przy wybuchu. Testy 12.10–12.11.
 
 ## 0.2.0 — 2026-10-27
 

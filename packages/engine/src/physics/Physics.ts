@@ -300,13 +300,21 @@ export class AirField {
     readonly k: Float32Array,
     /** Stężenia (air_gas), cztery kanały na węzeł, te same wiersze; puste, gdy odczyt bez gazów. */
     readonly gas: Float32Array = new Float32Array(0),
-    /** Wypór (Physics.air.buoyancy) — prędkość liczy go z temperatury (kanał 3), gdy odczyt ma gazy. */
+    /** Wypór (Physics.air.buoyancy, lift) — prędkość liczy go ze składu i temperatury, gdy odczyt ma gazy. */
     readonly buoyancy = 0,
+    readonly lift: readonly number[] = [0, 0, 0, 1],
   ) {}
 
   /** Kanał ch stężenia w węźle (0 — zużyte powietrze). */
   gasAt(i: number, j: number, ch = 0): number {
     return this.inside(i, j) && this.gas.length > 0 ? this.gas[this.index(i, j) * 4 + ch]! : 0;
+  }
+
+  /** „Temperatura wyporu” węzła: dot(lift, air_gas) jak w airSolve. */
+  liftAt(i: number, j: number): number {
+    let sum = 0;
+    for (let ch = 0; ch < 4; ch++) sum += (this.lift[ch] ?? 0) * this.gasAt(i, j, ch);
+    return sum;
   }
 
   /** Kanał ch stężenia w punkcie świata: dwuliniowo po otwartych węzłach (k > 0) — ściana nie rozcieńcza odczytu
@@ -357,7 +365,7 @@ export class AirField {
     const kb = this.kAt(ni, nj);
     if (ka <= 0 || kb <= 0) return 0;
     const kf = (2 * ka * kb) / (ka + kb);
-    const lift = axis === 1 ? (this.buoyancy * (this.gasAt(i, j, 3) + this.gasAt(ni, nj, 3))) / 2 : 0;
+    const lift = axis === 1 ? (this.buoyancy * (this.liftAt(i, j) + this.liftAt(ni, nj))) / 2 : 0;
     return -kf * ((this.phiAt(ni, nj) - this.phiAt(i, j)) / this.grid.dx - lift);
   }
 
@@ -613,11 +621,16 @@ export class Physics {
     /** Ile przewodności zabiera szkielet ziaren (grain_solid węzła, ~0.6 przy ubitym żwirze): k × (1 − to × grain_solid). */
     grainBlocking: 1.5,
     /** Stężenia (air_gas), na kanał: dyfuzja (wu²/s) i dryf w pionie (wu/s, > 0 opada). Kanał 0 — zużyte
-     * powietrze, cięższe od świeżego: zbiera się przy spągu i w dołkach. */
+     * powietrze, cięższe od świeżego: zbiera się przy spągu i w dołkach; kanał 1 — metan, lżejszy: zbiera się pod
+     * stropem. */
     diffusion: [0.02, 0.02, 0.02, 0.02] as [number, number, number, number],
-    drift: [0.04, 0, 0, 0] as [number, number, number, number],
+    drift: [0.04, -0.06, 0, 0] as [number, number, number, number],
     /** Wypór ciepłego powietrza (wu/s na °C ponad otoczenie, kanał 3): ognisko na dnie szybu robi z niego wylot. */
     buoyancy: 0.005,
+    /** Skład powietrza w wyporze (°C ciepła równoważnego na jednostkę kanału): zużyte powietrze (CO₂ zamiast tlenu)
+     * cięższe, metan prawie o połowę lżejszy, CO tylko trochę; kanał temperatury 1. Proporcje fizyczne — przepływ
+     * potencjalny nie ma bezwładności, więc warstwa metanu rozpływa się w nim wolno; gry mogą je zawyżyć. */
+    lift: [-32, 132, 9, 1] as [number, number, number, number],
     /** Ogień (cząstki MPM ponad progiem reakcji) grzeje powietrze w węźle w tempie fireHeat (1/s), najwyżej do
      * heatCap °C ponad otoczenie. */
     fireHeat: 2,
@@ -2040,6 +2053,7 @@ export class Physics {
       new Float32Array(raw, 0, nodes),
       gas ? new Float32Array(raw, scalar * (flow ? 2 : 1), nodes * 4) : new Float32Array(0),
       this.air.buoyancy,
+      this.air.lift,
     );
   }
 
@@ -2056,6 +2070,18 @@ export class Physics {
   public importAirGas(data: Float32Array) {
     const { res, x0, y0, w, h } = this.airGrid;
     if (data.length !== w * h * 4) throw new Error(`importAirGas: ${data.length} liczb na prostokąt ${w}×${h}×4.`);
+    const copy = new Float32Array(data);
+    for (let j = 0; j < h; j++) {
+      this.device.queue.writeBuffer(this.buffers.airGasBuffer, ((y0 + j) * res + x0) * 16, copy, j * w * 4, w * 4);
+    }
+  }
+
+  /** Stężenia w prostokącie [x0, x0 + w) × [y0, y0 + h) węzłów siatki (airGrid), cztery kanały na węzeł, wiersz po
+   * wierszu od dołu — np. wybuch zeruje metan tam, gdzie się spalił. Reszta pola bez zmian. */
+  public patchAirGas(x0: number, y0: number, w: number, h: number, data: Float32Array) {
+    const { res } = this.airGrid;
+    if (x0 < 0 || y0 < 0 || x0 + w > res || y0 + h > res) throw new Error(`patchAirGas: prostokąt ${x0},${y0} ${w}×${h} poza siatką ${res}².`);
+    if (data.length < w * h * 4) throw new Error(`patchAirGas: ${data.length} liczb na prostokąt ${w}×${h}×4.`);
     const copy = new Float32Array(data);
     for (let j = 0; j < h; j++) {
       this.device.queue.writeBuffer(this.buffers.airGasBuffer, ((y0 + j) * res + x0) * 16, copy, j * w * 4, w * 4);
@@ -2098,6 +2124,7 @@ export class Physics {
           diffusion: [...a.diffusion],
           drift: [...a.drift],
           buoyancy: a.buoyancy,
+          lift: [...a.lift],
           ambient: this.simulation.params.mpmAmbientTemp,
           fireHeat: a.fireHeat,
           heatCap: a.heatCap,

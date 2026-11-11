@@ -22,7 +22,7 @@ fn gasThroughFace(n: u32, kc: f32, c: vec4<f32>, phi: f32, up: f32) -> vec4<f32>
     let dx = air_pass.dx;
     let cn = air_gas[n];
     // Prędkość przez ściankę w stronę sąsiada (z wyporem jak w airSolve); ujemna to napływ od niego.
-    let v = -kf * ((air_phi[n] - phi) / dx - up * air_pass.buoyancy * 0.5 * (c.w + cn.w));
+    let v = -kf * ((air_phi[n] - phi) / dx - up * air_pass.buoyancy * 0.5 * dot(air_pass.lift, c + cn));
     var d = (max(-v, 0.0) / dx + air_pass.diffusion / (dx * dx)) * (cn - c);
     let sink = max(air_pass.drift, vec4<f32>(0.0));
     let rise = max(-air_pass.drift, vec4<f32>(0.0));
