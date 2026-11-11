@@ -42,6 +42,15 @@ export const PHYSICS_BUFFERS = {
     representation: "packed",
   },
   mpm_grid: { group: 2, type: "MpmGridNode", count: ENGINE.MPM_GRID_SIZE },
+  // Pole powietrza na węzłach siatki MPM (ten sam indeks). air_cells pisze gra (Physics.setAirCells):
+  // bity 0–7 przewodność (0..255 → 0..1), 8–15 port. air_k to przewodność po MPM (airPrepare),
+  // air_phi to ciśnienie — trwałe między krokami, solver startuje od poprzedniego.
+  air_cells: { group: 2, type: "u32", count: ENGINE.MPM_GRID_SIZE },
+  air_k: { group: 2, type: "f32", count: ENGINE.MPM_GRID_SIZE },
+  air_phi: { group: 2, type: "f32", count: ENGINE.MPM_GRID_SIZE },
+  air_ports: { group: 2, type: "AirPorts", access: "read-only-storage" },
+  // Physics podmienia go per dispatch (kolor szachownicy) — jak state_raw.
+  air_pass: { group: 2, type: "AirPass", access: "read-only-storage" },
 
   spatial_sort: { group: 3, type: "SpatialSortWorkspace" },
   queries: { group: 3, type: "Query", count: 4 },
@@ -87,6 +96,8 @@ export const PHYSICS_PROGRAMS = {
   mpmGridSolve: ["simulation", "state_raw", "spatials", "particles", "constraints", "xpbd_acc", "mpm_grid"],
   mpmG2p: ["simulation", "state_raw", "spatials", "particles", "constraints", "mpm_particles", "mpm_grid", "spatial_sort"],
   prepareTransfers: ["simulation", "state_raw", "spatials", "mpm_grid"],
+  airPrepare: ["mpm_grid", "air_cells", "air_k", "air_phi", "air_ports", "air_pass"],
+  airSolve: ["air_cells", "air_k", "air_phi", "air_ports", "air_pass"],
   applyZonesMpm: ["simulation", "state_raw", "spatials", "mpm_particles"],
   processQueriesMpm: ["mpm_particles", "queries"],
   processQueriesXpbd: ["simulation", "state_raw", "spatials", "particles", "constraints", "queries"],

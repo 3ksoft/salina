@@ -18,11 +18,13 @@ export {
 } from "../sandbox/src/loader/xpbdMaterialPhysics";
 export { orientPolygon, triangulatePolygon } from "../engine/src/core/Polygon";
 
-// Fizyka: zapis i wczytanie stanu, raport obiektów, kontakty grup, uderzenia dla dźwięku.
+// Fizyka: zapis i wczytanie stanu, raport obiektów, kontakty grup, uderzenia dla dźwięku, pole powietrza.
 export {
+  AirField,
   CONTACT_FLAGS,
   decodeGroupContacts,
   ObjectReportSnapshot,
+  type AirGrid,
   type CombustionEvent,
   type GroupContacts,
   type MpmSnapshot,

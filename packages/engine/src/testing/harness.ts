@@ -97,6 +97,7 @@ export function resetState(p: Physics): void {
   // nie może ich zostawić następnym.
   p.mpmCellSize = Physics.DEFAULT_MPM_CELL_SIZE;
   p.degradeGrainSpacing = Physics.DEFAULT_DEGRADE_GRAIN_SPACING;
+  Object.assign(p.air, Physics.DEFAULT_AIR);
   p.resetMaterials();
   p.markSimulationDirty();
 }

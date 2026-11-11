@@ -620,6 +620,33 @@ const TRANSFER_POS_LEN: u32 = 2u;
 const TRANSFER_OUTLET_LEN: u32 = 2u;
 const TRANSFER_OUTLETVEL_LEN: u32 = 2u;
 
+struct AirPort {
+	fixed: u32,
+	pressure: f32,
+	source: f32,
+	maxPressure: f32,
+};
+
+
+struct AirPorts {
+	ports: array<AirPort, 256>,
+};
+
+const AIR_PORTS_PORTS_LEN: u32 = 256u;
+
+struct AirPass {
+	parity: u32,
+	res: u32,
+	x0: u32,
+	y0: u32,
+	w: u32,
+	h: u32,
+	omega: f32,
+	fluidBlocking: f32,
+	grainBlocking: f32,
+};
+
+
 alias RegionSensorKind = u32;
 const RegionSensorKind_region_sensor: RegionSensorKind = 0u;
 

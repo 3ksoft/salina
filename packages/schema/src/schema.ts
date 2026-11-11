@@ -393,6 +393,41 @@ export const $ = scope({
     tally: "u32 = 0",
   },
 
+  // --- Powietrze (wentylacja) ---
+  // Przepływ potencjalny na węzłach siatki MPM: v = −k·∇φ, ∇·v = s. Węzeł ma przewodność k (0 =
+  // ściana) i bajt portu z Physics.setAirCells; port to stałe ciśnienie (niebo, łapacz wiatru) albo
+  // źródło (miech). φ w wu²/s, więc v = −k·∇φ wychodzi w wu/s. Liczą airPrepare + airSolve raz na krok.
+  AirPort: {
+    // Węzły portu trzymają φ = pressure (warunek Dirichleta). Inaczej port jest źródłem `source`.
+    fixed: "boolean = false",
+    pressure: "f32 = 0",
+    // Wydatek na jeden węzeł portu, wu²/s (pole 2D na sekundę): dodatni wdmuchuje, ujemny wsysa.
+    // Port na n węzłach o łącznym wydatku Q ma source = Q / n.
+    source: "f32 = 0",
+    // Charakterystyka miecha: wydatek maleje liniowo z ciśnieniem w węźle i znika przy φ = maxPressure
+    // (przy ssaniu φ = −maxPressure). Zamknięta komora z miechem staje na tym ciśnieniu zamiast rosnąć
+    // bez końca. 0 = źródło idealne (wtedy port musi mieć ujście).
+    maxPressure: "f32 = 20",
+  },
+  AirPorts: {
+    ports: `AirPort[] == ${ENGINE.AIR_PORTS}`,
+  },
+  // Przebieg pola powietrza: prostokąt węzłów (szerokość parzysta) i parametry. Physics trzyma dwie
+  // kopie, po jednej na kolor szachownicy red-black.
+  AirPass: {
+    parity: "u32",
+    // Szerokość wiersza siatki MPM (mpmGridRes) — indeks węzła to y·res + x.
+    res: "u32",
+    x0: "u32",
+    y0: "u32",
+    w: "u32",
+    h: "u32",
+    omega: "f32",
+    // Ubytek przewodności węzła na jednostkę masy cieczy i na ułamek szkieletu ziaren (grain_solid).
+    fluidBlocking: "f32",
+    grainBlocking: "f32",
+  },
+
   // --- Sensors ---
   // Odczyty świata dla gry i edytora: GPU liczy (processSensors.wgsl), CPU czyta co kilka
   // klatek (Physics.setSensors / onSensorsUpdated). Pola state/count/triggered pisze silnik —

@@ -31,6 +31,12 @@ Nowe (bez zmian dla gier, które ich nie włączą):
   `SensorSpec` (eksport `@salina/runtime`) bez niego. Test 10.18.
 - `Transfer.tally`: pompa dolicza przeniesione cząstki do tych samych liczników (po materiale), np. do
   animacji koła. Test 10.19.
+- Pole powietrza (`Physics.air`, domyślnie wyłączone): przepływ potencjalny v = −k·∇φ na węzłach siatki
+  MPM, raz na krok po podkrokach (airPrepare + red-black SOR airSolve, start od poprzedniego kroku).
+  Gra opisuje węzły przez `setAirCells` (przewodność, port) i porty przez `setAirPort` (stałe ciśnienie:
+  niebo, łapacz; albo źródło z charakterystyką `maxPressure`: miech); ciecz i szkielet ziaren w węźle
+  przymykają przewodność. Odczyt `readAirField()` → `AirField` (eksport `@salina/runtime`: φ, k,
+  prędkość, wydatek przez odcinek), siatka `airGrid`. Testy 12.1–12.4.
 
 ## 0.2.0 — 2026-10-27
 

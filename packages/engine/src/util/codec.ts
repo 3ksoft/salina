@@ -40,6 +40,9 @@ export const {
 	GameObject,
 	Collider,
 	Transfer,
+	AirPort,
+	AirPorts,
+	AirPass,
 	RegionSensor,
 	BreakSensor,
 	AbsorbSensor,
@@ -107,6 +110,9 @@ export type MeshObject = typeof MeshObject.infer;
 export type GameObject = typeof GameObject.infer;
 export type Collider = typeof Collider.infer;
 export type Transfer = typeof Transfer.infer;
+export type AirPort = typeof AirPort.infer;
+export type AirPorts = typeof AirPorts.infer;
+export type AirPass = typeof AirPass.infer;
 export type RegionSensor = typeof RegionSensor.infer;
 export type BreakSensor = typeof BreakSensor.infer;
 export type AbsorbSensor = typeof AbsorbSensor.infer;
@@ -230,6 +236,10 @@ export const TRANSFER_SIZE_LEN = 4;
 export const TRANSFER_POS_LEN = 2;
 export const TRANSFER_OUTLET_LEN = 2;
 export const TRANSFER_OUTLETVEL_LEN = 2;
+export const SIZEOF_AirPort = 16;
+export const SIZEOF_AirPorts = 4096;
+export const AIR_PORTS_PORTS_LEN = 256;
+export const SIZEOF_AirPass = 36;
 export const SIZEOF_RegionSensor = 64;
 export const REGION_SENSOR_SIZE_LEN = 4;
 export const REGION_SENSOR_POS_LEN = 2;
@@ -3343,6 +3353,164 @@ export function patchTransfer(path: (string | number)[], pathIdx: number, val: a
 			break;
 		case "shape":
 			patchSdfShape(path, pathIdx + 1, val, view, offset + 68);
+			break;
+		default: break;
+	}
+}
+
+export function deserializeAirPort(view: DataView, offset: number, outObj?: any): AirPort {
+	if (!outObj) {
+		return {
+			fixed: (view.getUint8(offset) !== 0),
+			pressure: view.getFloat32(offset + 4, true),
+			source: view.getFloat32(offset + 8, true),
+			maxPressure: view.getFloat32(offset + 12, true),
+		} as any;
+	}
+	outObj.fixed = (view.getUint8(offset) !== 0);
+	outObj.pressure = view.getFloat32(offset + 4, true);
+	outObj.source = view.getFloat32(offset + 8, true);
+	outObj.maxPressure = view.getFloat32(offset + 12, true);
+	return outObj;
+}
+
+export function serializeAirPort(val: AirPort, view: DataView, offset: number): void {
+	view.setUint8(offset, (val.fixed ? 1 : 0));
+	view.setFloat32(offset + 4, val.pressure, true);
+	view.setFloat32(offset + 8, val.source, true);
+	view.setFloat32(offset + 12, val.maxPressure, true);
+}
+
+export function patchAirPort(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
+	if (pathIdx >= path.length) {
+		serializeAirPort(val, view, offset);
+		return;
+	}
+	const key = path[pathIdx];
+	switch(key) {
+		case "fixed":
+			view.setUint8(offset + 0, (val ? 1 : 0));
+			break;
+		case "pressure":
+			view.setFloat32(offset + 4, val, true);
+			break;
+		case "source":
+			view.setFloat32(offset + 8, val, true);
+			break;
+		case "maxPressure":
+			view.setFloat32(offset + 12, val, true);
+			break;
+		default: break;
+	}
+}
+
+export function deserializeAirPorts(view: DataView, offset: number, outObj?: any): AirPorts {
+	if (!outObj) {
+		const _arr_ports = new Array(256);
+		for (let i = 0, _off_ports = offset; i < 256; i++, _off_ports += 16) {
+			_arr_ports[i] = ({ fixed: (view.getUint8(_off_ports) !== 0), pressure: view.getFloat32(_off_ports + 4, true), source: view.getFloat32(_off_ports + 8, true), maxPressure: view.getFloat32(_off_ports + 12, true) });
+		}
+		return {
+			ports: _arr_ports,
+		} as any;
+	}
+	const _arr_ports = new Array(256);
+	for (let i = 0, _off_ports = offset; i < 256; i++, _off_ports += 16) {
+		_arr_ports[i] = ({ fixed: (view.getUint8(_off_ports) !== 0), pressure: view.getFloat32(_off_ports + 4, true), source: view.getFloat32(_off_ports + 8, true), maxPressure: view.getFloat32(_off_ports + 12, true) });
+	}
+	outObj.ports = _arr_ports;
+	return outObj;
+}
+
+export function serializeAirPorts(val: AirPorts, view: DataView, offset: number): void {
+	{ for (let i = 0, __o = offset; i < 256; i++, __o += 16) { const __e = val.ports[i]!; { view.setUint8(__o, (__e.fixed ? 1 : 0)); view.setFloat32(__o + 4, __e.pressure, true); view.setFloat32(__o + 8, __e.source, true); view.setFloat32(__o + 12, __e.maxPressure, true); } } }
+}
+
+export function patchAirPorts(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
+	if (pathIdx >= path.length) {
+		serializeAirPorts(val, view, offset);
+		return;
+	}
+	const key = path[pathIdx];
+	switch(key) {
+		case "ports":
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset; i < 256; i++, __o += 16) { const __e = val[i]!; { view.setUint8(__o, (__e.fixed ? 1 : 0)); view.setFloat32(__o + 4, __e.pressure, true); view.setFloat32(__o + 8, __e.source, true); view.setFloat32(__o + 12, __e.maxPressure, true); } } } return; } { const idx = path[pathIdx + 1] as number; patchAirPort(path, pathIdx + 2, val, view, offset + 0 + (idx * 16)); }
+			break;
+		default: break;
+	}
+}
+
+export function deserializeAirPass(view: DataView, offset: number, outObj?: any): AirPass {
+	if (!outObj) {
+		return {
+			parity: view.getUint32(offset, true),
+			res: view.getUint32(offset + 4, true),
+			x0: view.getUint32(offset + 8, true),
+			y0: view.getUint32(offset + 12, true),
+			w: view.getUint32(offset + 16, true),
+			h: view.getUint32(offset + 20, true),
+			omega: view.getFloat32(offset + 24, true),
+			fluidBlocking: view.getFloat32(offset + 28, true),
+			grainBlocking: view.getFloat32(offset + 32, true),
+		} as any;
+	}
+	outObj.parity = view.getUint32(offset, true);
+	outObj.res = view.getUint32(offset + 4, true);
+	outObj.x0 = view.getUint32(offset + 8, true);
+	outObj.y0 = view.getUint32(offset + 12, true);
+	outObj.w = view.getUint32(offset + 16, true);
+	outObj.h = view.getUint32(offset + 20, true);
+	outObj.omega = view.getFloat32(offset + 24, true);
+	outObj.fluidBlocking = view.getFloat32(offset + 28, true);
+	outObj.grainBlocking = view.getFloat32(offset + 32, true);
+	return outObj;
+}
+
+export function serializeAirPass(val: AirPass, view: DataView, offset: number): void {
+	view.setUint32(offset, val.parity, true);
+	view.setUint32(offset + 4, val.res, true);
+	view.setUint32(offset + 8, val.x0, true);
+	view.setUint32(offset + 12, val.y0, true);
+	view.setUint32(offset + 16, val.w, true);
+	view.setUint32(offset + 20, val.h, true);
+	view.setFloat32(offset + 24, val.omega, true);
+	view.setFloat32(offset + 28, val.fluidBlocking, true);
+	view.setFloat32(offset + 32, val.grainBlocking, true);
+}
+
+export function patchAirPass(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
+	if (pathIdx >= path.length) {
+		serializeAirPass(val, view, offset);
+		return;
+	}
+	const key = path[pathIdx];
+	switch(key) {
+		case "parity":
+			view.setUint32(offset + 0, val, true);
+			break;
+		case "res":
+			view.setUint32(offset + 4, val, true);
+			break;
+		case "x0":
+			view.setUint32(offset + 8, val, true);
+			break;
+		case "y0":
+			view.setUint32(offset + 12, val, true);
+			break;
+		case "w":
+			view.setUint32(offset + 16, val, true);
+			break;
+		case "h":
+			view.setUint32(offset + 20, val, true);
+			break;
+		case "omega":
+			view.setFloat32(offset + 24, val, true);
+			break;
+		case "fluidBlocking":
+			view.setFloat32(offset + 28, val, true);
+			break;
+		case "grainBlocking":
+			view.setFloat32(offset + 32, val, true);
 			break;
 		default: break;
 	}

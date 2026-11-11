@@ -97,6 +97,37 @@ const mpmIdx = (material: S.MpmType): number => {
 const mpmBit = (material: S.MpmType): number => 1 << mpmIdx(material);
 const mpmMaterials = Object.keys({ ...S.DEFAULT_GAS_MATERIALS, ...S.DEFAULT_FLUID_MATERIALS }) as S.MpmType[];
 
+// Pole powietrza: węzły prostokąta airGrid z funkcji położenia (świat) → słowo węzła (setAirCells).
+const AIR_OPEN = 255;
+const airPort = (id: number): number => AIR_OPEN | (id << 8);
+const inBox = (x: number, y: number, x0: number, x1: number, y0: number, y1: number): boolean =>
+  x >= x0 - 1e-6 && x <= x1 + 1e-6 && y >= y0 - 1e-6 && y <= y1 + 1e-6;
+const setAirScene = (p: Physics, cell: (x: number, y: number) => number): void => {
+  const g = p.airGrid;
+  const cells = new Uint32Array(g.w * g.h);
+  for (let j = 0; j < g.h; j++) {
+    for (let i = 0; i < g.w; i++) cells[j * g.w + i] = cell(g.origin[0] + (g.x0 + i) * g.dx, g.origin[1] + (g.y0 + j) * g.dx);
+  }
+  p.setAirCells(g.x0, g.y0, g.w, g.h, cells);
+};
+// Pętla: szyb A (x −6..−5) z łapaczem na górze (port 1), chodnik y −6..−5 do szybu B (x 5..6) z niebem
+// na górze (port 2), ślepy chodnik w dół z połowy (x −1..0, y −9..−6). Szerokość wszędzie 5 węzłów.
+const AIR_CATCHER = 4;
+const airLoop = (x: number, y: number): number => {
+  if (inBox(x, y, -6, -5, 5.5, 6)) return airPort(1);
+  if (inBox(x, y, 5, 6, 5.5, 6)) return airPort(2);
+  const open =
+    inBox(x, y, -6, -5, -6, 6) || inBox(x, y, 5, 6, -6, 6) || inBox(x, y, -6, 6, -6, -5) || inBox(x, y, -1, 0, -9, -6);
+  return open ? AIR_OPEN : 0;
+};
+const airLoopSetup = (p: Physics): void => {
+  setParams(p, { worldBounds: [-10, -10, 10, 10] });
+  p.air.enabled = true;
+  p.air.iterations = 300;
+  p.setAirPort(1, { fixed: true, pressure: AIR_CATCHER });
+  p.setAirPort(2, { fixed: true, pressure: 0 });
+};
+
 // Statyczna łamana-podłoże jak teren gry: prosta pod kątem `deg` przez (0,0), od −half do +half,
 // bryła pod spodem. at(s, r) = punkt s wzdłuż stoku, na którym leży cząstka o promieniu r.
 const groundLine = (p: Parameters<UnitTest["fn"]>[0], deg: number, half: number, friction: number) => {
@@ -4754,5 +4785,89 @@ export const ALL_TESTS: UnitTest[] = [
     assert((await p.readObjectReport()).invertedFaces(id) === 0, "płaska ścianka ugięta o 0.6° się nie liczy");
     await move(1, [1, 0.6]);
     assert((await p.readObjectReport()).invertedFaces(id) === 1, "przewrócona o ~30° już tak");
+  }),
+
+  test("12.1 powietrze: łapacz nad jednym szybem pędzi pętlę przez chodnik do drugiego, ślepy chodnik stoi", async (p) => {
+    airLoopSetup(p);
+    setAirScene(p, airLoop);
+    stepN(p, 8);
+    const air = await p.readAirField();
+    const down = -air.flux(1, 0, -6, -5);
+    const along = air.flux(0, 2, -6, -5);
+    const up = air.flux(1, 0, 5, 6);
+    const blind = air.flux(1, -7.5, -1, 0);
+    // Ciąg 33 wu (2 × 11 szybów + 11 chodnika), szerokość 5 węzłów: Q ≈ P · 5·dx / L.
+    const expected = (AIR_CATCHER * 5 * air.grid.dx) / 33;
+    assert(down > 0 && along > 0 && up > 0, `w dół szybem A, w prawo chodnikiem, w górę szybem B: ${down.toFixed(4)} / ${along.toFixed(4)} / ${up.toFixed(4)}`);
+    assertApprox(along, down, 0.02 * down, "chodnik niesie tyle, ile wpada szybem A");
+    assertApprox(up, down, 0.02 * down, "szyb B oddaje tyle, ile wpada szybem A");
+    assertApprox(along, expected, 0.25 * expected, `wydatek z oporu ciągu (oczekiwane ~${expected.toFixed(3)})`);
+    assert(Math.abs(blind) < 0.01 * along, `ślepy chodnik prawie stoi: ${blind.toExponential(2)} przy ${along.toFixed(4)}`);
+    stepN(p, 2);
+    const again = (await p.readAirField()).flux(0, 2, -6, -5);
+    assertApprox(again, along, 0.005 * along, "ustalony: dwa kroki później to samo");
+  }),
+
+  test("12.2 powietrze: zamknięte drzwi w chodniku zatrzymują pętlę, ciśnienie łapacza stoi przed nimi", async (p) => {
+    airLoopSetup(p);
+    setAirScene(p, (x, y) => (inBox(x, y, 0, 0.25, -6, -5) ? 0 : airLoop(x, y)));
+    stepN(p, 8);
+    const air = await p.readAirField();
+    const along = air.flux(0, -3, -6, -5);
+    assert(Math.abs(along) < 1e-5, `za drzwiami nic nie płynie: ${along.toExponential(2)}`);
+    const [ia, ja] = air.node(-5.5, 0);
+    const [ib, jb] = air.node(5.5, 0);
+    assertApprox(air.phiAt(ia, ja), AIR_CATCHER, 0.01 * AIR_CATCHER, "szyb A pod ciśnieniem łapacza");
+    assertApprox(air.phiAt(ib, jb), 0, 0.01 * AIR_CATCHER, "szyb B jak niebo");
+  }),
+
+  test("12.3 powietrze: miech na końcu ślepego chodnika wydmuchuje przez szyb swój wydatek; w zamkniętej komorze staje na maxPressure", async (p) => {
+    setParams(p, { worldBounds: [-10, -10, 10, 10] });
+    p.air.enabled = true;
+    p.air.iterations = 300;
+    p.setAirPort(2, { fixed: true, pressure: 0 });
+    const perNode = 0.01;
+    // Miech w chodniku prawie idealny (opór ciągu daje mu ~1 ciśnienia), w komorze z charakterystyką.
+    p.setAirPort(3, { source: perNode, maxPressure: 1e6 });
+    p.setAirPort(4, { source: 0.1, maxPressure: 6 });
+    let bellowsNodes = 0;
+    setAirScene(p, (x, y) => {
+      if (inBox(x, y, -1, 0, 5.5, 6)) return airPort(2);
+      if (inBox(x, y, 5.5, 6, -6, -5)) return bellowsNodes++, airPort(3);
+      if (inBox(x, y, 8, 8, 8, 8)) return airPort(4);
+      return inBox(x, y, -1, 0, -6, 6) || inBox(x, y, -1, 6, -6, -5) || inBox(x, y, 7.5, 8.5, 7.5, 8.5) ? AIR_OPEN : 0;
+    });
+    assert(bellowsNodes === 15, `miech na 3 × 5 węzłach, jest ${bellowsNodes}`);
+    stepN(p, 8);
+    const air = await p.readAirField();
+    const total = perNode * bellowsNodes;
+    assertApprox(air.flux(0, 2, -6, -5), -total, 0.02 * total, "chodnikiem w stronę szybu idzie cały wydatek miecha");
+    assertApprox(air.flux(1, 0, -1, 0), total, 0.02 * total, "szybem w górę też");
+    const [ic, jc] = air.node(8, 8);
+    const sealed = air.phiAt(ic, jc);
+    assertApprox(sealed, 6, 0.01 * 6, "zamknięta komora z miechem: ciśnienie z charakterystyki");
+    const [ie, je] = air.node(7.5, 7.5);
+    assertApprox(air.phiAt(ie, je), 6, 0.01 * 6, "w całej komorze to samo (nic nie płynie)");
+  }),
+
+  test("12.4 powietrze: woda w poprzek chodnika zamyka przepływ (przewodność z siatki MPM)", async (p) => {
+    airLoopSetup(p);
+    setAirScene(p, airLoop);
+    stepN(p, 8);
+    const open = (await p.readAirField()).flux(0, 2, -6, -5);
+    const sp = 0.0625;
+    const water = p.simulation.materials[mpmIdx("water")]!.density;
+    const block: S.MpmParticle[] = [];
+    for (let x = 1; x <= 2 + 1e-6; x += sp) {
+      for (let y = -6.25; y <= -4.75 + 1e-6; y += sp) block.push(mkMpmParticle([x, y], { material: "water", mass: water * sp * sp, radius: sp / 2 }));
+    }
+    p.spawnMpm(block);
+    stepN(p, 3);
+    const air = await p.readAirField();
+    const [i, j] = air.node(1.5, -5.5);
+    assert(air.kAt(i, j) < 0.1, `węzeł w wodzie prawie zamknięty: k = ${air.kAt(i, j).toFixed(3)}`);
+    const blocked = air.flux(0, -3, -6, -5);
+    assert(blocked < 0.15 * open, `woda dławi pętlę: ${blocked.toFixed(4)} przy ${open.toFixed(4)} bez wody`);
+    assertFinite(await p.readMpmParticlesBack(), "12.4");
   }),
 ];

@@ -35,6 +35,8 @@ export const ENGINE = {
   // Liczniki tally (Absorber.tally, Transfer.tally, AbsorbSensor.tally = 1..ABSORB_TALLIES),
   // każdy z osobną liczbą na materiał MPM (Spatials.absorbed).
   ABSORB_TALLIES: 64,
+  // Porty pola powietrza (Physics.setAirPorts): bajt portu w węźle, 0 = bez portu, więc 1..255.
+  AIR_PORTS: 256,
 };
 
 // MOBILE LIMITS
