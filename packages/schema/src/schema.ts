@@ -465,8 +465,11 @@ export const $ = scope({
     wallCooling: "f32",
     airCooling: "f32",
     // Spalanie w polu: masa spalonego paliwa i rozwianego dymu MPM (liczniki węzła) na jednostkę stężenia na pole
-    // węzła — kanał po kanale, z nasyceniem jak źródła (x–z), temperatura bez.
+    // węzła — kanał po kanale, z nasyceniem jak źródła (x–z), temperatura bez. Spalanie w świeżym powietrzu daje
+    // burnGas, a przy zużyciu chokeAt (i ponad nim) burnStarved, pomiędzy liniowo — niedotleniony ogień dymi czadem.
     burnGas: "vec4f",
+    burnStarved: "vec4f",
+    chokeAt: "f32",
     smokeGas: "vec4f",
     sourceCount: "u32",
     sources: `AirSource[] == ${ENGINE.AIR_SOURCES}`,

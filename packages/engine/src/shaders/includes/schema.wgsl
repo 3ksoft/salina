@@ -654,6 +654,7 @@ struct AirPass {
 	drift: vec4<f32>,
 	lift: vec4<f32>,
 	burnGas: vec4<f32>,
+	burnStarved: vec4<f32>,
 	smokeGas: vec4<f32>,
 	sources: array<AirSource, 64>,
 	origin: vec2<f32>,
@@ -674,6 +675,7 @@ struct AirPass {
 	heatCap: f32,
 	wallCooling: f32,
 	airCooling: f32,
+	chokeAt: f32,
 	sourceCount: u32,
 };
 
@@ -681,6 +683,7 @@ const AIR_PASS_DIFFUSION_LEN: u32 = 4u;
 const AIR_PASS_DRIFT_LEN: u32 = 4u;
 const AIR_PASS_LIFT_LEN: u32 = 4u;
 const AIR_PASS_BURNGAS_LEN: u32 = 4u;
+const AIR_PASS_BURNSTARVED_LEN: u32 = 4u;
 const AIR_PASS_SMOKEGAS_LEN: u32 = 4u;
 const AIR_PASS_SOURCES_LEN: u32 = 64u;
 const AIR_PASS_ORIGIN_LEN: u32 = 2u;

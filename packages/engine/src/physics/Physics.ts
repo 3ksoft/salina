@@ -647,6 +647,9 @@ export class Physics {
     /** Spalone paliwo MPM i rozwiany dym (mpmSmokeFade) do pola: stężenie na kanał na jednostkę masy na pole węzła
      * (dx²). Spalanie zużywa tlen (kanał 0), dym to już spaliny. */
     burnGas: [1, 0, 0, 0] as [number, number, number, number],
+    /** To samo dla ognia, który się dusi (zużyte powietrze chokeAt w węźle), pomiędzy liniowo — niedotleniony daje
+     * więcej CO (kanał 2) zamiast spalin. */
+    burnStarved: [1, 0, 0, 0] as [number, number, number, number],
     smokeGas: [0, 0, 0, 0] as [number, number, number, number],
   };
   private device!: GPUDevice;
@@ -2159,6 +2162,8 @@ export class Physics {
           wallCooling: a.wallCooling,
           airCooling: a.airCooling,
           burnGas: [...a.burnGas],
+          burnStarved: [...a.burnStarved],
+          chokeAt: a.chokeAt,
           smokeGas: [...a.smokeGas],
           sourceCount: this.airSources.length,
           sources: sources as S.AirPass["sources"],

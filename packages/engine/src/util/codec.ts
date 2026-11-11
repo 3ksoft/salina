@@ -244,11 +244,12 @@ export const AIR_PORTS_PORTS_LEN = 256;
 export const SIZEOF_AirSource = 32;
 export const AIR_SOURCE_RATE_LEN = 4;
 export const AIR_SOURCE_POS_LEN = 2;
-export const SIZEOF_AirPass = 2208;
+export const SIZEOF_AirPass = 2240;
 export const AIR_PASS_DIFFUSION_LEN = 4;
 export const AIR_PASS_DRIFT_LEN = 4;
 export const AIR_PASS_LIFT_LEN = 4;
 export const AIR_PASS_BURNGAS_LEN = 4;
+export const AIR_PASS_BURNSTARVED_LEN = 4;
 export const AIR_PASS_SMOKEGAS_LEN = 4;
 export const AIR_PASS_SOURCES_LEN = 64;
 export const AIR_PASS_ORIGIN_LEN = 2;
@@ -3562,16 +3563,20 @@ export function deserializeAirPass(view: DataView, offset: number, outObj?: any)
 		for (let i = 0, _off_burnGas = offset + 48; i < 4; i++, _off_burnGas += 4) {
 			_arr_burnGas[i] = view.getFloat32(_off_burnGas, true);
 		}
+		const _arr_burnStarved = new Array(4);
+		for (let i = 0, _off_burnStarved = offset + 64; i < 4; i++, _off_burnStarved += 4) {
+			_arr_burnStarved[i] = view.getFloat32(_off_burnStarved, true);
+		}
 		const _arr_smokeGas = new Array(4);
-		for (let i = 0, _off_smokeGas = offset + 64; i < 4; i++, _off_smokeGas += 4) {
+		for (let i = 0, _off_smokeGas = offset + 80; i < 4; i++, _off_smokeGas += 4) {
 			_arr_smokeGas[i] = view.getFloat32(_off_smokeGas, true);
 		}
 		const _arr_sources = new Array(64);
-		for (let i = 0, _off_sources = offset + 80; i < 64; i++, _off_sources += 32) {
+		for (let i = 0, _off_sources = offset + 96; i < 64; i++, _off_sources += 32) {
 			_arr_sources[i] = ({ rate: [view.getFloat32(_off_sources, true), view.getFloat32(_off_sources + 4, true), view.getFloat32(_off_sources + 8, true), view.getFloat32(_off_sources + 12, true)], pos: [view.getFloat32(_off_sources + 16, true), view.getFloat32(_off_sources + 20, true)], radius: view.getFloat32(_off_sources + 24, true) });
 		}
 		const _arr_origin = new Array(2);
-		for (let i = 0, _off_origin = offset + 2128; i < 2; i++, _off_origin += 4) {
+		for (let i = 0, _off_origin = offset + 2144; i < 2; i++, _off_origin += 4) {
 			_arr_origin[i] = view.getFloat32(_off_origin, true);
 		}
 		return {
@@ -3579,27 +3584,29 @@ export function deserializeAirPass(view: DataView, offset: number, outObj?: any)
 			drift: _arr_drift,
 			lift: _arr_lift,
 			burnGas: _arr_burnGas,
+			burnStarved: _arr_burnStarved,
 			smokeGas: _arr_smokeGas,
 			sources: _arr_sources,
 			origin: _arr_origin,
-			parity: view.getUint32(offset + 2136, true),
-			res: view.getUint32(offset + 2140, true),
-			x0: view.getUint32(offset + 2144, true),
-			y0: view.getUint32(offset + 2148, true),
-			w: view.getUint32(offset + 2152, true),
-			h: view.getUint32(offset + 2156, true),
-			omega: view.getFloat32(offset + 2160, true),
-			fluidBlocking: view.getFloat32(offset + 2164, true),
-			grainBlocking: view.getFloat32(offset + 2168, true),
-			dt: view.getFloat32(offset + 2172, true),
-			dx: view.getFloat32(offset + 2176, true),
-			buoyancy: view.getFloat32(offset + 2180, true),
-			ambient: view.getFloat32(offset + 2184, true),
-			fireHeat: view.getFloat32(offset + 2188, true),
-			heatCap: view.getFloat32(offset + 2192, true),
-			wallCooling: view.getFloat32(offset + 2196, true),
-			airCooling: view.getFloat32(offset + 2200, true),
-			sourceCount: view.getUint32(offset + 2204, true),
+			parity: view.getUint32(offset + 2152, true),
+			res: view.getUint32(offset + 2156, true),
+			x0: view.getUint32(offset + 2160, true),
+			y0: view.getUint32(offset + 2164, true),
+			w: view.getUint32(offset + 2168, true),
+			h: view.getUint32(offset + 2172, true),
+			omega: view.getFloat32(offset + 2176, true),
+			fluidBlocking: view.getFloat32(offset + 2180, true),
+			grainBlocking: view.getFloat32(offset + 2184, true),
+			dt: view.getFloat32(offset + 2188, true),
+			dx: view.getFloat32(offset + 2192, true),
+			buoyancy: view.getFloat32(offset + 2196, true),
+			ambient: view.getFloat32(offset + 2200, true),
+			fireHeat: view.getFloat32(offset + 2204, true),
+			heatCap: view.getFloat32(offset + 2208, true),
+			wallCooling: view.getFloat32(offset + 2212, true),
+			airCooling: view.getFloat32(offset + 2216, true),
+			chokeAt: view.getFloat32(offset + 2220, true),
+			sourceCount: view.getUint32(offset + 2224, true),
 		} as any;
 	}
 	const _arr_diffusion = new Array(4);
@@ -3618,43 +3625,49 @@ export function deserializeAirPass(view: DataView, offset: number, outObj?: any)
 	for (let i = 0, _off_burnGas = offset + 48; i < 4; i++, _off_burnGas += 4) {
 		_arr_burnGas[i] = view.getFloat32(_off_burnGas, true);
 	}
+	const _arr_burnStarved = new Array(4);
+	for (let i = 0, _off_burnStarved = offset + 64; i < 4; i++, _off_burnStarved += 4) {
+		_arr_burnStarved[i] = view.getFloat32(_off_burnStarved, true);
+	}
 	const _arr_smokeGas = new Array(4);
-	for (let i = 0, _off_smokeGas = offset + 64; i < 4; i++, _off_smokeGas += 4) {
+	for (let i = 0, _off_smokeGas = offset + 80; i < 4; i++, _off_smokeGas += 4) {
 		_arr_smokeGas[i] = view.getFloat32(_off_smokeGas, true);
 	}
 	const _arr_sources = new Array(64);
-	for (let i = 0, _off_sources = offset + 80; i < 64; i++, _off_sources += 32) {
+	for (let i = 0, _off_sources = offset + 96; i < 64; i++, _off_sources += 32) {
 		_arr_sources[i] = ({ rate: [view.getFloat32(_off_sources, true), view.getFloat32(_off_sources + 4, true), view.getFloat32(_off_sources + 8, true), view.getFloat32(_off_sources + 12, true)], pos: [view.getFloat32(_off_sources + 16, true), view.getFloat32(_off_sources + 20, true)], radius: view.getFloat32(_off_sources + 24, true) });
 	}
 	const _arr_origin = new Array(2);
-	for (let i = 0, _off_origin = offset + 2128; i < 2; i++, _off_origin += 4) {
+	for (let i = 0, _off_origin = offset + 2144; i < 2; i++, _off_origin += 4) {
 		_arr_origin[i] = view.getFloat32(_off_origin, true);
 	}
 	outObj.diffusion = _arr_diffusion;
 	outObj.drift = _arr_drift;
 	outObj.lift = _arr_lift;
 	outObj.burnGas = _arr_burnGas;
+	outObj.burnStarved = _arr_burnStarved;
 	outObj.smokeGas = _arr_smokeGas;
 	outObj.sources = _arr_sources;
 	outObj.origin = _arr_origin;
-	outObj.parity = view.getUint32(offset + 2136, true);
-	outObj.res = view.getUint32(offset + 2140, true);
-	outObj.x0 = view.getUint32(offset + 2144, true);
-	outObj.y0 = view.getUint32(offset + 2148, true);
-	outObj.w = view.getUint32(offset + 2152, true);
-	outObj.h = view.getUint32(offset + 2156, true);
-	outObj.omega = view.getFloat32(offset + 2160, true);
-	outObj.fluidBlocking = view.getFloat32(offset + 2164, true);
-	outObj.grainBlocking = view.getFloat32(offset + 2168, true);
-	outObj.dt = view.getFloat32(offset + 2172, true);
-	outObj.dx = view.getFloat32(offset + 2176, true);
-	outObj.buoyancy = view.getFloat32(offset + 2180, true);
-	outObj.ambient = view.getFloat32(offset + 2184, true);
-	outObj.fireHeat = view.getFloat32(offset + 2188, true);
-	outObj.heatCap = view.getFloat32(offset + 2192, true);
-	outObj.wallCooling = view.getFloat32(offset + 2196, true);
-	outObj.airCooling = view.getFloat32(offset + 2200, true);
-	outObj.sourceCount = view.getUint32(offset + 2204, true);
+	outObj.parity = view.getUint32(offset + 2152, true);
+	outObj.res = view.getUint32(offset + 2156, true);
+	outObj.x0 = view.getUint32(offset + 2160, true);
+	outObj.y0 = view.getUint32(offset + 2164, true);
+	outObj.w = view.getUint32(offset + 2168, true);
+	outObj.h = view.getUint32(offset + 2172, true);
+	outObj.omega = view.getFloat32(offset + 2176, true);
+	outObj.fluidBlocking = view.getFloat32(offset + 2180, true);
+	outObj.grainBlocking = view.getFloat32(offset + 2184, true);
+	outObj.dt = view.getFloat32(offset + 2188, true);
+	outObj.dx = view.getFloat32(offset + 2192, true);
+	outObj.buoyancy = view.getFloat32(offset + 2196, true);
+	outObj.ambient = view.getFloat32(offset + 2200, true);
+	outObj.fireHeat = view.getFloat32(offset + 2204, true);
+	outObj.heatCap = view.getFloat32(offset + 2208, true);
+	outObj.wallCooling = view.getFloat32(offset + 2212, true);
+	outObj.airCooling = view.getFloat32(offset + 2216, true);
+	outObj.chokeAt = view.getFloat32(offset + 2220, true);
+	outObj.sourceCount = view.getUint32(offset + 2224, true);
 	return outObj;
 }
 
@@ -3663,27 +3676,29 @@ export function serializeAirPass(val: AirPass, view: DataView, offset: number): 
 	{ view.setFloat32(offset + 16, val.drift[0]!, true); view.setFloat32(offset + 20, val.drift[1]!, true); view.setFloat32(offset + 24, val.drift[2]!, true); view.setFloat32(offset + 28, val.drift[3]!, true); }
 	{ view.setFloat32(offset + 32, val.lift[0]!, true); view.setFloat32(offset + 36, val.lift[1]!, true); view.setFloat32(offset + 40, val.lift[2]!, true); view.setFloat32(offset + 44, val.lift[3]!, true); }
 	{ view.setFloat32(offset + 48, val.burnGas[0]!, true); view.setFloat32(offset + 52, val.burnGas[1]!, true); view.setFloat32(offset + 56, val.burnGas[2]!, true); view.setFloat32(offset + 60, val.burnGas[3]!, true); }
-	{ view.setFloat32(offset + 64, val.smokeGas[0]!, true); view.setFloat32(offset + 68, val.smokeGas[1]!, true); view.setFloat32(offset + 72, val.smokeGas[2]!, true); view.setFloat32(offset + 76, val.smokeGas[3]!, true); }
-	{ for (let i = 0, __o = offset + 80; i < 64; i++, __o += 32) { const __e = val.sources[i]!; { { view.setFloat32(__o, __e.rate[0]!, true); view.setFloat32(__o + 4, __e.rate[1]!, true); view.setFloat32(__o + 8, __e.rate[2]!, true); view.setFloat32(__o + 12, __e.rate[3]!, true); } { view.setFloat32(__o + 16, __e.pos[0]!, true); view.setFloat32(__o + 20, __e.pos[1]!, true); } view.setFloat32(__o + 24, __e.radius, true); } } }
-	{ view.setFloat32(offset + 2128, val.origin[0]!, true); view.setFloat32(offset + 2132, val.origin[1]!, true); }
-	view.setUint32(offset + 2136, val.parity, true);
-	view.setUint32(offset + 2140, val.res, true);
-	view.setUint32(offset + 2144, val.x0, true);
-	view.setUint32(offset + 2148, val.y0, true);
-	view.setUint32(offset + 2152, val.w, true);
-	view.setUint32(offset + 2156, val.h, true);
-	view.setFloat32(offset + 2160, val.omega, true);
-	view.setFloat32(offset + 2164, val.fluidBlocking, true);
-	view.setFloat32(offset + 2168, val.grainBlocking, true);
-	view.setFloat32(offset + 2172, val.dt, true);
-	view.setFloat32(offset + 2176, val.dx, true);
-	view.setFloat32(offset + 2180, val.buoyancy, true);
-	view.setFloat32(offset + 2184, val.ambient, true);
-	view.setFloat32(offset + 2188, val.fireHeat, true);
-	view.setFloat32(offset + 2192, val.heatCap, true);
-	view.setFloat32(offset + 2196, val.wallCooling, true);
-	view.setFloat32(offset + 2200, val.airCooling, true);
-	view.setUint32(offset + 2204, val.sourceCount, true);
+	{ view.setFloat32(offset + 64, val.burnStarved[0]!, true); view.setFloat32(offset + 68, val.burnStarved[1]!, true); view.setFloat32(offset + 72, val.burnStarved[2]!, true); view.setFloat32(offset + 76, val.burnStarved[3]!, true); }
+	{ view.setFloat32(offset + 80, val.smokeGas[0]!, true); view.setFloat32(offset + 84, val.smokeGas[1]!, true); view.setFloat32(offset + 88, val.smokeGas[2]!, true); view.setFloat32(offset + 92, val.smokeGas[3]!, true); }
+	{ for (let i = 0, __o = offset + 96; i < 64; i++, __o += 32) { const __e = val.sources[i]!; { { view.setFloat32(__o, __e.rate[0]!, true); view.setFloat32(__o + 4, __e.rate[1]!, true); view.setFloat32(__o + 8, __e.rate[2]!, true); view.setFloat32(__o + 12, __e.rate[3]!, true); } { view.setFloat32(__o + 16, __e.pos[0]!, true); view.setFloat32(__o + 20, __e.pos[1]!, true); } view.setFloat32(__o + 24, __e.radius, true); } } }
+	{ view.setFloat32(offset + 2144, val.origin[0]!, true); view.setFloat32(offset + 2148, val.origin[1]!, true); }
+	view.setUint32(offset + 2152, val.parity, true);
+	view.setUint32(offset + 2156, val.res, true);
+	view.setUint32(offset + 2160, val.x0, true);
+	view.setUint32(offset + 2164, val.y0, true);
+	view.setUint32(offset + 2168, val.w, true);
+	view.setUint32(offset + 2172, val.h, true);
+	view.setFloat32(offset + 2176, val.omega, true);
+	view.setFloat32(offset + 2180, val.fluidBlocking, true);
+	view.setFloat32(offset + 2184, val.grainBlocking, true);
+	view.setFloat32(offset + 2188, val.dt, true);
+	view.setFloat32(offset + 2192, val.dx, true);
+	view.setFloat32(offset + 2196, val.buoyancy, true);
+	view.setFloat32(offset + 2200, val.ambient, true);
+	view.setFloat32(offset + 2204, val.fireHeat, true);
+	view.setFloat32(offset + 2208, val.heatCap, true);
+	view.setFloat32(offset + 2212, val.wallCooling, true);
+	view.setFloat32(offset + 2216, val.airCooling, true);
+	view.setFloat32(offset + 2220, val.chokeAt, true);
+	view.setUint32(offset + 2224, val.sourceCount, true);
 }
 
 export function patchAirPass(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -3705,68 +3720,74 @@ export function patchAirPass(path: (string | number)[], pathIdx: number, val: an
 		case "burnGas":
 			if (pathIdx + 1 >= path.length) { { view.setFloat32(offset + 48, val[0]!, true); view.setFloat32(offset + 52, val[1]!, true); view.setFloat32(offset + 56, val[2]!, true); view.setFloat32(offset + 60, val[3]!, true); } return; } { const idx = path[pathIdx + 1] as number; view.setFloat32(offset + 48 + (idx * 4), val, true); }
 			break;
-		case "smokeGas":
+		case "burnStarved":
 			if (pathIdx + 1 >= path.length) { { view.setFloat32(offset + 64, val[0]!, true); view.setFloat32(offset + 68, val[1]!, true); view.setFloat32(offset + 72, val[2]!, true); view.setFloat32(offset + 76, val[3]!, true); } return; } { const idx = path[pathIdx + 1] as number; view.setFloat32(offset + 64 + (idx * 4), val, true); }
 			break;
+		case "smokeGas":
+			if (pathIdx + 1 >= path.length) { { view.setFloat32(offset + 80, val[0]!, true); view.setFloat32(offset + 84, val[1]!, true); view.setFloat32(offset + 88, val[2]!, true); view.setFloat32(offset + 92, val[3]!, true); } return; } { const idx = path[pathIdx + 1] as number; view.setFloat32(offset + 80 + (idx * 4), val, true); }
+			break;
 		case "sources":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 80; i < 64; i++, __o += 32) { const __e = val[i]!; { { view.setFloat32(__o, __e.rate[0]!, true); view.setFloat32(__o + 4, __e.rate[1]!, true); view.setFloat32(__o + 8, __e.rate[2]!, true); view.setFloat32(__o + 12, __e.rate[3]!, true); } { view.setFloat32(__o + 16, __e.pos[0]!, true); view.setFloat32(__o + 20, __e.pos[1]!, true); } view.setFloat32(__o + 24, __e.radius, true); } } } return; } { const idx = path[pathIdx + 1] as number; patchAirSource(path, pathIdx + 2, val, view, offset + 80 + (idx * 32)); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 96; i < 64; i++, __o += 32) { const __e = val[i]!; { { view.setFloat32(__o, __e.rate[0]!, true); view.setFloat32(__o + 4, __e.rate[1]!, true); view.setFloat32(__o + 8, __e.rate[2]!, true); view.setFloat32(__o + 12, __e.rate[3]!, true); } { view.setFloat32(__o + 16, __e.pos[0]!, true); view.setFloat32(__o + 20, __e.pos[1]!, true); } view.setFloat32(__o + 24, __e.radius, true); } } } return; } { const idx = path[pathIdx + 1] as number; patchAirSource(path, pathIdx + 2, val, view, offset + 96 + (idx * 32)); }
 			break;
 		case "origin":
-			if (pathIdx + 1 >= path.length) { { view.setFloat32(offset + 2128, val[0]!, true); view.setFloat32(offset + 2132, val[1]!, true); } return; } { const idx = path[pathIdx + 1] as number; view.setFloat32(offset + 2128 + (idx * 4), val, true); }
+			if (pathIdx + 1 >= path.length) { { view.setFloat32(offset + 2144, val[0]!, true); view.setFloat32(offset + 2148, val[1]!, true); } return; } { const idx = path[pathIdx + 1] as number; view.setFloat32(offset + 2144 + (idx * 4), val, true); }
 			break;
 		case "parity":
-			view.setUint32(offset + 2136, val, true);
-			break;
-		case "res":
-			view.setUint32(offset + 2140, val, true);
-			break;
-		case "x0":
-			view.setUint32(offset + 2144, val, true);
-			break;
-		case "y0":
-			view.setUint32(offset + 2148, val, true);
-			break;
-		case "w":
 			view.setUint32(offset + 2152, val, true);
 			break;
-		case "h":
+		case "res":
 			view.setUint32(offset + 2156, val, true);
 			break;
+		case "x0":
+			view.setUint32(offset + 2160, val, true);
+			break;
+		case "y0":
+			view.setUint32(offset + 2164, val, true);
+			break;
+		case "w":
+			view.setUint32(offset + 2168, val, true);
+			break;
+		case "h":
+			view.setUint32(offset + 2172, val, true);
+			break;
 		case "omega":
-			view.setFloat32(offset + 2160, val, true);
-			break;
-		case "fluidBlocking":
-			view.setFloat32(offset + 2164, val, true);
-			break;
-		case "grainBlocking":
-			view.setFloat32(offset + 2168, val, true);
-			break;
-		case "dt":
-			view.setFloat32(offset + 2172, val, true);
-			break;
-		case "dx":
 			view.setFloat32(offset + 2176, val, true);
 			break;
-		case "buoyancy":
+		case "fluidBlocking":
 			view.setFloat32(offset + 2180, val, true);
 			break;
-		case "ambient":
+		case "grainBlocking":
 			view.setFloat32(offset + 2184, val, true);
 			break;
-		case "fireHeat":
+		case "dt":
 			view.setFloat32(offset + 2188, val, true);
 			break;
-		case "heatCap":
+		case "dx":
 			view.setFloat32(offset + 2192, val, true);
 			break;
-		case "wallCooling":
+		case "buoyancy":
 			view.setFloat32(offset + 2196, val, true);
 			break;
-		case "airCooling":
+		case "ambient":
 			view.setFloat32(offset + 2200, val, true);
 			break;
+		case "fireHeat":
+			view.setFloat32(offset + 2204, val, true);
+			break;
+		case "heatCap":
+			view.setFloat32(offset + 2208, val, true);
+			break;
+		case "wallCooling":
+			view.setFloat32(offset + 2212, val, true);
+			break;
+		case "airCooling":
+			view.setFloat32(offset + 2216, val, true);
+			break;
+		case "chokeAt":
+			view.setFloat32(offset + 2220, val, true);
+			break;
 		case "sourceCount":
-			view.setUint32(offset + 2204, val, true);
+			view.setUint32(offset + 2224, val, true);
 			break;
 		default: break;
 	}

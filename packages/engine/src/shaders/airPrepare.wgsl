@@ -5,7 +5,8 @@
 // z poprzedniego kroku (start solvera). Ogień grzeje powietrze: najgorętsza cząstka MPM przy węźle (temp_max, tylko
 // powyżej progu reakcji) ciągnie temperaturę węzła (air_gas.w, ponad otoczenie) w górę w tempie fireHeat, najwyżej
 // do heatCap — zanim solver policzy z niej wypór. Spalone paliwo i rozwiany dym z G2P (liczniki air_burn, air_smoke)
-// dochodzą do stężeń węzła (burnGas, smokeGas na masę na pole węzła); licznik zamkniętego węzła (wierzch plamy w cieczy,
+// dochodzą do stężeń węzła (burnGas, smokeGas na masę na pole węzła; spalanie w zużytym powietrzu przechodzi z burnGas
+// w burnStarved do zużycia chokeAt); licznik zamkniętego węzła (wierzch plamy w cieczy,
 // paliwo w sypkim) przechodzi do węzła wyżej, jeśli to nie skała — dotrze do powietrza nad plamą w kilka kroków.
 @compute @workgroup_size(64)
 fn airPrepare(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -32,7 +33,9 @@ fn airPrepare(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         if (burn != 0u || smoke != 0u) {
             let area = air_pass.dx * air_pass.dx;
-            let add = (air_pass.burnGas * f32(burn) + air_pass.smokeGas * f32(smoke)) / (MPM_GRID_FP_SCALE * area);
+            let starved = clamp(g.x / max(air_pass.chokeAt, 1e-3), 0.0, 1.0);
+            let burnt = mix(air_pass.burnGas, air_pass.burnStarved, starved);
+            let add = (burnt * f32(burn) + air_pass.smokeGas * f32(smoke)) / (MPM_GRID_FP_SCALE * area);
             g += add * vec4<f32>(1.0 - g.xyz, 1.0);
         }
         if (any(g != before)) { air_gas[idx] = g; }

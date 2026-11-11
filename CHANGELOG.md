@@ -61,6 +61,8 @@ Nowe (bez zmian dla gier, które ich nie włączą):
     memsetu, bez pola wszystko zostaje po staremu. Parametry `mpmAirField`, `mpmAirChoke` i `mpmAirDrag` ustawia
     Physics z `air`.
   - Testy 12.12–12.14.
+- Niedotleniony ogień dymi czadem: `air.burnStarved` to produkty spalania przy zużyciu `air.chokeAt` w węźle paliwa,
+  między świeżym powietrzem (`air.burnGas`) a nim liniowo. Domyślnie takie same jak `burnGas`. Test 12.15.
 
 ## 0.2.0 — 2026-10-27
 

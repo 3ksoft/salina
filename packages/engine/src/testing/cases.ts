@@ -5144,4 +5144,44 @@ export const ALL_TESTS: UnitTest[] = [
     assert(off.sum === 0, `bez smokeGas pole czyste: ${off.sum}`);
     assert(on.sum > 0.5, `rozwiany dym w polu: ${on.sum.toFixed(3)}`);
   }),
+
+  test("12.15 powietrze: niedotleniony ogień daje CO (burnStarved), w świeżym powietrzu spaliny (burnGas)", async (p) => {
+    // Plama oleju jak w 12.12; w świeżym powietrzu spalanie daje kanał 0, przy zużyciu chokeAt kanał 2. Mało spalin
+    // na masę, żeby świeża komora nie zużyła się od samego ognia.
+    const scene = async (stale: number) => {
+      p.reset();
+      setParams(p, { damping: 1, worldBounds: [-10, -10, 10, 10], substeps: 4 });
+      p.simulation.params.enableReactions = 1;
+      p.simulation.params.mpmAmbientAir = 1;
+      p.simulation.params.mpmOilBurnRate = 10;
+      p.simulation.params.mpmSmotherDensity = 0;
+      p.simulation.params.mpmSmokeFade = 0;
+      p.markSimulationDirty();
+      p.air.enabled = true;
+      p.air.iterations = 8;
+      p.air.burnGas = [0.1, 0, 0, 0];
+      p.air.burnStarved = [0, 0, 1, 0];
+      setAirScene(p, (x, y) => (inBox(x, y, -3, 3, -1, 2) ? AIR_OPEN : 0));
+      const g = p.airGrid;
+      const gas = new Float32Array(g.w * g.h * 4);
+      for (let k = 0; k < g.w * g.h; k++) gas[k * 4] = stale;
+      p.patchAirGas(g.x0, g.y0, g.w, g.h, gas);
+      const sp = 0.1;
+      const parts: S.MpmParticle[] = [];
+      for (let x = -1; x <= 1 + 1e-6; x += sp) {
+        for (let y = 0; y <= 0.5 + 1e-6; y += sp) parts.push(mkMpmParticle([x, y], { material: "oil", mass: 0.9 * sp * sp, radius: sp / 2, temp: 300 }));
+      }
+      p.spawnMpm(parts);
+      stepN(p, 60);
+      const burnt = (await p.readMpmParticlesBack()).slice(0, parts.length).filter((q) => q.material !== "oil").length;
+      const air = await p.readAirField({ flow: false });
+      let co = 0;
+      for (let x = -3; x <= 3 + 1e-6; x += air.grid.dx) for (let y = -1; y <= 2 + 1e-6; y += air.grid.dx) co += air.sample(x, y, 2);
+      return { burnt, co: co / Math.max(burnt, 1) };
+    };
+    const fresh = await scene(0);
+    const starved = await scene(0.6 * p.air.chokeAt);
+    assert(fresh.burnt >= 10 && starved.burnt >= 3, `płonie w obu: ${fresh.burnt} i ${starved.burnt}`);
+    assert(starved.co > 2 * fresh.co, `w zużytym powietrzu więcej CO na spalone paliwo: ${starved.co.toFixed(4)} przy ${fresh.co.toFixed(4)}`);
+  }),
 ];
