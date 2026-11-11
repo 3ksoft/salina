@@ -37,6 +37,11 @@ Nowe (bez zmian dla gier, które ich nie włączą):
   niebo, łapacz; albo źródło z charakterystyką `maxPressure`: miech); ciecz i szkielet ziaren w węźle
   przymykają przewodność. Odczyt `readAirField()` → `AirField` (eksport `@salina/runtime`: φ, k,
   prędkość, wydatek przez odcinek), siatka `airGrid`. Testy 12.1–12.4.
+- Stężenia w polu powietrza (`air_gas`, cztery kanały na węzeł; kanał 0 to zużyte powietrze): airGas po
+  airSolve przenosi je z przepływem (pod wiatr na ściankach), z dyfuzją i dryfem w pionie
+  (`Physics.air.diffusion`, `drift`) i ze źródłami punktowymi `setAirSources` (oddech). Niebo i łapacz
+  trzymają świeże powietrze, miech je wdmuchuje. `readAirField({ flow, gas })` oddaje je w `AirField`
+  (`gasAt`, `sample`), zapis gry przez `exportAirGas` i `importAirGas`. Testy 12.5–12.7.
 
 ## 0.2.0 — 2026-10-27
 

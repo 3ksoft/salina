@@ -412,8 +412,15 @@ export const $ = scope({
   AirPorts: {
     ports: `AirPort[] == ${ENGINE.AIR_PORTS}`,
   },
+  // Źródło gazów pola powietrza (Physics.setAirSources): w kole radius wokół pos przybywa rate·dt
+  // objętości (wu²) na kanał air_gas — oddech, kaganek. Kanały x–z nasycają się do 1.
+  AirSource: {
+    pos: ["vec2f", "=", () => [0, 0]],
+    radius: "f32 = 0.5",
+    rate: ["vec4f", "=", () => [0, 0, 0, 0]],
+  },
   // Przebieg pola powietrza: prostokąt węzłów (szerokość parzysta) i parametry. Physics trzyma dwie
-  // kopie, po jednej na kolor szachownicy red-black.
+  // kopie, po jednej na kolor szachownicy red-black, i pisze je co krok (dt, źródła).
   AirPass: {
     parity: "u32",
     // Szerokość wiersza siatki MPM (mpmGridRes) — indeks węzła to y·res + x.
@@ -426,6 +433,15 @@ export const $ = scope({
     // Ubytek przewodności węzła na jednostkę masy cieczy i na ułamek szkieletu ziaren (grain_solid).
     fluidBlocking: "f32",
     grainBlocking: "f32",
+    // Pola stężeń (airGas): krok (s), bok komórki i położenie węzła (0, 0) — jak domainOffset.
+    dt: "f32",
+    dx: "f32",
+    origin: "vec2f",
+    // Na kanał air_gas: dyfuzja (wu²/s) i dryf w pionie (wu/s, > 0 opada, < 0 unosi się).
+    diffusion: "vec4f",
+    drift: "vec4f",
+    sourceCount: "u32",
+    sources: `AirSource[] == ${ENGINE.AIR_SOURCES}`,
   },
 
   // --- Sensors ---

@@ -288,17 +288,44 @@ export interface AirGrid {
 }
 
 /**
- * Odczyt pola powietrza (Physics.readAirField): ciśnienie φ i przewodność k po MPM, wiersze y0..y0 + h − 1
- * prostokąta przebiegu, każdy pełnej szerokości res. Prędkość liczy się z nich tak jak w solverze.
+ * Odczyt pola powietrza (Physics.readAirField): przewodność k po MPM, ciśnienie φ i stężenia air_gas, wiersze
+ * y0..y0 + h − 1 prostokąta przebiegu, każdy pełnej szerokości res. Prędkość liczy się z k i φ tak jak w solverze.
  */
 export class AirField {
   constructor(
     readonly grid: AirGrid,
-    /** φ węzłów wierszy y0..y0 + h − 1 (indeks (j − y0)·res + i). */
+    /** φ węzłów wierszy y0..y0 + h − 1 (indeks (j − y0)·res + i); puste, gdy odczyt bez przepływu. */
     readonly phi: Float32Array,
     /** Przewodność węzłów po MPM (air_k), te same wiersze. */
     readonly k: Float32Array,
+    /** Stężenia (air_gas), cztery kanały na węzeł, te same wiersze; puste, gdy odczyt bez gazów. */
+    readonly gas: Float32Array = new Float32Array(0),
   ) {}
+
+  /** Kanał ch stężenia w węźle (0 — zużyte powietrze). */
+  gasAt(i: number, j: number, ch = 0): number {
+    return this.inside(i, j) && this.gas.length > 0 ? this.gas[this.index(i, j) * 4 + ch]! : 0;
+  }
+
+  /** Kanał ch stężenia w punkcie świata: dwuliniowo po otwartych węzłach (k > 0) — ściana nie rozcieńcza odczytu
+   * przy niej. Punkt w ścianie: 0. */
+  sample(x: number, y: number, ch = 0): number {
+    const g = this.grid;
+    const fx = (x - g.origin[0]) / g.dx;
+    const fy = (y - g.origin[1]) / g.dx;
+    const i = Math.floor(fx);
+    const j = Math.floor(fy);
+    const tx = fx - i;
+    const ty = fy - j;
+    let sum = 0;
+    let weight = 0;
+    for (const [di, dj, w] of [[0, 0, (1 - tx) * (1 - ty)], [1, 0, tx * (1 - ty)], [0, 1, (1 - tx) * ty], [1, 1, tx * ty]] as const) {
+      if (this.kAt(i + di, j + dj) <= 0 || w <= 0) continue;
+      sum += w * this.gasAt(i + di, j + dj, ch);
+      weight += w;
+    }
+    return weight > 0 ? sum / weight : 0;
+  }
 
   /** Czy węzeł leży w prostokącie przebiegu. */
   inside(i: number, j: number): boolean {
@@ -311,7 +338,7 @@ export class AirField {
   }
 
   phiAt(i: number, j: number): number {
-    return this.inside(i, j) ? this.phi[this.index(i, j)]! : 0;
+    return this.inside(i, j) && this.phi.length > 0 ? this.phi[this.index(i, j)]! : 0;
   }
 
   kAt(i: number, j: number): number {
@@ -581,6 +608,10 @@ export class Physics {
     fluidBlocking: 1.25,
     /** Ile przewodności zabiera szkielet ziaren (grain_solid węzła, ~0.6 przy ubitym żwirze): k × (1 − to × grain_solid). */
     grainBlocking: 1.5,
+    /** Stężenia (air_gas), na kanał: dyfuzja (wu²/s) i dryf w pionie (wu/s, > 0 opada). Kanał 0 — zużyte
+     * powietrze, cięższe od świeżego: zbiera się przy spągu i w dołkach. */
+    diffusion: [0.02, 0.02, 0.02, 0.02] as [number, number, number, number],
+    drift: [0.04, 0, 0, 0] as [number, number, number, number],
   };
   private device!: GPUDevice;
 
@@ -779,12 +810,13 @@ export class Physics {
    * opisuje węzły przez setAirCells (przewodność, port) i porty przez setAirPort; prędkość czyta
    * readAirField. Liczy się raz na krok po podkrokach, gdy enabled. Domyślne: Physics.DEFAULT_AIR.
    */
-  public air = { ...Physics.DEFAULT_AIR };
+  public air = structuredClone(Physics.DEFAULT_AIR);
   /** Porty pola powietrza na CPU (indeks = bajt portu w węźle; 0 nieużywany). */
   private airPorts: S.AirPort[] = Array.from({ length: ENGINE.AIR_PORTS }, () => emptyAirPort());
+  /** Źródła gazów (setAirSources) — idą z AirPass co krok. */
+  private airSources: S.AirSource[] = [];
   /** AirPass koloru 1 (kolor 0 to bufor air_pass z artefaktu). */
   private airPassOdd: GPUBuffer | null = null;
-  private airPassKey = "";
   private airPassCpu = new ArrayBuffer(S.SIZEOF_AirPass);
 
   // === REAKTYWNE BUFORY ROBOCZE CPU ( scratchpady ) ===
@@ -1346,7 +1378,7 @@ export class Physics {
       }
 
       // Pole powietrza raz na krok: przewodność z siatki MPM ostatniego podkroku, potem SOR.
-      if (this.air.enabled) this.encodeAirPass(enc);
+      if (this.air.enabled) this.encodeAirPass(enc, dt);
 
       // Union-find komponentów ścian rozkładamy na klatki. Reset co 16 klatek
       // pozwala komponentom się rozdzielić po kolejnym pęknięciu; pomiędzy resetami
@@ -1944,65 +1976,120 @@ export class Physics {
     return { ...this.airPorts[id]! };
   }
 
-  /** Węzły, porty i ciśnienie pola powietrza do zera (bez portów cały świat to ściana). */
+  /** Węzły, porty, źródła, ciśnienie i stężenia pola powietrza do zera (bez portów cały świat to ściana). */
   public clearAir() {
     for (let id = 1; id < ENGINE.AIR_PORTS; id++) this.airPorts[id] = emptyAirPort();
+    this.airSources = [];
     const enc = this.device.createCommandEncoder();
     enc.clearBuffer(this.buffers.airCellsBuffer);
     enc.clearBuffer(this.buffers.airKBuffer);
     enc.clearBuffer(this.buffers.airPhiBuffer);
     enc.clearBuffer(this.buffers.airPortsBuffer);
+    enc.clearBuffer(this.buffers.airGasBuffer);
+    enc.clearBuffer(this.buffers.airGasTmpBuffer);
     this.device.queue.submit([enc.finish()]);
   }
 
-  /** Odczyt φ i przewodności pola powietrza z ostatniego kroku (wiersze prostokątu airGrid). */
-  public async readAirField(): Promise<AirField> {
+  /** Źródła gazów pola powietrza (oddech, kaganek) — zastępuje cały zestaw, do ENGINE.AIR_SOURCES. Gra woła co
+   * klatkę z bieżącymi pozycjami. */
+  public setAirSources(list: readonly S.AirSource[]) {
+    if (list.length > ENGINE.AIR_SOURCES) {
+      throw new Error(`setAirSources: ${list.length} źródeł ponad ENGINE.AIR_SOURCES=${ENGINE.AIR_SOURCES}.`);
+    }
+    this.airSources = list.map((s) => ({ pos: [s.pos[0], s.pos[1]], radius: s.radius, rate: [...s.rate] as S.AirSource["rate"] }));
+  }
+
+  /**
+   * Odczyt pola powietrza z ostatniego kroku (wiersze prostokątu airGrid): przewodność zawsze, φ (prędkość)
+   * i stężenia na życzenie — φ to 4 B, stężenia 16 B na węzeł.
+   */
+  public async readAirField(o: { flow?: boolean; gas?: boolean } = {}): Promise<AirField> {
+    const flow = o.flow ?? true;
+    const gas = o.gas ?? true;
     const grid = this.airGrid;
-    const bytes = grid.res * grid.h * Float32Array.BYTES_PER_ELEMENT;
-    const offset = grid.y0 * grid.res * Float32Array.BYTES_PER_ELEMENT;
-    const staging = this.device.createBuffer({
-      label: "air_field_staging",
-      size: 2 * bytes,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
+    const nodes = grid.res * grid.h;
+    const scalar = nodes * 4;
+    const offset = grid.y0 * grid.res;
+    const size = scalar * (1 + (flow ? 1 : 0)) + (gas ? scalar * 4 : 0);
+    const staging = this.device.createBuffer({ label: "air_field_staging", size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(this.buffers.airPhiBuffer, offset, staging, 0, bytes);
-    enc.copyBufferToBuffer(this.buffers.airKBuffer, offset, staging, bytes, bytes);
+    enc.copyBufferToBuffer(this.buffers.airKBuffer, offset * 4, staging, 0, scalar);
+    if (flow) enc.copyBufferToBuffer(this.buffers.airPhiBuffer, offset * 4, staging, scalar, scalar);
+    if (gas) enc.copyBufferToBuffer(this.buffers.airGasBuffer, offset * 16, staging, scalar * (flow ? 2 : 1), scalar * 4);
     this.device.queue.submit([enc.finish()]);
     await staging.mapAsync(GPUMapMode.READ);
     const raw = staging.getMappedRange().slice(0);
     staging.unmap();
     staging.destroy();
-    return new AirField(grid, new Float32Array(raw, 0, bytes / 4), new Float32Array(raw, bytes, bytes / 4));
+    return new AirField(
+      grid,
+      flow ? new Float32Array(raw, scalar, nodes) : new Float32Array(0),
+      new Float32Array(raw, 0, nodes),
+      gas ? new Float32Array(raw, scalar * (flow ? 2 : 1), nodes * 4) : new Float32Array(0),
+    );
   }
 
-  /** Przebieg pola powietrza: airPrepare, potem iterations × (kolor 0, kolor 1) airSolve. */
-  private encodeAirPass(enc: GPUCommandEncoder) {
+  /** Stężenia pola powietrza do zapisu gry: cztery kanały na węzeł prostokąta airGrid (wiersz po wierszu, w × h). */
+  public async exportAirGas(): Promise<Float32Array> {
+    const f = await this.readAirField({ flow: false, gas: true });
+    const { res, x0, w, h } = f.grid;
+    const out = new Float32Array(w * h * 4);
+    for (let j = 0; j < h; j++) out.set(f.gas.subarray((j * res + x0) * 4, (j * res + x0 + w) * 4), j * w * 4);
+    return out;
+  }
+
+  /** Stężenia z exportAirGas (ta sama siatka: mpmCellSize i worldBounds). */
+  public importAirGas(data: Float32Array) {
+    const { res, x0, y0, w, h } = this.airGrid;
+    if (data.length !== w * h * 4) throw new Error(`importAirGas: ${data.length} liczb na prostokąt ${w}×${h}×4.`);
+    const copy = new Float32Array(data);
+    for (let j = 0; j < h; j++) {
+      this.device.queue.writeBuffer(this.buffers.airGasBuffer, ((y0 + j) * res + x0) * 16, copy, j * w * 4, w * 4);
+    }
+  }
+
+  /** Przebieg pola powietrza: airPrepare, iterations × (kolor 0, kolor 1) airSolve, airGas i kopia stężeń z powrotem. */
+  private encodeAirPass(enc: GPUCommandEncoder, dt: number) {
     const prepare = this.runtime.programs.airPrepare;
     const solve = this.runtime.programs.airSolve;
-    if (!prepare || !solve) return;
+    const gas = this.runtime.programs.airGas;
+    if (!prepare || !solve || !gas) return;
     const grid = this.airGrid;
     if (grid.w < 2 || grid.h < 1) return;
     const a = this.air;
     const fluidBlocking = a.fluidBlocking / (grid.dx * grid.dx * this.mpmDensity("water"));
-    const key = [grid.res, grid.x0, grid.y0, grid.w, grid.h, a.omega, fluidBlocking, a.grainBlocking].join();
     this.airPassOdd ??= this.device.createBuffer({
       label: "air_pass_odd",
       size: S.SIZEOF_AirPass,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
     const odd = this.airPassOdd;
-    if (key !== this.airPassKey) {
-      this.airPassKey = key;
-      const view = new DataView(this.airPassCpu);
-      for (const parity of [0, 1]) {
-        S.serializeAirPass(
-          { parity, res: grid.res, x0: grid.x0, y0: grid.y0, w: grid.w, h: grid.h, omega: a.omega, fluidBlocking, grainBlocking: a.grainBlocking },
-          view,
-          0,
-        );
-        this.device.queue.writeBuffer(parity === 0 ? this.buffers.airPassBuffer : odd, 0, this.airPassCpu);
-      }
+    const sources = Array.from({ length: ENGINE.AIR_SOURCES }, (_, i) => this.airSources[i] ?? { pos: [0, 0], radius: 0, rate: [0, 0, 0, 0] });
+    const view = new DataView(this.airPassCpu);
+    for (const parity of [0, 1]) {
+      S.serializeAirPass(
+        {
+          parity,
+          res: grid.res,
+          x0: grid.x0,
+          y0: grid.y0,
+          w: grid.w,
+          h: grid.h,
+          omega: a.omega,
+          fluidBlocking,
+          grainBlocking: a.grainBlocking,
+          dt,
+          dx: grid.dx,
+          origin: [grid.origin[0], grid.origin[1]],
+          diffusion: [...a.diffusion],
+          drift: [...a.drift],
+          sourceCount: this.airSources.length,
+          sources: sources as S.AirPass["sources"],
+        },
+        view,
+        0,
+      );
+      this.device.queue.writeBuffer(parity === 0 ? this.buffers.airPassBuffer : odd, 0, this.airPassCpu);
     }
     const even = this.buffers.airPassBuffer;
     const nodes = grid.w * grid.h;
@@ -2015,9 +2102,12 @@ export class Physics {
           pass.run(solve, { workgroups: [half] }, { resources: { air_pass: even } });
           pass.run(solve, { workgroups: [half] }, { resources: { air_pass: odd } });
         }
+        pass.run(gas, { workgroups: [Math.ceil(nodes / 64)] }, { resources: { air_pass: even } });
       },
       { label: "pass_air" },
     );
+    const rows = grid.y0 * grid.res * 16;
+    enc.copyBufferToBuffer(this.buffers.airGasTmpBuffer, rows, this.buffers.airGasBuffer, rows, grid.h * grid.res * 16);
   }
 
   private uploadStatesAndParams(subDt: number, dt: number) {

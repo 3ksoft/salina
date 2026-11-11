@@ -48,6 +48,10 @@ export const PHYSICS_BUFFERS = {
   air_cells: { group: 2, type: "u32", count: ENGINE.MPM_GRID_SIZE },
   air_k: { group: 2, type: "f32", count: ENGINE.MPM_GRID_SIZE },
   air_phi: { group: 2, type: "f32", count: ENGINE.MPM_GRID_SIZE },
+  // Stężenia na węzłach (airGas): x — zużyte powietrze (0 świeże, 1 bez tlenu), y–w na później (metan, CO,
+  // temperatura). air_gas_tmp to wynik kroku, Physics kopiuje go z powrotem do air_gas.
+  air_gas: { group: 2, type: "vec4f", count: ENGINE.MPM_GRID_SIZE },
+  air_gas_tmp: { group: 2, type: "vec4f", count: ENGINE.MPM_GRID_SIZE },
   air_ports: { group: 2, type: "AirPorts", access: "read-only-storage" },
   // Physics podmienia go per dispatch (kolor szachownicy) — jak state_raw.
   air_pass: { group: 2, type: "AirPass", access: "read-only-storage" },
@@ -98,6 +102,7 @@ export const PHYSICS_PROGRAMS = {
   prepareTransfers: ["simulation", "state_raw", "spatials", "mpm_grid"],
   airPrepare: ["mpm_grid", "air_cells", "air_k", "air_phi", "air_ports", "air_pass"],
   airSolve: ["air_cells", "air_k", "air_phi", "air_ports", "air_pass"],
+  airGas: ["air_cells", "air_k", "air_phi", "air_ports", "air_pass", "air_gas", "air_gas_tmp"],
   applyZonesMpm: ["simulation", "state_raw", "spatials", "mpm_particles"],
   processQueriesMpm: ["mpm_particles", "queries"],
   processQueriesXpbd: ["simulation", "state_raw", "spatials", "particles", "constraints", "queries"],

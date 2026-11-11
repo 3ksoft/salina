@@ -39,6 +39,8 @@ export const BUFFER_FIELDS = {
   air_cells: "airCellsBuffer",
   air_k: "airKBuffer",
   air_phi: "airPhiBuffer",
+  air_gas: "airGasBuffer",
+  air_gas_tmp: "airGasTmpBuffer",
   air_ports: "airPortsBuffer",
   air_pass: "airPassBuffer",
   spatial_sort: "spatialSortBuffer",

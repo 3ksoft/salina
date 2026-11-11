@@ -4870,4 +4870,70 @@ export const ALL_TESTS: UnitTest[] = [
     assert(blocked < 0.15 * open, `woda dławi pętlę: ${blocked.toFixed(4)} przy ${open.toFixed(4)} bez wody`);
     assertFinite(await p.readMpmParticlesBack(), "12.4");
   }),
+
+  test("12.5 powietrze: oddech w zamkniętej komorze — objętość gazu się zgadza, zużyte powietrze opada pod spąg", async (p) => {
+    setParams(p, { worldBounds: [-10, -10, 10, 10] });
+    p.air.enabled = true;
+    p.air.iterations = 1;
+    setAirScene(p, (x, y) => (inBox(x, y, -1.5, 1.5, -1, 1) ? AIR_OPEN : 0));
+    const rate = 0.05;
+    p.setAirSources([{ pos: [0, 0], radius: 0.5, rate: [rate, 0, 0, 0] }]);
+    stepN(p, 120);
+    let air = await p.readAirField({ flow: false });
+    const total = (f: typeof air) => {
+      let sum = 0;
+      for (let x = -1.5; x <= 1.5 + 1e-6; x += f.grid.dx) for (let y = -1; y <= 1 + 1e-6; y += f.grid.dx) sum += f.gasAt(...f.node(x, y)) * f.grid.dx ** 2;
+      return sum;
+    };
+    const made = rate * 120 * 0.016;
+    assertApprox(total(air), made, 0.15 * made, "w komorze tyle gazu, ile wyszło ze źródła (minus nasycenie przy nim)");
+    p.setAirSources([]);
+    stepN(p, 1500);
+    air = await p.readAirField({ flow: false });
+    assertApprox(total(air), made, 0.05 * made, "bez źródła gaz nie znika ani nie przybywa");
+    const row = (y: number) => {
+      let sum = 0;
+      for (let x = -1.5; x <= 1.5 + 1e-6; x += air.grid.dx) sum += air.gasAt(...air.node(x, y));
+      return sum;
+    };
+    assert(row(-1) > 1.5 * row(1), `przy spągu więcej niż pod stropem: ${row(-1).toFixed(3)} / ${row(1).toFixed(3)}`);
+    assert(air.sample(5, 5) === 0, "w ścianie nic");
+  }),
+
+  test("12.6 powietrze: przepływ wynosi zużyte powietrze szybem na niebo; bez źródła chodnik się przewietrza", async (p) => {
+    airLoopSetup(p);
+    p.setAirPort(1, { fixed: true, pressure: 40 });
+    setAirScene(p, airLoop);
+    stepN(p, 8);
+    p.air.iterations = 24;
+    p.setAirSources([{ pos: [-3, -5.5], radius: 0.5, rate: [0.2, 0, 0, 0] }]);
+    stepN(p, 1000);
+    let air = await p.readAirField();
+    const down = air.sample(2, -5.5);
+    const up = air.sample(-5.5, -5.5);
+    assert(down > 0.01, `za źródłem (z prądem) zużyte powietrze: ${down.toFixed(4)}`);
+    assert(up < 0.01 * down, `przed źródłem (pod prąd) czysto: ${up.toExponential(2)} przy ${down.toFixed(4)}`);
+    assert(air.sample(5.5, 2) > 0.2 * down, `szybem B idzie na górę: ${air.sample(5.5, 2).toFixed(4)}`);
+    assert(air.sample(5.5, 7) === 0, "niebo nad szybem B świeże");
+    p.setAirSources([]);
+    stepN(p, 1500);
+    air = await p.readAirField();
+    assert(air.sample(2, -5.5) < 0.05 * down, `chodnik przewietrzony: ${air.sample(2, -5.5).toExponential(2)} (było ${down.toFixed(4)})`);
+  }),
+
+  test("12.7 powietrze: stężenia przeżywają exportAirGas → importAirGas", async (p) => {
+    setParams(p, { worldBounds: [-10, -10, 10, 10] });
+    p.air.enabled = true;
+    p.air.iterations = 1;
+    setAirScene(p, (x, y) => (inBox(x, y, -3, 3, -1, 1) ? AIR_OPEN : 0));
+    p.setAirSources([{ pos: [-2, 0], radius: 0.5, rate: [0.1, 0.05, 0, 0] }]);
+    stepN(p, 60);
+    const saved = await p.exportAirGas();
+    assert(saved.some((v) => v > 0), "coś jest do zapisania");
+    p.setAirSources([{ pos: [2, 0], radius: 0.5, rate: [0.3, 0, 0, 0] }]);
+    stepN(p, 60);
+    p.importAirGas(saved);
+    const back = await p.exportAirGas();
+    assert(back.every((v, i) => v === saved[i]), "po wczytaniu to samo co w zapisie");
+  }),
 ];

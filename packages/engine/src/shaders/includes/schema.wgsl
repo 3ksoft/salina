@@ -634,7 +634,20 @@ struct AirPorts {
 
 const AIR_PORTS_PORTS_LEN: u32 = 256u;
 
+struct AirSource {
+	rate: vec4<f32>,
+	pos: vec2<f32>,
+	radius: f32,
+};
+
+const AIR_SOURCE_RATE_LEN: u32 = 4u;
+const AIR_SOURCE_POS_LEN: u32 = 2u;
+
 struct AirPass {
+	diffusion: vec4<f32>,
+	drift: vec4<f32>,
+	sources: array<AirSource, 64>,
+	origin: vec2<f32>,
 	parity: u32,
 	res: u32,
 	x0: u32,
@@ -644,8 +657,15 @@ struct AirPass {
 	omega: f32,
 	fluidBlocking: f32,
 	grainBlocking: f32,
+	dt: f32,
+	dx: f32,
+	sourceCount: u32,
 };
 
+const AIR_PASS_DIFFUSION_LEN: u32 = 4u;
+const AIR_PASS_DRIFT_LEN: u32 = 4u;
+const AIR_PASS_SOURCES_LEN: u32 = 64u;
+const AIR_PASS_ORIGIN_LEN: u32 = 2u;
 
 alias RegionSensorKind = u32;
 const RegionSensorKind_region_sensor: RegionSensorKind = 0u;

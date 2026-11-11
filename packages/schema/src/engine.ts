@@ -37,6 +37,8 @@ export const ENGINE = {
   ABSORB_TALLIES: 64,
   // Porty pola powietrza (Physics.setAirPorts): bajt portu w węźle, 0 = bez portu, więc 1..255.
   AIR_PORTS: 256,
+  // Źródła gazów pola powietrza (Physics.setAirSources rzuca powyżej): oddech postaci, kaganki.
+  AIR_SOURCES: 64,
 };
 
 // MOBILE LIMITS
