@@ -481,6 +481,9 @@ export const $ = scope({
     // upakowanie to masa MPM wokół cząstki względem pełnej wody (1 w głębi, mniej w rzadkiej
     // warstwie). 0 = jak gruba tafla.
     mpmEvaporationThin: "f32",
+    // Parowanie solanki z wierzchu tafli, jak mpmEvaporationRate dla wody (to samo mpmEvaporationThin):
+    // odparowana zostawia sypką sól (mpmBrineGrains). 0 = solanka nie paruje sama, tylko wrze.
+    mpmBrineEvaporationRate: "f32",
     // Rozpuszczanie soli, na parę sąsiadów woda–ziarno (wagi jądra MPM, 1/s): cząstka wody przy ziarnach
     // z prawdopodobieństwem mpmDissolveRate · (ziarna wokół) · dt na krok staje się solanką, a ziarno przy
     // wodzie znika z prawdopodobieństwem mpmBrineGrains razy większym na każdą cząstkę wody wokół — pary
@@ -488,9 +491,11 @@ export const $ = scope({
     // soli już nie rozpuszcza (nasycona), więc osiada przy kupce i ją osłania. 0 = wyłączone.
     mpmDissolveRate: "f32",
     // Ile ziaren sypkiej soli jest w cząstce solanki (1 woda + k soli = 1 solanka; ułamek — średnio).
-    // Odparowana cząstka solanki (z wierzchu tafli jak woda albo wrzeniem) zostaje ziarnem (masa i promień
-    // z mpmGrainSpacing), a pozostałe k − 1 ziaren dosypuje Physics obok (zdarzenie w Spatials.burns
-    // z materiałem brine); woda z niej znika bez pary.
+    // Odparowana cząstka solanki (z wierzchu tafli albo wrzeniem) zostaje ziarnem (masa i promień
+    // z mpmGrainSpacing); woda z niej znika bez pary. k > 1: pozostałe k − 1 ziaren dosypuje Physics obok
+    // (zdarzenie w Spatials.burns z materiałem brine). k < 1: ziarno zostaje z prawdopodobieństwem k, inaczej
+    // cząstka znika — sól nie rośnie ponad objętość, którą miała w solance (nasycona solanka to ~26% soli
+    // wagowo: przy ziarnie i cząstce wody podobnej wielkości k ≈ 0.1–0.2).
     mpmBrineGrains: "f32",
     // Odstęp ziaren sypkiego, które powstają w shaderze (solanka → sól): masa gęstość × odstęp², promień
     // 1.4 × odstęp, jak przy rozpadzie XPBD. Ustawia go Physics z degradeGrainSpacing przy każdym uploadzie
@@ -958,6 +963,7 @@ export const SimulationParamsDefaults = {
   mpmEvaporationRate: 0.003,
   mpmEvaporationTemp: 70,
   mpmEvaporationThin: 4,
+  mpmBrineEvaporationRate: 0,
   mpmDissolveRate: 0.05,
   mpmBrineGrains: 1,
   mpmGrainSpacing: 0.085,

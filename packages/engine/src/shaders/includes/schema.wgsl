@@ -707,6 +707,7 @@ struct SimulationParams {
 	mpmEvaporationRate: f32,
 	mpmEvaporationTemp: f32,
 	mpmEvaporationThin: f32,
+	mpmBrineEvaporationRate: f32,
 	mpmDissolveRate: f32,
 	mpmBrineGrains: f32,
 	mpmGrainSpacing: f32,

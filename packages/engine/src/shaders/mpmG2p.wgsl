@@ -584,20 +584,21 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     // tylko wierzchnia warstwa. Dawny test (gradient masy w dół) pomijał warstwę na bryle XPBD — pod
     // nią nie ma MPM, więc gradient wychodził poziomy i woda na półkach nie parowała nigdy.
     // Losowanie 24-bitowe z pozycji i prędkości (woda stale drga), bez licznika klatek. Solanka paruje
-    // tak samo, tylko zostaje z niej sypka sól (vaporize, mpmBrineGrains — niżej zdarzenie dla Physics), a skorupa
-    // tej soli jej nie przykrywa (porous).
-    let evaporates = pt.material == MpmType_water;// || pt.material == MpmType_brine;
+    // tak samo, we własnym tempie (mpmBrineEvaporationRate, 0 = tylko wrze), tylko zostaje z niej sypka sól
+    // (vaporize, mpmBrineGrains — niżej), a skorupa tej soli jej nie przykrywa (porous).
     let was_brine = pt.material == MpmType_brine;
+    let evaporates = pt.material == MpmType_water || was_brine;
+    let evaporation_rate = select(simulation.params.mpmEvaporationRate, simulation.params.mpmBrineEvaporationRate, was_brine);
     // Ziarno soli z odparowanej solanki: masa i promień jak z rozpadu XPBD (mpmGrainSpacing).
     let grain_sp = simulation.params.mpmGrainSpacing;
     let brine_grain = vec2<f32>(simulation.materials[MpmType_saltgrain].density * grain_sp * grain_sp, 1.4 * grain_sp);
-    if (simulation.params.mpmEvaporationRate > 0.0 && evaporates && pt.solidFraction < 0.5 && local_heavy_mass > 1e-8) {
+    if (evaporation_rate > 0.0 && evaporates && pt.solidFraction < 0.5 && local_heavy_mass > 1e-8) {
         if (grid_mass_above(base_x, base_y, wx, wy, gridRes, was_brine) < EVAPORATION_ABOVE * local_heavy_mass) {
             let seed = bitcast<u32>(pt.pos.x) ^ (bitcast<u32>(pt.pos.y) * 3u) ^ (bitcast<u32>(pt.vel.x) * 7u) ^ (bitcast<u32>(pt.vel.y) * 13u) ^ (p * 2654435761u);
             let r = f32(hash(seed) >> 8u) / 16777216.0;
             let packing = clamp(local_heavy_mass / (dx * dx * max(mat.density, 1e-6)), 0.0, 1.0);
             let thin = 1.0 + simulation.params.mpmEvaporationThin * (1.0 - packing);
-            if (r < simulation.params.mpmEvaporationRate * thin * state.dt) {
+            if (r < evaporation_rate * thin * state.dt) {
                 if (vaporize(&pt, brine_grain)) {
                     pt.temp = max(pt.temp, simulation.params.mpmEvaporationTemp);
                 }
@@ -715,12 +716,26 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
 
-    // Solanka odparowała w ziarno (z tafli albo wrzeniem): zdarzenie dla Physics, które dosypie obok
-    // pozostałe mpmBrineGrains − 1 ziaren (pierścień spalań, materiał brine; nadmiar przepada).
-    if (was_brine && pt.material == MpmType_saltgrain && simulation.params.mpmBrineGrains > 1.0) {
-        let slot = atomicAdd(&spatials.burns.cursor, 1u);
-        if (slot < MPM_BURNS_EVENTS_LEN) {
-            spatials.burns.events[slot] = pack_mpm_burn(MpmBurn(pt.pos.x, pt.pos.y, pt.mass, MpmType_brine));
+    // Solanka odparowała w ziarno (z tafli albo wrzeniem). mpmBrineGrains < 1: ziarno zostaje z takim
+    // prawdopodobieństwem, inaczej cząstka znika (woda bez pary) — sól z solanki nie przepakowuje miejsca, w którym
+    // stała. > 1: zdarzenie dla Physics, które dosypie obok pozostałe mpmBrineGrains − 1 ziaren (pierścień
+    // spalań, materiał brine; nadmiar przepada).
+    if (was_brine && pt.material == MpmType_saltgrain) {
+        let k = simulation.params.mpmBrineGrains;
+        if (k < 1.0) {
+            let r = f32(hash(bitcast<u32>(pt.pos.x) ^ (bitcast<u32>(pt.pos.y) * 11u) ^ (p * 2246822519u) ^ (state.tick * 0x27D4EB2Du)) >> 8u) / 16777216.0;
+            if (r >= k) {
+                pt.mass = 0.0;
+                pt.vel = vec2<f32>(0.0);
+                pt.J = 1.0;
+                mpm_particles[p] = pack_mpm_particle(pt);
+                return;
+            }
+        } else if (k > 1.0) {
+            let slot = atomicAdd(&spatials.burns.cursor, 1u);
+            if (slot < MPM_BURNS_EVENTS_LEN) {
+                spatials.burns.events[slot] = pack_mpm_burn(MpmBurn(pt.pos.x, pt.pos.y, pt.mass, MpmType_brine));
+            }
         }
     }
 

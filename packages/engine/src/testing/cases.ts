@@ -3606,12 +3606,13 @@ export const ALL_TESTS: UnitTest[] = [
     assert(![...groups(left), ...groups(right)].includes(fresh.collisionGroupId), `nowa bryła w grupie kawałka: ${fresh.collisionGroupId}`);
   }),
 
-  test("5.58 solanka: 1 woda + k ziaren = 1 solanka (pary sąsiadów), odparowana z tafli i wrzeniem oddaje k ziaren pełnej wielkości", async (p) => {
+  test("5.58 solanka: 1 woda + k ziaren = 1 solanka (pary sąsiadów), odparowana z tafli i wrzeniem oddaje k ziaren pełnej wielkości (k < 1 — ziarno z prawdopodobieństwem k)", async (p) => {
     // Bez grawitacji: szachownica ziaren sypkiej soli i wody (każda cząstka ma sąsiadów drugiego rodzaju). Parowanie
     // wyłączone — liczy się samo rozpuszczanie: na każdą cząstkę wody, która stała się solanką, znika średnio k ziaren
     // (na krótko, zanim którychś ubędzie). Osobna kupka soli daleko od wody zostaje. Odparowana solanka: ziarno
     // z samej cząstki i k − 1 dosypane przez Physics (pierścień spalań), rozmiar jak z rozpadu XPBD
-    // (degradeGrainSpacing → mpmGrainSpacing) — tu taki sam jak kratka sceny.
+    // (degradeGrainSpacing → mpmGrainSpacing) — tu taki sam jak kratka sceny. Z tafli solanka paruje we własnym
+    // tempie (mpmBrineEvaporationRate): przy 0 nie paruje, choć woda tak.
     const sp = 0.1;
     const k = 3;
     const prev = p.degradeGrainSpacing;
@@ -3629,10 +3630,19 @@ export const ALL_TESTS: UnitTest[] = [
         }
         return out;
       };
-      const scene = (o: { dissolve: number; evaporation: number }) => {
+      const scene = (o: { dissolve: number; evaporation: number; brineEvaporation?: number; grains?: number }) => {
         p.reset();
         setParams(p, { damping: 1, worldBounds: [-10, -10, 10, 10], substeps: 4 });
-        Object.assign(p.simulation.params, { enableReactions: 1, mpmDissolveRate: o.dissolve, mpmBrineGrains: k, mpmEvaporationRate: o.evaporation, mpmEvaporationThin: 0, mpmBoilHeat: 0, mpmIsolatedLifetime: 0 });
+        Object.assign(p.simulation.params, {
+          enableReactions: 1,
+          mpmDissolveRate: o.dissolve,
+          mpmBrineGrains: o.grains ?? k,
+          mpmEvaporationRate: o.evaporation,
+          mpmBrineEvaporationRate: o.brineEvaporation ?? o.evaporation,
+          mpmEvaporationThin: 0,
+          mpmBoilHeat: 0,
+          mpmIsolatedLifetime: 0,
+        });
         p.markSimulationDirty();
       };
       const live = (rb: S.MpmParticle[]) => rb.filter((q) => q.mass > 0);
@@ -3680,6 +3690,30 @@ export const ALL_TESTS: UnitTest[] = [
       salt = count(rb, "saltgrain");
       assert(gone === hot.length, `wrząca solanka została: ${count(rb, "brine")}`);
       assert(Math.abs(salt - k * gone) <= 0.1 * k * gone, `ziaren z wrzenia ${salt}, oczekiwane ${k} × ${gone}`);
+
+      // k < 1: z wrzącej solanki zostaje ziarno z prawdopodobieństwem k, reszta znika — bez dosypywania przez Physics.
+      const frac = 0.25;
+      scene({ dissolve: 0, evaporation: 0, grains: frac });
+      p.spawnMpm(block(-1, 1, 0.5, () => "brine", 130));
+      stepN(p, 4);
+      await p.readCombustionEvents();
+      rb = await p.readMpmParticlesBack();
+      salt = count(rb, "saltgrain");
+      // Rozkład dwumianowy: ±4 odchylenia standardowe.
+      const sigma = Math.sqrt(hot.length * frac * (1 - frac));
+      assert(count(rb, "brine") + count(rb, "water") + count(rb, "steam") === 0, `zostało coś poza solą: ${live(rb).map((q) => q.material).join(",")}`);
+      assert(Math.abs(salt - frac * hot.length) <= 4 * sigma, `ziaren z wrzenia przy k = ${frac}: ${salt}, oczekiwane ${frac} × ${hot.length}`);
+      assert(rb.length === hot.length, `Physics nic nie dosypało: ${rb.length} slotów z ${hot.length}`);
+
+      // Solanka bez własnego tempa parowania nie paruje z tafli, woda obok tak.
+      scene({ dissolve: 0, evaporation: 3, brineEvaporation: 0 });
+      const still = block(-2, 2, 0.1, () => "brine");
+      const pond = block(4, 8, 0.1, () => "water");
+      p.spawnMpm([...still, ...pond]);
+      stepN(p, 60);
+      rb = await p.readMpmParticlesBack();
+      assert(count(rb, "brine") === still.length && count(rb, "saltgrain") === 0, `solanka paruje bez mpmBrineEvaporationRate: zostało ${count(rb, "brine")} z ${still.length}`);
+      assert(count(rb, "water") < pond.length, "woda obok paruje");
     } finally {
       p.degradeGrainSpacing = prev;
     }
