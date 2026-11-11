@@ -436,7 +436,7 @@ export const DEFAULT_GAS_MATERIALS: Record<
     // ekranu w trzy klatki (przy 6 kula ognia ma ~2–3 wu, potem dym wznosi się chmurą) — dym i para tak samo.
     phase: "gas",
     gasExpansion: 0.4,
-    maxSpeed: 6,
+    maxSpeed: 0,
     blend: 0.85,          // Kalibracja gazów: blend 0.85 najstabilniejszy
     bulkModulus: 60,      // Lekki gaz — wyższy stiffness by nie rozdmuchiwał się przy damp 0.995
     gamma: 1.3,
@@ -460,7 +460,7 @@ export const DEFAULT_GAS_MATERIALS: Record<
     // chmura ciaśniejsza i gęstsza (ciemniejsza), wolniej się rozłazi.
     phase: "gas",
     gasExpansion: 0.1,
-    maxSpeed: 6,
+    maxSpeed: 0,
     blend: 0.85,
     bulkModulus: 60,
     gamma: 1.4,
@@ -483,7 +483,7 @@ export const DEFAULT_GAS_MATERIALS: Record<
     // gorąca dalej rozpręża się od temperatury.
     phase: "gas",
     gasExpansion: 0.4,
-    maxSpeed: 6,
+    maxSpeed: 0,
     blend: 0.85,
     bulkModulus: 60,      // Jak metan — wyższy stiffness, by nie rozdmuchiwała się przy damp 0.995
     gamma: 1.33,

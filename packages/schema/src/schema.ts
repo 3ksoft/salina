@@ -358,6 +358,31 @@ export const $ = scope({
     surfaceSpeed: "f32 = 0",
   },
 
+  // Przeniesienie (pompa): cząstkę MPM, która wejdzie we wlot (kształt SDF w pos), GPU przestawia
+  // do wylotu — w losowe miejsce koła outletRadius wokół outlet, z prędkością outletVel. Masa,
+  // materiał i temperatura zostają, odkształcenie jak u świeżej cząstki (C = 0, F = I, J = 1):
+  // nic nie ginie ani nie powstaje, bez licznika tally, odczytu i emitera z CPU, więc kaskada pomp
+  // nie zbiera opóźnień. Physics.setTransfers; budżet, zatkanie i mapę komórek wlotów liczy
+  // prepareTransfers, przenosi applyZonesMpm.
+  Transfer: {
+    "...": "Sdf",
+    pos: ["vec2f", "=", () => [0, 0]],
+    rotation: "f32 = 0",
+    enabled: "boolean = true",
+    outlet: ["vec2f", "=", () => [0, 0]],
+    outletRadius: "f32 = 0.1",
+    outletVel: ["vec2f", "=", () => [0, 0]],
+    // Tylko cząstki tych materiałów: maska bitów 1 << MpmType, 0 = każdy.
+    filterMaterials: "u32 = 0",
+    // Wydajność: najwyżej tyle cząstek na sekundę (ułamek przechodzi na następne podkroki, zapasu
+    // ponad jeden podkrok i jedną cząstkę nie zbiera). 0 = bez limitu.
+    rate: "f32 = 0",
+    // Zatkany wylot: przy upakowaniu MPM w wylocie od maxPacking w górę pompa stoi. Upakowanie jak
+    // w mpmG2p (masa z jądra 3×3 / pole komórki · gęstość), względem najlżejszego niegazowego
+    // materiału z maski — pełna kałuża to ~1. 0 = bez sprawdzania.
+    maxPacking: "f32 = 0",
+  },
+
   // --- Sensors ---
   // Odczyty świata dla gry i edytora: GPU liczy (processSensors.wgsl), CPU czyta co kilka
   // klatek (Physics.setSensors / onSensorsUpdated). Pola state/count/triggered pisze silnik —
@@ -610,6 +635,9 @@ export const $ = scope({
     // Kolidery (Physics.setColliders) — shadery idą po pierwszych colliderCount.
     colliders: `Collider[] == ${ENGINE.MAX_COLLIDERS}`,
     colliderCount: "u32 = 0",
+    // Przeniesienia — pompy (Physics.setTransfers); shadery idą po pierwszych transferCount.
+    transfers: `Transfer[] == ${ENGINE.MAX_TRANSFERS}`,
+    transferCount: "u32 = 0",
     params: "SimulationParams",
     // Po jednym na wartość MpmType i SolidType (Physics.ts układa je w kolejności enuma).
     materials: "MpmMaterial[] == 13",
@@ -688,6 +716,16 @@ export const $ = scope({
     // Liczniki Absorber.tally (applyZonesMpm dodaje, processSensors czyta). Czyści je tylko
     // reset świata.
     absorbed: "au32[] == 64",
+    // Przeniesienia (Simulation.transfers), po slocie: prepareTransfers pisze, applyZonesMpm czyta.
+    // transferCells — mapa bitów komórek siatki kolizji (getCellIDClamp), w które sięga jakiś wlot:
+    // cząstka spoza nich listy nie przegląda. transferBudget — ile cząstek wolno przenieść w tym
+    // podkroku (0xffffffff = bez limitu), transferTaken — ile weszło we wlot (atomowo; ponad budżet
+    // zostają na miejscu), transferCredit — ułamek wydajności na następny podkrok (f32 jako bity).
+    // Czyści je tylko reset świata.
+    transferCells: `au32[] == ${ENGINE.COLLISION_GRID_SIZE / 32}`,
+    transferBudget: `u32[] == ${ENGINE.MAX_TRANSFERS}`,
+    transferTaken: `au32[] == ${ENGINE.MAX_TRANSFERS}`,
+    transferCredit: `u32[] == ${ENGINE.MAX_TRANSFERS}`,
     // Spalania z reakcji (mpmG2p) — tu, a nie w osobnym buforze, bo mpmG2p ma już komplet 8 buforów
     // storage (domyślny limit WebGPU). MUSI zostać ostatnim polem: Physics kopiuje i czyści końcówkę
     // bufora (SIZEOF_Spatials − SIZEOF_MpmBurns).

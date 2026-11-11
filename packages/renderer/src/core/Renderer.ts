@@ -78,8 +78,16 @@ export class Renderer {
   compositeFluids = true;
   /** To samo dla gazów (gasField). */
   compositeGases = true;
+  /** Pole gęstości sypkich (grainField): splat i blur ziaren jak płynów. Domyślnie wyłączone — składanie saliny go
+   * nie używa, ziarna rysują się osobno; bierze je gra (np. żeby woda nie miała dziury w miejscu zanurzonego kopca). */
+  grainFieldOn = false;
   /** Pole z ostatniego render() jest aktualne (były cząstki płynów, widok domyślny). */
   private fluidFieldFresh = false;
+  /** To samo dla pola sypkich (było włączone w ostatnim render()). */
+  private grainFresh = false;
+  /** Pole ruchu płynów (motionField). Domyślnie wyłączone. */
+  motionFieldOn = false;
+  private motionFresh = false;
 
   private currentVp = new Float32Array(16);
   /** Bufor CPU instancji setRenderables (słowa nagłówka i liczby na jednym ArrayBuffer), rośnie ×2. */
@@ -392,7 +400,9 @@ export class Renderer {
           (this.showTriangles ? 4 : 0) |
           (this.showStructuralDegree ? 8 : 0) |
           (this.showBoundaries ? 16 : 0) |
-          (this.hideMeshParticles ? 32 : 0),
+          (this.hideMeshParticles ? 32 : 0) |
+          (this.grainFieldOn ? 64 : 0) |
+          (this.motionFieldOn ? 128 : 0),
       } as S.RenderParams,
       new DataView(buf),
       0,
@@ -429,6 +439,32 @@ export class Renderer {
     return this.fluidFieldFresh ? this.fields.gasBlur.gpu : null;
   }
 
+  /** Rozmyte pole gęstości sypkich (żwir, sól, drzazgi), jak fluidField: rgb = kolor·waga, a = suma wag w tej samej
+   * skali co płyny (pełny kopiec ≈ pełna woda). null bez grainFieldOn. */
+  get grainField(): GPUTexture | null {
+    return this.grainFresh ? this.fields.grainBlur.gpu : null;
+  }
+
+  /** Rozmyte pole ruchu płynów (rgba16float, ta sama siatka co fluidField): rg = prędkość·w, b = |prędkość|·w,
+   * a = suma wag. Średnia prędkość = rg/a (wu/s), średnia szybkość = b/a. null bez motionFieldOn. */
+  get motionField(): GPUTexture | null {
+    return this.motionFresh ? this.fields.motionBlur.gpu : null;
+  }
+
+  /** Włącza pole ruchu płynów (motionField) od najbliższego render(). */
+  setMotionField(on: boolean) {
+    if (this.motionFieldOn === on) return;
+    this.motionFieldOn = on;
+    this.writeRenderParams();
+  }
+
+  /** Włącza pole gęstości sypkich (grainField) od najbliższego render(). */
+  setGrainField(on: boolean) {
+    if (this.grainFieldOn === on) return;
+    this.grainFieldOn = on;
+    this.writeRenderParams();
+  }
+
   render() {
     if (!this.context)
       throw new Error("Could not get wbgpu context. Does your browser support WebGPU?");
@@ -439,6 +475,10 @@ export class Renderer {
     const wantFluid = this.overlayMode === 0 && this.physics.mpmParticleCount > 0;
     if (wantFluid) this.ensureFluidTarget();
     this.fluidFieldFresh = wantFluid;
+    const wantGrain = wantFluid && this.grainFieldOn;
+    this.grainFresh = wantGrain;
+    const wantMotion = wantFluid && this.motionFieldOn;
+    this.motionFresh = wantMotion;
     const view = this.offscreenView ?? this.context.getCurrentTexture().createView();
     const clear = THEME_CLEAR_COLORS[this.theme] || THEME_CLEAR_COLORS.dark;
 
@@ -456,6 +496,8 @@ export class Renderer {
             colorAttachments: [
               clearAttachment(this.fieldViews.fluidSplat),
               clearAttachment(this.fieldViews.gasSplat),
+              clearAttachment(this.fieldViews.grainSplat),
+              clearAttachment(this.fieldViews.motionSplat),
             ],
           },
           (pass) => {
@@ -474,6 +516,8 @@ export class Renderer {
         };
         blur(this.programs.fluidBlur, this.fieldViews.fluidBlur);
         blur(this.programs.gasBlur, this.fieldViews.gasBlur);
+        if (wantGrain) blur(this.programs.grainBlur, this.fieldViews.grainBlur);
+        if (wantMotion) blur(this.programs.motionBlur, this.fieldViews.motionBlur);
       }
 
       encoder.render(

@@ -86,6 +86,7 @@ export const PHYSICS_PROGRAMS = {
   mpmP2g: ["simulation", "state_raw", "spatials", "mpm_particles", "mpm_grid", "spatial_sort"],
   mpmGridSolve: ["simulation", "state_raw", "spatials", "particles", "constraints", "xpbd_acc", "mpm_grid"],
   mpmG2p: ["simulation", "state_raw", "spatials", "particles", "constraints", "mpm_particles", "mpm_grid", "spatial_sort"],
+  prepareTransfers: ["simulation", "state_raw", "spatials", "mpm_grid"],
   applyZonesMpm: ["simulation", "state_raw", "spatials", "mpm_particles"],
   processQueriesMpm: ["mpm_particles", "queries"],
   processQueriesXpbd: ["simulation", "state_raw", "spatials", "particles", "constraints", "queries"],

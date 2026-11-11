@@ -19,6 +19,9 @@ export const SPLAT_FORMAT: GPUTextureFormat = "rgba16float";
  * budującym artefakt (bun bez Dawna), a deskryptor tekstury musi je nieść przez JSON.
  */
 export const RENDER_ATTACHMENT_USAGE = 0x10;
+/** GPUTextureUsage.TEXTURE_BINDING: pola gęstości czyta też gra (Renderer.fluidField, gasField, grainField), a pola
+ * sypkich nie sampluje żaden program saliny — silnik sam by tego użycia nie dopisał. */
+export const TEXTURE_BINDING_USAGE = 0x04;
 
 export interface RenderBufferSpec {
   readonly type: string;
@@ -64,8 +67,9 @@ export const ADOPTED_FROM_PHYSICS = {
   structural_degree_window: "structuralDegreeSnapshotBuffer",
 } as const;
 
-/** Cele renderu pola gęstości: splat → blur → composite, osobno dla płynów i gazów. */
-export const FIELD_TEXTURES = ["fluidSplat", "gasSplat", "fluidBlur", "gasBlur"] as const;
+/** Cele renderu pola gęstości: splat → blur → composite, osobno dla płynów i gazów. Sypkie mają splat i blur bez
+ * composite — pole bierze gra (Renderer.grainField). */
+export const FIELD_TEXTURES = ["fluidSplat", "gasSplat", "grainSplat", "motionSplat", "fluidBlur", "gasBlur", "grainBlur", "motionBlur"] as const;
 export type FieldTextureName = (typeof FIELD_TEXTURES)[number];
 
 export const RENDER_PROGRAM_NAMES = [
@@ -80,6 +84,8 @@ export const RENDER_PROGRAM_NAMES = [
   "mpmSplat",
   "fluidBlur",
   "gasBlur",
+  "grainBlur",
+  "motionBlur",
   "fluidComposite",
   "gasComposite",
   "shapes",

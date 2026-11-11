@@ -586,7 +586,7 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     // Losowanie 24-bitowe z pozycji i prędkości (woda stale drga), bez licznika klatek. Solanka paruje
     // tak samo, tylko zostaje z niej sypka sól (vaporize, mpmBrineGrains — niżej zdarzenie dla Physics), a skorupa
     // tej soli jej nie przykrywa (porous).
-    let evaporates = pt.material == MpmType_water || pt.material == MpmType_brine;
+    let evaporates = pt.material == MpmType_water;// || pt.material == MpmType_brine;
     let was_brine = pt.material == MpmType_brine;
     // Ziarno soli z odparowanej solanki: masa i promień jak z rozpadu XPBD (mpmGrainSpacing).
     let grain_sp = simulation.params.mpmGrainSpacing;

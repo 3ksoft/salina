@@ -1,4 +1,4 @@
-// Definicja renderera na Sandblasterze — 14 programów rysujących.
+// Definicja renderera na Sandblasterze — 15 programów rysujących.
 //
 // Logika renderu została w `shaders/render.include.wgsl`: to ten sam kod co wcześniej, ze
 // zdjętymi atrybutami entry pointów. Programy poniżej generują entry pointy i przepisują
@@ -15,6 +15,7 @@ import {
   RENDER_ATTACHMENT_USAGE,
   RENDER_BUFFERS,
   SPLAT_FORMAT,
+  TEXTURE_BINDING_USAGE,
   type FieldTextureName,
   type RenderBufferName,
   type RenderBufferSpec,
@@ -90,7 +91,7 @@ export function defineRenderer(include: string, fieldInclude: string) {
       label: name,
       size: [1, 1],
       format: SPLAT_FORMAT,
-      usage: RENDER_ATTACHMENT_USAGE,
+      usage: RENDER_ATTACHMENT_USAGE | TEXTURE_BINDING_USAGE,
     });
   }
   const sampler = engine.sampler({ label: "fieldSampler", magFilter: "linear", minFilter: "linear" });
@@ -229,16 +230,18 @@ export function defineRenderer(include: string, fieldInclude: string) {
     mpmSplat: scenePass(
       "mpmSplat",
       { vertex: "vs_mpm_splat", fragment: "fs_mpm_splat", struct: "MpmSplatOut" },
-      { uv: "l0_vec2f", color: "l1_vec3f", is_gas: "f2_u32", weight: "l3_f32" },
+      { uv: "l0_vec2f", color: "l1_vec3f", field: "f2_u32", weight: "l3_f32", vel: "l4_vec2f" },
       instanced,
       {
-        targets: [SPLAT_TARGET, SPLAT_TARGET],
-        fragmentReturns: engine.type({ fluid: "l0_vec4f", gas: "l1_vec4f" }),
-        fragmentCode: "let f = fs_mpm_splat(v);\nout.fluid = f.fluid;\nout.gas = f.gas;",
+        targets: [SPLAT_TARGET, SPLAT_TARGET, SPLAT_TARGET, SPLAT_TARGET],
+        fragmentReturns: engine.type({ fluid: "l0_vec4f", gas: "l1_vec4f", grain: "l2_vec4f", motion: "l3_vec4f" }),
+        fragmentCode: "let f = fs_mpm_splat(v);\nout.fluid = f.fluid;\nout.gas = f.gas;\nout.grain = f.grain;\nout.motion = f.motion;",
       },
     ),
     fluidBlur: fullscreen("fluidBlur", "fs_fluid_blur", "fluidSplat", [HALF_RES_TARGET]),
     gasBlur: fullscreen("gasBlur", "fs_gas_blur", "gasSplat", [HALF_RES_TARGET]),
+    grainBlur: fullscreen("grainBlur", "fs_fluid_blur", "grainSplat", [HALF_RES_TARGET]),
+    motionBlur: fullscreen("motionBlur", "fs_fluid_blur", "motionSplat", [HALF_RES_TARGET]),
     fluidComposite: fullscreen("fluidComposite", "fs_fluid_composite", "fluidBlur", [BLEND_TARGET]),
     gasComposite: fullscreen("gasComposite", "fs_gas_composite", "gasBlur", [BLEND_TARGET]),
     // Kształty renderables: jedna instancja (48 B) na koło, pudełko, odcinek albo trójkąt.

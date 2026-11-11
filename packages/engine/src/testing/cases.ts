@@ -62,6 +62,29 @@ const collider = (pos: [number, number], hx: number, hy: number, o: Partial<S.Co
   ...o,
 });
 
+// Przeniesienie — pompa (Physics.setTransfers): prostokątny wlot, bez limitu, bez sprawdzania wylotu.
+const transfer = (pos: [number, number], half: [number, number], outlet: [number, number], o: Partial<S.Transfer> = {}): S.Transfer => ({
+  shape: "box",
+  size: [half[0], half[1], 0, 0],
+  pos,
+  rotation: 0,
+  enabled: true,
+  outlet,
+  outletRadius: 0.1,
+  outletVel: [0, 0],
+  filterMaterials: 0,
+  rate: 0,
+  maxPacking: 0,
+  ...o,
+});
+
+// Bit materiału MPM w masce (1 << MpmType): indeks z wygenerowanego enuma.
+const mpmBit = (material: S.MpmType): number => {
+  const view = new DataView(new ArrayBuffer(4));
+  S.serializeMpmType(material, view, 0);
+  return 1 << view.getUint8(0);
+};
+
 // Statyczna łamana-podłoże jak teren gry: prosta pod kątem `deg` przez (0,0), od −half do +half,
 // bryła pod spodem. at(s, r) = punkt s wzdłuż stoku, na którym leży cząstka o promieniu r.
 const groundLine = (p: Parameters<UnitTest["fn"]>[0], deg: number, half: number, friction: number) => {
@@ -4222,6 +4245,126 @@ export const ALL_TESTS: UnitTest[] = [
     assert(rb.length === 2, `odczyt powinien mieć 2 cząstki sprzed spawnu, ma ${rb.length}`);
     assertFinite(rb, "10.11");
     assert((await p.readMpmParticlesBack()).length === 5, "kolejny odczyt widzi wszystkie 5");
+  }),
+
+  test("10.13 przeniesienie: cząstki z wlotu w kole wylotu, z jego prędkością; masa, materiał i temperatura zostają, maska zostawia żwir", async (p) => {
+    setParams(p, { substeps: 1, worldBounds: [-10, -10, 10, 10] });
+    const sp = 0.1;
+    const water = (pos: [number, number]) => mkMpmParticle(pos, { material: "water", mass: sp * sp, radius: sp / 2, temp: 55 });
+    p.spawnMpm([
+      water([0.4, 0.5]), water([0.6, 0.5]), water([0.5, 0.7]), // we wlocie
+      mkMpmParticle([0.5, 0.3], { material: "gravel", mass: sp * sp * 2.7, radius: sp / 2, temp: 55 }), // we wlocie, poza maską
+      water([4, -4]), // poza wlotem
+    ]);
+    const outlet: [number, number] = [-5, 5];
+    p.setTransfers([transfer([0.5, 0.5], [0.5, 0.5], outlet, { outletRadius: 0.3, outletVel: [1.5, -0.5], filterMaterials: mpmBit("water") })]);
+    // Jeden krok: przeniesienie to ostatnia rzecz, która rusza MPM w podkroku, więc odczyt widzi dokładnie wylot.
+    stepN(p, 1);
+    const rb = await p.readMpmParticlesBack();
+    assertFinite(rb, "10.13");
+    assert(rb.every((q) => q.mass > 0), "nic nie zginęło");
+    const moved = rb.slice(0, 3);
+    for (const [i, q] of moved.entries()) {
+      const d = Math.hypot(q.pos[0] - outlet[0], q.pos[1] - outlet[1]);
+      assert(d <= 0.3 + 1e-4, `woda ${i} w kole wylotu (r ≤ 0.3), odległość ${d.toFixed(3)}`);
+      assertApprox(q.vel[0], 1.5, 1e-5, `woda ${i}: vx wylotu`);
+      assertApprox(q.vel[1], -0.5, 1e-5, `woda ${i}: vy wylotu`);
+      assert(q.material === "water", `woda ${i} zostaje wodą, jest ${q.material}`);
+      assertApprox(q.mass, sp * sp, 1e-7, `woda ${i}: masa`);
+      assertApprox(q.temp, 55, 0.5, `woda ${i}: temperatura`);
+      assert(q.J === 1 && q.F0[0] === 1 && q.F0[1] === 0 && q.F1[0] === 0 && q.F1[1] === 1, `woda ${i}: odkształcenie świeżej cząstki`);
+    }
+    const spread = Math.min(
+      Math.hypot(moved[0]!.pos[0] - moved[1]!.pos[0], moved[0]!.pos[1] - moved[1]!.pos[1]),
+      Math.hypot(moved[0]!.pos[0] - moved[2]!.pos[0], moved[0]!.pos[1] - moved[2]!.pos[1]),
+      Math.hypot(moved[1]!.pos[0] - moved[2]!.pos[0], moved[1]!.pos[1] - moved[2]!.pos[1]),
+    );
+    assert(spread > 1e-3, `przeniesione nie lądują w jednym punkcie, najbliższa para ${spread.toExponential(2)}`);
+    const gravel = rb[3]!;
+    assert(Math.hypot(gravel.pos[0] - 0.5, gravel.pos[1] - 0.3) < 0.2, `żwir poza maską zostaje we wlocie: (${gravel.pos[0].toFixed(2)}, ${gravel.pos[1].toFixed(2)})`);
+    const outside = rb[4]!;
+    assert(Math.hypot(outside.pos[0] - 4, outside.pos[1] + 4) < 0.2, `woda poza wlotem zostaje: (${outside.pos[0].toFixed(2)}, ${outside.pos[1].toFixed(2)})`);
+  }),
+
+  test("10.14 przeniesienie z wydajnością: rate cząstek na sekundę, ułamek przechodzi na następne podkroki", async (p) => {
+    setParams(p, { substeps: 4, worldBounds: [-10, -10, 10, 10] });
+    // Przeniesione leżą przy wylocie samotnie — bez sprzątania samotnych kropel.
+    p.simulation.params.mpmIsolatedLifetime = 0;
+    p.markSimulationDirty();
+    const sp = 0.1;
+    const block: S.MpmParticle[] = [];
+    for (let x = 0; x <= 1 + 1e-6; x += sp) for (let y = 0; y <= 1 + 1e-6; y += sp) block.push(mkMpmParticle([x, y], { material: "water", mass: sp * sp, radius: sp / 2 }));
+    p.spawnMpm(block);
+    p.setTransfers([transfer([0.5, 0.5], [1.5, 1.5], [-6, 6], { outletRadius: 1, rate: 30 })]);
+    // 60 kroków po 0.016 s (240 podkroków po 0.004 s): 30 · 0.96 = 28.8 cząstki.
+    stepN(p, 60);
+    const alive = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+    assert(alive.length === block.length, `nic nie zginęło: ${alive.length} z ${block.length}`);
+    const moved = alive.filter((q) => q.pos[0] < -3).length;
+    assert(moved >= 27 && moved <= 29, `przeniesione ~28.8 (rate 30/s przez 0.96 s), jest ${moved}`);
+  }),
+
+  test("10.15 przeniesienie: zatkany wylot (upakowanie od maxPacking) stoi, wolny przenosi", async (p) => {
+    setParams(p, { substeps: 4, worldBounds: [-10, -10, 10, 10] });
+    p.simulation.params.mpmIsolatedLifetime = 0;
+    p.markSimulationDirty();
+    const sp = 0.1;
+    const water = (pos: [number, number]) => mkMpmParticle(pos, { material: "water", mass: sp * sp, radius: sp / 2 });
+    // Pełna kałuża (upakowanie ~1) wokół (−5, 5) i dziewięć cząstek we wlocie w (3, 0).
+    const pool: S.MpmParticle[] = [];
+    for (let x = -5.6; x <= -4.4 + 1e-6; x += sp) for (let y = 4.4; y <= 5.6 + 1e-6; y += sp) pool.push(water([x, y]));
+    const inlet: S.MpmParticle[] = [];
+    for (let x = 2.9; x <= 3.1 + 1e-6; x += sp) for (let y = -0.1; y <= 0.1 + 1e-6; y += sp) inlet.push(water([x, y]));
+    p.spawnMpm([...pool, ...inlet]);
+    const pump = (outlet: [number, number]) => transfer([3, 0], [0.5, 0.5], outlet, { maxPacking: 0.5 });
+    p.setTransfers([pump([-5, 5])]);
+    stepN(p, 20);
+    let alive = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+    const stayed = alive.filter((q) => Math.hypot(q.pos[0] - 3, q.pos[1]) < 0.6).length;
+    assert(stayed === inlet.length, `wylot w kałuży: nic nie przechodzi, we wlocie ${stayed} z ${inlet.length}`);
+    p.setTransfers([pump([5, -5])]);
+    stepN(p, 5);
+    alive = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+    const moved = alive.filter((q) => Math.hypot(q.pos[0] - 5, q.pos[1] + 5) < 1).length;
+    assert(moved === inlet.length, `wolny wylot: przeniesione ${moved} z ${inlet.length}`);
+    assert(alive.length === pool.length + inlet.length, `nic nie zginęło: ${alive.length} z ${pool.length + inlet.length}`);
+  }),
+
+  test("10.16 kaskada trzech pomp: woda z dolnej niecki trafia do górnej, nic nie ginie", async (p) => {
+    setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 12], substeps: 4 });
+    // Próba liczy tylko pompy: bez parowania i sprzątania samotnych kropel (spadają z wylotów).
+    p.simulation.params.mpmIsolatedLifetime = 0;
+    p.simulation.params.mpmEvaporationRate = 0;
+    setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+    // Niecki schodami: dno k na y = 2k, środek x = −7.5 + 5k, wnętrze szerokie na 3.5, ściany do y = 2k + 2.
+    const basins = [0, 1, 2, 3].map((k) => ({ cx: -7.5 + 5 * k, y: 2 * k }));
+    p.setColliders(
+      basins.flatMap(({ cx, y }) => [
+        collider([cx, y - 0.25], 2.25, 0.25),
+        collider([cx - 2, y + 1], 0.25, 1),
+        collider([cx + 2, y + 1], 0.25, 1),
+      ]),
+    );
+    const sp = 0.1;
+    const water: S.MpmParticle[] = [];
+    for (let x = basins[0]!.cx - 1.5; x <= basins[0]!.cx + 1.5 + 1e-6; x += sp) {
+      for (let y = 0.05; y <= 0.35 + 1e-6; y += sp) water.push(mkMpmParticle([x, y], { material: "water", mass: sp * sp, radius: sp / 2 }));
+    }
+    p.spawnMpm(water);
+    // Pompa k: wlot przy dnie niecki k, wylot 1.2 nad dnem niecki k + 1.
+    p.setTransfers(
+      [0, 1, 2].map((k) => {
+        const from = basins[k]!;
+        const to = basins[k + 1]!;
+        return transfer([from.cx, from.y + 0.3], [1.75, 0.3], [to.cx, to.y + 1.2], { outletRadius: 0.3, rate: 150, maxPacking: 0.8, filterMaterials: mpmBit("water") });
+      }),
+    );
+    stepN(p, 400);
+    const alive = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+    assertFinite(alive, "10.16");
+    assert(alive.length === water.length, `nic nie zginęło: ${alive.length} z ${water.length}`);
+    const per = basins.map(({ cx, y }) => alive.filter((q) => Math.abs(q.pos[0] - cx) < 2 && q.pos[1] > y - 0.2 && q.pos[1] < y + 2).length);
+    assert(per[3]! >= water.length * 0.95, `woda w górnej niecce: ${per[3]} z ${water.length} (niecki ${per.join(" / ")})`);
   }),
 
   test("11.1 raport obiektów: środek, prędkość, prostokąt, brzeg, pole i ścianki zgadzają się z cząstkami", async (p, device) => {

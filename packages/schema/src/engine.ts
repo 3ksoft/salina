@@ -27,7 +27,9 @@ export const ENGINE = {
   // Sloty sensorów (Physics.setSensors rzuca powyżej).
   MAX_SENSORS: 64,
   // Sloty koliderów (Physics.setColliders rzuca powyżej).
-  MAX_COLLIDERS: 128,
+  MAX_COLLIDERS: 256,
+  // Sloty przeniesień — pomp (Physics.setTransfers rzuca powyżej).
+  MAX_TRANSFERS: 256,
 };
 
 // MOBILE LIMITS

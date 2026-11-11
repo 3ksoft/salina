@@ -66,6 +66,20 @@ const emptyCollider = (): S.Collider => ({
   surfaceSpeed: 0,
 });
 
+const emptyTransfer = (): S.Transfer => ({
+  shape: "box",
+  size: [0, 0, 0, 0],
+  pos: [0, 0],
+  rotation: 0,
+  enabled: false,
+  outlet: [0, 0],
+  outletRadius: 0,
+  outletVel: [0, 0],
+  filterMaterials: 0,
+  rate: 0,
+  maxPacking: 0,
+});
+
 const createDefaultSimulation = (): S.Simulation => {
   const emptyArray = (length: number): (typeof S.none)[] => Array(length).fill({ kind: "none" });
 
@@ -113,6 +127,8 @@ const createDefaultSimulation = (): S.Simulation => {
     forces: emptyArray(S.SIMULATION_FORCES_LEN),
     colliders: Array.from({ length: S.SIMULATION_COLLIDERS_LEN }, emptyCollider),
     colliderCount: 0,
+    transfers: Array.from({ length: S.SIMULATION_TRANSFERS_LEN }, emptyTransfer),
+    transferCount: 0,
     params: { ...S.SimulationParamsDefaults, worldBounds: [...S.SimulationParamsDefaults.worldBounds] },
     materials: mpmMaterials.map((m) => ({ ...m })),
     xpbd_materials: xpbdMaterials.map((m) => ({ ...m })),
@@ -1091,6 +1107,8 @@ export class Physics {
         this.runCompute(enc, "mpmG2p");
         if (this.simulation.params.mpmDeclumpSpacing > 0) this.runCompute(enc, "mpmDeclump");
         this.runCompute(enc, "solveMpmXpbdCollisions");
+        // Pompy: budżet, zatkany wylot (siatka po P2G tego podkroku) i mapa komórek wlotów.
+        if (this.simulation.transferCount > 0) this.runCompute(enc, "prepareTransfers");
         this.runCompute(enc, "applyZonesMpm");
 
         // Środek masy i prędkość brył pod polem spin (applyZonesXpbd czyta je w tym substepie).
@@ -2101,6 +2119,7 @@ export class Physics {
       case "processQueriesXpbd":
       case "scanGridSnap":
       case "compactMpmActiveCells":
+      case "prepareTransfers":
         return 1;
 
       default:
@@ -2218,6 +2237,22 @@ export class Physics {
     const slots = this.simulation.colliders;
     for (let i = 0; i < slots.length; i++) slots[i] = i < list.length ? { ...list[i]! } : emptyCollider();
     this.simulation.colliderCount = list.length;
+    this.markSimulationDirty();
+  }
+
+  /**
+   * Przeniesienia — pompy (S.Transfer): cząstki MPM z wlotu GPU przestawia do wylotu — zastępuje
+   * cały zestaw. Indeks w liście to slot: budżet i ułamek wydajności idą za slotem, więc pompa
+   * zostaje na swoim miejscu listy (wyłączona: enabled = false). Do ENGINE.MAX_TRANSFERS; zmiana =
+   * ponowny upload `simulation`.
+   */
+  public setTransfers(list: readonly S.Transfer[]) {
+    if (list.length > ENGINE.MAX_TRANSFERS) {
+      throw new Error(`setTransfers: ${list.length} transfers exceed ENGINE.MAX_TRANSFERS=${ENGINE.MAX_TRANSFERS}.`);
+    }
+    const slots = this.simulation.transfers;
+    for (let i = 0; i < slots.length; i++) slots[i] = i < list.length ? { ...list[i]! } : emptyTransfer();
+    this.simulation.transferCount = list.length;
     this.markSimulationDirty();
   }
 
@@ -3634,6 +3669,8 @@ export class Physics {
     this.simulation.forces.fill(none);
     this.simulation.colliders.forEach((_, i, a) => (a[i] = emptyCollider()));
     this.simulation.colliderCount = 0;
+    this.simulation.transfers.forEach((_, i, a) => (a[i] = emptyTransfer()));
+    this.simulation.transferCount = 0;
     this.simulation.params.maxParticleRadius = S.SimulationParamsDefaults.maxParticleRadius;
     // reset() czyści cały xpbdAccBuffer — maski na GPU też są już puste.
     this.collisionFilter.fill(0);

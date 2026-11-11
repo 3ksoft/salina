@@ -24,6 +24,38 @@ fn applyZonesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
 
+    // 1b. Przeniesienia (pompy): tylko w komórkach, w które sięga jakiś wlot (prepareTransfers).
+    // Pierwszy pasujący wlot z wolnym budżetem przestawia cząstkę do swojego wylotu.
+    if (pt.mass > 0.0 && simulation.transferCount > 0u) {
+        let cell = getCellIDClamp(pt.pos);
+        let key = cell.x + cell.y * GRID_CELL_SIZE;
+        if ((atomicLoad(&spatials.transferCells[key >> 5u]) & (1u << (key & 31u))) != 0u) {
+            let count = min(simulation.transferCount, SIMULATION_TRANSFERS_LEN);
+            for (var i = 0u; i < count; i++) {
+                let t = simulation.transfers[i];
+                if (t.enabled == 0u) { continue; }
+                if (t.filterMaterials != 0u && ((t.filterMaterials >> min(pt.material, 31u)) & 1u) == 0u) { continue; }
+                if (!sdfInside(pt.pos, t.pos, t.rotation, t.shape, t.size)) { continue; }
+                if (atomicAdd(&spatials.transferTaken[i], 1u) >= spatials.transferBudget[i]) { continue; }
+                // Losowo w kole wylotu (równomiernie po polu): cząstek w jednym punkcie siatka już nie
+                // rozdzieli.
+                let h1 = hash((p * 747796405u) ^ bitcast<u32>(pt.pos.x) ^ (bitcast<u32>(pt.pos.y) * 2654435761u) ^ state.tick);
+                let h2 = hash(h1);
+                let angle = f32(h1 >> 8u) / 16777216.0 * 6.2831853;
+                let radius = t.outletRadius * sqrt(f32(h2 >> 8u) / 16777216.0);
+                pt.pos = t.outlet + vec2<f32>(cos(angle), sin(angle)) * radius;
+                pt.vel = t.outletVel;
+                pt.C0 = vec2<f32>(0.0);
+                pt.C1 = vec2<f32>(0.0);
+                pt.F0 = vec2<f32>(1.0, 0.0);
+                pt.F1 = vec2<f32>(0.0, 1.0);
+                pt.J = 1.0;
+                pt.idle = 0.0;
+                break;
+            }
+        }
+    }
+
     // 2. Heaters
     for (var i = 0u; i < SIMULATION_HEATERS_LEN; i++) {
         if (get_game_object_tag(simulation.heaters[i]) != GameObjectTag_Heater) { continue; }

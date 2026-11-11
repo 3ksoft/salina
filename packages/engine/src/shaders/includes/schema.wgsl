@@ -505,7 +505,7 @@ struct XpbdAccumulators {
 	thermal: array<atomic<u32>, 32768>,
 	groupSum: array<AtomicVec2i, 256>,
 	groupCount: array<atomic<u32>, 256>,
-	shelfBelow: array<atomic<u32>, 1024>,
+	shelfBelow: array<atomic<u32>, 2048>,
 	groupMotionMass: array<atomic<u32>, 256>,
 	groupMotionPos: array<AtomicVec2i, 256>,
 	groupMotionVel: array<AtomicVec2i, 256>,
@@ -529,7 +529,7 @@ const XPBD_ACCUMULATORS_DELTAS_LEN: u32 = 32768u;
 const XPBD_ACCUMULATORS_THERMAL_LEN: u32 = 32768u;
 const XPBD_ACCUMULATORS_GROUPSUM_LEN: u32 = 256u;
 const XPBD_ACCUMULATORS_GROUPCOUNT_LEN: u32 = 256u;
-const XPBD_ACCUMULATORS_SHELFBELOW_LEN: u32 = 1024u;
+const XPBD_ACCUMULATORS_SHELFBELOW_LEN: u32 = 2048u;
 const XPBD_ACCUMULATORS_GROUPMOTIONMASS_LEN: u32 = 256u;
 const XPBD_ACCUMULATORS_GROUPMOTIONPOS_LEN: u32 = 256u;
 const XPBD_ACCUMULATORS_GROUPMOTIONVEL_LEN: u32 = 256u;
@@ -595,6 +595,25 @@ struct Collider {
 
 const COLLIDER_SIZE_LEN: u32 = 4u;
 const COLLIDER_POS_LEN: u32 = 2u;
+
+struct Transfer {
+	size: vec4<f32>,
+	pos: vec2<f32>,
+	outlet: vec2<f32>,
+	outletVel: vec2<f32>,
+	rotation: f32,
+	enabled: u32,
+	outletRadius: f32,
+	filterMaterials: u32,
+	rate: f32,
+	maxPacking: f32,
+	shape: SdfShape,
+};
+
+const TRANSFER_SIZE_LEN: u32 = 4u;
+const TRANSFER_POS_LEN: u32 = 2u;
+const TRANSFER_OUTLET_LEN: u32 = 2u;
+const TRANSFER_OUTLETVEL_LEN: u32 = 2u;
 
 alias RegionSensorKind = u32;
 const RegionSensorKind_region_sensor: RegionSensorKind = 0u;
@@ -765,9 +784,11 @@ struct Simulation {
 	absorbers: array<GameObject, 32>,
 	heaters: array<GameObject, 16>,
 	forces: array<GameObject, 64>,
-	colliders: array<Collider, 128>,
+	colliders: array<Collider, 256>,
+	transfers: array<Transfer, 256>,
 	params: SimulationParams,
 	colliderCount: u32,
+	transferCount: u32,
 	materials: array<MpmMaterial, 13>,
 	xpbd_materials: array<XpbdMaterial, 10>,
 	xpbd_particles: u32,
@@ -776,7 +797,8 @@ struct Simulation {
 const SIMULATION_ABSORBERS_LEN: u32 = 32u;
 const SIMULATION_HEATERS_LEN: u32 = 16u;
 const SIMULATION_FORCES_LEN: u32 = 64u;
-const SIMULATION_COLLIDERS_LEN: u32 = 128u;
+const SIMULATION_COLLIDERS_LEN: u32 = 256u;
+const SIMULATION_TRANSFERS_LEN: u32 = 256u;
 const SIMULATION_MATERIALS_LEN: u32 = 13u;
 const SIMULATION_XPBD_MATERIALS_LEN: u32 = 10u;
 
@@ -887,6 +909,10 @@ struct Spatials {
 	constraint_grid: array<atomic<u32>, 4096>,
 	constraint_next: array<u32, 65536>,
 	absorbed: array<atomic<u32>, 64>,
+	transferCells: array<atomic<u32>, 128>,
+	transferBudget: array<u32, 256>,
+	transferTaken: array<atomic<u32>, 256>,
+	transferCredit: array<u32, 256>,
 	burns: MpmBurns,
 };
 
@@ -895,6 +921,10 @@ const SPATIALS_COLLISION_NEXT_LEN: u32 = 32768u;
 const SPATIALS_CONSTRAINT_GRID_LEN: u32 = 4096u;
 const SPATIALS_CONSTRAINT_NEXT_LEN: u32 = 65536u;
 const SPATIALS_ABSORBED_LEN: u32 = 64u;
+const SPATIALS_TRANSFERCELLS_LEN: u32 = 128u;
+const SPATIALS_TRANSFERBUDGET_LEN: u32 = 256u;
+const SPATIALS_TRANSFERTAKEN_LEN: u32 = 256u;
+const SPATIALS_TRANSFERCREDIT_LEN: u32 = 256u;
 
 struct SpatialSortWorkspace {
 	keys: array<atomic<u32>, 65536>,

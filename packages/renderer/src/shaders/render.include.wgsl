@@ -445,13 +445,15 @@ fn vs_mpm_particle(vi: u32, ii: u32) -> MpmOut {
 // ===== Płyny i gazy: screen-space metaballs (splat gęstości → blur → composite) =====
 // Pass 1 (vs/fs_mpm_splat, MRT): każda cząstka płynu/gazu addytywnie akumuluje ważony kolor
 // i wagę kernela do half-res RGBA16F (rgb = kolor·w, a = w) — płyny do target 0, gazy do
-// target 1 (osobne pola gęstości: para nie może podbijać gęstości wodzie). Pass 2: tent-blur
+// target 1 (osobne pola gęstości: para nie może podbijać gęstości wodzie), sypkie do target 2. Pass 2: tent-blur
 // (gazy dostają szerszy, rozstrzelony — tłumi rozedrganie cząstek gazowych). Pass 3
 // (fullscreen): płyny = próg izopowierzchni + kontur (ciemniejszy fill, spójnie z krawędziami
 // trójkątów XPBD); gazy = miękka chmura bez izolinii: krycie Beer–Lambert z gęstości, bryła
 // z samocienia (march po polu ku światłu), rysowane POD płynami.
 // Sypkie renderują się jako osobne ziarna (vs_mpm_particle, grain_color); w trybach overlay wszystko
-// wraca do dysków (debug ma pokazywać cząstki).
+// wraca do dysków (debug ma pokazywać cząstki). Na życzenie (DEBUG_FLAGS_GRAIN_FIELD, Renderer.grainFieldOn)
+// sypkie akumulują się też do trzeciego pola gęstości (target 2): składanie saliny go nie używa — bierze je gra
+// (Renderer.grainField), która wie, co leży pod wodą: w polu płynów w miejscu kopca jest dziura.
 
 fn is_mpm_fluid(m: u32) -> bool {
 	return m == MpmType_water || m == MpmType_brine || m == MpmType_oil || m == MpmType_lava;
@@ -468,6 +470,16 @@ fn is_mpm_gas(m: u32) -> bool {
 // z rozprężeniem), a cząstki układają się w pasma co ~0.25–0.3 wu: kernel musi je przykryć.
 const FLUID_KERNEL_SCALE: f32 = 3.2;
 const GAS_KERNEL_SCALE: f32 = 6.0;
+// Sypkie: kernel względem promienia cząstki (bez J). Ziarno ma promień 1.4 odstępu (mpmGrainSpacing), więc kernel
+// to ~2.5 odstępu — jak u wody; pełny kopiec ma wtedy w polu tyle, co pełna woda (~6.6), i oba pola można sumować.
+const GRAIN_KERNEL_SCALE: f32 = 1.8;
+const DEBUG_FLAGS_GRAIN_FIELD: u32 = 64u;
+// Pole ruchu płynów (Renderer.motionField): czwarty cel splatu, rg = prędkość·w, b = |prędkość|·w, a = w.
+const DEBUG_FLAGS_MOTION_FIELD: u32 = 128u;
+// Pole, do którego trafia splat cząstki (MpmSplatOut.field).
+const SPLAT_FLUID: u32 = 0u;
+const SPLAT_GAS: u32 = 1u;
+const SPLAT_GRAIN: u32 = 2u;
 // Kernel każdej cząstki gazu innej wielkości (hash slotu, w tych granicach × GAS_KERNEL_SCALE): brzeg
 // chmury składa się z kul różnej wielkości — kłęby, które płyną razem z gazem.
 const GAS_PUFF_MIN: f32 = 0.6;
@@ -493,9 +505,11 @@ struct MpmSplatOut {
 	pos: vec4<f32>,
 	uv: vec2<f32>,
 	color: vec3<f32>,
-	is_gas: u32,
+	field: u32,
 	// Mnożnik wkładu do pola (gęstość obrazu): para gęstsza niż inne gazy, stygnąc rzednie.
 	weight: f32,
+	// Prędkość cząstki (wu/s) do pola ruchu.
+	vel: vec2<f32>,
 };
 
 // Para: kłęby widać mocniej niż inne gazy, a stygnąc rzedną (do STEAM_COOL_VIS przy ~45°) — znikają,
@@ -506,20 +520,24 @@ const STEAM_COOL_VIS: f32 = 0.45;
 struct MpmSplatFrag {
 	fluid: vec4<f32>,
 	gas: vec4<f32>,
+	grain: vec4<f32>,
+	motion: vec4<f32>,
 };
 
 fn vs_mpm_splat(vi: u32, ii: u32) -> MpmSplatOut {
 	let mp = unpack_mpm_particle(mpm_particles[ii]);
 	let fluid = is_mpm_fluid(mp.material);
 	let gas = is_mpm_gas(mp.material);
+	let grain = !fluid && !gas && (renderParams.debugFlags & DEBUG_FLAGS_GRAIN_FIELD) != 0u;
 	var out: MpmSplatOut;
-	if ((!fluid && !gas) || mp.mass <= 0.0) {
+	if ((!fluid && !gas && !grain) || mp.mass <= 0.0) {
 		// Degeneracja: wszystkie wierzchołki w jednym punkcie → zero fragmentów.
 		out.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
 		out.uv = vec2<f32>(0.0);
 		out.color = vec3<f32>(0.0);
-		out.is_gas = 0u;
+		out.field = SPLAT_FLUID;
 		out.weight = 0.0;
+		out.vel = vec2<f32>(0.0);
 		return out;
 	}
 	let quad = array<vec2<f32>, 6>(
@@ -530,7 +548,8 @@ fn vs_mpm_splat(vi: u32, ii: u32) -> MpmSplatOut {
 	// Clamp J: gazy przy ekspansji potrafią mocno odjechać — kernel nie może eksplodować.
 	var scale = select(FLUID_KERNEL_SCALE, GAS_KERNEL_SCALE, gas);
 	if (gas) { scale *= mix(GAS_PUFF_MIN, GAS_PUFF_MAX, hash21(vec2<f32>(f32(ii), 7.0))); }
-	let r = (mp.radius * sqrt(clamp(mp.J, 0.0, 4.0)) + 0.02) * scale;
+	var r = (mp.radius * sqrt(clamp(mp.J, 0.0, 4.0)) + 0.02) * scale;
+	if (grain) { r = mp.radius * GRAIN_KERNEL_SCALE; }
 	let world = mp.pos + uv * r;
 	out.pos = view_proj() * vec4<f32>(world, 0.0, 1.0);
 	out.uv = uv;
@@ -539,8 +558,9 @@ fn vs_mpm_splat(vi: u32, ii: u32) -> MpmSplatOut {
 		phase_color = mix(phase_color, vec3<f32>(0.72, 0.88, 1.0), clamp(mp.solidFraction, 0.0, 1.0));
 	}
 	out.color = phase_color;
-	out.is_gas = select(0u, 1u, gas);
+	out.field = select(select(SPLAT_FLUID, SPLAT_GAS, gas), SPLAT_GRAIN, grain);
 	out.weight = 1.0;
+	out.vel = mp.vel;
 	if (mp.material == MpmType_steam) {
 		out.weight = STEAM_VIS * mix(STEAM_COOL_VIS, 1.0, smoothstep(45.0, 110.0, mp.temp));
 	}
@@ -555,9 +575,13 @@ fn fs_mpm_splat(in: MpmSplatOut) -> MpmSplatFrag {
 	let w = t * t * in.weight;
 	let splat = vec4<f32>(in.color * w, w);
 	var out: MpmSplatFrag;
-	// Blend addytywny: zera = brak wkładu do drugiego targetu.
-	out.fluid = select(splat, vec4<f32>(0.0), in.is_gas == 1u);
-	out.gas = select(vec4<f32>(0.0), splat, in.is_gas == 1u);
+	// Blend addytywny: zera = brak wkładu do pozostałych targetów.
+	out.fluid = select(vec4<f32>(0.0), splat, in.field == SPLAT_FLUID);
+	out.gas = select(vec4<f32>(0.0), splat, in.field == SPLAT_GAS);
+	out.grain = select(vec4<f32>(0.0), splat, in.field == SPLAT_GRAIN);
+	// Ruch tylko płynów i tylko na życzenie: średnia prędkość = rg/a, średnia szybkość = b/a (po blurze).
+	let moving = in.field == SPLAT_FLUID && (renderParams.debugFlags & DEBUG_FLAGS_MOTION_FIELD) != 0u;
+	out.motion = select(vec4<f32>(0.0), vec4<f32>(in.vel * w, length(in.vel) * w, w), moving);
 	return out;
 }
 
