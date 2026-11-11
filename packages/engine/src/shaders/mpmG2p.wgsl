@@ -3,8 +3,8 @@ const EVAPORATION_ABOVE: f32 = 0.5;
 // Od tej temperatury (°C) gaz gaśnie przez promieniowanie (mpmFlameCooling).
 const FLAME_COOL_FROM: f32 = 200.0;
 // Najmniejszy ułamek pola komórki, jaki ciecz ma do dyspozycji w porach sypkiego (kotwica gęstości w G2P).
-// 1 = pory wyłączone (ciecz liczy upakowanie względem całej komórki).
-const POROUS_MIN: f32 = 1.0;
+// Ciecz w kupce nie dostaje mniej, żeby pomiar gęstości nie rósł do nieskończoności w gęsto upakowanych węzłach.
+const POROUS_MIN: f32 = 0.1;
 
 // Masa siatki próbkowana komórkę wyżej (wagi cząstki, wiersze przesunięte o 1). Wierzch tafli, gdy
 // to mniej niż EVAPORATION_ABOVE masy w miejscu cząstki — parowanie i płonący olej. `porous` — bez sypkiego

@@ -3719,6 +3719,146 @@ export const ALL_TESTS: UnitTest[] = [
     }
   }),
 
+  test("5.59 woda kapiąca na kupkę żwiru przesiąka przez nią na dno, a kupka zachowuje kształt", async (p) => {
+    // Woda i żwir miały jeden wspólny pęd w węźle: kropla przy leżącym żwirze dostawała jego prędkość (≈0)
+    // i zostawała na kupce. Teraz fazy mają osobne pędy i opór przesiąkania (mpmPorousDrag): woda spływa
+    // przez pory, a kupka — której ciecz już nie rozpycha (kotwica gęstości względem miejsca w porach) —
+    // ma bbox jak sucha.
+    try {
+      p.mpmCellSize = 0.25;
+      setParams(p, { damping: 1, worldBounds: [-4, 0, 4, 6], substeps: 4 });
+      setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+      const sp = 0.08;
+      const grains: S.MpmParticle[] = [];
+      for (let x = -1; x <= 1; x += sp) {
+        for (let y = 0.2; y <= 1.0; y += sp) {
+          grains.push(mkMpmParticle([x, y], { material: "gravel", mass: sp * sp * S.DEFAULT_FLUID_MATERIALS.gravel.density, radius: sp / 2 }));
+        }
+      }
+      p.spawnMpm(grains);
+      stepN(p, 300);
+      const dry = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0 && q.material === "gravel");
+      const bbox = (ps: typeof dry) => {
+        const xs = ps.map((q) => q.pos[0]).sort((a, b) => a - b);
+        return { half: (xs[Math.floor(xs.length * 0.98)]! - xs[Math.floor(xs.length * 0.02)]!) / 2, top: Math.max(...ps.map((q) => q.pos[1])) };
+      };
+      const before = bbox(dry);
+      const water: S.MpmParticle[] = [];
+      for (let x = -0.3; x <= 0.3; x += sp) {
+        for (let y = before.top + 0.4; y <= before.top + 0.8; y += sp) {
+          water.push(mkMpmParticle([x, y], { material: "water", mass: sp * sp, radius: sp / 2 }));
+        }
+      }
+      p.spawnMpm(water);
+      stepN(p, 500);
+      const all = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+      assertFinite(all, "5.59");
+      const wet = all.filter((q) => q.material === "water");
+      const after = bbox(all.filter((q) => q.material === "gravel"));
+      const wy = wet.map((q) => q.pos[1]).sort((a, b) => a - b);
+      const medianY = wy[wy.length >> 1]!;
+      const info = `wody ${wet.length}/${water.length}, mediana y ${medianY.toFixed(2)} (wierzch kupki ${before.top.toFixed(2)}), kupka: pół szerokości ${before.half.toFixed(2)} → ${after.half.toFixed(2)}, wierzch ${before.top.toFixed(2)} → ${after.top.toFixed(2)}`;
+      assert(medianY < 0.35, `woda została na kupce zamiast przesiąknąć na dno: ${info}`);
+      assert(Math.abs(after.half - before.half) < 0.15 * before.half, `woda rozepchnęła kupkę: ${info}`);
+      assert(Math.abs(after.top - before.top) < 0.15, `woda zmieniła wysokość kupki: ${info}`);
+    } finally {
+      p.mpmCellSize = 0.5;
+    }
+  }),
+
+  test("5.60 nasycona kupka żwiru pod kolumną wody: woda stoi nad kupką, kupka się nie rozpycha", async (p) => {
+    // Kotwica gęstości cieczy liczy upakowanie względem miejsca w porach, więc woda w kupce nie jest
+    // „przepakowana" przez szkielet ziaren, a szkielet nie liczy ściśnięcia z masy wody (to dawało falę
+    // uderzeniową). Zbiornik z kupką na dnie zalany do góry: ziarna zostają na dnie, prędkości małe.
+    try {
+      p.mpmCellSize = 0.25;
+      setParams(p, { damping: 1, worldBounds: [-1.5, 0, 1.5, 6], substeps: 4 });
+      setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+      const sp = 0.08;
+      const grains: S.MpmParticle[] = [];
+      for (let x = -1; x <= 1; x += sp) {
+        for (let y = 0.2; y <= 0.7; y += sp) {
+          grains.push(mkMpmParticle([x, y], { material: "gravel", mass: sp * sp * S.DEFAULT_FLUID_MATERIALS.gravel.density, radius: sp / 2 }));
+        }
+      }
+      p.spawnMpm(grains);
+      stepN(p, 200);
+      const dryBack = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+      const dry = dryBack.filter((q) => q.material === "gravel");
+      const dryTop = Math.max(...dry.map((q) => q.pos[1]));
+      const dryMeanY = dry.reduce((s, q) => s + q.pos[1], 0) / dry.length;
+      const water: S.MpmParticle[] = [];
+      for (let x = -1; x <= 1; x += sp) {
+        for (let y = dryTop + 0.15; y <= dryTop + 0.15 + 1.2; y += sp) {
+          water.push(mkMpmParticle([x, y], { material: "water", mass: sp * sp, radius: sp / 2 }));
+        }
+      }
+      p.spawnMpm(water);
+      stepN(p, 500);
+      const all = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+      assertFinite(all, "5.60");
+      const gr = all.filter((q) => q.material === "gravel");
+      const wet = all.filter((q) => q.material === "water");
+      const meanY = gr.reduce((s, q) => s + q.pos[1], 0) / gr.length;
+      const grTop = Math.max(...gr.map((q) => q.pos[1]));
+      const grSpeed = gr.map((q) => Math.hypot(q.vel[0], q.vel[1])).sort((a, b) => a - b)[Math.floor(gr.length * 0.9)]!;
+      const waterTop = wet.map((q) => q.pos[1]).sort((a, b) => a - b)[Math.floor(wet.length * 0.95)]!;
+      const waterSpeed = wet.map((q) => Math.hypot(q.vel[0], q.vel[1])).sort((a, b) => a - b)[Math.floor(wet.length * 0.9)]!;
+      const info = `ziarna: średnie y ${dryMeanY.toFixed(2)} → ${meanY.toFixed(2)}, wierzch ${dryTop.toFixed(2)} → ${grTop.toFixed(2)}, v90 ${grSpeed.toFixed(2)}; woda: ${wet.length}/${water.length}, lustro ${waterTop.toFixed(2)}, v90 ${waterSpeed.toFixed(2)}`;
+      assert(Math.abs(meanY - dryMeanY) < 0.12, `woda rozepchnęła albo wypchnęła kupkę: ${info}`);
+      assert(grTop < dryTop + 0.15, `kupka urosła pod wodą: ${info}`);
+      // Lustro wynika z objętości: woda (pole = masa/ρ) plus szkielet ziaren (bez porów) w zbiorniku szerokim na 3.
+      const level = (water.length * sp * sp + (grains.length * sp * sp * (1 - S.DEFAULT_FLUID_MATERIALS.gravel.porosity))) / 3;
+      assert(waterTop > grTop + 0.05, `woda nie utworzyła lustra nad kupką: ${info}, oczekiwane ≈ ${level.toFixed(2)}`);
+      assert(waterTop > 0.7 * level, `woda ściśnięta albo zniknęła w porach: ${info}, oczekiwane ≈ ${level.toFixed(2)}`);
+      assert(waterSpeed < 1.5 && grSpeed < 1.5, `układ nie uspokoił się: ${info}`);
+    } finally {
+      p.mpmCellSize = 0.5;
+    }
+  }),
+
+  test("5.61 pojedyncze ziarno w wodzie opada z prędkością ≈ g/mpmPorousDrag", async (p) => {
+    // Opór przesiąkania działa w obie strony: ziarno żwiru w zbiorniku wody opada względem niej ze stałą
+    // prędkością g/k (k = mpmPorousDrag), a nie swobodnie. Woda trzymana w zbiorniku (zamknięte ściany).
+    try {
+      p.mpmCellSize = 0.25;
+      setParams(p, { damping: 1, worldBounds: [-1.5, 0, 1.5, 8], substeps: 4 });
+      setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+      const k = p.simulation.params.mpmPorousDrag;
+      const sp = 0.08;
+      const water: S.MpmParticle[] = [];
+      for (let x = -1.2; x <= 1.2; x += sp) {
+        for (let y = 0.1; y <= 4.5; y += sp) water.push(mkMpmParticle([x, y], { material: "water", mass: sp * sp, radius: sp / 2 }));
+      }
+      p.spawnMpm(water);
+      stepN(p, 200);
+      // Kilka ziaren tworzy zwarty blok 3×3 (pojedyncza cząstka byłaby rzadkim „ziarnem balistycznym").
+      const block: S.MpmParticle[] = [];
+      for (let i = 0; i < 3; i++) {
+        for (let j = 0; j < 3; j++) {
+          block.push(mkMpmParticle([-0.08 + i * sp, 3.0 + j * sp], { material: "gravel", mass: sp * sp * S.DEFAULT_FLUID_MATERIALS.gravel.density, radius: sp / 2 }));
+        }
+      }
+      p.spawnMpm(block);
+      const meanGrain = async () => {
+        const g = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0 && q.material === "gravel");
+        return { y: g.reduce((s, q) => s + q.pos[1], 0) / g.length, n: g.length };
+      };
+      stepN(p, 60);
+      const a = await meanGrain();
+      stepN(p, 60);
+      const b = await meanGrain();
+      const speed = (a.y - b.y) / (60 * 0.016);
+      // Woda wokół ma ≈ ρ = 1, ziarno 2.7: wyporność zmniejsza efektywne g, ale drag liczony na pędzie względem
+      // fazy cieczy — mierzymy tylko rząd wielkości.
+      const expected = 9.81 / k;
+      const info = `prędkość opadania ${speed.toFixed(2)} wu/s, g/k = ${expected.toFixed(2)} (k = ${k}), ziaren ${b.n}/9`;
+      assert(speed > 0.3 * expected && speed < 2.5 * expected, `ziarno w wodzie opada z inną prędkością niż g/k: ${info}`);
+    } finally {
+      p.mpmCellSize = 0.5;
+    }
+  }),
+
   test("5.55 rozpad XPBD z degradeGrainSpacing: cząstka siatki → kratka ziaren na jej polu, masa i promień z odstępu", async (p) => {
     // Cząstka soli z siatki co 0.25 (masa = gęstość × 0.25²) przy odstępie 0.085 → 3×3 ziarna saltgrain co 0.085
     // wokół niej (±12.5% odstępu rozrzutu), każde z masą gęstość saltgrain × 0.085² i promieniem 1.4 × 0.085.
