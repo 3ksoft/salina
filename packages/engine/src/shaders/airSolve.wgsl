@@ -1,6 +1,8 @@
 // Pół iteracji red-black SOR pola powietrza: węzły koloru air_pass.parity ((x + y) & 1), w miejscu.
-// Równanie węzła: Σ k_f·(φ_i − φ_n) = s·(1 − φ_i / (±maxPressure)), gdzie k_f to średnia harmoniczna
-// przewodności sąsiadów. Ściana (k = 0) zamyka ściankę, więc warunek Neumanna wychodzi sam. Wydatek
+// Równanie węzła: Σ k_f·(φ_i − φ_n) + dx·Σ k_f·b_f·up_n = s·(1 − φ_i / (±maxPressure)), gdzie k_f to średnia
+// harmoniczna przewodności sąsiadów, b_f = buoyancy·T na ściance (T — air_gas.w, ponad otoczenie), up_n = ±1 dla
+// sąsiada nad i pod węzłem: ciepłe powietrze unosi się (v = −k·(∇φ − b)), więc ognisko na dnie szybu ciągnie
+// przez niego powietrze w górę. Ściana (k = 0) zamyka ściankę, więc warunek Neumanna wychodzi sam. Wydatek
 // miecha maleje z ciśnieniem (AirPort.maxPressure), więc zamknięta komora z miechem staje na skończonym
 // ciśnieniu. Węzły portów o stałym ciśnieniu stoją (φ ustawia airPrepare), poza prostokątem przebiegu
 // nie ma sąsiadów.
@@ -37,13 +39,16 @@ fn airSolve(@builtin(global_invocation_id) id: vec3<u32>) {
         let kf = airFace(kc, air_k[idx + 1u]);
         sum_k += kf; sum += kf * air_phi[idx + 1u];
     }
+    // Wypór na ściance pionowej: przepływ w górę dx·k_f·b_f, czyli −dx·k_f·b_f w sumie dla sąsiada nad węzłem.
+    let lift = 0.5 * air_pass.buoyancy * air_pass.dx;
+    let tc = air_gas[idx].w;
     if (y > air_pass.y0) {
         let kf = airFace(kc, air_k[idx - res]);
-        sum_k += kf; sum += kf * air_phi[idx - res];
+        sum_k += kf; sum += kf * (air_phi[idx - res] + lift * (tc + air_gas[idx - res].w));
     }
     if (y + 1u < air_pass.y0 + air_pass.h) {
         let kf = airFace(kc, air_k[idx + res]);
-        sum_k += kf; sum += kf * air_phi[idx + res];
+        sum_k += kf; sum += kf * (air_phi[idx + res] - lift * (tc + air_gas[idx + res].w));
     }
     if (sum_k <= 0.0) { return; }
     let phi = air_phi[idx];

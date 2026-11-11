@@ -300,6 +300,8 @@ export class AirField {
     readonly k: Float32Array,
     /** Stężenia (air_gas), cztery kanały na węzeł, te same wiersze; puste, gdy odczyt bez gazów. */
     readonly gas: Float32Array = new Float32Array(0),
+    /** Wypór (Physics.air.buoyancy) — prędkość liczy go z temperatury (kanał 3), gdy odczyt ma gazy. */
+    readonly buoyancy = 0,
   ) {}
 
   /** Kanał ch stężenia w węźle (0 — zużyte powietrze). */
@@ -346,7 +348,8 @@ export class AirField {
   }
 
   /** Prędkość przez ściankę między węzłem (i, j) a sąsiadem w prawo (axis 0) albo w górę (axis 1), wu/s,
-   * dodatnia w stronę sąsiada: −k_f·(φ_n − φ)/dx, k_f — średnia harmoniczna jak w airSolve. */
+   * dodatnia w stronę sąsiada: −k_f·(∇φ − b), k_f — średnia harmoniczna, b — wypór z temperatury na ściance (tylko
+   * pionowej i tylko z gazami w odczycie), jak w airSolve. */
   faceVelocity(i: number, j: number, axis: 0 | 1): number {
     const ni = axis === 0 ? i + 1 : i;
     const nj = axis === 1 ? j + 1 : j;
@@ -354,7 +357,8 @@ export class AirField {
     const kb = this.kAt(ni, nj);
     if (ka <= 0 || kb <= 0) return 0;
     const kf = (2 * ka * kb) / (ka + kb);
-    return (-kf * (this.phiAt(ni, nj) - this.phiAt(i, j))) / this.grid.dx;
+    const lift = axis === 1 ? (this.buoyancy * (this.gasAt(i, j, 3) + this.gasAt(ni, nj, 3))) / 2 : 0;
+    return -kf * ((this.phiAt(ni, nj) - this.phiAt(i, j)) / this.grid.dx - lift);
   }
 
   /** Prędkość powietrza w węźle: średnia ścianek po obu stronach w każdej osi. */
@@ -612,6 +616,15 @@ export class Physics {
      * powietrze, cięższe od świeżego: zbiera się przy spągu i w dołkach. */
     diffusion: [0.02, 0.02, 0.02, 0.02] as [number, number, number, number],
     drift: [0.04, 0, 0, 0] as [number, number, number, number],
+    /** Wypór ciepłego powietrza (wu/s na °C ponad otoczenie, kanał 3): ognisko na dnie szybu robi z niego wylot. */
+    buoyancy: 0.005,
+    /** Ogień (cząstki MPM ponad progiem reakcji) grzeje powietrze w węźle w tempie fireHeat (1/s), najwyżej do
+     * heatCap °C ponad otoczenie. */
+    fireHeat: 2,
+    heatCap: 400,
+    /** Stygnięcie do otoczenia (1/s): za każdą ściankę ze skałą i wszędzie. */
+    wallCooling: 0.05,
+    airCooling: 0.01,
   };
   private device!: GPUDevice;
 
@@ -2026,6 +2039,7 @@ export class Physics {
       flow ? new Float32Array(raw, scalar, nodes) : new Float32Array(0),
       new Float32Array(raw, 0, nodes),
       gas ? new Float32Array(raw, scalar * (flow ? 2 : 1), nodes * 4) : new Float32Array(0),
+      this.air.buoyancy,
     );
   }
 
@@ -2083,6 +2097,12 @@ export class Physics {
           origin: [grid.origin[0], grid.origin[1]],
           diffusion: [...a.diffusion],
           drift: [...a.drift],
+          buoyancy: a.buoyancy,
+          ambient: this.simulation.params.mpmAmbientTemp,
+          fireHeat: a.fireHeat,
+          heatCap: a.heatCap,
+          wallCooling: a.wallCooling,
+          airCooling: a.airCooling,
           sourceCount: this.airSources.length,
           sources: sources as S.AirPass["sources"],
         },

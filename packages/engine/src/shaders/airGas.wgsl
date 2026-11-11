@@ -7,7 +7,9 @@
 //    albo przy spągu nasyca się do 1, a nie ponad,
 //  - źródła (AirPass.sources): objętość rate·dt rozłożona na koło radius, z nasyceniem (kanały x–z),
 //  - świeże powietrze: porty o stałym ciśnieniu (niebo, łapacz) trzymają 0, miech rozcieńcza węzeł wdmuchiwanym
-//    świeżym powietrzem. Ściana (k = 0) ma 0, więc świeżo przekopany węzeł zaczyna od świeżego powietrza.
+//    świeżym powietrzem. Ściana (k = 0) ma 0, więc świeżo przekopany węzeł zaczyna od świeżego powietrza,
+//  - temperatura (kanał w, ponad otoczenie) płynie z prędkością z wyporem (jak w airSolve) i stygnie: wallCooling za
+//    każdą ściankę ze skałą, airCooling wszędzie.
 
 fn gasFace(kc: f32, kn: f32) -> f32 {
     return select(0.0, 2.0 * kc * kn / (kc + kn), kc > 0.0 && kn > 0.0);
@@ -19,8 +21,8 @@ fn gasThroughFace(n: u32, kc: f32, c: vec4<f32>, phi: f32, up: f32) -> vec4<f32>
     if (kf <= 0.0) { return vec4<f32>(0.0); }
     let dx = air_pass.dx;
     let cn = air_gas[n];
-    // Prędkość przez ściankę w stronę sąsiada; ujemna to napływ od niego.
-    let v = -kf * (air_phi[n] - phi) / dx;
+    // Prędkość przez ściankę w stronę sąsiada (z wyporem jak w airSolve); ujemna to napływ od niego.
+    let v = -kf * ((air_phi[n] - phi) / dx - up * air_pass.buoyancy * 0.5 * (c.w + cn.w));
     var d = (max(-v, 0.0) / dx + air_pass.diffusion / (dx * dx)) * (cn - c);
     let sink = max(air_pass.drift, vec4<f32>(0.0));
     let rise = max(-air_pass.drift, vec4<f32>(0.0));
@@ -50,10 +52,13 @@ fn airGas(@builtin(global_invocation_id) id: vec3<u32>) {
     let c = air_gas[idx];
     let phi = air_phi[idx];
     var dc = vec4<f32>(0.0);
-    if (x > air_pass.x0) { dc += gasThroughFace(idx - 1u, kc, c, phi, 0.0); }
-    if (x + 1u < air_pass.x0 + w) { dc += gasThroughFace(idx + 1u, kc, c, phi, 0.0); }
-    if (y > air_pass.y0) { dc += gasThroughFace(idx - res, kc, c, phi, -1.0); }
-    if (y + 1u < air_pass.y0 + air_pass.h) { dc += gasThroughFace(idx + res, kc, c, phi, 1.0); }
+    // Ścianki ze skałą (sąsiad zamknięty albo poza prostokątem) — stygnięcie temperatury.
+    var walls = 0.0;
+    if (x > air_pass.x0) { dc += gasThroughFace(idx - 1u, kc, c, phi, 0.0); walls += select(0.0, 1.0, air_k[idx - 1u] <= 0.0); } else { walls += 1.0; }
+    if (x + 1u < air_pass.x0 + w) { dc += gasThroughFace(idx + 1u, kc, c, phi, 0.0); walls += select(0.0, 1.0, air_k[idx + 1u] <= 0.0); } else { walls += 1.0; }
+    if (y > air_pass.y0) { dc += gasThroughFace(idx - res, kc, c, phi, -1.0); walls += select(0.0, 1.0, air_k[idx - res] <= 0.0); } else { walls += 1.0; }
+    if (y + 1u < air_pass.y0 + air_pass.h) { dc += gasThroughFace(idx + res, kc, c, phi, 1.0); walls += select(0.0, 1.0, air_k[idx + res] <= 0.0); } else { walls += 1.0; }
+    dc.w -= c.w * (air_pass.wallCooling * walls + air_pass.airCooling);
     // Miech wdmuchuje świeże powietrze: objętość fresh·dt na pole węzła dx².
     dc -= c * (fresh / (dx * dx));
     let pos = air_pass.origin + vec2<f32>(f32(x), f32(y)) * dx;

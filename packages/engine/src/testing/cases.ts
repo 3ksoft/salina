@@ -4936,4 +4936,40 @@ export const ALL_TESTS: UnitTest[] = [
     const back = await p.exportAirGas();
     assert(back.every((v, i) => v === saved[i]), "po wczytaniu to samo co w zapisie");
   }),
+
+  test("12.8 powietrze: ciąg kominowy — ognisko na dnie szybu B wyciąga powietrze nim w górę, szyb A wciąga", async (p) => {
+    setParams(p, { worldBounds: [-10, -10, 10, 10] });
+    p.air.enabled = true;
+    p.air.iterations = 300;
+    p.setAirPort(2, { fixed: true, pressure: 0 });
+    // Pętla jak w 12.1, ale oba szyby otwarte na niebo — bez łapacza nic jej nie pędzi.
+    setAirScene(p, (x, y) => (inBox(x, y, -6, -5, 5.5, 6) ? airPort(2) : airLoop(x, y)));
+    stepN(p, 8);
+    let air = await p.readAirField();
+    assert(Math.abs(air.flux(0, 2, -6, -5)) < 1e-4, `zimna pętla stoi: ${air.flux(0, 2, -6, -5).toExponential(2)}`);
+    p.air.iterations = 40;
+    p.setAirSources([{ pos: [5.5, -5.5], radius: 0.6, rate: [0, 0, 0, 200] }]);
+    stepN(p, 600);
+    air = await p.readAirField();
+    const [i, j] = air.node(5.5, -2);
+    assert(air.gasAt(i, j, 3) > 5, `szyb B nad ogniskiem ciepły: ${air.gasAt(i, j, 3).toFixed(1)}°`);
+    const up = air.flux(1, 0, 5, 6);
+    const down = -air.flux(1, 0, -6, -5);
+    const along = air.flux(0, 2, -6, -5);
+    assert(up > 0.01 && down > 0.01 && along > 0.01, `w górę szybem B, w dół szybem A, chodnikiem w prawo: ${up.toFixed(4)} / ${down.toFixed(4)} / ${along.toFixed(4)}`);
+    assertApprox(along, down, 0.05 * down, "chodnik niesie tyle, ile wpada szybem A");
+    assert(air.sample(-5.5, 0, 3) < 0.05 * air.gasAt(i, j, 3), `szyb A zimny (wciąga świeże z góry): ${air.sample(-5.5, 0, 3).toFixed(2)}°`);
+  }),
+
+  test("12.9 powietrze: gorąca cząstka MPM (ponad progiem reakcji) grzeje powietrze przy sobie", async (p) => {
+    setParams(p, { worldBounds: [-10, -10, 10, 10] });
+    p.air.enabled = true;
+    p.air.iterations = 8;
+    setAirScene(p, (x, y) => (inBox(x, y, -3, 3, -1, 1) ? AIR_OPEN : 0));
+    p.spawnMpm([mkMpmParticle([0, 0], { material: "gravel", mass: 0.01, radius: 0.05, temp: 600 })]);
+    stepN(p, 10);
+    const air = await p.readAirField();
+    assert(air.sample(0, 0, 3) > 50, `przy gorącej cząstce ciepło: ${air.sample(0, 0, 3).toFixed(1)}°`);
+    assert(air.sample(-2.5, 0, 3) < 1, `z daleka zimno: ${air.sample(-2.5, 0, 3).toFixed(2)}°`);
+  }),
 ];

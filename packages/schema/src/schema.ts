@@ -440,6 +440,15 @@ export const $ = scope({
     // Na kanał air_gas: dyfuzja (wu²/s) i dryf w pionie (wu/s, > 0 opada, < 0 unosi się).
     diffusion: "vec4f",
     drift: "vec4f",
+    // Temperatura (kanał w, °C ponad otoczeniem `ambient`): wypór b = buoyancy·T w górę (wu/s na °C) w v = −k·(∇φ − b);
+    // ogień (temp_max węzła MPM) grzeje powietrze w tempie fireHeat (1/s) do najwyżej heatCap ponad otoczenie;
+    // stygnięcie do otoczenia: wallCooling (1/s) za każdą ściankę ze skałą i airCooling (1/s) wszędzie.
+    buoyancy: "f32",
+    ambient: "f32",
+    fireHeat: "f32",
+    heatCap: "f32",
+    wallCooling: "f32",
+    airCooling: "f32",
     sourceCount: "u32",
     sources: `AirSource[] == ${ENGINE.AIR_SOURCES}`,
   },

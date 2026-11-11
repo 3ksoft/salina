@@ -659,6 +659,12 @@ struct AirPass {
 	grainBlocking: f32,
 	dt: f32,
 	dx: f32,
+	buoyancy: f32,
+	ambient: f32,
+	fireHeat: f32,
+	heatCap: f32,
+	wallCooling: f32,
+	airCooling: f32,
 	sourceCount: u32,
 };
 

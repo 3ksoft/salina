@@ -244,7 +244,7 @@ export const AIR_PORTS_PORTS_LEN = 256;
 export const SIZEOF_AirSource = 32;
 export const AIR_SOURCE_RATE_LEN = 4;
 export const AIR_SOURCE_POS_LEN = 2;
-export const SIZEOF_AirPass = 2144;
+export const SIZEOF_AirPass = 2160;
 export const AIR_PASS_DIFFUSION_LEN = 4;
 export const AIR_PASS_DRIFT_LEN = 4;
 export const AIR_PASS_SOURCES_LEN = 64;
@@ -3539,7 +3539,13 @@ export function deserializeAirPass(view: DataView, offset: number, outObj?: any)
 			grainBlocking: view.getFloat32(offset + 2120, true),
 			dt: view.getFloat32(offset + 2124, true),
 			dx: view.getFloat32(offset + 2128, true),
-			sourceCount: view.getUint32(offset + 2132, true),
+			buoyancy: view.getFloat32(offset + 2132, true),
+			ambient: view.getFloat32(offset + 2136, true),
+			fireHeat: view.getFloat32(offset + 2140, true),
+			heatCap: view.getFloat32(offset + 2144, true),
+			wallCooling: view.getFloat32(offset + 2148, true),
+			airCooling: view.getFloat32(offset + 2152, true),
+			sourceCount: view.getUint32(offset + 2156, true),
 		} as any;
 	}
 	const _arr_diffusion = new Array(4);
@@ -3573,7 +3579,13 @@ export function deserializeAirPass(view: DataView, offset: number, outObj?: any)
 	outObj.grainBlocking = view.getFloat32(offset + 2120, true);
 	outObj.dt = view.getFloat32(offset + 2124, true);
 	outObj.dx = view.getFloat32(offset + 2128, true);
-	outObj.sourceCount = view.getUint32(offset + 2132, true);
+	outObj.buoyancy = view.getFloat32(offset + 2132, true);
+	outObj.ambient = view.getFloat32(offset + 2136, true);
+	outObj.fireHeat = view.getFloat32(offset + 2140, true);
+	outObj.heatCap = view.getFloat32(offset + 2144, true);
+	outObj.wallCooling = view.getFloat32(offset + 2148, true);
+	outObj.airCooling = view.getFloat32(offset + 2152, true);
+	outObj.sourceCount = view.getUint32(offset + 2156, true);
 	return outObj;
 }
 
@@ -3593,7 +3605,13 @@ export function serializeAirPass(val: AirPass, view: DataView, offset: number): 
 	view.setFloat32(offset + 2120, val.grainBlocking, true);
 	view.setFloat32(offset + 2124, val.dt, true);
 	view.setFloat32(offset + 2128, val.dx, true);
-	view.setUint32(offset + 2132, val.sourceCount, true);
+	view.setFloat32(offset + 2132, val.buoyancy, true);
+	view.setFloat32(offset + 2136, val.ambient, true);
+	view.setFloat32(offset + 2140, val.fireHeat, true);
+	view.setFloat32(offset + 2144, val.heatCap, true);
+	view.setFloat32(offset + 2148, val.wallCooling, true);
+	view.setFloat32(offset + 2152, val.airCooling, true);
+	view.setUint32(offset + 2156, val.sourceCount, true);
 }
 
 export function patchAirPass(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -3648,8 +3666,26 @@ export function patchAirPass(path: (string | number)[], pathIdx: number, val: an
 		case "dx":
 			view.setFloat32(offset + 2128, val, true);
 			break;
+		case "buoyancy":
+			view.setFloat32(offset + 2132, val, true);
+			break;
+		case "ambient":
+			view.setFloat32(offset + 2136, val, true);
+			break;
+		case "fireHeat":
+			view.setFloat32(offset + 2140, val, true);
+			break;
+		case "heatCap":
+			view.setFloat32(offset + 2144, val, true);
+			break;
+		case "wallCooling":
+			view.setFloat32(offset + 2148, val, true);
+			break;
+		case "airCooling":
+			view.setFloat32(offset + 2152, val, true);
+			break;
 		case "sourceCount":
-			view.setUint32(offset + 2132, val, true);
+			view.setUint32(offset + 2156, val, true);
 			break;
 		default: break;
 	}

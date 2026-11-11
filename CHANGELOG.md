@@ -42,6 +42,10 @@ Nowe (bez zmian dla gier, które ich nie włączą):
   (`Physics.air.diffusion`, `drift`) i ze źródłami punktowymi `setAirSources` (oddech). Niebo i łapacz
   trzymają świeże powietrze, miech je wdmuchuje. `readAirField({ flow, gas })` oddaje je w `AirField`
   (`gasAt`, `sample`), zapis gry przez `exportAirGas` i `importAirGas`. Testy 12.5–12.7.
+- Temperatura w polu powietrza (kanał 3 `air_gas`, °C ponad `mpmAmbientTemp`): wypór `air.buoyancy`
+  w solverze i w przenoszeniu (ciąg kominowy). Ogień, czyli cząstki MPM ponad progiem reakcji (`temp_max`
+  węzła), grzeje powietrze (`fireHeat`, `heatCap`), a powietrze stygnie przy skale (`wallCooling`)
+  i wszędzie (`airCooling`). Źródła ciepła także przez `setAirSources` (`rate[3]`). Testy 12.8–12.9.
 
 ## 0.2.0 — 2026-10-27
 
