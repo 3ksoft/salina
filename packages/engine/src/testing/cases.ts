@@ -1869,6 +1869,32 @@ export const ALL_TESTS: UnitTest[] = [
     assertApprox(area(polyB), 1.2 * 1.2, 0.25, "bryła B zachowuje pole");
   }),
 
+  test("5.63 dwie deski przebite na krzyż rozplątują się bez wybuchu", async (p) => {
+    setParams(p, { damping: 1, substeps: 4, collisionIterations: 3, worldBounds: [-20, -20, 20, 20] });
+    setForce(p, 0, { force: [0, -15], size: [100, 100, 0, 0], affectXpbd: true });
+    // Podłoga 1 wu pod deskami: spadają na nią jeszcze przeplecione.
+    p.setColliders([collider([0, -2.6], 6, 0.5)]);
+    // Pozioma deska 3 × 0.3 i pionowa 0.3 × 2.4 przez jej środek — każda przebija drugą na wylot.
+    const a = mkGridMesh([-1.5, 0], 10, 1, 0.3, { radius: 0.06 });
+    const b = mkGridMesh([-0.15, -1.05], 1, 8, 0.3, { radius: 0.06 });
+    spawnMesh(p, a.particles, a.constraints, a.faces);
+    spawnMesh(p, b.particles, b.constraints, b.faces);
+    let maxSpeed = 0;
+    const trace: string[] = [];
+    for (let k = 0; k < 24; k++) {
+      stepN(p, 10);
+      const rb = await p.readParticlesBack();
+      assertFinite(rb, "5.63");
+      let m = 0;
+      for (const q of rb) m = Math.max(m, Math.hypot(q.pos[0] - q.prevPos[0], q.pos[1] - q.prevPos[1]) / (0.016 / 4));
+      maxSpeed = Math.max(maxSpeed, m);
+      trace.push(m.toFixed(1));
+    }
+    // Spadek z 1 wu to ~5.5 wu/s; rozplątanie dokłada najwyżej depenetrationSpeed.
+    const limit = 6 + 2 * p.simulation.params.depenetrationSpeed;
+    assert(maxSpeed < limit, `deski na krzyż wybuchają: max v=${maxSpeed.toFixed(1)} (limit ${limit.toFixed(1)}); co 10 kroków: ${trace.join(" ")}`);
+  }),
+
   test("5.11 szybka cząstka, która w substepie przeskoczyła brzeg, wraca na zewnątrz", async (p) => {
     setParams(p, { damping: 1, collisionIterations: 1, worldBounds: [-20, -20, 20, 20] });
     const box = mkGridMesh([-2, -1], 8, 4, 0.5, { isStatic: true, radius: 0.1 });

@@ -96,6 +96,15 @@ Nowe (bez zmian dla gier, które ich nie włączą):
 - Niedotleniony ogień dymi czadem: `air.burnStarved` to produkty spalania przy zużyciu `air.chokeAt` w węźle paliwa,
   między świeżym powietrzem (`air.burnGas`) a nim liniowo. Domyślnie takie same jak `burnGas`. Test 12.15.
 
+Poprawki:
+
+- Bryły przebite na krzyż (np. cienkie deski, jedna przez drugą — spawn w zajęte miejsce, przebicie z rozpędu)
+  wybuchały: przy docisku (podłoga) rozpędzały się do tysięcy wu/s, a na ekranie zostawały ścianki rozciągnięte
+  przez pół świata. Kontakt cofał „świeże przejście przez krawędź” w całości, bez limitu depenetrationSpeed,
+  także w parze przeplecionych ruchomych brył (tangled), którą jednocześnie rozplątywał resolvePenetrations —
+  oba pchały te same cząstki w przeciwne strony. Para tangled milknie teraz w kontakcie w całości (rozplątuje
+  ją sam resolver, z limitem prędkości). Przejścia przez nieruchome bryły i liny bez zmian. Test 5.63.
+
 ## 0.2.0 — 2026-10-27
 
 Sprawdzona z sandblasterem `d9a03a7` (jak 0.1.0). Wydanie pod pierwsze demo mniam (0.1.0).

@@ -332,7 +332,11 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                 // wystrzeliłby ją z pasa kontaktu jednym ruchem. Świeże wejście w tym podkroku
                 // (przejście przez krawędź) cofamy jednak tutaj — resolver wyciągnąłby szybką
                 // cząstkę najbliższym brzegiem, przy cienkiej ściance po drugiej stronie.
-                if (crossing.y == 0.0 && (insideGroup(xpbd_acc.inside[j], pA.collisionGroupId) || pairTangled(pj.collisionGroupId, pA.collisionGroupId))) { continue; }
+                // Para przeplecionych ruchomych brył (tangled) milknie w całości, także przejścia:
+                // gdy jedna przebija drugą na krzyż (cienkie deski), krawędzie przesuwają się po
+                // cząstkach drugiej bryły co podkrok, a cofanie w całości (relax 1, bez limitu
+                // depenetrationSpeed) walczyło z resolverem — obie rozpędzały się do tysięcy wu/s (5.63).
+                if ((crossing.y == 0.0 && insideGroup(xpbd_acc.inside[j], pA.collisionGroupId)) || pairTangled(pj.collisionGroupId, pA.collisionGroupId)) { continue; }
 
                 if (dist < minDist || crossing.y != 0.0) {
                     // Fallback przy dist≈0: prostopadła do segmentu, nie stałe (0,1) (bez biasu w górę).
