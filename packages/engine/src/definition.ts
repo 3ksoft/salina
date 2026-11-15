@@ -17,6 +17,7 @@ import { $ } from "../../schema/src/schema";
 import {
   PHYSICS_BUFFERS,
   PHYSICS_PROGRAMS,
+  PHYSICS_SCHEMA_OPTIONS,
   type PhysicsBufferName,
   type PhysicsBufferSpec,
   type PhysicsProgramName,
@@ -112,9 +113,7 @@ export function definePhysics({ sources, includes }: PhysicsDefinitionSources) {
   // Te same ustawienia analizatora co codegen w packages/schema/src/cli.ts. Rozjazd tutaj
   // znaczy, że plan layoutu w artefakcie liczy inne offsety niż wygenerowany codec.ts —
   // czyli dokładnie ta klasa desynchronizacji, którą ta migracja ma zlikwidować.
-  const engine = Sandblaster.create($, {
-    schema: { schemaName: "gpu", layout: "std430", autoSort: true, autoPack: false },
-  });
+  const engine = Sandblaster.create($, { schema: PHYSICS_SCHEMA_OPTIONS });
   const schemaTypeNames = Object.keys($.export()).filter((name) => /^[A-Z]/.test(name));
 
   // Tabela jest deklarowana `as const`, więc Object.entries oddaje unię literałów, w której

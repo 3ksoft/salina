@@ -1,3 +1,14 @@
+// Raport kontaktów: suma z kroku (groupContacts, dla CPU) i z bieżącego podkroku (substepContacts, dla kodu gry
+// w Physics.onSubstep) — ten sam układ słów.
+fn contactAdd(i: u32, v: u32) {
+    atomicAdd(&xpbd_acc.groupContacts[i], v);
+    atomicAdd(&xpbd_acc.substepContacts[i], v);
+}
+fn contactOr(i: u32, v: u32) {
+    atomicOr(&xpbd_acc.groupContacts[i], v);
+    atomicOr(&xpbd_acc.substepContacts[i], v);
+}
+
 // Kolidery (Simulation.colliders) dla cząstek XPBD: wypchnięcie wzdłuż normalnej z odległości
 // ze znakiem i tarcie pozycyjne (przemieszczenie styczne w podkroku, najwyżej μ·głębokość —
 // jak tarcie kontaktu w XPBD). Napęd w kontakcie grupy (Physics.setGroupTraction) ciągnie poślizg
@@ -41,18 +52,18 @@ fn footAccelLimit(f: Foot, along: f32, goal: f32) -> f32 {
 fn reportContact(g: u32, n: vec2<f32>, kind: u32) {
     if (g == 0u || g > 255u || (xpbd_acc.contactReport[g >> 5u] & (1u << (g & 31u))) == 0u) { return; }
     let k = g * CONTACT_WORDS;
-    atomicAdd(&xpbd_acc.groupContacts[k + 8u], bitcast<u32>(i32(round(n.x * CONTACT_NORMAL_SCALE))));
-    atomicAdd(&xpbd_acc.groupContacts[k + 9u], bitcast<u32>(i32(round(n.y * CONTACT_NORMAL_SCALE))));
-    atomicAdd(&xpbd_acc.groupContacts[k + 10u], 1u);
+    contactAdd(k + 8u, bitcast<u32>(i32(round(n.x * CONTACT_NORMAL_SCALE))));
+    contactAdd(k + 9u, bitcast<u32>(i32(round(n.y * CONTACT_NORMAL_SCALE))));
+    contactAdd(k + 10u, 1u);
     if (n.y > CONTACT_SUPPORT_NY) {
-        atomicAdd(&xpbd_acc.groupContacts[k], bitcast<u32>(i32(round(n.x * CONTACT_NORMAL_SCALE))));
-        atomicAdd(&xpbd_acc.groupContacts[k + 1u], bitcast<u32>(i32(round(n.y * CONTACT_NORMAL_SCALE))));
-        atomicAdd(&xpbd_acc.groupContacts[k + 2u], 1u);
+        contactAdd(k, bitcast<u32>(i32(round(n.x * CONTACT_NORMAL_SCALE))));
+        contactAdd(k + 1u, bitcast<u32>(i32(round(n.y * CONTACT_NORMAL_SCALE))));
+        contactAdd(k + 2u, 1u);
     }
-    if (n.x > 0.5) { atomicAdd(&xpbd_acc.groupContacts[k + 3u], 1u); }
-    if (n.x < -0.5) { atomicAdd(&xpbd_acc.groupContacts[k + 4u], 1u); }
-    if (n.y < -0.5) { atomicAdd(&xpbd_acc.groupContacts[k + 5u], 1u); }
-    atomicOr(&xpbd_acc.groupContacts[k + 7u], kind);
+    if (n.x > 0.5) { contactAdd(k + 3u, 1u); }
+    if (n.x < -0.5) { contactAdd(k + 4u, 1u); }
+    if (n.y < -0.5) { contactAdd(k + 5u, 1u); }
+    contactOr(k + 7u, kind);
 }
 
 @compute @workgroup_size(64)
@@ -73,6 +84,8 @@ fn solveColliders(@builtin(global_invocation_id) id: vec3<u32>) {
         // przeczyta swoje cząstki.
         let c0 = simulation.colliders[k];
         if (c0.enabled == 0u || c0.passXpbd != 0u) { continue; }
+        // Kolider jednej grupy (onlyGroup) — reszta przez niego przechodzi.
+        if (c0.onlyGroup != 0u && c0.onlyGroup != pi.collisionGroupId) { continue; }
         let c = colliderPlaced(c0);
         var n = vec2<f32>(0.0, 1.0);
         var depth = 0.0;

@@ -1,3 +1,14 @@
+// Raport kontaktów: suma z kroku (groupContacts, dla CPU) i z bieżącego podkroku (substepContacts, dla kodu gry
+// w Physics.onSubstep) — ten sam układ słów.
+fn contactAdd(i: u32, v: u32) {
+    atomicAdd(&xpbd_acc.groupContacts[i], v);
+    atomicAdd(&xpbd_acc.substepContacts[i], v);
+}
+fn contactOr(i: u32, v: u32) {
+    atomicOr(&xpbd_acc.groupContacts[i], v);
+    atomicOr(&xpbd_acc.substepContacts[i], v);
+}
+
 fn emit_audio_impact(pos: vec2<f32>, energy: f32, material: u32, group_id: u32) {
     if (audioSignals.enabled == 0u || energy <= 0.0) { return; }
     let slot = atomicAdd(&audioSignals.cursor, 1u);
@@ -60,18 +71,18 @@ fn footAccelLimit(f: Foot, along: f32, goal: f32) -> f32 {
 fn reportContact(g: u32, n: vec2<f32>, kind: u32) {
     if (g == 0u || g > 255u || (xpbd_acc.contactReport[g >> 5u] & (1u << (g & 31u))) == 0u) { return; }
     let k = g * CONTACT_WORDS;
-    atomicAdd(&xpbd_acc.groupContacts[k + 8u], bitcast<u32>(i32(round(n.x * CONTACT_NORMAL_SCALE))));
-    atomicAdd(&xpbd_acc.groupContacts[k + 9u], bitcast<u32>(i32(round(n.y * CONTACT_NORMAL_SCALE))));
-    atomicAdd(&xpbd_acc.groupContacts[k + 10u], 1u);
+    contactAdd(k + 8u, bitcast<u32>(i32(round(n.x * CONTACT_NORMAL_SCALE))));
+    contactAdd(k + 9u, bitcast<u32>(i32(round(n.y * CONTACT_NORMAL_SCALE))));
+    contactAdd(k + 10u, 1u);
     if (n.y > CONTACT_SUPPORT_NY) {
-        atomicAdd(&xpbd_acc.groupContacts[k], bitcast<u32>(i32(round(n.x * CONTACT_NORMAL_SCALE))));
-        atomicAdd(&xpbd_acc.groupContacts[k + 1u], bitcast<u32>(i32(round(n.y * CONTACT_NORMAL_SCALE))));
-        atomicAdd(&xpbd_acc.groupContacts[k + 2u], 1u);
+        contactAdd(k, bitcast<u32>(i32(round(n.x * CONTACT_NORMAL_SCALE))));
+        contactAdd(k + 1u, bitcast<u32>(i32(round(n.y * CONTACT_NORMAL_SCALE))));
+        contactAdd(k + 2u, 1u);
     }
-    if (n.x > 0.5) { atomicAdd(&xpbd_acc.groupContacts[k + 3u], 1u); }
-    if (n.x < -0.5) { atomicAdd(&xpbd_acc.groupContacts[k + 4u], 1u); }
-    if (n.y < -0.5) { atomicAdd(&xpbd_acc.groupContacts[k + 5u], 1u); }
-    atomicOr(&xpbd_acc.groupContacts[k + 7u], kind);
+    if (n.x > 0.5) { contactAdd(k + 3u, 1u); }
+    if (n.x < -0.5) { contactAdd(k + 4u, 1u); }
+    if (n.y < -0.5) { contactAdd(k + 5u, 1u); }
+    contactOr(k + 7u, kind);
 }
 
 // Para dynamicznych brył przepleciona w tym substepie (bitmapa z resolvePenetrations).
@@ -143,7 +154,7 @@ fn edgeCrossing(p0: vec2<f32>, p1: vec2<f32>, a0: vec2<f32>, b0: vec2<f32>, a1: 
 // box: 0; circle: jeden „róg" w środku o promieniu koła); kontakt punkt–odcinek jak w pętli
 // głównej, z wP = 0. Na płaskiej ścianie nic nie robi: krawędź leżąca na boku jest o r + R od
 // środka rogu, czyli akurat w styku. Półki (oneWay) pomijamy — krawędź przelatuje przez nie od dołu;
-// odwrotne kratki (passXpbd) też — bryły przez nie przechodzą. Róg, który w tym podkroku przeszedł
+// odwrotne kratki (passXpbd) i kolidery cudzej grupy (onlyGroup) też — bryły przez nie przechodzą. Róg, który w tym podkroku przeszedł
 // przez oś krawędzi (edgeCrossing — napięta lina przeciągana przez cienką ściankę, bryła na
 // słupku), wraca na stronę z początku podkroku w całości.
 fn solveColliderCorners(pA: Particle, pB: Particle, idxA: u32, idxB: u32, wA: f32, wB: f32, solid: u32) {
@@ -155,6 +166,7 @@ fn solveColliderCorners(pA: Particle, pB: Particle, idxA: u32, idxB: u32, wA: f3
     for (var k = 0u; k < count; k++) {
         let c0 = simulation.colliders[k];
         if (c0.enabled == 0u || c0.oneWay != 0u || c0.passXpbd != 0u) { continue; }
+        if (c0.onlyGroup != 0u && c0.onlyGroup != pA.collisionGroupId) { continue; }
         let c = colliderPlaced(c0);
         // Szybkie odrzucenie: środek kolidera dalej od odcinka niż jego zasięg.
         let tc = clamp(dot(c.pos - pA.pos, ab) / ab_len_sq, 0.0, 1.0);
@@ -180,7 +192,7 @@ fn solveColliderCorners(pA: Particle, pB: Particle, idxA: u32, idxB: u32, wA: f3
             let dist = length(d_vec);
             let minDist = rc + mix(pA.radius, pB.radius, t);
             // Róg (nieruchomy) względem krawędzi: przesunięcie krawędzi = −przesunięcie rogu.
-            let crossing = edgeCrossing(center, center, pA.prevPos, pB.prevPos, pA.pos, pB.pos, minDist, solid);
+            let crossing = edgeCrossing(center, center, contactPrevPos(pA), contactPrevPos(pB), pA.pos, pB.pos, minDist, solid);
             if (dist >= minDist && crossing.y == 0.0) { continue; }
             // Róg na samej krawędzi: prostopadle, na stronę, z której krawędź przyszła (prevPos).
             var n = d_vec / max(dist, 1e-6);
@@ -192,7 +204,7 @@ fn solveColliderCorners(pA: Particle, pB: Particle, idxA: u32, idxB: u32, wA: f3
                 relax = 1.0;
             } else if (dist < 1e-5) {
                 n = vec2<f32>(-ab.y, ab.x) * inverseSqrt(ab_len_sq);
-                if (dot(mix(pA.prevPos, pB.prevPos, t) - center, n) < 0.0) { n = -n; }
+                if (dot(mix(contactPrevPos(pA), contactPrevPos(pB), t) - center, n) < 0.0) { n = -n; }
             }
             let u = 1.0 - t;
             let v = t;
@@ -202,7 +214,7 @@ fn solveColliderCorners(pA: Particle, pB: Particle, idxA: u32, idxB: u32, wA: f3
             reportContact(pA.collisionGroupId, n, CONTACT_COLLIDER);
             // Tarcie Coulomba pozycyjne jak w kontakcie punkt–odcinek (kolider stoi).
             let tang = vec2<f32>(n.y, -n.x);
-            let edgeMove = mix(pA.pos - pA.prevPos, pB.pos - pB.prevPos, t);
+            let edgeMove = mix(pA.pos - contactPrevPos(pA), pB.pos - contactPrevPos(pB), t);
             let mu = sqrt(max(mix(pA.friction, pB.friction, t) * c.friction, 0.0)) * simulation.params.contactFriction;
             let lambdaT = clamp(dot(edgeMove, tang) / denom * 0.4, -mu * lambda, mu * lambda);
             let corr = n * lambda - tang * lambdaT;
@@ -313,7 +325,7 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                 // bez strony (solidSide 0, nie lina) jak dawniej.
                 var crossing = vec2<f32>(0.0);
                 if (flags.isRope != 0u || flags.solidSide != 0u) {
-                    crossing = edgeCrossing(pj.prevPos, posP, pA.prevPos, pB.prevPos, posA, posB, minDist, select(flags.solidSide, 0u, flags.isRope != 0u));
+                    crossing = edgeCrossing(contactPrevPos(pj), posP, contactPrevPos(pA), contactPrevPos(pB), posA, posB, minDist, select(flags.solidSide, 0u, flags.isRope != 0u));
                 }
                 // Cząstkę wychodzącą z tej bryły prowadzi resolvePenetrations: w środku kontakt
                 // dwustronny pchałby ją od najbliższego punktu krawędzi (w głąb), a tuż za brzegiem
@@ -343,8 +355,10 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                     let denom = wP + u * u * wA + v * v * wB;
 
                     if (denom > 1e-8) {
-                        let edgeVel = mix(pA.pos - pA.prevPos, pB.pos - pB.prevPos, t);
-                        let relativeVel = (pj.pos - pj.prevPos) - edgeVel;
+                        let edgeVel = mix(pA.pos - contactPrevPos(pA), pB.pos - contactPrevPos(pB), t);
+                        let relativeVel = (pj.pos - contactPrevPos(pj)) - edgeVel;
+                        // Styczna dla tarcia i napędu stopy: ruch świata w czasie obiektu skupienia (focusMotion).
+                        let slideVel = focusMotion(pj, pA) - mix(focusMotion(pA, pj), focusMotion(pB, pj), t);
                         let impactSpeed = max(-dot(relativeVel, n) / max(simulation.params.dt, 1e-5), 0.0);
                         if (impactSpeed > 4.0) { // próg anty-plumkowy: jitter osadzonego stosu ~1.5–3 wu/s, realne hity ≥10
                             let lo = min(pj.objectId, pA.objectId);
@@ -385,14 +399,14 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                             // Noga ma skończoną siłę: względna prędkość styczna zmienia się najwyżej
                             // o accel·dt na substep (rozłożone na iteracje kolizji; λT·denom to zmiana
                             // względnego przemieszczenia). Lądowanie z pędem hamuje poślizgiem.
-                            let accel = footAccelLimit(foot, dot(relativeVel, tang), slipGoal);
+                            let accel = footAccelLimit(foot, dot(slideVel, tang), slipGoal);
                             if (accel > 0.0) {
                                 let iters = f32(max(simulation.params.collisionIterations, 1u));
                                 let dt = simulation.params.dt;
                                 limitT = min(limitT, accel * dt * dt / (denom * iters));
                             }
                         }
-                        let slip = dot(relativeVel, tang) - slipGoal;
+                        let slip = dot(slideVel, tang) - slipGoal;
                         let lambdaT = clamp(slip / denom * 0.4, -limitT, limitT);
                         // Korekta P na jednostkę wP; końce krawędzi dostają ją z przeciwnym znakiem.
                         let corr = n * lambda - tang * lambdaT;

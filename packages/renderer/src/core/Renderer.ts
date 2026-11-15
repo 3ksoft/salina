@@ -90,6 +90,15 @@ export class Renderer {
   private motionFresh = false;
 
   private currentVp = new Float32Array(16);
+  /**
+   * Kamera z GPU: bufor z macierzą viewProj (mat4x4<f32>, 64 bajty od `offset`, kolumnami — jak
+   * mat4.ortho z wgpu-matrix: ortho(l, r, b, t, -1, 1)). render() kopiuje ją w parametry renderu na
+   * początku swojej komendy, po każdym zapisie z CPU, więc kamerę może liczyć shader gry z danych,
+   * które są na GPU (np. pozycja postaci) — bez odczytu na CPU i jego zmiennego opóźnienia.
+   * updateCamera nadal ustawia zoom i viewport, ale jej pozycję nadpisuje źródło; canvasToWorld liczy
+   * z ostatniej pozycji z CPU. null — kamera z updateCamera.
+   */
+  cameraSource: { buffer: GPUBuffer; offset: number } | null = null;
   /** Bufor CPU instancji setRenderables (słowa nagłówka i liczby na jednym ArrayBuffer), rośnie ×2. */
   private shapeWords = new Uint32Array(SHAPE_INSTANCE_WORDS * 256);
   private shapeFloats = new Float32Array(this.shapeWords.buffer);
@@ -483,6 +492,9 @@ export class Renderer {
     const clear = THEME_CLEAR_COLORS[this.theme] || THEME_CLEAR_COLORS.dark;
 
     this.engine.submit((encoder) => {
+      if (this.cameraSource) {
+        encoder.gpu.copyBufferToBuffer(this.cameraSource.buffer, this.cameraSource.offset, this.renderParamsBuffer, viewProjOffset(), 64);
+      }
       if (wantFluid) {
         const clearAttachment = (target: GPUTextureView): GPURenderPassColorAttachment => ({
           view: target,
@@ -581,4 +593,26 @@ export class Renderer {
       );
     });
   }
+}
+
+/** Offset viewProj w RenderParams — z próbnej serializacji kodeka (autoSort przestawia pola). */
+let viewProjOffsetCache = -1;
+function viewProjOffset(): number {
+  if (viewProjOffsetCache >= 0) return viewProjOffsetCache;
+  const SENTINEL = 0x5eedf0c5;
+  const buf = new ArrayBuffer(S.SIZEOF_RenderParams);
+  const probe = new Float32Array(1);
+  new Uint32Array(probe.buffer)[0] = SENTINEL;
+  const m = Array.from({ length: 4 }, () => [0, 0, 0, 0]);
+  m[0]![0] = probe[0]!;
+  S.serializeRenderParams(
+    { viewProj: m, viewport: [0, 0], overlayMode: 0, minVal: 0, maxVal: 0, debugFlags: 0 } as S.RenderParams,
+    new DataView(buf),
+    0,
+  );
+  const words = new Uint32Array(buf);
+  const at = words.indexOf(SENTINEL);
+  if (at < 0) throw new Error("RenderParams.viewProj offset not found");
+  viewProjOffsetCache = at * 4;
+  return viewProjOffsetCache;
 }

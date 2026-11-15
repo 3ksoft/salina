@@ -4,7 +4,8 @@
   "type": "module",
   "types": "./index.ts",
   "exports": {
-    ".": "./index.ts"
+    ".": "./index.ts",
+    "./extension": "./extension.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p ."

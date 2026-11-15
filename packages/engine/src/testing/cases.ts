@@ -68,6 +68,7 @@ const collider = (pos: [number, number], hx: number, hy: number, o: Partial<S.Co
   attachB: 0,
   friction: 0.5,
   surfaceSpeed: 0,
+  onlyGroup: 0,
   ...o,
 });
 
@@ -2200,6 +2201,43 @@ export const ALL_TESTS: UnitTest[] = [
     const below = mpm.filter((q) => q.pos[1] < 1.4).length;
     assert(mpm.length === water.length, `MPM zginęło: ${mpm.length} z ${water.length}`);
     assert(below === 0, `woda powinna zostać na płycie: ${below} z ${water.length} pod nią`);
+  }),
+
+  test("5.62 kolider onlyGroup: trzyma bryłę swojej grupy, inna bryła i woda przez niego przelatują", async (p) => {
+    setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 4 });
+    setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+    // Dno i ściany kubka; na y≈1.5 płyta tylko dla pierwszej bryły (grupa = objectId), przepuszczająca MPM.
+    p.setColliders([collider([0, 0], 2.25, 0.25), collider([-2, 2], 0.25, 2), collider([2, 2], 0.25, 2)]);
+    const a = mkGridMesh([-1, 2.2], 3, 3, 0.3, { radius: 0.05 });
+    spawnMesh(p, a.particles, a.constraints, a.faces);
+    const groupA = p.particles[0]!.collisionGroupId;
+    const nA = p.particleCount;
+    const b = mkGridMesh([0.8, 2.2], 3, 3, 0.3, { radius: 0.05 });
+    spawnMesh(p, b.particles, b.constraints, b.faces);
+    p.setColliders([
+      collider([0, 0], 2.25, 0.25),
+      collider([-2, 2], 0.25, 2),
+      collider([2, 2], 0.25, 2),
+      collider([0, 1.5], 1.75, 0.1, { onlyGroup: groupA, passMpm: true }),
+    ]);
+    const sp = 0.1;
+    const water: S.MpmParticle[] = [];
+    // Woda z dala od bryły A (inaczej zostaje na niej, nie na płycie).
+    for (let x = 0.1; x <= 0.6; x += sp) {
+      for (let y = 2.2; y <= 2.6; y += sp) water.push(mkMpmParticle([x, y], { material: "water", mass: sp * sp, radius: sp / 2 }));
+    }
+    p.spawnMpm(water);
+    stepN(p, 400);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.62");
+    const aLow = rb.slice(0, nA).filter((q) => q.pos[1] < 1.5).length;
+    const bHigh = rb.slice(nA).filter((q) => q.mass > 0 && q.pos[1] > 1.2).length;
+    assert(groupA > 0, `bryła powinna mieć grupę: ${groupA}`);
+    assert(aLow === 0, `bryła grupy płyty powinna na niej leżeć: ${aLow} z ${nA} cząstek pod płytą`);
+    assert(bHigh === 0, `bryła innej grupy powinna przelecieć na dno: ${bHigh} cząstek nad płytą`);
+    const mpm = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+    const above = mpm.filter((q) => q.pos[1] > 1.4).length;
+    assert(above === 0, `woda powinna przelecieć przez płytę (passMpm): ${above} z ${mpm.length} nad nią`);
   }),
 
   test("5.45 kolider przypięty do cząstek (attachA/B) z passXpbd: woda w środku pierścienia wychodzi, bez niego zostaje", async (p) => {

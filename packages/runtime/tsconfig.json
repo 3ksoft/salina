@@ -13,5 +13,5 @@
     "noEmit": true
   },
   // Deklaracja importów shaderów (`*.wgsl?raw`) — silnik nie ma jej w ścieżce importów.
-  "files": ["index.ts", "../engine/src/shaders/wgsl.d.ts"]
+  "files": ["index.ts", "extension.ts", "../engine/src/shaders/wgsl.d.ts"]
 }

@@ -68,6 +68,13 @@ export const PHYSICS_BUFFERS = {
   object_report: { group: 3, type: "ObjectReports" },
 } as const satisfies Record<string, PhysicsBufferSpec>;
 
+/**
+ * Ustawienia analizatora schematu dla buforów fizyki — te same co codegen w packages/schema/src/cli.ts.
+ * Każdy silnik Sandblastera, który deklaruje bufory fizyki (salina przy budowie artefaktu, gra w
+ * createPhysicsExtension), MUSI ich użyć: inne ustawienia to inne offsety pól w tych samych bajtach.
+ */
+export const PHYSICS_SCHEMA_OPTIONS = { schemaName: "gpu", layout: "std430", autoSort: true, autoPack: false } as const;
+
 export interface PhysicsBufferSpec {
   readonly group: number;
   readonly type: string;

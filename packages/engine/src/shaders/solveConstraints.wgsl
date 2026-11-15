@@ -73,6 +73,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         var pC = unpack_particle(particles[ic]);
         let c0 = pC.pos;
         let wA = invMassOfParticle(pA); let wB = invMassOfParticle(pB); let wC = invMassOfParticle(pC);
+        if (frozenInFocus(wA + wB + wC)) { return; }
         let mA = materialOfParticle(pA); let mB = materialOfParticle(pB); let mC = materialOfParticle(pC);
         let matScales = (materialScalesVec(mA) + materialScalesVec(mB) + materialScalesVec(mC)) / 3.0;
         let alpha = bc.compliance * matScales.x / (simulation.params.dt * simulation.params.dt);
@@ -151,6 +152,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         var pC = unpack_particle(particles[ic]);
         let c0 = pC.pos;
         let wA = invMassOfParticle(pA); let wB = invMassOfParticle(pB); let wC = invMassOfParticle(pC);
+        if (frozenInFocus(wA + wB + wC)) { return; }
         let mA = materialOfParticle(pA); let mB = materialOfParticle(pB); let mC = materialOfParticle(pC);
         let matScales = (materialScalesVec(mA) + materialScalesVec(mB) + materialScalesVec(mC)) / 3.0;
         let alpha = ac.compliance * matScales.x / (simulation.params.dt * simulation.params.dt);
@@ -213,6 +215,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         var pB = unpack_particle(particles[ib]);
         let b0 = pB.pos;
         let wA = invMassOfParticle(pA); let wB = invMassOfParticle(pB);
+        if (frozenInFocus(wA + wB)) { return; }
         let mA = materialOfParticle(pA); let mB = materialOfParticle(pB);
         let matScales = (materialScalesVec(mA) + materialScalesVec(mB)) * 0.5;
         let alpha = dc.compliance * matScales.x / (simulation.params.dt * simulation.params.dt);
@@ -304,6 +307,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         var pA = unpack_particle(particles[ia]);
         let a0 = pA.pos;
         let wA = invMassOfParticle(pA);
+        if (frozenInFocus(wA)) { return; }
         let matScales = materialScalesVec(materialOfParticle(pA));
         let alpha = ac.compliance * matScales.x / (simulation.params.dt * simulation.params.dt);
         let d = pA.pos - ac.pos;
@@ -342,6 +346,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         var pC = unpack_particle(particles[ic]);
         let c0 = pC.pos;
         let wA = invMassOfParticle(pA); let wB = invMassOfParticle(pB); let wC = invMassOfParticle(pC);
+        if (frozenInFocus(wA + wB + wC)) { return; }
         let mA = materialOfParticle(pA); let mB = materialOfParticle(pB); let mC = materialOfParticle(pC);
         let matScales = (materialScalesVec(mA) + materialScalesVec(mB) + materialScalesVec(mC)) / 3.0;
         let dt2 = simulation.params.dt * simulation.params.dt;

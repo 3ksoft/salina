@@ -38,8 +38,41 @@ fn colliderVelocity(c: Collider, dt: f32) -> vec2<f32> {
 fn invMassOfParticle(p: Particle) -> f32 {
     if (p.isStatic != 0u) { return 0.0; }
     if (simulation.params.isPaused == 1u) { return 0.0; }
+    if (frozenParticle(p)) { return 0.0; }
     if (p.mass <= 0.0) { return 0.0; }
     return 1.0 / p.mass;
+}
+
+// Podkrok samego obiektu skupienia (Physics.focus): reszta świata stoi jak statyczna.
+fn frozenParticle(p: Particle) -> bool {
+    return simulation.params.focusFrozen != 0u && p.objectId != simulation.params.focusObjectId;
+}
+
+// Więz bez dynamicznego końca w podkroku skupienia: pomijamy go w całości. Inaczej zamrożone
+// odkształcenie świata dalej zbierałoby uszkodzenia i płynięcie (restValue) w czasie gracza.
+fn frozenInFocus(wSum: f32) -> bool {
+    return simulation.params.focusFrozen != 0u && wSum <= 0.0;
+}
+
+// Poprzednia pozycja dla geometrii kontaktu (CCD, strona krawędzi): faktyczne przesunięcie w tym podkroku.
+// Cząstka zamrożona w podkroku skupienia stoi, więc dla niej to pos. Sam prevPos zostaje — trzyma prędkość
+// świata (Verlet) na jego następny podkrok.
+fn contactPrevPos(p: Particle) -> vec2<f32> {
+    if (frozenParticle(p)) { return p.pos; }
+    return p.prevPos;
+}
+
+// Przesunięcie `p` w podkroku tak, jak widzi je przez tarcie i napęd stopy cząstka `other`. Obiekt skupienia
+// żyje w pełnym czasie, świat w focusTimeScale: prędkość świata (pos − prevPos, w czasie świata — także
+// zamrożonego, bo prevPos zostaje) skalujemy do czasu obiektu, w każdym podkroku jednakowo. Wtedy gruz
+// niesie gracza dokładnie o swoje przesunięcie: ani K razy za daleko (pełna prędkość w każdym podkroku),
+// ani prawie wcale (0 w podkrokach skupienia i skok w podkroku świata, który napęd stopy uśrednia).
+// Pary bez obiektu skupienia — zwykłe pos − prevPos.
+fn focusMotion(p: Particle, other: Particle) -> vec2<f32> {
+    let focus = simulation.params.focusObjectId;
+    let v = p.pos - p.prevPos;
+    if (focus == 0u || p.objectId == focus || other.objectId != focus) { return v; }
+    return v * simulation.params.focusTimeScale;
 }
 
 fn materialOfParticle(p: Particle) -> XpbdMaterial {

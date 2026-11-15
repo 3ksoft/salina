@@ -67,6 +67,7 @@ const emptyCollider = (): S.Collider => ({
   attachB: 0,
   friction: 0.5,
   surfaceSpeed: 0,
+  onlyGroup: 0,
 });
 
 /** Port pola powietrza bez działania (domyślne pól jak w schemacie). */
@@ -86,6 +87,18 @@ const emptyTransfer = (): S.Transfer => ({
   maxPacking: 0,
   tally: 0,
 });
+
+/** Bajt params.focusFrozen w serializacji Simulation. Codec nie wystawia offsetów pól, więc
+ * szukamy go sondą: serializujemy domyślną symulację z charakterystyczną wartością w tym polu. */
+function focusFrozenOffset(): number {
+  const probe = 0x5eedf0c5;
+  const sim = createDefaultSimulation();
+  sim.params.focusFrozen = probe;
+  const view = new DataView(new ArrayBuffer(S.SIZEOF_Simulation));
+  S.serializeSimulation(sim, view, 0);
+  for (let o = 0; o + 4 <= view.byteLength; o += 4) if (view.getUint32(o, true) === probe) return o;
+  throw new Error("Physics: params.focusFrozen not found in Simulation layout");
+}
 
 const createDefaultSimulation = (): S.Simulation => {
   const emptyArray = (length: number): (typeof S.none)[] => Array(length).fill({ kind: "none" });
@@ -797,6 +810,21 @@ export class Physics {
    * pozycji wszystkich cząstek. Opóźnienie readbacku 1–3 kroków; bez wolnego slotu krok go pomija.
    */
   public objectReports = false;
+  /**
+   * Skupienie czasu: obiekt `objectId` żyje w pełnym czasie kroku, reszta świata w `timeScale`
+   * (0..1]. Wszystkie podkroki mają ten sam dt, więc podatności więzów i limity kolizji obiektu się
+   * nie zmieniają — świat robi po prostu mniej podkroków (co 1/timeScale), a w pozostałych stoi
+   * z masą odwrotną 0 (bez MPM, ciepła i pękania). Jego prevPos zostaje z ostatniego podkroku
+   * świata (prędkość na następny), ale kontakt widzi go jako nieruchomy (contactPrevPos): całe
+   * przesunięcie gruzu przypada na podkrok świata, więc niesie obiekt raz, a nie K razy.
+   * null albo timeScale ≥ 1 — zwykły krok.
+   */
+  public focus: { objectId: number; timeScale: number } | null = null;
+  private focusWorldAcc = 0;
+  /** Źródła kopii pola params.focusFrozen (1 i 0) — przełącznik między podkrokami. */
+  private focusFrozenBuffers: { on: GPUBuffer; off: GPUBuffer } | null = null;
+  /** Bajt params.focusFrozen w buforze Simulation. */
+  private readonly focusFrozenOffset = focusFrozenOffset();
   /** Najnowszy odczytany raport obiektów (null przed pierwszym i po resecie). */
   public objectReport: ObjectReportSnapshot | null = null;
   public onObjectReport: ((report: ObjectReportSnapshot) => void) | null = null;
@@ -818,6 +846,14 @@ export class Physics {
   /** Po kompaktowaniu XPBD (konwersja cząstek do MPM): stary indeks → nowy albo −1 (usunięty),
    * osobno dla cząstek i więzów. Kto trzyma indeksy (gra, edytor), musi je tu przemapować. */
   public onXpbdCompacted: ((particleRemap: Int32Array, constraintRemap: Int32Array) => void) | null = null;
+  /**
+   * Zaczep na kod gry w GPU (np. kontroler postaci, patrz createPhysicsExtension w @salina/runtime/extension):
+   * wołany na końcu KAŻDEGO podkroku, po kolizjach, z enkoderem kroku — gra koduje tu swoje przebiegi na
+   * buforach fizyki. Czyta xpbd_acc.substepContacts (kontakty tego podkroku), a pisze trwałe stany:
+   * prędkość przez prevPos, napęd stopy (groupTraction), dropThrough — siły w xpbd_acc.forces zeruje
+   * początek następnego podkroku. `world` — czy świat w tym podkroku też się ruszał (Physics.focus).
+   */
+  public onSubstep: ((enc: GPUCommandEncoder, info: { substep: number; substeps: number; world: boolean; dt: number }) => void) | null = null;
 
   // Parametry symulacji (referencja do wewnętrznych parametrów simulation)
   public params!: S.SimulationParams;
@@ -1188,6 +1224,7 @@ export class Physics {
       this.simulationDirty = true;
     }
 
+    if (!isPaused) this.syncFocus();
     if (this.simulationDirty) {
       S.serializeSimulation(this.simulation, this.simulationDataView, 0);
       dev.queue.writeBuffer(this.buffers.simulationBuffer, 0, this.simulationCpuBuffer);
@@ -1235,8 +1272,20 @@ export class Physics {
       enc.clearBuffer(this.buffers.xpbdAccBuffer, CONTACTS_OFFSET, CONTACTS_BYTES);
       // Strefy spin (silnik koła) potrzebują środka masy obiektu — przebieg tylko, gdy jakaś działa.
       const spinZones = this.simulation.forces.some((f) => f.kind === "force" && f.enabled && f.affectXpbd && f.field === "spin");
+      const focus = this.activeFocus;
+      let worldSubsteps = 0;
 
       for (let s = 0; s < substeps; s++) {
+        // Skupienie (Physics.focus): świat robi podkrok co 1/timeScale podkroków obiektu; w pozostałych
+        // rusza się tylko obiekt, a reszta stoi z masą odwrotną 0 (bez MPM, ciepła i pękania).
+        let world = true;
+        if (focus) {
+          this.focusWorldAcc += focus.timeScale;
+          world = this.focusWorldAcc >= 1 - 1e-6;
+          if (world) this.focusWorldAcc -= 1;
+        }
+        if (world) worldSubsteps++;
+        else enc.copyBufferToBuffer(this.focusFrozenBuffers!.on, 0, this.buffers.simulationBuffer, this.focusFrozenOffset, 4);
         // xpbd_acc.forces MUSI być wyczyszczone PRZED solveMpmXpbdCollisions — inaczej reakcja
         // MPM→XPBD (zapisywana w solveMpmXpbdCollisions) jest kasowana zanim integrate ją przeczyta,
         // przez co XPBD wcinał się w MPM bez żadnego oporu. Teraz solveMpmXpbdCollisions i
@@ -1266,54 +1315,56 @@ export class Physics {
           GRID_KEY_BITS,
         );
         this.runCompute(enc, "finalizeConstraintGrid");
-        this.runCompute(enc, "buildMpmSortKeys");
-        this.mpmRadixSort.encodeSortBindings(
-          enc,
-          {
-            buffer: this.buffers.spatialSortBuffer,
-            offset: 0,
-            size: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
-          },
-          {
-            buffer: this.buffers.spatialSortBuffer,
-            offset: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
-            size: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
-          },
-          this.mpmParticleCount,
-          keyBitsFor(this.mpmGridRes * this.mpmGridRes),
-        );
-        enc.clearBuffer(
-          this.buffers.spatialSortBuffer,
-          S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT * 2,
-          (S.ENGINE.MPM_GRID_SIZE + S.ENGINE.MPM_MAX_PARTICLES + 1) *
-            Uint32Array.BYTES_PER_ELEMENT,
-        );
-        this.runCompute(enc, "finalizeMpmSortRanges");
-        // Lista niepustych komórek służy tylko diagnostyce (readMpmActiveCells) — żaden przebieg
-        // jej nie czyta, a jedna grupa robocza skanująca całą siatkę kosztowała ~0.5 ms na substep.
-        if (this.collectSpatialStats) this.runCompute(enc, "compactMpmActiveCells");
-        // Tylko używana część gridu (rozdzielczość z mpmCellSize, bufor ma pojemność 512²). Z polem powietrza
-        // shader, który zostawia trwałe pola węzła (air_*: prędkość i zużycie powietrza z airGas, liczniki
-        // spalania dla airPrepare) — memset by je kasował.
-        if (this.air.enabled) {
-          this.runCompute(enc, "mpmClearGrid");
-        } else {
-          enc.clearBuffer(
-            this.buffers.mpmGridBuffer,
-            0,
-            S.SIZEOF_MpmGridNode * this.mpmGridRes * this.mpmGridRes,
+        if (world) {
+          this.runCompute(enc, "buildMpmSortKeys");
+          this.mpmRadixSort.encodeSortBindings(
+            enc,
+            {
+              buffer: this.buffers.spatialSortBuffer,
+              offset: 0,
+              size: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
+            },
+            {
+              buffer: this.buffers.spatialSortBuffer,
+              offset: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
+              size: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
+            },
+            this.mpmParticleCount,
+            keyBitsFor(this.mpmGridRes * this.mpmGridRes),
           );
+          enc.clearBuffer(
+            this.buffers.spatialSortBuffer,
+            S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT * 2,
+            (S.ENGINE.MPM_GRID_SIZE + S.ENGINE.MPM_MAX_PARTICLES + 1) *
+              Uint32Array.BYTES_PER_ELEMENT,
+          );
+          this.runCompute(enc, "finalizeMpmSortRanges");
+          // Lista niepustych komórek służy tylko diagnostyce (readMpmActiveCells) — żaden przebieg
+          // jej nie czyta, a jedna grupa robocza skanująca całą siatkę kosztowała ~0.5 ms na substep.
+          if (this.collectSpatialStats) this.runCompute(enc, "compactMpmActiveCells");
+          // Tylko używana część gridu (rozdzielczość z mpmCellSize, bufor ma pojemność 512²). Z polem powietrza
+          // shader, który zostawia trwałe pola węzła (air_*: prędkość i zużycie powietrza z airGas, liczniki
+          // spalania dla airPrepare) — memset by je kasował.
+          if (this.air.enabled) {
+            this.runCompute(enc, "mpmClearGrid");
+          } else {
+            enc.clearBuffer(
+              this.buffers.mpmGridBuffer,
+              0,
+              S.SIZEOF_MpmGridNode * this.mpmGridRes * this.mpmGridRes,
+            );
+          }
+
+
+          this.runCompute(enc, "mpmP2g");
+          this.runCompute(enc, "mpmGridSolve");
+          this.runCompute(enc, "mpmG2p");
+          if (this.simulation.params.mpmDeclumpSpacing > 0) this.runCompute(enc, "mpmDeclump");
+          this.runCompute(enc, "solveMpmXpbdCollisions");
+          // Pompy: budżet, zatkany wylot (siatka po P2G tego podkroku) i mapa komórek wlotów.
+          if (this.simulation.transferCount > 0) this.runCompute(enc, "prepareTransfers");
+          this.runCompute(enc, "applyZonesMpm");
         }
-
-
-        this.runCompute(enc, "mpmP2g");
-        this.runCompute(enc, "mpmGridSolve");
-        this.runCompute(enc, "mpmG2p");
-        if (this.simulation.params.mpmDeclumpSpacing > 0) this.runCompute(enc, "mpmDeclump");
-        this.runCompute(enc, "solveMpmXpbdCollisions");
-        // Pompy: budżet, zatkany wylot (siatka po P2G tego podkroku) i mapa komórek wlotów.
-        if (this.simulation.transferCount > 0) this.runCompute(enc, "prepareTransfers");
-        this.runCompute(enc, "applyZonesMpm");
 
         // Środek masy i prędkość brył pod polem spin (applyZonesXpbd czyta je w tym substepie).
         if (spinZones) this.runCompute(enc, "accumulateGroupMotion");
@@ -1323,7 +1374,7 @@ export class Physics {
         this.runCompute(enc, "applyZonesXpbd");
         // Wszystkie żywe więzy XPBD rozprowadzają ciepło do tego samego akumulatora co kontakt
         // MPM↔XPBD. integrate stosuje sumę zmian temperatury jednocześnie, bez race condition.
-        this.runCompute(enc, "solveXpbdHeatConduction");
+        if (world) this.runCompute(enc, "solveXpbdHeatConduction");
         this.runCompute(enc, "integrate");
 
         // Stopień wierzchołka (ile żywych więzów dotyka cząstki) → xpbd_acc.deltas, ZANIM solve
@@ -1333,9 +1384,10 @@ export class Physics {
         const deltasBytes = S.SIZEOF_AtomicVec2i * S.ENGINE.MAX_PARTICLES;
         enc.clearBuffer(this.buffers.xpbdAccBuffer, forcesBytes, deltasBytes);
         // countConstraintRefs MUSI zostać (reset λ per substep) — reszta to fracture.
-        if (!this.disableFractureMachinery) this.runCompute(enc, "clearStructuralDegree");
+        const fracture = world && !this.disableFractureMachinery;
+        if (fracture) this.runCompute(enc, "clearStructuralDegree");
         this.runCompute(enc, "countConstraintRefs");
-        if (!this.disableFractureMachinery) {
+        if (fracture) {
           this.runCompute(enc, "snapshotStructuralDegree");
           this.runCompute(enc, "peelDanglingMeshConstraints");
         }
@@ -1380,7 +1432,7 @@ export class Physics {
             }
           }
         }
-        if (this.hasBreakableMeshConstraints && !this.disableFractureMachinery) {
+        if (this.hasBreakableMeshConstraints && fracture) {
           this.runCompute(enc, "markDeadFaces");
           this.runCompute(enc, "updateMeshBoundaries");
         }
@@ -1430,10 +1482,15 @@ export class Physics {
           this.runCompute(enc, "applyMeshDeltas");
           if (this.simulation.colliderCount > 0) this.runCompute(enc, "solveColliders");
         }
+        if (!world) enc.copyBufferToBuffer(this.focusFrozenBuffers!.off, 0, this.buffers.simulationBuffer, this.focusFrozenOffset, 4);
+        // Kod gry na GPU (kontroler postaci): koniec podkroku, po kolizjach — xpbd_acc.substepContacts
+        // ma kontakty właśnie tego podkroku, a zmiany prędkości (prevPos) i napędu stopy działają od
+        // następnego integrate.
+        if (this.onSubstep) this.onSubstep(enc, { substep: s, substeps, world, dt: subDt });
       }
 
       // Pole powietrza raz na krok: przewodność z siatki MPM ostatniego podkroku, potem SOR.
-      if (this.air.enabled) this.encodeAirPass(enc, dt);
+      if (this.air.enabled && worldSubsteps > 0) this.encodeAirPass(enc, worldSubsteps * subDt);
 
       // Union-find komponentów ścian rozkładamy na klatki. Reset co 16 klatek
       // pozwala komponentom się rozdzielić po kolejnym pęknięciu; pomiędzy resetami
@@ -2120,6 +2177,35 @@ export class Physics {
   }
 
   /** Przebieg pola powietrza: airPrepare, iterations × (kolor 0, kolor 1) airSolve, airGas i kopia stężeń z powrotem. */
+  /** Skupienie w bieżącym kroku (syncFocus); null — zwykły krok. */
+  private activeFocus: { objectId: number; timeScale: number } | null = null;
+
+  /** Przed wysłaniem parametrów kroku: obiekt i skala czasu skupienia w params (na cały krok — tarcie i napęd
+   * stopy obiektu skalują nimi prędkość świata) i źródła kopii przełącznika focusFrozen. */
+  private syncFocus() {
+    const f = this.focus;
+    const id = f?.objectId ?? 0;
+    const on = !!f && f.timeScale < 1 && Number.isInteger(id) && id > 0;
+    this.activeFocus = on ? { objectId: id, timeScale: Math.max(0, f!.timeScale) } : null;
+    if (!on) this.focusWorldAcc = 0;
+    const p = this.simulation.params;
+    const nextId = on ? id : 0;
+    const nextScale = on ? Math.fround(this.activeFocus!.timeScale) : 1;
+    if (p.focusObjectId !== nextId || p.focusTimeScale !== nextScale) {
+      p.focusObjectId = nextId;
+      p.focusTimeScale = nextScale;
+      this.simulationDirty = true;
+    }
+    if (on && !this.focusFrozenBuffers) {
+      const make = (label: string, value: number) => {
+        const buf = this.device.createBuffer({ label, size: 4, usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+        this.device.queue.writeBuffer(buf, 0, new Uint32Array([value]));
+        return buf;
+      };
+      this.focusFrozenBuffers = { on: make("focus_frozen_on", 1), off: make("focus_frozen_off", 0) };
+    }
+  }
+
   private encodeAirPass(enc: GPUCommandEncoder, dt: number) {
     const prepare = this.runtime.programs.airPrepare;
     const solve = this.runtime.programs.airSolve;
@@ -3318,11 +3404,12 @@ export class Physics {
    * Najprostszy wariant XPBD→MPM: snapshot GPU, 1 cząstka XPBD → 1 MPM (albo kratka ziaren, degradeGrainSpacing), a następnie
    * kompaktowanie pozostałego XPBD. Podczas readbacku step() jest wstrzymany, żeby snapshot
    * pozycji/constraintów był spójny. Zwraca false, jeśli brak obiektu lub pojemności MPM.
+   * `toMpm: false` — obiekty po prostu znikają (np. gruz, który wypadł poza arenę), zwalniając sloty i objectId.
    */
-  public async degradeXpbdObjects(objectIds: Iterable<number>): Promise<boolean> {
+  public async degradeXpbdObjects(objectIds: Iterable<number>, options: { toMpm?: boolean } = {}): Promise<boolean> {
     const ids = new Set(Array.from(objectIds, (id) => id & 0xff).filter((id) => id > 0));
     if (ids.size === 0) return false;
-    return this.degradeXpbdWhere((particle) => ids.has(particle.objectId));
+    return this.degradeXpbdWhere((particle) => ids.has(particle.objectId), undefined, options.toMpm ?? true);
   }
 
   public async degradeXpbdParticles(particleIndices: Iterable<number>): Promise<boolean> {
@@ -4074,6 +4161,9 @@ export class Physics {
     this.objectReportEpoch++;
     this.objectReport = null;
     this.lastTelemetry = null;
+    // Obiekt skupienia znika razem ze światem.
+    this.focus = null;
+    this.focusWorldAcc = 0;
     this.particleCount = 0;
     this.constraintCount = 0;
     this.meshFaceCount = 0;

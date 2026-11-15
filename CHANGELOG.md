@@ -25,6 +25,32 @@ Zmiana API (stąd 0.x.0):
 
 Nowe (bez zmian dla gier, które ich nie włączą):
 
+- Skupienie czasu `Physics.focus = { objectId, timeScale }`: obiekt żyje w pełnym czasie kroku, reszta świata
+  w `timeScale` (0..1]. Ten sam dt podkroku — świat robi podkrok co 1/timeScale podkroków obiektu, a w pozostałych
+  stoi z masą odwrotną 0 (bez MPM, ciepła i pękania; więzy bez dynamicznego końca są pomijane, żeby zamrożone
+  odkształcenie nie zbierało uszkodzeń). Kontakt: geometria (CCD) widzi faktyczne przesunięcie w podkroku, a tarcie
+  i napęd stopy obiektu — prędkość świata × timeScale, więc gruz niesie obiekt 1:1. Nowe pola SimulationParams:
+  `focusObjectId`, `focusTimeScale`, `focusFrozen` (to ostatnie przełącza GPU, na CPU zawsze 0).
+- Zaczep na kod gry w GPU: `Physics.onSubstep(enc, { substep, substeps, world, dt })`, wołany na końcu każdego
+  podkroku (po kolizjach) z enkoderem kroku. `xpbd_acc.substepContacts` — raport kontaktów grupy z jednego podkroku
+  (układ jak `groupContacts`, ta sama bramka `setGroupContactReport`).
+- `@salina/runtime/extension` (osobne wejście, ciągnie arktype i schemat): `createPhysicsExtension(physics, names)`
+  — silnik Sandblastera gry na scope saliny z adoptowanymi buforami fizyki (`ext.use("particles")` jako zasób
+  programu), `PHYSICS_CONSTANTS_WGSL` (constants.wgsl jako include), `PHYSICS_SCHEMA_OPTIONS`, `TRACTION_WORDS`.
+  Typy fizyki trzeba deklarować w TYM silniku: przeniesione do innego scope (`$.import()`) tracą nazwę i mają pola
+  ułożone alfabetycznie — inne offsety niż w salinie. Pierwszy użytkownik: kontroler postaci bosho-rush.
+  `ext.types("Constraint", "DistanceConstraint")` — typy schematu do `types`/`codecs` programu gry, gdy jej WGSL
+  czyta unię więzów (`get_constraint_tag`, `unpack_constraint_as_*`, `constraints_set_*`).
+- `Renderer.cameraSource = { buffer, offset }`: kamera z GPU. render() kopiuje 64 bajty viewProj (mat4 kolumnami,
+  jak `mat4.ortho(l, r, b, t, -1, 1)`) z bufora gry w parametry renderu na początku swojej komendy — kamerę może
+  liczyć shader gry z pozycji postaci na GPU, bez odczytu na CPU. Bufor źródła potrzebuje COPY_SRC.
+  `updateCamera` dalej ustawia zoom i viewport; `canvasToWorld` liczy z ostatniej pozycji z CPU.
+- `degradeXpbdObjects(ids, { toMpm: false })`: obiekty XPBD znikają bez zamiany w MPM (gruz poza areną) — sloty
+  cząstek i więzów oraz objectId wracają do puli po kompaktowaniu.
+- `Collider.onlyGroup` (u32, 0 = wszyscy): kolider zatrzymuje tylko cząstki XPBD tej grupy kolizji (także rogi
+  przeciw krawędziom brył); inne bryły przez niego przelatują. MPM bez zmian (przepuszczanie: passMpm / passMask).
+  Np. podłoga, która trzyma gracza, a gruz spada dalej. Nowe pole w schemacie (układ Collider +4 bajty) — kod, który
+  buduje kolidery literałem, musi je dopisać. Test 5.62.
 - Liczniki tally po materiale: `Spatials.absorbed` ma ENGINE.ABSORB_TALLIES (64) × ENGINE.MPM_MATERIALS
   (13) komórek, AbsorbSensor oddaje `counts[MpmType]` obok `count` (sumy) — jeden absorber z maską
   i jeden sensor wiedzą, ile czego wessały. `counts` to odczyt: `Physics.setSensors` przyjmuje

@@ -524,6 +524,7 @@ struct XpbdAccumulators {
 	jacobiDelta: array<AtomicVec2i, 32768>,
 	jacobiCount: array<atomic<u32>, 32768>,
 	jacobiPrev: array<u32, 65536>,
+	substepContacts: array<atomic<u32>, 5120>,
 	groupContacts: array<atomic<u32>, 5120>,
 	contactReport: array<u32, 8>,
 	groupTraction: array<u32, 2048>,
@@ -548,6 +549,7 @@ const XPBD_ACCUMULATORS_DYNAMICCELLS_LEN: u32 = 128u;
 const XPBD_ACCUMULATORS_JACOBIDELTA_LEN: u32 = 32768u;
 const XPBD_ACCUMULATORS_JACOBICOUNT_LEN: u32 = 32768u;
 const XPBD_ACCUMULATORS_JACOBIPREV_LEN: u32 = 65536u;
+const XPBD_ACCUMULATORS_SUBSTEPCONTACTS_LEN: u32 = 5120u;
 const XPBD_ACCUMULATORS_GROUPCONTACTS_LEN: u32 = 5120u;
 const XPBD_ACCUMULATORS_CONTACTREPORT_LEN: u32 = 8u;
 const XPBD_ACCUMULATORS_GROUPTRACTION_LEN: u32 = 2048u;
@@ -596,6 +598,7 @@ struct Collider {
 	passMpm: u32,
 	passMask: u32,
 	passXpbd: u32,
+	onlyGroup: u32,
 	attachA: u32,
 	attachB: u32,
 	friction: f32,
@@ -825,6 +828,9 @@ struct SimulationParams {
 	enableAnchorConstraints: u32,
 	enableAngleConstraints: u32,
 	isPaused: u32,
+	focusObjectId: u32,
+	focusTimeScale: f32,
+	focusFrozen: u32,
 	phase: u32,
 	dt: f32,
 	depenetrationSpeed: f32,

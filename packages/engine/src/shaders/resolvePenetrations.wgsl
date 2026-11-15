@@ -229,7 +229,7 @@ fn resolvePenetrations(@builtin(global_invocation_id) id: vec3<u32>) {
         // cząstki na wylot. Celowo BEZ ruchu krawędzi: krawędź bywa pchana korektą innej pary
         // i gdy dwie pary oceniają sprzecznie (np. zgnieciona bryła na terenie), kompensacja
         // cudzej korekty to dodatnie sprzężenie: korekta → prędkość → większa korekta → wybuch.
-        let relOut = dot(pj.pos - pj.prevPos, n);
+        let relOut = dot(pj.pos - contactPrevPos(pj), n);
         // Głębiej = wolniej (do 1/4 prędkości przy PEN_SEARCH_RADIUS). Ciało całe w środku innego
         // każdą cząstką wychodzi przez inny, najbliższy jej brzeg; przy równej prędkości siły się
         // znoszą i ciało tylko się rozciąga. Płytsza strona ciągnie mocniej → wychodzi tędy.

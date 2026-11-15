@@ -1,3 +1,14 @@
+// Raport kontaktów: suma z kroku (groupContacts, dla CPU) i z bieżącego podkroku (substepContacts, dla kodu gry
+// w Physics.onSubstep) — ten sam układ słów.
+fn contactAdd(i: u32, v: u32) {
+    atomicAdd(&xpbd_acc.groupContacts[i], v);
+    atomicAdd(&xpbd_acc.substepContacts[i], v);
+}
+fn contactOr(i: u32, v: u32) {
+    atomicOr(&xpbd_acc.groupContacts[i], v);
+    atomicOr(&xpbd_acc.substepContacts[i], v);
+}
+
 // Raport kontaktów grupy krawędzi (Physics.setGroupContactReport) od MPM: `n` od MPM do ciała.
 // Sypkie od spodu liczy się jako podpora (słowo 6) i wchodzi do normalnej wszystkich kontaktów.
 // Płyn ma własne sumy (słowa 11–15): liczbę kontaktów, normalne — z nich gra ocenia zanurzenie
@@ -10,26 +21,26 @@ fn reportMpmContact(g: u32, n: vec2<f32>, phase: u32, vel: vec2<f32>, density: f
     var kind = CONTACT_MPM_FLUID;
     if (phase == MaterialPhase_solid) {
         kind = CONTACT_MPM_SOLID;
-        if (n.y > CONTACT_SUPPORT_NY) { atomicAdd(&xpbd_acc.groupContacts[k + 6u], 1u); }
+        if (n.y > CONTACT_SUPPORT_NY) { contactAdd(k + 6u, 1u); }
         // Sypkie jest powierzchnią jak każda inna (normalna do odbicia z wszystkich kontaktów).
-        atomicAdd(&xpbd_acc.groupContacts[k + 8u], bitcast<u32>(i32(round(n.x * CONTACT_NORMAL_SCALE))));
-        atomicAdd(&xpbd_acc.groupContacts[k + 9u], bitcast<u32>(i32(round(n.y * CONTACT_NORMAL_SCALE))));
-        atomicAdd(&xpbd_acc.groupContacts[k + 10u], 1u);
-        atomicAdd(&xpbd_acc.groupContacts[k + 16u], 1u);
-        atomicAdd(&xpbd_acc.groupContacts[k + 17u], bitcast<u32>(i32(round(n.x * CONTACT_NORMAL_SCALE))));
-        atomicAdd(&xpbd_acc.groupContacts[k + 18u], bitcast<u32>(i32(round(n.y * CONTACT_NORMAL_SCALE))));
-        atomicAdd(&xpbd_acc.groupContacts[k + 19u], u32(round(clamp(density, 0.0, 100.0) * CONTACT_DENSITY_SCALE)));
+        contactAdd(k + 8u, bitcast<u32>(i32(round(n.x * CONTACT_NORMAL_SCALE))));
+        contactAdd(k + 9u, bitcast<u32>(i32(round(n.y * CONTACT_NORMAL_SCALE))));
+        contactAdd(k + 10u, 1u);
+        contactAdd(k + 16u, 1u);
+        contactAdd(k + 17u, bitcast<u32>(i32(round(n.x * CONTACT_NORMAL_SCALE))));
+        contactAdd(k + 18u, bitcast<u32>(i32(round(n.y * CONTACT_NORMAL_SCALE))));
+        contactAdd(k + 19u, u32(round(clamp(density, 0.0, 100.0) * CONTACT_DENSITY_SCALE)));
     } else if (phase == MaterialPhase_gas) {
         kind = CONTACT_MPM_GAS;
     } else {
-        atomicAdd(&xpbd_acc.groupContacts[k + 11u], 1u);
-        atomicAdd(&xpbd_acc.groupContacts[k + 12u], bitcast<u32>(i32(round(n.x * CONTACT_NORMAL_SCALE))));
-        atomicAdd(&xpbd_acc.groupContacts[k + 13u], bitcast<u32>(i32(round(n.y * CONTACT_NORMAL_SCALE))));
+        contactAdd(k + 11u, 1u);
+        contactAdd(k + 12u, bitcast<u32>(i32(round(n.x * CONTACT_NORMAL_SCALE))));
+        contactAdd(k + 13u, bitcast<u32>(i32(round(n.y * CONTACT_NORMAL_SCALE))));
         let v = clamp(vel, vec2<f32>(-1000.0), vec2<f32>(1000.0));
-        atomicAdd(&xpbd_acc.groupContacts[k + 14u], bitcast<u32>(i32(round(v.x * CONTACT_VELOCITY_SCALE))));
-        atomicAdd(&xpbd_acc.groupContacts[k + 15u], bitcast<u32>(i32(round(v.y * CONTACT_VELOCITY_SCALE))));
+        contactAdd(k + 14u, bitcast<u32>(i32(round(v.x * CONTACT_VELOCITY_SCALE))));
+        contactAdd(k + 15u, bitcast<u32>(i32(round(v.y * CONTACT_VELOCITY_SCALE))));
     }
-    atomicOr(&xpbd_acc.groupContacts[k + 7u], kind);
+    contactOr(k + 7u, kind);
 }
 
 // Odsprzężenie grupy kolizji od MPM (Physics.setGroupMpmCoupling): (od płynu z gazem, od sypkiego),

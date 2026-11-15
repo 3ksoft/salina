@@ -363,6 +363,10 @@ export const $ = scope({
     // widzą), MPM zatrzymuje jak zwykła ściana — np. daszek nad ładownią, przez który wpada ładunek,
     // a deszcz nie.
     passXpbd: "boolean = false",
+    // Kolider tylko dla jednej grupy kolizji XPBD (collisionGroupId; 0 = dla wszystkich): inne bryły
+    // przez niego przechodzą — np. podłoga areny, która trzyma gracza, a gruz przelatuje. MPM widzi
+    // go jak zwykle (przepuszczanie MPM — passMpm / passMask).
+    onlyGroup: "u32 = 0",
     // Przypięty do cząstek XPBD (indeks + 1; 0 = nie): środek na środku odcinka między attachA
     // i attachB (sama attachA, gdy attachB = 0) przesunięty o pos, a prędkość brzegu to ich średnia
     // z tego podkroku — liczone na GPU, bez opóźnienia odczytu. Z passXpbd: wnętrze bryły-pierścienia
@@ -688,6 +692,13 @@ export const $ = scope({
     enableAngleConstraints: "u32",
     worldBounds: "vec4f",
     isPaused: "u32",
+    // Skupienie czasu (Physics.focus): obiekt w pełnym czasie (0 — bez skupienia) i skala czasu reszty
+    // świata. Tarcie i napęd stopy obiektu widzą prędkość świata przeskalowaną do jego czasu.
+    focusObjectId: "u32",
+    focusTimeScale: "f32",
+    // 1 w podkroku samego obiektu skupienia: reszta świata ma masę odwrotną 0 i stoi (jej prevPos
+    // zostaje z ostatniego podkroku świata). Przełączane na GPU kopią między podkrokami, na CPU zawsze 0.
+    focusFrozen: "u32",
     phase: "u32",
     dt: "f32",
     // Najwyższa prędkość (wu/s), z jaką resolvePenetrations wyciąga cząstkę z cudzej bryły,
@@ -912,6 +923,11 @@ export const $ = scope({
     jacobiDelta: `AtomicVec2i[] == ${ENGINE.MAX_PARTICLES}`,
     jacobiCount: `au32[] == ${ENGINE.MAX_PARTICLES}`,
     jacobiPrev: `u32[] == ${2 * ENGINE.MAX_PARTICLES}`,
+    // Raport kontaktów grupy z JEDNEGO podkroku — ten sam układ co groupContacts (20 słów na grupę), ta sama
+    // bramka (contactReport), ale czyszczony z resztą akumulatorów na początku podkroku. Czyta go kod gry
+    // w zaczepie Physics.onSubstep (koniec podkroku): kontroler postaci na GPU widzi świeży kontakt,
+    // a nie sumę z całego kroku.
+    substepContacts: "au32[] == 5120",
     // --- Trwałe (czyszczenie akumulatorów na początku substepu omija SIEDEM ostatnich pól) ---
     // Raport kontaktów grupy kolizji (Physics.setGroupContactReport, bit w contactReport) — zbierany
     // przez cały krok (Physics czyści go na początku kroku, nie substepu); gra czyta go z lustrem.
@@ -1115,6 +1131,9 @@ export const SimulationParamsDefaults = {
   enableAngleConstraints: 1,
   worldBounds: [-25.6, -51.2, 25.6, 51.2] as [number, number, number, number],
   isPaused: 0,
+  focusObjectId: 0,
+  focusTimeScale: 1,
+  focusFrozen: 0,
   phase: 0,
   dt: 0,
   depenetrationSpeed: 2.5,
