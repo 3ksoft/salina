@@ -45,16 +45,27 @@ fn markDeadFaces(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
 
-    var brokenEdges = 0u;
-    brokenEdges += select(0u, 1u, faceEdgeBroken(face.idxA, face.idxB));
-    brokenEdges += select(0u, 1u, faceEdgeBroken(face.idxB, face.idxC));
-    brokenEdges += select(0u, 1u, faceEdgeBroken(face.idxC, face.idxA));
+    // Pęknięcia zapamiętane w ściance (MeshFace.brokenEdges) plus zauważone teraz. Sam odczyt więzów nie wystarcza:
+    // po rozszczepieniu wierzchołków więz pękniętej krawędzi wspólnej z sąsiadem zostaje przy jednym z nich, a drugi
+    // ma ją na nowych indeksach bez więzu — faceEdgeBroken mówi wtedy „cała” i ścianka żyła z jednym prawdziwym
+    // bokiem, rozciągana przez pół ekranu (test 5.66).
+    var mask = face.brokenEdges;
+    mask |= select(0u, 1u, faceEdgeBroken(face.idxA, face.idxB));
+    mask |= select(0u, 2u, faceEdgeBroken(face.idxB, face.idxC));
+    mask |= select(0u, 4u, faceEdgeBroken(face.idxC, face.idxA));
     // Area constraint opisuje sztywność pola, nie istnienie powierzchni. Może
     // pęknąć wcześniej niż szkielet distance; usunięcie wtedy face wygryzało
     // duże połacie poprawnej geometrii. Face umiera dopiero po utracie większości
     // swojej topologicznej ramy.
-    if (brokenEdges < 2u) { return; }
+    if (countOneBits(mask) < 2u) {
+        if (mask != face.brokenEdges) {
+            face.brokenEdges = mask;
+            mesh_faces[faceIdx] = pack_mesh_face(face);
+        }
+        return;
+    }
 
+    face.brokenEdges = mask;
     face.alive = 0u;
     mesh_faces[faceIdx] = pack_mesh_face(face);
     atomicStore(&mesh_topology.faceAlive[faceIdx], 0u);
@@ -67,6 +78,6 @@ fn markDeadFaces(@builtin(global_invocation_id) id: vec3<u32>) {
     let slot = atomicAdd(&faceDeaths.cursor, 1u);
     if (slot < FACE_DEATHS_EVENTS_LEN) {
         let d = ((pa.pos - pa.prevPos) + (pb.pos - pb.prevPos) + (pc.pos - pc.prevPos)) / 3.0;
-        faceDeaths.events[slot] = pack_face_death(FaceDeath(pa.pos.x, pa.pos.y, pb.pos.x, pb.pos.y, pc.pos.x, pc.pos.y, d.x, d.y, u32(pa.material), u32(pa.collisionGroupId)));
+        faceDeaths.events[slot] = pack_face_death(FaceDeath(pa.pos.x, pa.pos.y, pb.pos.x, pb.pos.y, pc.pos.x, pc.pos.y, d.x, d.y, u32(pa.material), u32(pa.collisionGroupId), face.restArea));
     }
 }

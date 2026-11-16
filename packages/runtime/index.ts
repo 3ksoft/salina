@@ -17,6 +17,8 @@ export {
   particleMassFromMaterial,
 } from "../sandbox/src/loader/xpbdMaterialPhysics";
 export { orientPolygon, triangulatePolygon } from "../engine/src/core/Polygon";
+// Obrazek → kontur bryły (maska z alfy/cyjanu, marching squares, uproszczenie) — px obrazka, y w dół.
+export { extractPolygonsFromImageData, type ImagePolygons } from "../sandbox/src/loader/imageMesh";
 
 // Fizyka: zapis i wczytanie stanu, raport obiektów, kontakty grup, uderzenia dla dźwięku, pole powietrza.
 export {

@@ -332,11 +332,14 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                 // wystrzeliłby ją z pasa kontaktu jednym ruchem. Świeże wejście w tym podkroku
                 // (przejście przez krawędź) cofamy jednak tutaj — resolver wyciągnąłby szybką
                 // cząstkę najbliższym brzegiem, przy cienkiej ściance po drugiej stronie.
-                // Para przeplecionych ruchomych brył (tangled) milknie w całości, także przejścia:
-                // gdy jedna przebija drugą na krzyż (cienkie deski), krawędzie przesuwają się po
-                // cząstkach drugiej bryły co podkrok, a cofanie w całości (relax 1, bez limitu
-                // depenetrationSpeed) walczyło z resolverem — obie rozpędzały się do tysięcy wu/s (5.63).
-                if ((crossing.y == 0.0 && insideGroup(xpbd_acc.inside[j], pA.collisionGroupId)) || pairTangled(pj.collisionGroupId, pA.collisionGroupId)) { continue; }
+                // Para przeplecionych ruchomych brył (tangled) cofa przejścia łagodnie (niżej): gdy jedna
+                // przebija drugą na krzyż (cienkie deski), krawędzie przesuwają się po cząstkach drugiej
+                // bryły co podkrok, a cofanie w całości (relax 1, bez limitu) walczyło z resolverem — obie
+                // rozpędzały się do tysięcy wu/s (5.63). Bez cofania i bez kontaktu (wyciszona w całości) para
+                // przepuszczała jednak ciężką bryłę przez drugą na wylot — „przepleciona” jest już przy jednym
+                // rogu wbitym w sąsiada (5.68). Kontakt cząstek na zewnątrz zostaje, ale tylko hamuje zbliżanie (niżej).
+                let tangledPair = pairTangled(pj.collisionGroupId, pA.collisionGroupId);
+                if (crossing.y == 0.0 && insideGroup(xpbd_acc.inside[j], pA.collisionGroupId)) { continue; }
 
                 if (dist < minDist || crossing.y != 0.0) {
                     // Fallback przy dist≈0: prostopadła do segmentu, nie stałe (0,1) (bez biasu w górę).
@@ -347,6 +350,8 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                         n = sign(crossing.x) * vec2<f32>(-ab.y, ab.x) * inverseSqrt(ab_len_sq);
                         penetration = abs(crossing.x);
                         relax = 1.0;
+                        // Przeplecione: jak zwykły kontakt (relax 0.4), najwyżej o zasięg kontaktu na iterację.
+                        if (tangledPair) { penetration = min(penetration, minDist); relax = 0.4; }
                     }
 
                     // Constraint punkt–segment: Q=(1-t)A+tB, C=|P-Q|-r. Gradienty ∇P=n, ∇A=-(1-t)n,
@@ -369,6 +374,9 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                             let hi = max(pj.objectId, pA.objectId);
                             emit_audio_impact(closest, pj.mass * impactSpeed * impactSpeed, pj.material, lo * 257u + hi);
                         }
+                        // Przeplecione: kontakt tylko powstrzymuje zbliżanie w tym podkroku (nie dociska do zera
+                        // i nie rozpycha) — rozsuwa parę resolvePenetrations, z limitem prędkości (5.10).
+                        if (tangledPair && crossing.y == 0.0) { penetration = min(penetration, max(-dot(relativeVel, n), 0.0)); }
                         let lambda = penetration / denom * relax; // relaksacja 0.4 (przejście — w całości)
                         // Raport kontaktów: P widzi powierzchnię krawędzi (normalna n do niego),
                         // krawędź — cząstkę P (normalna −n).

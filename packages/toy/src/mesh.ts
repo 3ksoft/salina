@@ -146,8 +146,8 @@ export function buildBoxMesh(opts: BoxMeshOpts): S.MeshObject {
         area(a, b, c);
         area(a, c, d);
       }
-      faces.push({ idxA: a, idxB: b, idxC: c, objectId: 0, alive: true });
-      faces.push({ idxA: a, idxB: c, idxC: d, objectId: 0, alive: true });
+      faces.push({ idxA: a, idxB: b, idxC: c, objectId: 0, alive: true, restArea: 0, brokenEdges: 0 });
+      faces.push({ idxA: a, idxB: c, idxC: d, objectId: 0, alive: true, restArea: 0, brokenEdges: 0 });
     }
   }
 

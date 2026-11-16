@@ -297,7 +297,7 @@ export function buildRagdoll(opts: {
         originalRest: rest,
         lambda: 0,
       });
-      faces.push({ idxA: base + a, idxB: base + b, idxC: base + c, objectId: 0, alive: true });
+      faces.push({ idxA: base + a, idxB: base + b, idxC: base + c, objectId: 0, alive: true, restArea: 0, brokenEdges: 0 });
     }
   }
 

@@ -22,6 +22,12 @@ export const RENDER_ATTACHMENT_USAGE = 0x10;
 /** GPUTextureUsage.TEXTURE_BINDING: pola gęstości czyta też gra (Renderer.fluidField, gasField, grainField), a pola
  * sypkich nie sampluje żaden program saliny — silnik sam by tego użycia nie dopisał. */
 export const TEXTURE_BINDING_USAGE = 0x04;
+/** GPUTextureUsage.COPY_DST: atlas obrazków obiektów wypełnia copyExternalImageToTexture (wymaga też RENDER_ATTACHMENT). */
+export const COPY_DST_USAGE = 0x02;
+
+/** Atlas obrazków na bryłach (Renderer.setObjectImageAtlas): rgba8, premultiplied alpha. Tabela prostokątów
+ * (object_images, objectId → u0 v0 u1 v1) i atlas są w grupie 1 tylko programu ścian. */
+export const OBJECT_ATLAS_FORMAT: GPUTextureFormat = "rgba8unorm";
 
 export interface RenderBufferSpec {
   readonly type: string;

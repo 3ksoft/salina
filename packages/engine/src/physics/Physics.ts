@@ -574,7 +574,23 @@ function counterClockwise<F extends { idxA: number; idxB: number; idxC: number }
   const c = pos(face.idxC);
   if (!a || !b || !c) return face;
   const cross = (b[0]! - a[0]!) * (c[1]! - a[1]!) - (b[1]! - a[1]!) * (c[0]! - a[0]!);
-  return cross < 0 ? { ...face, idxB: face.idxC, idxC: face.idxB } : face;
+  if (cross >= 0) return face;
+  const flipped = { ...face, idxB: face.idxC, idxC: face.idxB };
+  // MeshFace.brokenEdges (bity AB, BC, CA): po zamianie B↔C dawne AB to CA, a dawne CA to AB.
+  const mask = (face as { brokenEdges?: number }).brokenEdges;
+  if (mask) Object.assign(flipped, { brokenEdges: (mask & 2) | ((mask & 1) << 2) | ((mask & 4) >> 2) });
+  return flipped;
+}
+
+/** MeshFace.restArea z położeń, gdy loader go nie podał (0): pole, z którego Physics.fractureGrains sypie MPM. */
+function withRestArea(face: S.MeshFace, pos: (i: number) => readonly number[] | undefined): S.MeshFace {
+  if (face.restArea > 0) return face;
+  const a = pos(face.idxA);
+  const b = pos(face.idxB);
+  const c = pos(face.idxC);
+  if (!a || !b || !c) return face;
+  const restArea = Math.abs((b[0]! - a[0]!) * (c[1]! - a[1]!) - (b[1]! - a[1]!) * (c[0]! - a[0]!)) / 2;
+  return { ...face, restArea };
 }
 
 /** Strona bryły (solidSide) krawędzi brzegowych z trójkątów meshu: krawędź jednego żywego
@@ -703,6 +719,15 @@ export class Physics {
   private hasBreakableMeshConstraints = false;
   private faceComponentPhase = 0;
   private splitAllocatorReadbackPending = false;
+  /** Rozszczepienia wierzchołków: zaplanowane i znane CPU (odczyt licznika po nim wrócił). Różne — licznik cząstek
+   * CPU może być za mały (spawnMeshObject z force: false odmawia). */
+  private splitSeq = 0;
+  private splitSeqKnown = 0;
+
+  /** Licznik cząstek CPU zgadza się z GPU — spawn nie trafi w cząstki wydzielone przez rozszczepienie. */
+  public get xpbdSpawnSafe(): boolean {
+    return this.splitSeqKnown >= this.splitSeq;
+  }
 
   public mpmParticleCount = 0;
   private mpmWriteCursor = 0;
@@ -776,7 +801,7 @@ export class Physics {
   public combustionOverflow = 0;
   /**
    * Pękająca siatka sypie MPM tam, gdzie umarła jej ścianka (markDeadFaces → pierścień FaceDeaths):
-   * ziarna losowo w trójkącie z chwili śmierci, tyle, ile mieści jego pole (pole / degradeGrainSpacing²),
+   * ziarna losowo w trójkącie z chwili śmierci, tyle, ile mieściło jego pole przy spawnie (MeshFace.restArea / degradeGrainSpacing²),
    * z jego prędkością. Skan sierot usuwa wtedy osierocone wierzchołki bez MPM — ich masa już się
    * wysypała ze ścianek. Wcześniej sieroty (promień cząstki, bez kolizji z własną bryłą) wpadały
    * w bryłę i dopiero tam zamieniały się w ziarna. false — dawniej: sierota → MPM w jej miejscu.
@@ -1502,6 +1527,9 @@ export class Physics {
         this.runCompute(enc, "unionFaceComponents");
         this.runCompute(enc, "compressFaceComponents");
         if (this.faceComponentPhase === 15) {
+          // Pęknięcia z końca kroku (np. cięcie gry w onSubstep po ostatnim markDeadFaces) do pamięci ścianek
+          // (MeshFace.brokenEdges), zanim rozszczepienie odepnie więzy wspólnych krawędzi od jednej ze stron.
+          if (!this.disableFractureMachinery) this.runCompute(enc, "markDeadFaces");
           this.runCompute(enc, "initVertexSplit");
           this.runCompute(enc, "findPrimaryFaceComponents");
           this.runCompute(enc, "claimVertexSplits");
@@ -1510,6 +1538,7 @@ export class Physics {
           this.runCompute(enc, "applyVertexSplit");
           this.meshTopologyDirty = true;
           vertexSplitScheduled = true;
+          this.splitSeq++;
         }
         this.faceComponentPhase = (this.faceComponentPhase + 1) % 16;
       }
@@ -1809,12 +1838,27 @@ export class Physics {
     }
   }
 
-  /** Ziarna na trójkącie martwej ścianki: pole × fractureGrainFill / odstęp² (zaokrąglone losowo), w losowych
-   * punktach trójkąta, masa i promień jak przy rozpadzie (degradeGrainSpacing). */
+  /** Ziarna na trójkącie martwej ścianki: pole przy spawnie (restArea) × fractureGrainFill / odstęp² (zaokrąglone
+   * losowo), masa i promień jak przy rozpadzie (degradeGrainSpacing). Ścianka rozciągnięta przed śmiercią sypie
+   * więc tyle, ile miała, a nie tyle, ile urosła — w trójkącie zmniejszonym wokół środka do pola i rozmiaru
+   * z chwili spawnu (inaczej smuga ziaren przez całą rozciągniętą ściankę). Ściśnięta — w swoim obecnym trójkącie. */
   private faceGrains(e: S.FaceDeath): S.MpmParticle[] {
     const sp = this.degradeGrainSpacing > 0 ? this.degradeGrainSpacing : this.mpmCellSize / 3;
     const area = Math.abs((e.bx - e.ax) * (e.cy - e.ay) - (e.by - e.ay) * (e.cx - e.ax)) / 2;
-    const expected = (area * this.fractureGrainFill) / (sp * sp);
+    const rest = e.restArea > 0 ? e.restArea : area;
+    // Zmniejszenie: do pola przy spawnie i do boku jego rzędu (2.5·√pole — trójkąt prostokątny równoramienny ma
+    // przeciwprostokątną 2·√pole) — igła zgnieciona do małego pola, ale długa, też sypałaby smugą.
+    const maxEdge = Math.max(Math.hypot(e.bx - e.ax, e.by - e.ay), Math.hypot(e.cx - e.bx, e.cy - e.by), Math.hypot(e.ax - e.cx, e.ay - e.cy));
+    const shrink = Math.min(1, area > rest ? Math.sqrt(rest / area) : 1, maxEdge > 0 ? (2.5 * Math.sqrt(rest)) / maxEdge : 1);
+    const gx = (e.ax + e.bx + e.cx) / 3;
+    const gy = (e.ay + e.by + e.cy) / 3;
+    const ax = gx + (e.ax - gx) * shrink;
+    const ay = gy + (e.ay - gy) * shrink;
+    const bx = gx + (e.bx - gx) * shrink;
+    const by = gy + (e.by - gy) * shrink;
+    const cx = gx + (e.cx - gx) * shrink;
+    const cy = gy + (e.cy - gy) * shrink;
+    const expected = (rest * this.fractureGrainFill) / (sp * sp);
     const n = Math.floor(expected + Math.random());
     if (n === 0) return [];
     const material = this.xpbdMaterialToMpm(SOLID_TYPE_BY_ID[e.material] ?? "rock");
@@ -1831,7 +1875,7 @@ export class Physics {
       out.push({
         kind: "mpm_particle",
         material,
-        pos: [e.ax + (e.bx - e.ax) * u + (e.cx - e.ax) * v, e.ay + (e.by - e.ay) * u + (e.cy - e.ay) * v],
+        pos: [ax + (bx - ax) * u + (cx - ax) * v, ay + (by - ay) * u + (cy - ay) * v],
         vel: [e.dx / h, e.dy / h],
         C0: [0, 0],
         C1: [0, 0],
@@ -2808,8 +2852,17 @@ export class Physics {
     }
   }
 
-  public spawnMeshObject(mesh: S.MeshObject) {
-    if (!this.ready) return;
+  /**
+   * Bryła XPBD od bieżącego licznika cząstek CPU. false — nie powstała (limit buforów, objectId albo odmowa niżej).
+   *
+   * `force: false` — odmowa, gdy licznik CPU może być nieaktualny: GPU rozszczepiło wierzchołki (wydzieliło nowe
+   * cząstki), a odczyt licznika jeszcze nie wrócił (1–3 klatki raz na 16, xpbdSpawnSafe). Spawn w tym oknie pisałby
+   * po świeżo wydzielonych cząstkach — ścianki i więzy rozszczepionej bryły sięgałyby do nowej. Domyślnie (true)
+   * jak dawniej: spawn zawsze, z tym ryzykiem; gra, która spawnuje w trakcie gry, podaje false i ponawia.
+   */
+  public spawnMeshObject(mesh: S.MeshObject, opts: { force?: boolean } = {}): boolean {
+    if (!this.ready) return false;
+    if (opts.force === false && !this.xpbdSpawnSafe) return false;
 
     const particleOffset = this.particleCount;
     const activeParticles: S.Particle[] = [];
@@ -2822,7 +2875,7 @@ export class Physics {
       }
     }
 
-    if (activeParticles.length === 0) return;
+    if (activeParticles.length === 0) return false;
 
     const activeConstraints: S.Constraint[] = [];
     for (let i = 0; i < mesh.constraints.length; i++) {
@@ -2855,15 +2908,15 @@ export class Physics {
     // Wszystkie warunki odrzucenia sprawdzamy przed zmianą CPU, GPU i kolorów grafu.
     if (this.particleCount + activeParticles.length > S.ENGINE.MAX_PARTICLES) {
       console.warn("Cannot spawn MeshObject: particles limit exceeded.");
-      return;
+      return false;
     }
     if (this.constraintCount + activeConstraints.length > S.ENGINE.MAX_CONSTRAINTS) {
       console.warn("Cannot spawn MeshObject: constraints limit exceeded.");
-      return;
+      return false;
     }
     if (this.meshFaceCount + sourceFaces.length > S.ENGINE.MAX_CONSTRAINTS) {
       console.warn("Cannot spawn MeshObject: face limit exceeded.");
-      return;
+      return false;
     }
 
     // Respektujemy objectId nadany przez loader (wszystkie cząstki z tą samą niezerową
@@ -2873,12 +2926,12 @@ export class Physics {
     const useProvided = provided > 0 && activeParticles.every((p) => p.objectId === provided);
     if (useProvided && (!Number.isInteger(provided) || provided > 255)) {
       console.warn(`Cannot spawn MeshObject: objectId ${provided} is outside u8 range 1..255.`);
-      return;
+      return false;
     }
     const objectId = useProvided ? provided : this.allocateObjectId();
     if (objectId === null) {
       console.warn("Cannot spawn MeshObject: all non-zero u8 objectIds are in use.");
-      return;
+      return false;
     }
     if (useProvided) this.nextObjectId = objectId === 255 ? 1 : objectId + 1;
     // Id z puli może pamiętać poprzednią bryłę — nowa zaczyna z domyślnym stanem grupy. Id od loadera
@@ -2889,7 +2942,10 @@ export class Physics {
       p.collisionGroupId = objectId;
       if (belongsToMesh) p.flags |= S.ENGINE.PARTICLE_FLAG_MESH;
     }
-    if (belongsToMesh) packMeshUvs(activeParticles);
+    // UV od loadera (wszystkie cząstki z PARTICLE_FLAG_UV — np. położenie w obrazku, Renderer.setObjectImages)
+    // zostają; inaczej UV tekstury materiału z położeń.
+    const loaderUvs = activeParticles.every((p) => (p.flags & S.ENGINE.PARTICLE_FLAG_UV) !== 0);
+    if (belongsToMesh && !loaderUvs) packMeshUvs(activeParticles);
 
     this.notifyXpbdWrite();
     const pStaging = new ArrayBuffer(activeParticles.length * S.SIZEOF_Particle);
@@ -2911,7 +2967,8 @@ export class Physics {
     }
     this.particleCount += activeParticles.length;
 
-    const activeFaces = sourceFaces.map((source) => counterClockwise(source, (i) => mesh.particles[i]?.pos)).map((face) => ({
+    const localPos = (i: number) => mesh.particles[i]?.pos;
+    const activeFaces = sourceFaces.map((source) => withRestArea(counterClockwise(source, localPos), localPos)).map((face) => ({
       ...face,
       idxA: face.idxA + particleOffset,
       idxB: face.idxB + particleOffset,
@@ -2979,6 +3036,7 @@ export class Physics {
     this.simulation.xpbd_particles = this.particleCount;
     this.simulationDirty = true;
     this.syncXpbdAllocatorCounts();
+    return true;
   }
 
   public addConstraints(constraints: S.Constraint[]) {
@@ -3847,19 +3905,27 @@ export class Physics {
     return result;
   }
 
+  /** Odczyt licznika po rozszczepieniu. Rozszczepienie zaplanowane w trakcie odczytu (nie widzi go) — kolejny
+   * odczyt zaraz po nim; dawniej przepadało i CPU dowiadywało się o jego cząstkach dopiero przy skanie sierot. */
   private syncGpuAllocatedParticleCount() {
     if (this.splitAllocatorReadbackPending) return;
     this.splitAllocatorReadbackPending = true;
     const layoutEpoch = this.xpbdLayoutEpoch;
+    const seq = this.splitSeq;
     void this.readXpbdAllocatorBack()
       .then((alloc) => {
+        // Inna epoka (reset, kompaktowanie, import): układ przepisany z CPU, liczniki CPU już prawdziwe.
         this.applyAllocatorReadback(alloc, layoutEpoch);
+        this.splitSeqKnown = Math.max(this.splitSeqKnown, seq);
       })
       .catch((error) => {
         console.error("[PHYS] allocator readback after vertex split failed:", error);
+        // Bez urządzenia nie ma na co czekać — nie blokujemy spawnów na zawsze.
+        this.splitSeqKnown = Math.max(this.splitSeqKnown, seq);
       })
       .finally(() => {
         this.splitAllocatorReadbackPending = false;
+        if (this.splitSeqKnown < this.splitSeq) this.syncGpuAllocatedParticleCount();
       });
   }
 
@@ -3871,8 +3937,8 @@ export class Physics {
    * po zajętych slotach (zduplikowane cząstki, nadpisane więzy, rozjazd constraints.length
    * z constraintCount). Odczyt sprzed resetu/kompaktowania odrzucamy w całości.
    *
-   * Nadal otwarte (osobna sprawa): spawn z CPU w oknie między vertex splitem a powrotem tego
-   * odczytu pisze od licznika sprzed splitu, więc może trafić w cząstki świeżo wydzielone na GPU.
+   * Spawn z CPU w oknie między vertex splitem a powrotem tego odczytu pisze od licznika sprzed splitu,
+   * więc może trafić w cząstki świeżo wydzielone na GPU — spawnMeshObject(…, { force: false }) w tym oknie odmawia.
    */
   private applyAllocatorReadback(alloc: S.XpbdAllocator, layoutEpoch: number): boolean {
     if (layoutEpoch !== this.xpbdLayoutEpoch) return false;
@@ -4036,8 +4102,8 @@ export class Physics {
     const faces = snap.faces.map((r) => {
       const f = restoreRecord<S.MeshFace>(S.MeshFace, r, FACE_FALLBACK);
       if (!f || ![f.idxA, f.idxB, f.idxC].every(inRange)) return S.MeshFace.assert({ ...FACE_FALLBACK, alive: false }) as S.MeshFace;
-      // Zapisy sprzed ujednolicenia nawinięcia — wg położeń z chwili zapisu.
-      return counterClockwise(f, (i) => particles[i]?.pos);
+      // Zapisy sprzed ujednolicenia nawinięcia i sprzed restArea — wg położeń z chwili zapisu.
+      return withRestArea(counterClockwise(f, (i) => particles[i]?.pos), (i) => particles[i]?.pos);
     });
     if (n > S.ENGINE.MAX_PARTICLES || constraints.length > S.ENGINE.MAX_CONSTRAINTS || faces.length > S.ENGINE.MAX_CONSTRAINTS) {
       throw new Error("importXpbd: snapshot larger than engine buffers");
@@ -4110,6 +4176,7 @@ export class Physics {
     this.meshTopologyDirty = true;
     this.faceComponentPhase = 0;
     this.splitAllocatorReadbackPending = false;
+    this.splitSeqKnown = this.splitSeq;
     this.hasBreakableMeshConstraints = !!snap.breakable;
     this.nextObjectId = snap.nextObjectId ?? 1;
     const maxR = particles.reduce((m, q) => (q.mass > 0 ? Math.max(m, q.radius) : m), 0);
@@ -4171,6 +4238,7 @@ export class Physics {
     this.hasBreakableMeshConstraints = false;
     this.faceComponentPhase = 0;
     this.splitAllocatorReadbackPending = false;
+    this.splitSeqKnown = this.splitSeq;
     this.physicsPaused = false;
     this.orphanScanEpoch++;
     this.meshTriangleCount = 0;

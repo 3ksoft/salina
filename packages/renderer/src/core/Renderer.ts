@@ -112,6 +112,9 @@ export class Renderer {
   private programs!: Record<RenderProgramName, AnyRenderHandle>;
   private fields!: Record<FieldTextureName, TextureResource>;
   private fieldViews!: Record<FieldTextureName, GPUTextureView>;
+  /** Atlas obrazków na bryłach i prostokąty w nim (setObjectImageAtlas, setObjectImages). */
+  private objectAtlas!: TextureResource;
+  private objectImagesBuffer!: GPUBuffer;
 
   /** Cel renderu zamiast kanwy (setOffscreen) i jego widok. */
   private offscreen: GPUTexture | null = null;
@@ -176,6 +179,8 @@ export class Renderer {
     ) as Record<FieldTextureName, TextureResource>;
     this.renderParamsBuffer = this.engine.resource("renderParams").gpu;
     this.objectColorsBuffer = this.engine.resource("object_colors").gpu;
+    this.objectAtlas = this.engine.textureResource("object_atlas");
+    this.objectImagesBuffer = this.engine.resource("object_images").gpu;
 
     this.ensureShapeCapacity(1);
     this.ensureFluidTarget();
@@ -245,6 +250,43 @@ export class Renderer {
       arr.set(rgba, id * 4);
     }
     this.device.queue.writeBuffer(this.objectColorsBuffer, 0, arr);
+  }
+
+  /**
+   * Atlas obrazków na bryłach: jeden obraz z bitmapami wszystkich obiektów (np. kafelki 256×256). Ładowany jako
+   * premultiplied alpha — filtrowanie liniowe nie wciąga na brzeg koloru przezroczystych pikseli. Prostokąty
+   * obiektów w nim podaje setObjectImages.
+   */
+  setObjectImageAtlas(source: ImageBitmap | HTMLImageElement | HTMLCanvasElement | OffscreenCanvas) {
+    const width = Math.max(1, source.width);
+    const height = Math.max(1, source.height);
+    const gpu = this.objectAtlas.gpu;
+    if (gpu.width !== width || gpu.height !== height) {
+      this.objectAtlas.resize({ width, height });
+      // Bind groupa ścian trzymała widok starej tekstury.
+      this.engine.rebindResources();
+    }
+    this.device.queue.copyExternalImageToTexture(
+      { source },
+      { texture: this.objectAtlas.gpu, premultipliedAlpha: true },
+      { width, height },
+    );
+  }
+
+  /**
+   * Obrazki obiektów XPBD: objectId → prostokąt w atlasie [u0, v0, u1, v1] (0..1, v w dół jak w obrazku).
+   * Obiekt z prostokątem rysuje bitmapę zamiast tekstury materiału, pomnożoną przez swój kolor (setObjectColors —
+   * biały: bez zmian); poza nieprzezroczystymi pikselami zostaje kolor obiektu. UV cząstek takiej bryły podaje
+   * loader (Particle.flags z PARTICLE_FLAG_UV: 0..255 na cały prostokąt) — spawnMeshObject ich wtedy nie nadpisuje.
+   * Nadpisuje całą tablicę 256 wpisów.
+   */
+  setObjectImages(images: Map<number, readonly [number, number, number, number]>) {
+    const arr = new Float32Array(256 * 4);
+    for (const [id, rect] of images) {
+      if (id < 0 || id >= 256) continue;
+      arr.set(rect, id * 4);
+    }
+    this.device.queue.writeBuffer(this.objectImagesBuffer, 0, arr);
   }
 
   /** Replaces the transient, renderer-owned editor scene. Pass [] to clear it.

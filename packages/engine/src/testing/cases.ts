@@ -3598,7 +3598,7 @@ export const ALL_TESTS: UnitTest[] = [
         ...[0, 1, 2].map((i) => mkDistance(i, (i + 1) % 3, Math.hypot(ring[(i + 1) % 3]![0] - ring[i]![0], ring[(i + 1) % 3]![1] - ring[i]![1]), { isBoundary: true })),
         ...[0, 1, 2].map((i) => mkDistance(3, i, Math.hypot(ring[i]![0] - hubPos[0], ring[i]![1] - hubPos[1]))),
       ],
-      [{ idxA: 0, idxB: 1, idxC: 2, objectId: 0, alive: true }],
+      [{ idxA: 0, idxB: 1, idxC: 2, objectId: 0, alive: true, restArea: 0, brokenEdges: 0 }],
     );
     let lost = false;
     p.onXpbdCompacted = (particles) => {
@@ -3676,6 +3676,190 @@ export const ALL_TESTS: UnitTest[] = [
     assert(early.every((q) => q.pos[0] > -0.05 && q.pos[0] < 0.55 && q.pos[1] > -0.05 && q.pos[1] < 0.55), `ziarno poza martwymi ściankami: x ${Math.min(...early.map((q) => q.pos[0])).toFixed(2)}..${Math.max(...early.map((q) => q.pos[0])).toFixed(2)}, y ${Math.min(...early.map((q) => q.pos[1])).toFixed(2)}..${Math.max(...early.map((q) => q.pos[1])).toFixed(2)}, v ${Math.max(...early.map((q) => Math.hypot(q.vel[0], q.vel[1]))).toFixed(2)}`);
     assert(removed, "sierota (środkowy węzeł) nie została usunięta");
     assert(late.length === early.length, `sierota dosypała MPM: ${early.length} → ${late.length}`);
+  }),
+
+  test("5.64 fractureGrains: rozciągnięta ścianka sypie MPM z pola przy spawnie (restArea), nie z rozciągniętego", async (p, device) => {
+    // Jak 5.56, ale środkowy węzeł przed zerwaniem więzów odjeżdża z (0.25, 0.25) na (0.25, 3) — 6 ścianek wokół niego
+    // ma teraz łącznie kilkanaście razy większe pole. Z pola w chwili śmierci sypało ~300 ziaren smugą do y ≈ 3;
+    // z restArea (6 × 0.03125) ma być dalej ~26, w trójkątach zmniejszonych wokół środka do pola przy spawnie.
+    setParams(p, { damping: 1, substeps: 4, worldBounds: [-30, -30, 30, 30] });
+    const g = mkGridMesh([0, 0], 3, 3, 0.25, { radius: 0.025, mass: 0.05, material: "salt" });
+    const center = g.particles.findIndex((q) => Math.hypot(q.pos[0] - 0.25, q.pos[1] - 0.25) < 1e-6);
+    for (const c of g.constraints) (c as S.DistanceConstraint).breakThreshold = 0.5;
+    const start = p.particleCount;
+    const cStart = p.constraintCount;
+    spawnMesh(p, g.particles, g.constraints, g.faces);
+    const faces = await p.readMeshFacesBack();
+    assert(faces.every((f) => Math.abs(f.restArea - 0.03125) < 1e-5), `restArea ze spawnu: ${faces.map((f) => f.restArea.toFixed(5)).join(" ")}`);
+
+    // Rozciągnięcie: węzeł w nowym miejscu, bez prędkości.
+    p.notifyXpbdWrite();
+    const moved = p.particles[start + center]!;
+    moved.pos = [0.25, 3];
+    moved.prevPos = [0.25, 3];
+    const raw = new ArrayBuffer(S.SIZEOF_Particle);
+    S.serializeParticle(moved, new DataView(raw), 0);
+    device.queue.writeBuffer(p.buffers.particlesBuffer, (start + center) * S.SIZEOF_Particle, raw);
+    breakConstraints(p, device, g.constraints.flatMap((c, k) => ((c as S.DistanceConstraint).idxA === center || (c as S.DistanceConstraint).idxB === center ? [cStart + k] : [])));
+    stepN(p, 4);
+    await p.readParticlesBack();
+    stepN(p, 4);
+    const grains = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+    const ys = grains.map((q) => q.pos[1]);
+    assert(grains.length >= 14 && grains.length <= 40, `ziaren z 6 rozciągniętych ścianek (oczekiwane ~26 z restArea): ${grains.length}`);
+    // Każde ziarno blisko środka którejś z rozciągniętych ścianek: zmniejszony trójkąt ma bok ≤ 2.5·√restArea, więc
+    // wierzchołki ≤ ⅔ tego od środka (≈ 0.29). Bez zmniejszania ziarna szły smugą aż do węzła na y = 3.
+    const pos = (i: number) => (i === center ? [0.25, 3] : g.particles[i]!.pos);
+    const centroids = g.faces
+      .filter((f) => f.idxA === center || f.idxB === center || f.idxC === center)
+      .map((f) => [f.idxA, f.idxB, f.idxC].map(pos).reduce((s, q) => [s[0]! + q[0]! / 3, s[1]! + q[1]! / 3], [0, 0]));
+    const far = grains.map((q) => Math.min(...centroids.map((c) => Math.hypot(q.pos[0] - c[0]!, q.pos[1] - c[1]!))));
+    assert(Math.max(...far) < 0.35, `smuga ziaren po rozciągniętej ściance: y ${Math.min(...ys).toFixed(2)}..${Math.max(...ys).toFixed(2)}, najdalej ${Math.max(...far).toFixed(2)} od środka ścianki`);
+  }),
+
+  test("5.65 spawn z force: false tuż po rozszczepieniu wierzchołków czeka na licznik GPU, nie nadpisuje wydzielonych cząstek", async (p, device) => {
+    // Dwa kwadraty 0.25 obok siebie; pęka ich wspólna pionowa krawędź, więc kawałki łączą już tylko dwa wierzchołki —
+    // rozszczepienie (co 16 klatek) wydziela dla jednego kawałka ich kopie na GPU (licznik alokatora rośnie o 2).
+    // Spawn w tej samej chwili, zanim CPU odczyta licznik, pisał od starego — na te kopie: ścianki kawałka sięgały
+    // wtedy do nowej bryły 3 wu dalej. Z force: false odmawia, a po odczycie licznika spawnuje za kopiami.
+    setParams(p, { damping: 1, substeps: 4, worldBounds: [-30, -30, 30, 30] });
+    const a = mkGridMesh([0, 0], 2, 1, 0.25, { radius: 0.025, mass: 0.05, material: "salt" });
+    for (const c of a.constraints) (c as S.DistanceConstraint).breakThreshold = 0.5;
+    const cStart = p.constraintCount;
+    spawnMesh(p, a.particles, a.constraints, a.faces);
+    // Węzły (0.25, 0) i (0.25, 0.25): indeksy 1 i 2 w mkGridMesh.
+    breakConstraints(p, device, a.constraints.flatMap((c, k) => {
+      const d = c as S.DistanceConstraint;
+      return Math.min(d.idxA, d.idxB) === 1 && Math.max(d.idxA, d.idxB) === 2 ? [cStart + k] : [];
+    }));
+    // Bez await — obietnica odczytu licznika nie ma kiedy wrócić, jak w grze, która spawnuje w kroku.
+    stepN(p, 17);
+    const b = mkGridMesh([3, 0], 1, 1, 0.25, { radius: 0.025, mass: 0.05, material: "salt" });
+    const mesh = { particles: b.particles, constraints: b.constraints, faces: b.faces } as S.MeshObject;
+    assert(!p.xpbdSpawnSafe, "po rozszczepieniu licznik CPU powinien czekać na odczyt");
+    assert(!p.spawnMeshObject(mesh, { force: false }), "spawn z force: false w oknie po rozszczepieniu powinien odmówić");
+    // Odczyt licznika wraca w trakcie await (pętla zdarzeń).
+    for (let k = 0; k < 4 && !p.xpbdSpawnSafe; k++) await p.readParticlesBack(1);
+    assert(p.xpbdSpawnSafe && p.particleCount === 8, `po odczycie licznik CPU zna kopie: ${p.particleCount} (oczekiwane 8)`);
+    assert(p.spawnMeshObject(mesh, { force: false }), "spawn po odczycie licznika");
+    stepN(p, 2);
+    const rb = await p.readParticlesBack(S.ENGINE.MAX_PARTICLES);
+    const faces = (await p.readMeshFacesBack()).filter((f) => f.alive);
+    const used = rb.filter((q) => q.mass > 0).length;
+    assert(used >= 6 + 2 + 4, `rozszczepienie nie wydzieliło kopii albo spawn je nadpisał: ${used} żywych cząstek (oczekiwane 12)`);
+    const spans = faces.map((f) => {
+      const [pa, pb, pc] = [rb[f.idxA]!.pos, rb[f.idxB]!.pos, rb[f.idxC]!.pos];
+      return Math.max(Math.hypot(pb[0] - pa[0], pb[1] - pa[1]), Math.hypot(pc[0] - pb[0], pc[1] - pb[1]), Math.hypot(pa[0] - pc[0], pa[1] - pc[1]));
+    });
+    assert(spans.every((s) => s < 0.5), `ścianka łączy dwie bryły: boki do ${Math.max(...spans).toFixed(2)} wu`);
+  }),
+
+  test("5.68 ciężka bryła spada na drugą (prosto i rogiem): zatrzymuje się na niej, nie przechodzi na wylot", async (p) => {
+    // Dwa metalowe klocki 4×4 wu jak przedmioty w rozwałce bosho (buildSolidMesh, krok 0.22, Jacobi + Czebyszew).
+    // Para jest „przepleciona” (tangled) już przy jednym rogu wbitym w sąsiada; wyciszona w całości (5.63) przepuszczała
+    // górny klocek przez dolny aż do podłogi (zanurzenie 4.0) — nawet przy 3 wu/s.
+    const { buildSolidMesh } = await import("../../../sandbox/src/loader/solidMesh");
+    const out: string[] = [];
+    let deepest = 0;
+    for (const speed of [3, 15]) {
+      for (const tilt of [0, 0.5]) {
+        p.reset();
+        setParams(p, { damping: 1, substeps: 4, collisionIterations: 3, worldBounds: [-20, -20, 20, 20] });
+        Object.assign(p.simulation.params, { jacobi: 1, constraintIterations: 16, chebyshevRho: 0.95, chebyshevDelay: 1, depenetrationSpeed: 2.5 });
+        p.markSimulationDirty();
+        setForce(p, 0, { force: [0, -15], size: [100, 100, 0, 0], affectXpbd: true });
+        p.setColliders([collider([0, -0.5], 10, 0.5)]);
+        const box = (cx: number, cy: number, a: number) => {
+          const c = Math.cos(a), s = Math.sin(a);
+          return [[-2, -2], [2, -2], [2, 2], [-2, 2]].map(([x, y]) => ({ x: cx + x! * c - y! * s, y: cy + x! * s + y! * c }));
+        };
+        const bottom = buildSolidMesh(box(0, 2, 0), { material: "metal", radius: 0.06, polyDensity: 0.22, objectId: 0, isStatic: false, breakThreshold: 0 })!;
+        p.spawnMeshObject(bottom as S.MeshObject);
+        const nb = p.particleCount;
+        const top = buildSolidMesh(box(0.8, 7.5, tilt), { material: "metal", radius: 0.06, polyDensity: 0.22, objectId: 0, isStatic: false, breakThreshold: 0 })!;
+        for (const q of top.particles) q.prevPos = [q.pos[0], q.pos[1] + speed * 0.004];
+        p.spawnMeshObject(top as S.MeshObject);
+        let worst = 0;
+        for (let k = 0; k < 24; k++) {
+          stepN(p, 10);
+          const rb = await p.readParticlesBack();
+          // Najgłębiej w dolnym klocku: cząstka górnego poniżej górnej krawędzi dolnego (y < max dolnego) i w jego obrysie x.
+          const b = rb.slice(0, nb);
+          const bTop = Math.max(...b.map((q) => q.pos[1]));
+          const bx0 = Math.min(...b.map((q) => q.pos[0]));
+          const bx1 = Math.max(...b.map((q) => q.pos[0]));
+          for (const q of rb.slice(nb)) if (q.pos[0] > bx0 + 0.1 && q.pos[0] < bx1 - 0.1) worst = Math.max(worst, bTop - q.pos[1]);
+        }
+        out.push(`v=${speed} obrót=${tilt}: ${worst.toFixed(2)}`);
+        deepest = Math.max(deepest, worst);
+      }
+    }
+    // Uderzenie rogiem z 15 wu/s wchodzi ~1.1 wu, prosto i wolno ~0.2–0.5.
+    assert(deepest < 1.6, `górny klocek wchodzi w dolny (najgłębsza cząstka pod jego wierzchem, wu): ${out.join(", ")}`);
+  }),
+
+  test("5.67 reset w trakcie pękania: nowa bryła po resecie stoi (nic z poprzedniego świata — prędkość, MPM, kontakty)", async (p, device) => {
+    // Poprzedni świat: rozpędzona siatka z grawitacją na podłodze, łamliwa — pęka, sypie ziarna, rozszczepia się, a
+    // odczyty (ścianki, licznik, sieroty, pęknięcia) są w locie w chwili resetu. Po resecie bez sił: bryła w spoczynku
+    // musi zostać w spoczynku, a MPM ma nie być.
+    setParams(p, { damping: 1, substeps: 4, worldBounds: [-30, -30, 30, 30] });
+    setForce(p, 0, { force: [0, -15], size: [100, 100, 0, 0], affectXpbd: true });
+    p.setColliders([collider([0, -1], 6, 0.5)]);
+    for (let run = 0; run < 3; run++) {
+      const g = mkGridMesh([-1, 2], 8, 4, 0.25, { radius: 0.05, mass: 0.05, material: "salt", vel: [0.02, -0.12] });
+      for (const c of g.constraints) (c as S.DistanceConstraint).breakThreshold = 0.02;
+      spawnMesh(p, g.particles, g.constraints, g.faces);
+      // Bez await w środku — odczyty zostają w locie; krótkie await co jakiś czas, żeby część wróciła.
+      for (let k = 0; k < 6; k++) {
+        stepN(p, 7 + run);
+        if (k % 2 === 1) await p.readParticlesBack(1);
+      }
+    }
+    const before = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0).length;
+    stepN(p, 3);
+    p.reset();
+    setParams(p, { damping: 1, substeps: 4, worldBounds: [-30, -30, 30, 30] });
+    const b = mkGridMesh([3, 3], 4, 2, 0.25, { radius: 0.05, mass: 0.05, material: "salt" });
+    for (const c of b.constraints) (c as S.DistanceConstraint).breakThreshold = 0.02;
+    spawnMesh(p, b.particles, b.constraints, b.faces);
+    for (let k = 0; k < 6; k++) {
+      stepN(p, 5);
+      await p.readParticlesBack(1);
+    }
+    const rb = (await p.readParticlesBack()).slice(0, b.particles.length);
+    const moved = rb.map((q, i) => Math.hypot(q.pos[0] - b.particles[i]!.pos[0], q.pos[1] - b.particles[i]!.pos[1]));
+    const speed = rb.map((q) => Math.hypot(q.pos[0] - q.prevPos[0], q.pos[1] - q.prevPos[1]) / (0.016 / 4));
+    const mpm = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0).length;
+    assert(before > 0, `poprzedni świat miał nie pękać? MPM ${before}`);
+    assert(p.particleCount === b.particles.length, `cząstek po resecie: ${p.particleCount} (oczekiwane ${b.particles.length})`);
+    assert(mpm === 0, `MPM z poprzedniego świata po resecie: ${mpm}`);
+    assert(Math.max(...speed) < 1e-3 && Math.max(...moved) < 1e-4, `bryła po resecie się rusza: v do ${Math.max(...speed).toExponential(2)}, przesunięcie do ${Math.max(...moved).toExponential(2)}`);
+  }),
+
+  test("5.66 ścianka umiera po dwóch pękniętych krawędziach także wtedy, gdy więz jednej został po rozszczepieniu przy sąsiedzie", async (p, device) => {
+    // Kwadraty L (0..0.25) i P (0.25..0.5); trójkąty przy wspólnej krawędzi x = 0.25: L0 (0,0)(0.25,0)(0.25,0.25)
+    // i P1 (0.25,0)(0.5,0.25)(0.25,0.25). Pęka wspólna krawędź → kawałki łączą tylko dwa wierzchołki → rozszczepienie.
+    // Po nim wierzchołki (0.25,0) w L i (0.25,0.25) w P wiszą na jednym więzie — peelDanglingMeshConstraints zrywa
+    // dół L0 i górę P1. Oba mają już dwie pęknięte krawędzie i muszą umrzeć; żyją L1 i P0. Więz wspólnej krawędzi
+    // zostaje jednak przy jednym z nich, drugi ma ją na nowych indeksach bez więzu — liczył ją jako całą i żył dalej.
+    setParams(p, { damping: 1, substeps: 4, worldBounds: [-30, -30, 30, 30] });
+    const a = mkGridMesh([0, 0], 2, 1, 0.25, { radius: 0.025, mass: 0.05, material: "salt" });
+    for (const c of a.constraints) (c as S.DistanceConstraint).breakThreshold = 0.5;
+    const cStart = p.constraintCount;
+    spawnMesh(p, a.particles, a.constraints, a.faces);
+    breakConstraints(p, device, a.constraints.flatMap((c, k) => {
+      const d = c as S.DistanceConstraint;
+      return Math.min(d.idxA, d.idxB) === 1 && Math.max(d.idxA, d.idxB) === 2 ? [cStart + k] : [];
+    }));
+    stepN(p, 17);
+    for (let k = 0; k < 4 && !p.xpbdSpawnSafe; k++) await p.readParticlesBack(1);
+    assert(p.particleCount === 8, `rozszczepienie powinno wydzielić 2 kopie: ${p.particleCount} cząstek`);
+    stepN(p, 8);
+    const rb = await p.readParticlesBack();
+    const alive = (await p.readMeshFacesBack()).filter((f) => f.alive);
+    const centers = alive.map((f) => [f.idxA, f.idxB, f.idxC].map((i) => rb[i]?.pos ?? [NaN, NaN])
+      .reduce((s, q) => [s[0]! + q[0]! / 3, s[1]! + q[1]! / 3], [0, 0]).map((v) => v.toFixed(2)).join(","));
+    assert(alive.length === 2, `żywe ścianki: ${alive.length} (oczekiwane 2 — L1 i P0), środki: ${centers.join(" | ")}`);
   }),
 
   test("5.57 rozcięta statyczna siatka: kawałki w osobnych grupach (zderzają się), mniejszy puszcza, objectId wspólny; nowa bryła nie bierze ich numeru", async (p, device) => {
@@ -4832,8 +5016,8 @@ export const ALL_TESTS: UnitTest[] = [
     // Trzy cząstki na prostej (ucho triangulacji wzdłuż prostego brzegu) + czwarta nad nimi.
     const pts = [mkParticle([0, 0]), mkParticle([1, 0]), mkParticle([2, 0]), mkParticle([1, 1])];
     const faces: S.MeshFace[] = [
-      { idxA: 0, idxB: 1, idxC: 2, objectId: 0, alive: true },
-      { idxA: 0, idxB: 2, idxC: 3, objectId: 0, alive: true },
+      { idxA: 0, idxB: 1, idxC: 2, objectId: 0, alive: true, restArea: 0, brokenEdges: 0 },
+      { idxA: 0, idxB: 2, idxC: 3, objectId: 0, alive: true, restArea: 0, brokenEdges: 0 },
     ];
     spawnMesh(p, pts, [mkDistance(0, 1, 1), mkDistance(1, 2, 1), mkDistance(2, 3, Math.SQRT2), mkDistance(3, 0, Math.SQRT2)], faces);
     const move = async (k: number, pos: [number, number]) => {

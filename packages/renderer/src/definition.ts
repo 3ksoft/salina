@@ -10,6 +10,8 @@ import { referencedTypes } from "../../engine/src/definition";
 import { $ } from "../../schema/src/schema";
 import {
   CANVAS_FORMAT,
+  COPY_DST_USAGE,
+  OBJECT_ATLAS_FORMAT,
   SHAPE_INSTANCE_BYTES,
   FIELD_TEXTURES,
   RENDER_ATTACHMENT_USAGE,
@@ -41,7 +43,7 @@ const SPLAT_TARGET: GPUColorTargetState = {
 
 const HALF_RES_TARGET: GPUColorTargetState = { format: SPLAT_FORMAT };
 
-export function defineRenderer(include: string, fieldInclude: string) {
+export function defineRenderer(include: string, fieldInclude: string, imageInclude: string) {
   // Te same ustawienia analizatora co codegen — rozjazd znaczyłby, że renderer czyta
   // struktury pod innymi offsetami, niż zapisał je solver.
   const engine = Sandblaster.create($, {
@@ -55,6 +57,8 @@ export function defineRenderer(include: string, fieldInclude: string) {
   // Programy pełnoekranowe dostają dodatkowo funkcje pola gęstości — jako jedyne mają
   // teksturę do samplowania.
   const fieldCommon = { ...common, includes: [include, fieldInclude] };
+  // Ściany dostają obrazki obiektów (atlas i tabela prostokątów w grupie 1) — tylko one je czytają.
+  const imageCommon = { ...common, includes: [include, imageInclude] };
 
   const buffers = {} as Record<RenderBufferName, AnyBufferResource>;
   for (const [name, spec] of Object.entries(RENDER_BUFFERS) as [
@@ -95,6 +99,29 @@ export function defineRenderer(include: string, fieldInclude: string) {
     });
   }
   const sampler = engine.sampler({ label: "fieldSampler", magFilter: "linear", minFilter: "linear" });
+
+  // Obrazki na bryłach: atlas (1×1 do pierwszego setObjectImageAtlas) i prostokąt w nim dla każdego objectId
+  // (zera — obiekt bez obrazka).
+  const objectAtlas = engine.texture({
+    label: "object_atlas",
+    size: [1, 1],
+    format: OBJECT_ATLAS_FORMAT,
+    usage: TEXTURE_BINDING_USAGE | COPY_DST_USAGE | RENDER_ATTACHMENT_USAGE,
+  });
+  const objectImages = engine.buffer(engine.type("vec4f" as never), { label: "object_images", count: 256 });
+  const imageResources = {
+    object_atlas: {
+      resource: objectAtlas,
+      group: 1,
+      texture: { sampleType: "float" as const, viewDimension: "2d" as const },
+    },
+    object_atlas_samp: {
+      resource: engine.sampler({ label: "objectAtlasSampler", magFilter: "linear", minFilter: "linear" }),
+      group: 1,
+      sampler: { type: "filtering" as const },
+    },
+    object_images: { resource: objectImages, group: 1, buffer: { type: "read-only-storage" as const } },
+  };
 
   /** Źródło samplowane przez program pełnoekranowy; każdy ma dokładnie jedno. */
   const sampled = (name: FieldTextureName) => ({
@@ -211,6 +238,11 @@ export function defineRenderer(include: string, fieldInclude: string) {
         texInfo: "f6_u32",
       },
       vertexOnly,
+      {
+        resources: imageResources,
+        common: imageCommon,
+        fragmentCode: "out.color = fs_mesh_triangle_image(v);",
+      },
     ),
     outline: scenePass(
       "outline",

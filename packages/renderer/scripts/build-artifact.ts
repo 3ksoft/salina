@@ -19,7 +19,7 @@ const include = [
   await readFile(resolve(root, "src/shaders/render.solid.wgsl"), "utf8"),
 ].join("\n");
 const fieldInclude = await readFile(resolve(root, "src/shaders/render.field.wgsl"), "utf8");
-const { engine } = defineRenderer(include, fieldInclude);
+const { engine } = defineRenderer(include, fieldInclude, await readFile(resolve(root, "src/shaders/render.image.wgsl"), "utf8"));
 const artifact = engine.serialize(engine.link());
 
 await writeFile(

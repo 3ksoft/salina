@@ -288,8 +288,8 @@ export function mkGridMesh(
       const b = at(i + 1, j);
       const c = at(i + 1, j + 1);
       const d = at(i, j + 1);
-      faces.push({ idxA: a, idxB: b, idxC: c, objectId: 0, alive: true });
-      faces.push({ idxA: a, idxB: c, idxC: d, objectId: 0, alive: true });
+      faces.push({ idxA: a, idxB: b, idxC: c, objectId: 0, alive: true, restArea: 0, brokenEdges: 0 });
+      faces.push({ idxA: a, idxB: c, idxC: d, objectId: 0, alive: true, restArea: 0, brokenEdges: 0 });
       addEdge(a, b);
       addEdge(b, c);
       addEdge(c, d);

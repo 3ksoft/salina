@@ -708,36 +708,40 @@ fn pack_force(unpacked: Force) -> array<u32, 20> {
 	return pack_force_to_words(unpacked);
 }
 
-fn unpack_words_to_mesh_face(raw: array<u32, 5>) -> MeshFace {
+fn unpack_words_to_mesh_face(raw: array<u32, 7>) -> MeshFace {
 	var out: MeshFace;
 	out.idxA = bitcast<u32>(raw[0u]);
 	out.idxB = bitcast<u32>(raw[1u]);
 	out.idxC = bitcast<u32>(raw[2u]);
 	out.objectId = bitcast<u32>(raw[3u]);
 	out.alive = bitcast<u32>(raw[4u]);
+	out.restArea = bitcast<f32>(raw[5u]);
+	out.brokenEdges = bitcast<u32>(raw[6u]);
 	return out;
 }
 
-fn unpack_mesh_face(raw: array<u32, 5>) -> MeshFace {
+fn unpack_mesh_face(raw: array<u32, 7>) -> MeshFace {
 	return unpack_words_to_mesh_face(raw);
 }
 
-fn pack_mesh_face_to_words(unpacked: MeshFace) -> array<u32, 5> {
-	var out: array<u32, 5>;
-	for (var w = 0u; w < 5u; w++) { out[w] = 0u; }
+fn pack_mesh_face_to_words(unpacked: MeshFace) -> array<u32, 7> {
+	var out: array<u32, 7>;
+	for (var w = 0u; w < 7u; w++) { out[w] = 0u; }
 	out[0u] = bitcast<u32>(unpacked.idxA);
 	out[1u] = bitcast<u32>(unpacked.idxB);
 	out[2u] = bitcast<u32>(unpacked.idxC);
 	out[3u] = bitcast<u32>(unpacked.objectId);
 	out[4u] = bitcast<u32>(unpacked.alive);
+	out[5u] = bitcast<u32>(unpacked.restArea);
+	out[6u] = bitcast<u32>(unpacked.brokenEdges);
 	return out;
 }
 
-fn pack_mesh_face(unpacked: MeshFace) -> array<u32, 5> {
+fn pack_mesh_face(unpacked: MeshFace) -> array<u32, 7> {
 	return pack_mesh_face_to_words(unpacked);
 }
 
-fn unpack_words_to_mesh_object(raw: array<u32, 16384>) -> MeshObject {
+fn unpack_words_to_mesh_object(raw: array<u32, 17408>) -> MeshObject {
 	var out: MeshObject;
 	for (var i_0 = 0u; i_0 < 256u; i_0++) {
 		{
@@ -751,21 +755,21 @@ fn unpack_words_to_mesh_object(raw: array<u32, 16384>) -> MeshObject {
 	}
 	for (var i_0 = 0u; i_0 < 512u; i_0++) {
 		{
-		var tmp: array<u32, 5>;
-		for (var j_1 = 0u; j_1 < 5u; j_1++) { tmp[j_1] = raw[13824u + (i_0 * 5u) + j_1]; }
+		var tmp: array<u32, 7>;
+		for (var j_1 = 0u; j_1 < 7u; j_1++) { tmp[j_1] = raw[13824u + (i_0 * 7u) + j_1]; }
 		out.faces[i_0] = unpack_words_to_mesh_face(tmp);
 	}
 	}
 	return out;
 }
 
-fn unpack_mesh_object(raw: array<u32, 16384>) -> MeshObject {
+fn unpack_mesh_object(raw: array<u32, 17408>) -> MeshObject {
 	return unpack_words_to_mesh_object(raw);
 }
 
-fn pack_mesh_object_to_words(unpacked: MeshObject) -> array<u32, 16384> {
-	var out: array<u32, 16384>;
-	for (var w = 0u; w < 16384u; w++) { out[w] = 0u; }
+fn pack_mesh_object_to_words(unpacked: MeshObject) -> array<u32, 17408> {
+	var out: array<u32, 17408>;
+	for (var w = 0u; w < 17408u; w++) { out[w] = 0u; }
 	for (var i_0 = 0u; i_0 < 256u; i_0++) {
 			{
 		let tmp = pack_particle_to_words(unpacked.particles[i_0]);
@@ -778,13 +782,13 @@ fn pack_mesh_object_to_words(unpacked: MeshObject) -> array<u32, 16384> {
 	for (var i_0 = 0u; i_0 < 512u; i_0++) {
 			{
 		let tmp = pack_mesh_face_to_words(unpacked.faces[i_0]);
-		for (var j_1 = 0u; j_1 < 5u; j_1++) { out[13824u + (i_0 * 5u) + j_1] = tmp[j_1]; }
+		for (var j_1 = 0u; j_1 < 7u; j_1++) { out[13824u + (i_0 * 7u) + j_1] = tmp[j_1]; }
 	}
 		}
 	return out;
 }
 
-fn pack_mesh_object(unpacked: MeshObject) -> array<u32, 16384> {
+fn pack_mesh_object(unpacked: MeshObject) -> array<u32, 17408> {
 	return pack_mesh_object_to_words(unpacked);
 }
 
@@ -1870,33 +1874,33 @@ fn pack_telemetry_result(unpacked: TelemetryResult) -> array<u32, 7> {
 	return pack_telemetry_result_to_words(unpacked);
 }
 
-fn unpack_words_to_spawn_mesh_object(raw: array<u32, 16386>) -> SpawnMeshObject {
+fn unpack_words_to_spawn_mesh_object(raw: array<u32, 17410>) -> SpawnMeshObject {
 	var out: SpawnMeshObject;
 	{
-		var tmp: array<u32, 16384>;
-		for (var j_0 = 0u; j_0 < 16384u; j_0++) { tmp[j_0] = raw[0u + j_0]; }
+		var tmp: array<u32, 17408>;
+		for (var j_0 = 0u; j_0 < 17408u; j_0++) { tmp[j_0] = raw[0u + j_0]; }
 		out.item = unpack_words_to_mesh_object(tmp);
 	}
-	out.kind = SpawnMeshObjectKind(extractBits(raw[16384u], 0u, 8u));
+	out.kind = SpawnMeshObjectKind(extractBits(raw[17408u], 0u, 8u));
 	return out;
 }
 
-fn unpack_spawn_mesh_object(raw: array<u32, 16386>) -> SpawnMeshObject {
+fn unpack_spawn_mesh_object(raw: array<u32, 17410>) -> SpawnMeshObject {
 	return unpack_words_to_spawn_mesh_object(raw);
 }
 
-fn pack_spawn_mesh_object_to_words(unpacked: SpawnMeshObject) -> array<u32, 16386> {
-	var out: array<u32, 16386>;
-	for (var w = 0u; w < 16386u; w++) { out[w] = 0u; }
+fn pack_spawn_mesh_object_to_words(unpacked: SpawnMeshObject) -> array<u32, 17410> {
+	var out: array<u32, 17410>;
+	for (var w = 0u; w < 17410u; w++) { out[w] = 0u; }
 	{
 		let tmp = pack_mesh_object_to_words(unpacked.item);
-		for (var j_0 = 0u; j_0 < 16384u; j_0++) { out[0u + j_0] = tmp[j_0]; }
+		for (var j_0 = 0u; j_0 < 17408u; j_0++) { out[0u + j_0] = tmp[j_0]; }
 	}
-	out[16384u] = insertBits(out[16384u], u32(unpacked.kind), 0u, 8u);
+	out[17408u] = insertBits(out[17408u], u32(unpacked.kind), 0u, 8u);
 	return out;
 }
 
-fn pack_spawn_mesh_object(unpacked: SpawnMeshObject) -> array<u32, 16386> {
+fn pack_spawn_mesh_object(unpacked: SpawnMeshObject) -> array<u32, 17410> {
 	return pack_spawn_mesh_object_to_words(unpacked);
 }
 
@@ -1934,42 +1938,42 @@ fn pack_spawn_mpm(unpacked: SpawnMpm) -> array<u32, 10242> {
 	return pack_spawn_mpm_to_words(unpacked);
 }
 
-fn get_spawn_request_tag(val: array<u32, 16388>) -> u32 {
+fn get_spawn_request_tag(val: array<u32, 17412>) -> u32 {
 	return extractBits(val[0u], 0u, 8u);
 }
 
-fn unpack_spawn_request_as_none(val: array<u32, 16388>) -> none {
+fn unpack_spawn_request_as_none(val: array<u32, 17412>) -> none {
 	return unpack_words_to_none(val[0u + 2u]);
 }
 
-fn pack_spawn_request_from_none(unpacked: none) -> array<u32, 16388> {
-	var out: array<u32, 16388>;
-	for (var w = 0u; w < 16388u; w++) { out[w] = 0u; }
+fn pack_spawn_request_from_none(unpacked: none) -> array<u32, 17412> {
+	var out: array<u32, 17412>;
+	for (var w = 0u; w < 17412u; w++) { out[w] = 0u; }
 	out[0u + 2u] = pack_none_to_words(unpacked);
 	out[0u] = insertBits(out[0u], 0u, 0u, 8u);
 	return out;
 }
 
-fn unpack_spawn_request_as_spawn_mesh_object(val: array<u32, 16388>) -> SpawnMeshObject {
-	var tmp: array<u32, 16386>;
-	for (var w = 0u; w < 16386u; w++) {
+fn unpack_spawn_request_as_spawn_mesh_object(val: array<u32, 17412>) -> SpawnMeshObject {
+	var tmp: array<u32, 17410>;
+	for (var w = 0u; w < 17410u; w++) {
 		tmp[w] = val[w + 2u];
 	}
 	return unpack_words_to_spawn_mesh_object(tmp);
 }
 
-fn pack_spawn_request_from_spawn_mesh_object(unpacked: SpawnMeshObject) -> array<u32, 16388> {
-	var out: array<u32, 16388>;
-	for (var w = 0u; w < 16388u; w++) { out[w] = 0u; }
+fn pack_spawn_request_from_spawn_mesh_object(unpacked: SpawnMeshObject) -> array<u32, 17412> {
+	var out: array<u32, 17412>;
+	for (var w = 0u; w < 17412u; w++) { out[w] = 0u; }
 	let tmp = pack_spawn_mesh_object_to_words(unpacked);
-	for (var w = 0u; w < 16386u; w++) {
+	for (var w = 0u; w < 17410u; w++) {
 		out[w + 2u] = tmp[w];
 	}
 	out[0u] = insertBits(out[0u], 1u, 0u, 8u);
 	return out;
 }
 
-fn unpack_spawn_request_as_spawn_mpm(val: array<u32, 16388>) -> SpawnMpm {
+fn unpack_spawn_request_as_spawn_mpm(val: array<u32, 17412>) -> SpawnMpm {
 	var tmp: array<u32, 10242>;
 	for (var w = 0u; w < 10242u; w++) {
 		tmp[w] = val[w + 2u];
@@ -1977,9 +1981,9 @@ fn unpack_spawn_request_as_spawn_mpm(val: array<u32, 16388>) -> SpawnMpm {
 	return unpack_words_to_spawn_mpm(tmp);
 }
 
-fn pack_spawn_request_from_spawn_mpm(unpacked: SpawnMpm) -> array<u32, 16388> {
-	var out: array<u32, 16388>;
-	for (var w = 0u; w < 16388u; w++) { out[w] = 0u; }
+fn pack_spawn_request_from_spawn_mpm(unpacked: SpawnMpm) -> array<u32, 17412> {
+	var out: array<u32, 17412>;
+	for (var w = 0u; w < 17412u; w++) { out[w] = 0u; }
 	let tmp = pack_spawn_mpm_to_words(unpacked);
 	for (var w = 0u; w < 10242u; w++) {
 		out[w + 2u] = tmp[w];
@@ -2174,7 +2178,7 @@ fn pack_render_params(unpacked: RenderParams) -> array<u32, 24> {
 	return pack_render_params_to_words(unpacked);
 }
 
-fn unpack_words_to_face_death(raw: array<u32, 10>) -> FaceDeath {
+fn unpack_words_to_face_death(raw: array<u32, 11>) -> FaceDeath {
 	var out: FaceDeath;
 	out.ax = bitcast<f32>(raw[0u]);
 	out.ay = bitcast<f32>(raw[1u]);
@@ -2186,16 +2190,17 @@ fn unpack_words_to_face_death(raw: array<u32, 10>) -> FaceDeath {
 	out.dy = bitcast<f32>(raw[7u]);
 	out.material = bitcast<u32>(raw[8u]);
 	out.group = bitcast<u32>(raw[9u]);
+	out.restArea = bitcast<f32>(raw[10u]);
 	return out;
 }
 
-fn unpack_face_death(raw: array<u32, 10>) -> FaceDeath {
+fn unpack_face_death(raw: array<u32, 11>) -> FaceDeath {
 	return unpack_words_to_face_death(raw);
 }
 
-fn pack_face_death_to_words(unpacked: FaceDeath) -> array<u32, 10> {
-	var out: array<u32, 10>;
-	for (var w = 0u; w < 10u; w++) { out[w] = 0u; }
+fn pack_face_death_to_words(unpacked: FaceDeath) -> array<u32, 11> {
+	var out: array<u32, 11>;
+	for (var w = 0u; w < 11u; w++) { out[w] = 0u; }
 	out[0u] = bitcast<u32>(unpacked.ax);
 	out[1u] = bitcast<u32>(unpacked.ay);
 	out[2u] = bitcast<u32>(unpacked.bx);
@@ -2206,10 +2211,11 @@ fn pack_face_death_to_words(unpacked: FaceDeath) -> array<u32, 10> {
 	out[7u] = bitcast<u32>(unpacked.dy);
 	out[8u] = bitcast<u32>(unpacked.material);
 	out[9u] = bitcast<u32>(unpacked.group);
+	out[10u] = bitcast<u32>(unpacked.restArea);
 	return out;
 }
 
-fn pack_face_death(unpacked: FaceDeath) -> array<u32, 10> {
+fn pack_face_death(unpacked: FaceDeath) -> array<u32, 11> {
 	return pack_face_death_to_words(unpacked);
 }
 

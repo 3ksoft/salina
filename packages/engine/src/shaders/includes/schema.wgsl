@@ -457,6 +457,8 @@ struct MeshFace {
 	idxC: u32,
 	objectId: u32,
 	alive: u32,
+	restArea: f32,
+	brokenEdges: u32,
 };
 
 
@@ -571,7 +573,7 @@ const XPBD_WORKSPACE_PARTICLESSNAP_LEN: u32 = 32768u;
 const XPBD_WORKSPACE_STRUCTURALDEGREESNAPSHOT_LEN: u32 = 32768u;
 
 struct MeshData {
-	faces: array<array<u32, 5>, 65536>,
+	faces: array<array<u32, 7>, 65536>,
 	topology: MeshTopology,
 };
 
@@ -971,7 +973,7 @@ struct SpawnMpm {
 
 const SPAWN_MPM_ITEMS_LEN: u32 = 512u;
 
-alias SpawnRequest = array<u32, 16388>;
+alias SpawnRequest = array<u32, 17412>;
 
 alias Query = array<u32, 176>;
 
@@ -1078,12 +1080,13 @@ struct FaceDeath {
 	dy: f32,
 	material: u32,
 	group: u32,
+	restArea: f32,
 };
 
 
 struct FaceDeaths {
 	cursor: atomic<u32>,
-	events: array<array<u32, 10>, 1024>,
+	events: array<array<u32, 11>, 1024>,
 };
 
 const FACE_DEATHS_EVENTS_LEN: u32 = 1024u;

@@ -280,6 +280,14 @@ export const $ = scope({
     idxC: "u32",
     objectId: "u32",
     alive: "boolean = true",
+    // Pole trójkąta przy spawnie (wu², bez znaku). Physics.fractureGrains sypie z niego MPM zamiast z pola
+    // w chwili śmierci — rozciągnięta ścianka dawała tyle razy więcej masy, ile razy urosła. 0 = spawn liczy je
+    // z położeń wierzchołków.
+    restArea: "f32 = 0",
+    // Krawędzie, które pękły (bity 0–2: AB, BC, CA) — markDeadFaces dopisuje każde zauważone pęknięcie i zabija
+    // ściankę przy dwóch. Pamięć zostaje przy ściance: po rozszczepieniu wierzchołków więz pękniętej krawędzi
+    // wspólnej z sąsiadem zostaje przy jednym z nich, a drugi ma ją na nowych indeksach bez więzu (wyglądała na całą).
+    brokenEdges: "u32 = 0",
   },
 
   MeshTopologyEdge: {
@@ -1009,7 +1017,7 @@ export const $ = scope({
 
   // Ścianka siatki umarła (markDeadFaces): trójkąt w chwili śmierci (wierzchołki a, b, c), przesunięcie
   // jego środka w tym podkroku (d — prędkość × h) i materiał (SolidType). Physics sypie na nim MPM
-  // (Physics.fractureGrains) — ilość z pola, bo to ta powierzchnia przestała być bryłą.
+  // (Physics.fractureGrains) — ilość z pola przy spawnie (restArea), bo tyle bryły ubyło.
   // group — grupa kolizji: tylko w takich grupach Physics szuka potem kawałków (fragmentGroups).
   FaceDeath: {
     ax: "f32",
@@ -1022,6 +1030,8 @@ export const $ = scope({
     dy: "f32",
     material: "u32",
     group: "u32",
+    // MeshFace.restArea — tyle pola sypie się ziarnami (0 — pole trójkąta a, b, c).
+    restArea: "f32",
   },
   // Pierścień jak ConstraintBreaks; nadmiar przepada (kursor liczy dalej — Physics zlicza utracone).
   FaceDeaths: {

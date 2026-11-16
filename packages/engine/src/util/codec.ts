@@ -180,7 +180,7 @@ export const SIZEOF_Force = 80;
 export const FORCE_SIZE_LEN = 4;
 export const FORCE_POS_LEN = 2;
 export const FORCE_FORCE_LEN = 2;
-export const SIZEOF_MeshFace = 20;
+export const SIZEOF_MeshFace = 28;
 export const SIZEOF_MeshTopologyEdge = 16;
 export const SIZEOF_MeshTopology = 5242888;
 export const MESH_TOPOLOGY_EDGES_LEN = 131072;
@@ -224,9 +224,9 @@ export const XPBD_ACCUMULATORS_INSIDE_LEN = 32768;
 export const SIZEOF_XpbdWorkspace = 3623536;
 export const XPBD_WORKSPACE_PARTICLESSNAP_LEN = 32768;
 export const XPBD_WORKSPACE_STRUCTURALDEGREESNAPSHOT_LEN = 32768;
-export const SIZEOF_MeshData = 6553608;
+export const SIZEOF_MeshData = 7077896;
 export const MESH_DATA_FACES_LEN = 65536;
-export const SIZEOF_MeshObject = 65536;
+export const SIZEOF_MeshObject = 69632;
 export const MESH_OBJECT_PARTICLES_LEN = 256;
 export const MESH_OBJECT_CONSTRAINTS_LEN = 512;
 export const MESH_OBJECT_FACES_LEN = 512;
@@ -289,10 +289,10 @@ export const XPBD_RESULT_XPBD_LEN = 8;
 export const SIZEOF_MpmResult = 696;
 export const MPM_RESULT_MPM_LEN = 8;
 export const SIZEOF_TelemetryResult = 28;
-export const SIZEOF_SpawnMeshObject = 65544;
+export const SIZEOF_SpawnMeshObject = 69640;
 export const SIZEOF_SpawnMpm = 40968;
 export const SPAWN_MPM_ITEMS_LEN = 512;
-export const SIZEOF_SpawnRequest = 65552;
+export const SIZEOF_SpawnRequest = 69648;
 export const SIZEOF_Query = 704;
 export const SIZEOF_MpmBurn = 16;
 export const SIZEOF_MpmBurns = 4100;
@@ -322,8 +322,8 @@ export const SIZEOF_AudioSignals = 776;
 export const AUDIO_SIGNALS_IMPACTS_LEN = 32;
 export const SIZEOF_ConstraintBreaks = 1028;
 export const CONSTRAINT_BREAKS_IDS_LEN = 256;
-export const SIZEOF_FaceDeath = 40;
-export const SIZEOF_FaceDeaths = 40964;
+export const SIZEOF_FaceDeath = 44;
+export const SIZEOF_FaceDeaths = 45060;
 export const FACE_DEATHS_EVENTS_LEN = 1024;
 export const SIZEOF_ObjectReport = 88;
 export const OBJECT_REPORT_CENTER_LEN = 2;
@@ -2267,6 +2267,8 @@ export function deserializeMeshFace(view: DataView, offset: number, outObj?: any
 			idxC: view.getUint32(offset + 8, true),
 			objectId: view.getUint32(offset + 12, true),
 			alive: (view.getUint8(offset + 16) !== 0),
+			restArea: view.getFloat32(offset + 20, true),
+			brokenEdges: view.getUint32(offset + 24, true),
 		} as any;
 	}
 	outObj.idxA = view.getUint32(offset, true);
@@ -2274,6 +2276,8 @@ export function deserializeMeshFace(view: DataView, offset: number, outObj?: any
 	outObj.idxC = view.getUint32(offset + 8, true);
 	outObj.objectId = view.getUint32(offset + 12, true);
 	outObj.alive = (view.getUint8(offset + 16) !== 0);
+	outObj.restArea = view.getFloat32(offset + 20, true);
+	outObj.brokenEdges = view.getUint32(offset + 24, true);
 	return outObj;
 }
 
@@ -2283,6 +2287,8 @@ export function serializeMeshFace(val: MeshFace, view: DataView, offset: number)
 	view.setUint32(offset + 8, val.idxC, true);
 	view.setUint32(offset + 12, val.objectId, true);
 	view.setUint8(offset + 16, (val.alive ? 1 : 0));
+	view.setFloat32(offset + 20, val.restArea, true);
+	view.setUint32(offset + 24, val.brokenEdges, true);
 }
 
 export function patchMeshFace(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -2306,6 +2312,12 @@ export function patchMeshFace(path: (string | number)[], pathIdx: number, val: a
 			break;
 		case "alive":
 			view.setUint8(offset + 16, (val ? 1 : 0));
+			break;
+		case "restArea":
+			view.setFloat32(offset + 20, val, true);
+			break;
+		case "brokenEdges":
+			view.setUint32(offset + 24, val, true);
 			break;
 		default: break;
 	}
@@ -3036,26 +3048,26 @@ export function patchXpbdWorkspace(path: (string | number)[], pathIdx: number, v
 export function deserializeMeshData(view: DataView, offset: number, outObj?: any): MeshData {
 	if (!outObj) {
 		const _arr_faces = new Array(65536);
-		for (let i = 0, _off_faces = offset; i < 65536; i++, _off_faces += 20) {
-			_arr_faces[i] = ({ idxA: view.getUint32(_off_faces, true), idxB: view.getUint32(_off_faces + 4, true), idxC: view.getUint32(_off_faces + 8, true), objectId: view.getUint32(_off_faces + 12, true), alive: (view.getUint8(_off_faces + 16) !== 0) });
+		for (let i = 0, _off_faces = offset; i < 65536; i++, _off_faces += 28) {
+			_arr_faces[i] = ({ idxA: view.getUint32(_off_faces, true), idxB: view.getUint32(_off_faces + 4, true), idxC: view.getUint32(_off_faces + 8, true), objectId: view.getUint32(_off_faces + 12, true), alive: (view.getUint8(_off_faces + 16) !== 0), restArea: view.getFloat32(_off_faces + 20, true), brokenEdges: view.getUint32(_off_faces + 24, true) });
 		}
 		return {
 			faces: _arr_faces,
-			topology: deserializeMeshTopology(view, offset + 1310720),
+			topology: deserializeMeshTopology(view, offset + 1835008),
 		} as any;
 	}
 	const _arr_faces = new Array(65536);
-	for (let i = 0, _off_faces = offset; i < 65536; i++, _off_faces += 20) {
-		_arr_faces[i] = ({ idxA: view.getUint32(_off_faces, true), idxB: view.getUint32(_off_faces + 4, true), idxC: view.getUint32(_off_faces + 8, true), objectId: view.getUint32(_off_faces + 12, true), alive: (view.getUint8(_off_faces + 16) !== 0) });
+	for (let i = 0, _off_faces = offset; i < 65536; i++, _off_faces += 28) {
+		_arr_faces[i] = ({ idxA: view.getUint32(_off_faces, true), idxB: view.getUint32(_off_faces + 4, true), idxC: view.getUint32(_off_faces + 8, true), objectId: view.getUint32(_off_faces + 12, true), alive: (view.getUint8(_off_faces + 16) !== 0), restArea: view.getFloat32(_off_faces + 20, true), brokenEdges: view.getUint32(_off_faces + 24, true) });
 	}
 	outObj.faces = _arr_faces;
-	outObj.topology = deserializeMeshTopology(view, offset + 1310720);
+	outObj.topology = deserializeMeshTopology(view, offset + 1835008);
 	return outObj;
 }
 
 export function serializeMeshData(val: MeshData, view: DataView, offset: number): void {
-	{ for (let i = 0, __o = offset; i < 65536; i++, __o += 20) { const __e = val.faces[i]!; { view.setUint32(__o, __e.idxA, true); view.setUint32(__o + 4, __e.idxB, true); view.setUint32(__o + 8, __e.idxC, true); view.setUint32(__o + 12, __e.objectId, true); view.setUint8(__o + 16, (__e.alive ? 1 : 0)); } } }
-	serializeMeshTopology(val.topology, view, offset + 1310720);
+	{ for (let i = 0, __o = offset; i < 65536; i++, __o += 28) { const __e = val.faces[i]!; { view.setUint32(__o, __e.idxA, true); view.setUint32(__o + 4, __e.idxB, true); view.setUint32(__o + 8, __e.idxC, true); view.setUint32(__o + 12, __e.objectId, true); view.setUint8(__o + 16, (__e.alive ? 1 : 0)); view.setFloat32(__o + 20, __e.restArea, true); view.setUint32(__o + 24, __e.brokenEdges, true); } } }
+	serializeMeshTopology(val.topology, view, offset + 1835008);
 }
 
 export function patchMeshData(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -3066,10 +3078,10 @@ export function patchMeshData(path: (string | number)[], pathIdx: number, val: a
 	const key = path[pathIdx];
 	switch(key) {
 		case "faces":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset; i < 65536; i++, __o += 20) { const __e = val[i]!; { view.setUint32(__o, __e.idxA, true); view.setUint32(__o + 4, __e.idxB, true); view.setUint32(__o + 8, __e.idxC, true); view.setUint32(__o + 12, __e.objectId, true); view.setUint8(__o + 16, (__e.alive ? 1 : 0)); } } } return; } { const idx = path[pathIdx + 1] as number; patchMeshFace(path, pathIdx + 2, val, view, offset + 0 + (idx * 20)); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset; i < 65536; i++, __o += 28) { const __e = val[i]!; { view.setUint32(__o, __e.idxA, true); view.setUint32(__o + 4, __e.idxB, true); view.setUint32(__o + 8, __e.idxC, true); view.setUint32(__o + 12, __e.objectId, true); view.setUint8(__o + 16, (__e.alive ? 1 : 0)); view.setFloat32(__o + 20, __e.restArea, true); view.setUint32(__o + 24, __e.brokenEdges, true); } } } return; } { const idx = path[pathIdx + 1] as number; patchMeshFace(path, pathIdx + 2, val, view, offset + 0 + (idx * 28)); }
 			break;
 		case "topology":
-			patchMeshTopology(path, pathIdx + 1, val, view, offset + 1310720);
+			patchMeshTopology(path, pathIdx + 1, val, view, offset + 1835008);
 			break;
 		default: break;
 	}
@@ -3086,8 +3098,8 @@ export function deserializeMeshObject(view: DataView, offset: number, outObj?: a
 			_arr_constraints[i] = deserializeConstraint(view, _off_constraints);
 		}
 		const _arr_faces = new Array(512);
-		for (let i = 0, _off_faces = offset + 55296; i < 512; i++, _off_faces += 20) {
-			_arr_faces[i] = ({ idxA: view.getUint32(_off_faces, true), idxB: view.getUint32(_off_faces + 4, true), idxC: view.getUint32(_off_faces + 8, true), objectId: view.getUint32(_off_faces + 12, true), alive: (view.getUint8(_off_faces + 16) !== 0) });
+		for (let i = 0, _off_faces = offset + 55296; i < 512; i++, _off_faces += 28) {
+			_arr_faces[i] = ({ idxA: view.getUint32(_off_faces, true), idxB: view.getUint32(_off_faces + 4, true), idxC: view.getUint32(_off_faces + 8, true), objectId: view.getUint32(_off_faces + 12, true), alive: (view.getUint8(_off_faces + 16) !== 0), restArea: view.getFloat32(_off_faces + 20, true), brokenEdges: view.getUint32(_off_faces + 24, true) });
 		}
 		return {
 			particles: _arr_particles,
@@ -3104,8 +3116,8 @@ export function deserializeMeshObject(view: DataView, offset: number, outObj?: a
 		_arr_constraints[i] = deserializeConstraint(view, _off_constraints);
 	}
 	const _arr_faces = new Array(512);
-	for (let i = 0, _off_faces = offset + 55296; i < 512; i++, _off_faces += 20) {
-		_arr_faces[i] = ({ idxA: view.getUint32(_off_faces, true), idxB: view.getUint32(_off_faces + 4, true), idxC: view.getUint32(_off_faces + 8, true), objectId: view.getUint32(_off_faces + 12, true), alive: (view.getUint8(_off_faces + 16) !== 0) });
+	for (let i = 0, _off_faces = offset + 55296; i < 512; i++, _off_faces += 28) {
+		_arr_faces[i] = ({ idxA: view.getUint32(_off_faces, true), idxB: view.getUint32(_off_faces + 4, true), idxC: view.getUint32(_off_faces + 8, true), objectId: view.getUint32(_off_faces + 12, true), alive: (view.getUint8(_off_faces + 16) !== 0), restArea: view.getFloat32(_off_faces + 20, true), brokenEdges: view.getUint32(_off_faces + 24, true) });
 	}
 	outObj.particles = _arr_particles;
 	outObj.constraints = _arr_constraints;
@@ -3116,7 +3128,7 @@ export function deserializeMeshObject(view: DataView, offset: number, outObj?: a
 export function serializeMeshObject(val: MeshObject, view: DataView, offset: number): void {
 	{ for (let i = 0, __o = offset; i < 256; i++, __o += 56) { const __e = val.particles[i]!; { { view.setFloat32(__o, __e.pos[0]!, true); view.setFloat32(__o + 4, __e.pos[1]!, true); } { view.setFloat32(__o + 8, __e.prevPos[0]!, true); view.setFloat32(__o + 12, __e.prevPos[1]!, true); } { view.setFloat32(__o + 16, __e.topoIndex[0]!, true); view.setFloat32(__o + 20, __e.topoIndex[1]!, true); } view.setFloat32(__o + 24, __e.mass, true); view.setFloat32(__o + 28, __e.friction, true); view.setFloat32(__o + 32, __e.radius, true); view.setUint8(__o + 36, (__e.isStatic ? 1 : 0)); view.setUint32(__o + 40, __e.flags, true); view.setFloat32(__o + 44, __e.temp, true); view.setUint8(__o + 48, 0); serializeSolidType(__e.material, view, __o + 49); view.setUint8(__o + 50, __e.objectId); view.setUint8(__o + 51, __e.collisionGroupId); view.setUint8(__o + 52, __e.wetness); view.setUint8(__o + 53, __e.salinity); view.setUint8(__o + 54, __e.damage); } } }
 	{ for (let i = 0, __o = offset + 14336; i < 512; i++, __o += 80) { const __e = val.constraints[i]!; serializeConstraint(__e, view, __o); } }
-	{ for (let i = 0, __o = offset + 55296; i < 512; i++, __o += 20) { const __e = val.faces[i]!; { view.setUint32(__o, __e.idxA, true); view.setUint32(__o + 4, __e.idxB, true); view.setUint32(__o + 8, __e.idxC, true); view.setUint32(__o + 12, __e.objectId, true); view.setUint8(__o + 16, (__e.alive ? 1 : 0)); } } }
+	{ for (let i = 0, __o = offset + 55296; i < 512; i++, __o += 28) { const __e = val.faces[i]!; { view.setUint32(__o, __e.idxA, true); view.setUint32(__o + 4, __e.idxB, true); view.setUint32(__o + 8, __e.idxC, true); view.setUint32(__o + 12, __e.objectId, true); view.setUint8(__o + 16, (__e.alive ? 1 : 0)); view.setFloat32(__o + 20, __e.restArea, true); view.setUint32(__o + 24, __e.brokenEdges, true); } } }
 }
 
 export function patchMeshObject(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -3133,7 +3145,7 @@ export function patchMeshObject(path: (string | number)[], pathIdx: number, val:
 			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 14336; i < 512; i++, __o += 80) { const __e = val[i]!; serializeConstraint(__e, view, __o); } } return; } { const idx = path[pathIdx + 1] as number; patchConstraint(path, pathIdx + 2, val, view, offset + 14336 + (idx * 80)); }
 			break;
 		case "faces":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 55296; i < 512; i++, __o += 20) { const __e = val[i]!; { view.setUint32(__o, __e.idxA, true); view.setUint32(__o + 4, __e.idxB, true); view.setUint32(__o + 8, __e.idxC, true); view.setUint32(__o + 12, __e.objectId, true); view.setUint8(__o + 16, (__e.alive ? 1 : 0)); } } } return; } { const idx = path[pathIdx + 1] as number; patchMeshFace(path, pathIdx + 2, val, view, offset + 55296 + (idx * 20)); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 55296; i < 512; i++, __o += 28) { const __e = val[i]!; { view.setUint32(__o, __e.idxA, true); view.setUint32(__o + 4, __e.idxB, true); view.setUint32(__o + 8, __e.idxC, true); view.setUint32(__o + 12, __e.objectId, true); view.setUint8(__o + 16, (__e.alive ? 1 : 0)); view.setFloat32(__o + 20, __e.restArea, true); view.setUint32(__o + 24, __e.brokenEdges, true); } } } return; } { const idx = path[pathIdx + 1] as number; patchMeshFace(path, pathIdx + 2, val, view, offset + 55296 + (idx * 28)); }
 			break;
 		default: break;
 	}
@@ -5297,7 +5309,7 @@ export function deserializeSpawnMeshObject(view: DataView, offset: number, outOb
 
 export function serializeSpawnMeshObject(val: SpawnMeshObject, view: DataView, offset: number): void {
 	serializeMeshObject(val.item, view, offset);
-	view.setUint8(offset + 65536, 0);
+	view.setUint8(offset + 69632, 0);
 }
 
 export function patchSpawnMeshObject(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -5311,7 +5323,7 @@ export function patchSpawnMeshObject(path: (string | number)[], pathIdx: number,
 			patchMeshObject(path, pathIdx + 1, val, view, offset + 0);
 			break;
 		case "kind":
-			view.setUint8(offset + 65536, 0);
+			view.setUint8(offset + 69632, 0);
 			break;
 		default: break;
 	}
@@ -5370,7 +5382,7 @@ export function deserializeSpawnRequest(view: DataView, offset: number): SpawnRe
 }
 
 export function serializeSpawnRequest(val: SpawnRequest, view: DataView, offset: number): void {
-	for(let i=0; i<65552; i++) view.setUint8(offset + i, 0);
+	for(let i=0; i<69648; i++) view.setUint8(offset + i, 0);
 	switch(val.kind) {
 		case "none": {
 			view.setUint8(offset + 0, 0);
@@ -6030,6 +6042,7 @@ export function deserializeFaceDeath(view: DataView, offset: number, outObj?: an
 			dy: view.getFloat32(offset + 28, true),
 			material: view.getUint32(offset + 32, true),
 			group: view.getUint32(offset + 36, true),
+			restArea: view.getFloat32(offset + 40, true),
 		} as any;
 	}
 	outObj.ax = view.getFloat32(offset, true);
@@ -6042,6 +6055,7 @@ export function deserializeFaceDeath(view: DataView, offset: number, outObj?: an
 	outObj.dy = view.getFloat32(offset + 28, true);
 	outObj.material = view.getUint32(offset + 32, true);
 	outObj.group = view.getUint32(offset + 36, true);
+	outObj.restArea = view.getFloat32(offset + 40, true);
 	return outObj;
 }
 
@@ -6056,6 +6070,7 @@ export function serializeFaceDeath(val: FaceDeath, view: DataView, offset: numbe
 	view.setFloat32(offset + 28, val.dy, true);
 	view.setUint32(offset + 32, val.material, true);
 	view.setUint32(offset + 36, val.group, true);
+	view.setFloat32(offset + 40, val.restArea, true);
 }
 
 export function patchFaceDeath(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -6095,6 +6110,9 @@ export function patchFaceDeath(path: (string | number)[], pathIdx: number, val: 
 		case "group":
 			view.setUint32(offset + 36, val, true);
 			break;
+		case "restArea":
+			view.setFloat32(offset + 40, val, true);
+			break;
 		default: break;
 	}
 }
@@ -6102,8 +6120,8 @@ export function patchFaceDeath(path: (string | number)[], pathIdx: number, val: 
 export function deserializeFaceDeaths(view: DataView, offset: number, outObj?: any): FaceDeaths {
 	if (!outObj) {
 		const _arr_events = new Array(1024);
-		for (let i = 0, _off_events = offset + 4; i < 1024; i++, _off_events += 40) {
-			_arr_events[i] = ({ ax: view.getFloat32(_off_events, true), ay: view.getFloat32(_off_events + 4, true), bx: view.getFloat32(_off_events + 8, true), by: view.getFloat32(_off_events + 12, true), cx: view.getFloat32(_off_events + 16, true), cy: view.getFloat32(_off_events + 20, true), dx: view.getFloat32(_off_events + 24, true), dy: view.getFloat32(_off_events + 28, true), material: view.getUint32(_off_events + 32, true), group: view.getUint32(_off_events + 36, true) });
+		for (let i = 0, _off_events = offset + 4; i < 1024; i++, _off_events += 44) {
+			_arr_events[i] = ({ ax: view.getFloat32(_off_events, true), ay: view.getFloat32(_off_events + 4, true), bx: view.getFloat32(_off_events + 8, true), by: view.getFloat32(_off_events + 12, true), cx: view.getFloat32(_off_events + 16, true), cy: view.getFloat32(_off_events + 20, true), dx: view.getFloat32(_off_events + 24, true), dy: view.getFloat32(_off_events + 28, true), material: view.getUint32(_off_events + 32, true), group: view.getUint32(_off_events + 36, true), restArea: view.getFloat32(_off_events + 40, true) });
 		}
 		return {
 			cursor: view.getUint32(offset, true),
@@ -6111,8 +6129,8 @@ export function deserializeFaceDeaths(view: DataView, offset: number, outObj?: a
 		} as any;
 	}
 	const _arr_events = new Array(1024);
-	for (let i = 0, _off_events = offset + 4; i < 1024; i++, _off_events += 40) {
-		_arr_events[i] = ({ ax: view.getFloat32(_off_events, true), ay: view.getFloat32(_off_events + 4, true), bx: view.getFloat32(_off_events + 8, true), by: view.getFloat32(_off_events + 12, true), cx: view.getFloat32(_off_events + 16, true), cy: view.getFloat32(_off_events + 20, true), dx: view.getFloat32(_off_events + 24, true), dy: view.getFloat32(_off_events + 28, true), material: view.getUint32(_off_events + 32, true), group: view.getUint32(_off_events + 36, true) });
+	for (let i = 0, _off_events = offset + 4; i < 1024; i++, _off_events += 44) {
+		_arr_events[i] = ({ ax: view.getFloat32(_off_events, true), ay: view.getFloat32(_off_events + 4, true), bx: view.getFloat32(_off_events + 8, true), by: view.getFloat32(_off_events + 12, true), cx: view.getFloat32(_off_events + 16, true), cy: view.getFloat32(_off_events + 20, true), dx: view.getFloat32(_off_events + 24, true), dy: view.getFloat32(_off_events + 28, true), material: view.getUint32(_off_events + 32, true), group: view.getUint32(_off_events + 36, true), restArea: view.getFloat32(_off_events + 40, true) });
 	}
 	outObj.cursor = view.getUint32(offset, true);
 	outObj.events = _arr_events;
@@ -6121,7 +6139,7 @@ export function deserializeFaceDeaths(view: DataView, offset: number, outObj?: a
 
 export function serializeFaceDeaths(val: FaceDeaths, view: DataView, offset: number): void {
 	view.setUint32(offset, val.cursor, true);
-	{ for (let i = 0, __o = offset + 4; i < 1024; i++, __o += 40) { const __e = val.events[i]!; { view.setFloat32(__o, __e.ax, true); view.setFloat32(__o + 4, __e.ay, true); view.setFloat32(__o + 8, __e.bx, true); view.setFloat32(__o + 12, __e.by, true); view.setFloat32(__o + 16, __e.cx, true); view.setFloat32(__o + 20, __e.cy, true); view.setFloat32(__o + 24, __e.dx, true); view.setFloat32(__o + 28, __e.dy, true); view.setUint32(__o + 32, __e.material, true); view.setUint32(__o + 36, __e.group, true); } } }
+	{ for (let i = 0, __o = offset + 4; i < 1024; i++, __o += 44) { const __e = val.events[i]!; { view.setFloat32(__o, __e.ax, true); view.setFloat32(__o + 4, __e.ay, true); view.setFloat32(__o + 8, __e.bx, true); view.setFloat32(__o + 12, __e.by, true); view.setFloat32(__o + 16, __e.cx, true); view.setFloat32(__o + 20, __e.cy, true); view.setFloat32(__o + 24, __e.dx, true); view.setFloat32(__o + 28, __e.dy, true); view.setUint32(__o + 32, __e.material, true); view.setUint32(__o + 36, __e.group, true); view.setFloat32(__o + 40, __e.restArea, true); } } }
 }
 
 export function patchFaceDeaths(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -6135,7 +6153,7 @@ export function patchFaceDeaths(path: (string | number)[], pathIdx: number, val:
 			view.setUint32(offset + 0, val, true);
 			break;
 		case "events":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 4; i < 1024; i++, __o += 40) { const __e = val[i]!; { view.setFloat32(__o, __e.ax, true); view.setFloat32(__o + 4, __e.ay, true); view.setFloat32(__o + 8, __e.bx, true); view.setFloat32(__o + 12, __e.by, true); view.setFloat32(__o + 16, __e.cx, true); view.setFloat32(__o + 20, __e.cy, true); view.setFloat32(__o + 24, __e.dx, true); view.setFloat32(__o + 28, __e.dy, true); view.setUint32(__o + 32, __e.material, true); view.setUint32(__o + 36, __e.group, true); } } } return; } { const idx = path[pathIdx + 1] as number; patchFaceDeath(path, pathIdx + 2, val, view, offset + 4 + (idx * 40)); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 4; i < 1024; i++, __o += 44) { const __e = val[i]!; { view.setFloat32(__o, __e.ax, true); view.setFloat32(__o + 4, __e.ay, true); view.setFloat32(__o + 8, __e.bx, true); view.setFloat32(__o + 12, __e.by, true); view.setFloat32(__o + 16, __e.cx, true); view.setFloat32(__o + 20, __e.cy, true); view.setFloat32(__o + 24, __e.dx, true); view.setFloat32(__o + 28, __e.dy, true); view.setUint32(__o + 32, __e.material, true); view.setUint32(__o + 36, __e.group, true); view.setFloat32(__o + 40, __e.restArea, true); } } } return; } { const idx = path[pathIdx + 1] as number; patchFaceDeath(path, pathIdx + 2, val, view, offset + 4 + (idx * 44)); }
 			break;
 		default: break;
 	}

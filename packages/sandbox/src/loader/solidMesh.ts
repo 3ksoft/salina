@@ -372,7 +372,7 @@ export function buildTriangleMesh(points: Vec2[], indices: ArrayLike<number>, op
       addEdge(i1, i2);
       addEdge(i2, i0);
     }
-    faces.push({ idxA: i0, idxB: i1, idxC: i2, objectId: opts.objectId, alive: true });
+    faces.push({ idxA: i0, idxB: i1, idxC: i2, objectId: opts.objectId, alive: true, restArea: 0, brokenEdges: 0 });
 
     if (!areaOn) continue;
     const p0 = mesh.points[i0]!;
