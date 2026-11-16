@@ -5,7 +5,6 @@ import * as S from "../../../engine/src/util";
 import { renderArtifact } from "../render.artifact.generated";
 import {
   ADOPTED_FROM_PHYSICS,
-  CANVAS_FORMAT,
   SHAPE_INSTANCE_BYTES,
   SHAPE_INSTANCE_WORDS,
   FIELD_TEXTURES,
@@ -133,10 +132,9 @@ export class Renderer {
     this.context = canvas.getContext("webgpu");
     if (!this.context)
       throw new Error("Could not get wbgpu context. Does your browser support WebGPU?");
-    // Format bierzemy z artefaktu, nie z getPreferredCanvasFormat(): stan pipeline'u jest
-    // zlinkowany na buildzie, a preferowany format to wyłącznie podpowiedź wydajnościowa —
-    // bgra8unorm musi wspierać każdy kontekst canvasu wg specyfikacji.
-    this.format = CANVAS_FORMAT;
+    // Preferowany format urządzenia (Android: rgba8unorm) — inny wymusza kopię przy każdej klatce. Ten sam idzie do
+    // compile() jako canvasFormat celów kanwy (definition.ts), więc pipeline'y i kontekst się zgadzają.
+    this.format = navigator.gpu?.getPreferredCanvasFormat?.() ?? "bgra8unorm";
     this.context.configure({
       device,
       format: this.format,
@@ -156,7 +154,7 @@ export class Renderer {
       ),
     });
 
-    const result = await this.engine.compile({ device: this.device });
+    const result = await this.engine.compile({ device: this.device, canvasFormat: this.format });
     const failed = result.programs.filter((program) => program.status === "failed");
     if (failed.length > 0) {
       const details = failed
@@ -198,7 +196,7 @@ export class Renderer {
   /** Render do własnej tekstury width×height zamiast do kanwy; null — z powrotem na kanwę. Gra
    * składa wtedy obraz sama (`output`), np. kilka widoków i warstw na jednej kanwie: każda kanwa
    * WebGPU odświeżana w klatce to w Chromium stały koszt wystawienia jej w procesie GPU (~3 ms
-   * głównego wątku, niezależnie od rozmiaru). Tekstura: CANVAS_FORMAT, premultiplied alpha. */
+   * głównego wątku, niezależnie od rozmiaru). Tekstura: format kanwy (Renderer.format), premultiplied alpha. */
   setOffscreen(size: { width: number; height: number } | null) {
     const width = size ? Math.max(1, Math.floor(size.width)) : 0;
     const height = size ? Math.max(1, Math.floor(size.height)) : 0;

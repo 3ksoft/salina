@@ -810,6 +810,12 @@ export class Physics {
   public fractureGrains = true;
   /** Jaka część pola martwej ścianki wysypuje się ziarnami (theminer: przy 1 sypało się trochę za dużo). */
   public fractureGrainFill = 0.92;
+  /**
+   * Materiał ziaren z bryły (pęknięte ścianki i degradeXpbd* z toMpm) wg jej materiału — nadpisuje domyślne: lód →
+   * woda, skała i szkło → żwir, drewno → drzazgi, sól → sól, reszta → złom (np. galareta → olej, plastik →
+   * drzazgi).
+   */
+  public fractureMaterials: Partial<Record<S.SolidType, S.MpmType>> = {};
   /** Kawałki rozciętej siatki dostają osobne grupy kolizji (splitFragmentGroups) — inaczej przenikały się
    * nawzajem. Sprawdzane przy kolejnych skanach sierot po śmierci ścianek (fragmentChecks), tylko w grupach,
    * w których ścianki umarły — grupa złożona z kilku części z założenia (np. chunki terenu) zostaje. */
@@ -3398,6 +3404,8 @@ export class Physics {
   }
 
   private xpbdMaterialToMpm(material: S.SolidType): S.MpmType {
+    const own = this.fractureMaterials[material];
+    if (own) return own;
     switch (material) {
       case "ice":
         return "water";

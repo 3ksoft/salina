@@ -2,14 +2,10 @@
 // (Renderer.ts), tak jak physics.layout.ts po stronie fizyki.
 import { ENGINE } from "../../schema/src/engine";
 
-/**
- * Format canvasu jest ZAPIECZONY w artefakcie, bo stan pipeline'u linkuje się na buildzie.
- *
- * To nie jest kompromis: `getPreferredCanvasFormat()` jest wyłącznie podpowiedzią
- * wydajnościową, a `bgra8unorm` musi być wspierany przez każdy kontekst canvasu wg
- * specyfikacji. Renderer konfiguruje kontekst tym formatem zamiast pytać o preferowany.
- */
-export const CANVAS_FORMAT: GPUTextureFormat = "bgra8unorm";
+// Formatu kanwy nie ma w artefakcie: cele rysujące do kanwy (definition.ts) są bez `format`, a Sandblaster
+// podstawia `canvasFormat` przy compile() — Renderer bierze preferowany format urządzenia i tym samym konfiguruje
+// kontekst. Zapieczony bgra8unorm działał wszędzie, ale tam, gdzie urządzenie woli rgba8unorm (Android), każda klatka
+// szła przez dodatkową kopię (ostrzeżenie Chromium przy configure).
 
 /** Pola gęstości płynów i gazów: half-res, HDR (akumulacja addytywna wychodzi poza 1.0). */
 export const SPLAT_FORMAT: GPUTextureFormat = "rgba16float";

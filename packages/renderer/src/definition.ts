@@ -9,7 +9,6 @@ import { Sandblaster, type AnyBufferResource } from "@sandblaster/core";
 import { referencedTypes } from "../../engine/src/definition";
 import { $ } from "../../schema/src/schema";
 import {
-  CANVAS_FORMAT,
   COPY_DST_USAGE,
   OBJECT_ATLAS_FORMAT,
   SHAPE_INSTANCE_BYTES,
@@ -23,9 +22,9 @@ import {
   type RenderBufferSpec,
 } from "./render.layout";
 
-/** Mieszanie alpha — wszystkie programy rysujące do canvasu. */
-const BLEND_TARGET: GPUColorTargetState = {
-  format: CANVAS_FORMAT,
+/** Mieszanie alpha — wszystkie programy rysujące do canvasu. Bez `format`: to kanwa, Sandblaster podstawia
+ * canvasFormat przy compile() (Renderer: preferowany format urządzenia). */
+const BLEND_TARGET: Omit<GPUColorTargetState, "format"> = {
   blend: {
     color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" },
     alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" },
