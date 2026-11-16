@@ -29,6 +29,9 @@ fn dragAgainstGas(vh: ptr<function, vec2<f32>>, vg: ptr<function, vec2<f32>>, m_
 }
 
 // Warunek brzegowy: znika składowa normalna prędkości skierowana w brzeg.
+// Dolny próg limitu reakcji płynu na krawędź XPBD (wu/s na węzeł i podkrok) — patrz mpmGridSolve.
+const MPM_REACTION_MIN_DV: f32 = 2.0;
+
 fn clipIntoBoundary(v: vec2<f32>, boundary_vel: vec2<f32>, n: vec2<f32>) -> vec2<f32> {
     let vn = dot(v - boundary_vel, n);
     return select(v, v - vn * n, vn < 0.0);
@@ -318,8 +321,19 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
             + (v_grain - grain_before) * (m_grain * (1.0 - decouple.y))
             + (v_gas - gas_before) * (m_gas * (1.0 - decouple.x));
         let reaction_force = -delta_momentum / max(state.dt, 1e-6);
-        let force_a = reaction_force * (1.0 - boundary_t);
-        let force_b = reaction_force * boundary_t;
+        // Limit zmiany prędkości końca krawędzi z jednego węzła w podkroku: tyle, ile stracił płyn (względem
+        // brzegu), ale nie mniej niż MPM_REACTION_MIN_DV. Bez limitu reakcja szła ze stosunkiem mas — węzeł oleju
+        // w dziurze zgniecionej galarety (cząstki ~0.01) albo w bryle, która weszła w inną, oddawał lekkim
+        // wierzchołkom setki wu/s w jednym podkroku. Dolny próg zostawia wypór: woda prawie nie zmienia prędkości,
+        // a podtrzymuje lekkie ciało ułamkami wu/s na podkrok (test 5.37). Cięższe od płynu w węźle — bez zmian.
+        let dv_node = max(length(v_fluid - fluid_before), max(length(v_grain - grain_before), length(v_gas - gas_before)));
+        let dv_force = max(dv_node, MPM_REACTION_MIN_DV) / max(state.dt, 1e-6);
+        var force_a = reaction_force * (1.0 - boundary_t);
+        var force_b = reaction_force * boundary_t;
+        let cap_a = dv_force / max(getInvMass(boundary_idx_a), 1e-9);
+        let cap_b = dv_force / max(getInvMass(boundary_idx_b), 1e-9);
+        if (length(force_a) > cap_a) { force_a *= cap_a / length(force_a); }
+        if (length(force_b) > cap_b) { force_b *= cap_b / length(force_b); }
         atomicAddFixedClamped(&xpbd_acc.forces[boundary_idx_a].x, force_a.x, 1e5);
         atomicAddFixedClamped(&xpbd_acc.forces[boundary_idx_a].y, force_a.y, 1e5);
         atomicAddFixedClamped(&xpbd_acc.forces[boundary_idx_b].x, force_b.x, 1e5);

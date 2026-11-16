@@ -3798,6 +3798,130 @@ export const ALL_TESTS: UnitTest[] = [
     assert(deepest < 1.6, `górny klocek wchodzi w dolny (najgłębsza cząstka pod jego wierzchem, wu): ${out.join(", ")}`);
   }),
 
+  test("5.69 fractureGrains: zgnieciona ścianka sypie tyle, ile się w niej mieści, nie całe pole spawnu", async (p) => {
+    // Galareta pod prasą w bosho-trash: ścianki ściśnięte do ~10% pola umierały i sypały ziarna z całego pola spawnu
+    // w zgnieciony trójkąt — wielokrotna gęstość MPM w środku bryły, ciśnienie i reakcja płynu na krawędzie
+    // (mpmGridSolve) wystrzeliwały cząstki galarety z setkami wu/s. Rozciągnięta dalej sypie pole spawnu (5.64).
+    const faceGrains = (e: S.FaceDeath) => (p as unknown as { faceGrains(e: S.FaceDeath): S.MpmParticle[] }).faceGrains(e);
+    const sp = p.degradeGrainSpacing > 0 ? p.degradeGrainSpacing : p.mpmCellSize / 3;
+    const full = (1 * p.fractureGrainFill) / (sp * sp);
+    // Trójkąt prostokątny o polu `area` (przyprostokątne √(2·area)), pole przy spawnie 1.
+    const face = (area: number): S.FaceDeath => {
+      const k = Math.sqrt(2 * area);
+      return { ax: 0, ay: 0, bx: k, by: 0, cx: 0, cy: k, dx: 0, dy: 0, material: 0, group: 0, restArea: 1 };
+    };
+    const count = (area: number) => {
+      let n = 0;
+      for (let t = 0; t < 20; t++) n += faceGrains(face(area)).length;
+      return n / 20;
+    };
+    const crushed = count(0.1);
+    const atRest = count(1);
+    const stretched = count(4);
+    assert(crushed <= 0.1 * full * 1.2 + 1, `zgnieciona do 10% pola: ${crushed.toFixed(1)} ziaren (mieści się ~${(0.1 * full).toFixed(1)}, całe pole spawnu ${full.toFixed(1)})`);
+    assertApprox(atRest, full, 0.1 * full + 1, "ścianka w spoczynku sypie pole spawnu");
+    assertApprox(stretched, full, 0.1 * full + 1, "rozciągnięta sypie pole spawnu, nie rozciągnięte");
+  }),
+
+  test("5.70 rozdzieranie przecięciem: bryła w bryle przerywa miększą, nabita na nieruchomą rwie się z niej", async (p) => {
+    // Gra (bosho-trash): lokomotywa wbita w gumową kaczkę tkwiła w niej (kontakt przeplecionej pary jest miękki,
+    // a rozplątywanie wolne), a pękające wokół ścianki sypały ziarna do jej wnętrza aż do wybuchu. Przecięty cudzym
+    // brzegiem więz miększej bryły pęka; nieruchoma nie ustępuje, więc nabita na nią rwie się zawsze — nawet guma
+    // z progiem do 400%.
+    const { buildSolidMesh } = await import("../../../sandbox/src/loader/solidMesh");
+    const box = (cx: number, cy: number, hx: number, hy: number) => [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]].map(([x, y]) => ({ x: cx + x!, y: cy + y! }));
+    const crossings = async (softFrom: number, softTo: number, hardFrom: number, hardTo: number) => {
+      const rb = await p.readParticlesBack();
+      const cs = (await p.readConstraintsBack()) as S.DistanceConstraint[];
+      const cr = (a: number[], b: number[], c: number[]) => (b[0]! - a[0]!) * (c[1]! - a[1]!) - (b[1]! - a[1]!) * (c[0]! - a[0]!);
+      const hard = cs.filter((c) => c.kind === "distance_constraint" && c.isBoundary && !c.broken && c.idxA >= hardFrom && c.idxA < hardTo);
+      let n = 0;
+      for (const c of cs) {
+        if (c.kind !== "distance_constraint" || c.broken || c.idxA < softFrom || c.idxA >= softTo) continue;
+        const a = rb[c.idxA]!.pos, b = rb[c.idxB]!.pos;
+        for (const e of hard) {
+          const q = rb[e.idxA]!.pos, r = rb[e.idxB]!.pos;
+          if (cr(a, b, q) * cr(a, b, r) < 0 && cr(q, r, a) * cr(q, r, b) < 0) { n++; break; }
+        }
+      }
+      const hardBroken = cs.filter((c) => c.kind === "distance_constraint" && c.broken && c.idxA >= hardFrom && c.idxA < hardTo).length;
+      return { n, hardBroken };
+    };
+    const scene = async (tear: boolean, staticSpike: boolean) => {
+      p.reset();
+      setParams(p, { damping: 1, substeps: 4, collisionIterations: 3, worldBounds: [-20, -20, 20, 20] });
+      Object.assign(p.simulation.params, { jacobi: 1, constraintIterations: 16, chebyshevRho: 0.95, chebyshevDelay: 1, depenetrationSpeed: 2.5 });
+      p.markSimulationDirty();
+      p.fractureGrains = false;
+      p.tearOnCrossing = tear;
+      setForce(p, 0, { force: [0, -15], size: [100, 100, 0, 0], affectXpbd: true });
+      p.setColliders([collider([0, -0.5], 10, 0.5)]);
+      const hardFrom = p.particleCount;
+      const hard = staticSpike
+        ? buildSolidMesh(box(0, 2, 0.15, 2), { material: "rock", radius: 0.06, polyDensity: 0.22, objectId: 0, isStatic: true, breakThreshold: 0 })!
+        : buildSolidMesh(box(0.3, 2.6, 0.7, 0.7), { material: "metal", radius: 0.06, polyDensity: 0.22, objectId: 0, isStatic: false, breakThreshold: 0.03 })!;
+      p.spawnMeshObject(hard as S.MeshObject);
+      const softFrom = p.particleCount;
+      const soft = staticSpike
+        ? buildSolidMesh(box(0, 2.5, 1.2, 0.6), { material: "rubber", radius: 0.06, polyDensity: 0.22, objectId: 0, isStatic: false, breakThreshold: 0.08, stiffness: 4.8 })!
+        : buildSolidMesh(box(0, 1.5, 1.5, 1.0), { material: "jello", radius: 0.06, polyDensity: 0.22, objectId: 0, isStatic: false, breakThreshold: 0.004, stiffness: 10 })!;
+      p.spawnMeshObject(soft as S.MeshObject);
+      const softTo = p.particleCount;
+      const hardTo = softFrom;
+      stepN(p, 40);
+      return crossings(softFrom, softTo, hardFrom, hardTo);
+    };
+    const out: string[] = [];
+    for (const staticSpike of [false, true]) {
+      const off = await scene(false, staticSpike);
+      const on = await scene(true, staticSpike);
+      const name = staticSpike ? "guma na nieruchomym kolcu" : "metal w galarecie";
+      out.push(`${name}: przecięć bez rozdzierania ${off.n}, z rozdzieraniem ${on.n}, pękniętych więzów twardszej ${on.hardBroken}`);
+      assert(off.n > 0, `${name}: scena ma przecięcia bez rozdzierania (${off.n})`);
+      assert(on.n <= 1, `${name}: z rozdzieraniem więzy przecięte cudzym brzegiem pękają: ${out.join("; ")}`);
+      assert(on.hardBroken === 0, `${name}: twardsza strona się nie rwie: ${out.join("; ")}`);
+    }
+  }),
+
+  test("5.71 łamliwy więz rozciągnięty ponad 3× pęka od razu, niezależnie od materiału", async (p) => {
+    // Guma w bosho-trash pękała przy +400% (próg × breakScale 50) i ciągnęła trójkąty w kolce przez pół kosza.
+    setParams(p, { damping: 1, substeps: 1, worldBounds: [-20, -20, 20, 20] });
+    const pair = (len: number) => {
+      const start = p.particleCount;
+      const a = mkParticle([0, 5 * start], { mass: 1, material: "rubber" });
+      const b = mkParticle([len, 5 * start], { mass: 1, material: "rubber" });
+      // Długość spoczynkowa 1, cząstki od razu na `len` — miękki więz, żeby solver nie ściągnął ich w jednym kroku.
+      spawnMesh(p, [a, b], [mkDistance(0, 1, 1, { breakThreshold: 0.08, compliance: 1 })]);
+      return p.constraintCount - 1;
+    };
+    const far = pair(3.5);
+    const near = pair(2.5);
+    stepN(p, 1);
+    const cs = (await p.readConstraintsBack()) as S.DistanceConstraint[];
+    assert(cs[far]!.broken, `więz gumy rozciągnięty do 3.5× pęka od razu (damage ${cs[far]!.damage.toFixed(2)})`);
+    assert(!cs[near]!.broken, `więz gumy rozciągnięty do 2.5× (poniżej progu gumy) trzyma`);
+  }),
+
+  test("5.72 reset w trakcie kompaktowania: nowy świat liczy od pierwszego kroku", async (p) => {
+    // Kompaktowanie (degradeXpbd*, skan sierot) wstrzymuje step() na czas odczytów z GPU. Jego flaga przeżywała
+    // reset: zaległe kompaktowanie starego świata trzymało ją, aż odczyty wróciły, a step() nowego nic nie liczył
+    // (po rozdarciu na nieruchomej bryle w 5.70 pierwszy krok 5.71 stał w miejscu).
+    setParams(p, { damping: 1, substeps: 1, worldBounds: [-20, -20, 20, 20] });
+    setForce(p, 0, { force: [0, -15], size: [100, 100, 0, 0], affectXpbd: true });
+    const g = mkGridMesh([0, 0], 3, 3, 0.25, { radius: 0.05, mass: 0.05 });
+    spawnMesh(p, g.particles, g.constraints, g.faces);
+    stepN(p, 2);
+    const pending = p.degradeXpbdParticles([0]);
+    p.reset();
+    setParams(p, { damping: 1, substeps: 1, worldBounds: [-20, -20, 20, 20] });
+    setForce(p, 0, { force: [0, -15], size: [100, 100, 0, 0], affectXpbd: true });
+    spawnMesh(p, [mkParticle([5, 5], { mass: 1, radius: 0.05 })]);
+    stepN(p, 1);
+    const q = (await p.readParticlesBack())[0]!;
+    assert(q.pos[1] < 5, `pierwszy krok po resecie przesunął cząstkę (y = ${q.pos[1].toFixed(5)})`);
+    assert((await pending) === false, "kompaktowanie starego świata odrzuca swój zrzut");
+  }),
+
   test("5.67 reset w trakcie pękania: nowa bryła po resecie stoi (nic z poprzedniego świata — prędkość, MPM, kontakty)", async (p, device) => {
     // Poprzedni świat: rozpędzona siatka z grawitacją na podłodze, łamliwa — pęka, sypie ziarna, rozszczepia się, a
     // odczyty (ścianki, licznik, sieroty, pęknięcia) są w locie w chwili resetu. Po resecie bez sił: bryła w spoczynku

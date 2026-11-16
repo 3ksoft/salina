@@ -1030,7 +1030,8 @@ export const $ = scope({
     dy: "f32",
     material: "u32",
     group: "u32",
-    // MeshFace.restArea — tyle pola sypie się ziarnami (0 — pole trójkąta a, b, c).
+    // MeshFace.restArea — tyle pola sypie się ziarnami (0 — pole trójkąta a, b, c; < 0 — ścianka w cudzej
+    // bryle, nic się nie sypie).
     restArea: "f32",
   },
   // Pierścień jak ConstraintBreaks; nadmiar przepada (kursor liczy dalej — Physics zlicza utracone).

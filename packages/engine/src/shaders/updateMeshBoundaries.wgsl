@@ -24,15 +24,17 @@ fn updateMeshBoundaries(@builtin(global_invocation_id) id: vec3<u32>) {
     if (!outer) {
         // Pęknięcie (bryła po obu stronach) albo krawędź wewnętrzna — strona nieznana.
         edge.solidSide = 0u;
-    } else if (edge.solidSide == 0u) {
-        // Nowy brzeg zewnętrzny: bryła leży po stronie trzeciego wierzchołka żywego trójkąta.
-        // Raz ustalona strona zostaje — chwilowo wywinięty trójkąt nie może jej przestawić.
+    } else {
+        // Brzeg zewnętrzny: bryła leży po stronie żywego trójkąta. Stronę bierzemy z topologii, nie z położeń —
+        // ścianki są nawinięte CCW od spawnu (Physics: counterClockwise), więc krawędź idąca w kolejności
+        // trójkąta (A→B, B→C, C→A) ma bryłę po lewej. Z położeń zgnieciona bryła (galareta pod prasą, dziesiątki
+        // wywiniętych trójkątów) dostawała brzeg pęknięcia z bryłą po złej stronie — na stałe — i kolizje
+        // wystrzeliwały przez niego cząstki z setkami wu/s.
         let face = unpack_mesh_face(mesh_faces[select(faceB, faceA, aliveA) - 1u]);
-        let idxC = face.idxA + face.idxB + face.idxC - edge.idxA - edge.idxB;
-        let a = unpack_particle(particles[edge.idxA]).pos;
-        let ab = unpack_particle(particles[edge.idxB]).pos - a;
-        let ac = unpack_particle(particles[idxC]).pos - a;
-        edge.solidSide = select(2u, 1u, ab.x * ac.y - ab.y * ac.x > 0.0);
+        let a = edge.idxA;
+        let b = edge.idxB;
+        let forward = (face.idxA == a && face.idxB == b) || (face.idxB == a && face.idxC == b) || (face.idxC == a && face.idxA == b);
+        edge.solidSide = select(2u, 1u, forward);
     }
     constraints[constraintIdx] = pack_constraint_from_distance_constraint(edge);
 }

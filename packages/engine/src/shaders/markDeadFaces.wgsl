@@ -17,6 +17,11 @@ fn deadFaceHash(key: u32) -> u32 {
     return x;
 }
 
+// Wierzchołek siedzi w cudzej bryle albo z niej wychodzi (maska grup z resolvePenetrations).
+fn faceVertexInside(i: u32) -> bool {
+    return i < XPBD_ACCUMULATORS_INSIDE_LEN && xpbd_acc.inside[i] != 0u;
+}
+
 fn faceEdgeBroken(a: u32, b: u32) -> bool {
     let key = deadFaceEdgeKey(a, b);
     let start = deadFaceHash(key) & DEAD_FACE_EDGE_MASK;
@@ -78,6 +83,11 @@ fn markDeadFaces(@builtin(global_invocation_id) id: vec3<u32>) {
     let slot = atomicAdd(&faceDeaths.cursor, 1u);
     if (slot < FACE_DEATHS_EVENTS_LEN) {
         let d = ((pa.pos - pa.prevPos) + (pb.pos - pb.prevPos) + (pc.pos - pc.prevPos)) / 3.0;
-        faceDeaths.events[slot] = pack_face_death(FaceDeath(pa.pos.x, pa.pos.y, pb.pos.x, pb.pos.y, pc.pos.x, pc.pos.y, d.x, d.y, u32(pa.material), u32(pa.collisionGroupId), face.restArea));
+        // Ścianka w cudzej bryle (wierzchołek z niej wychodzi — xpbd_acc.inside z resolvePenetrations): miejsce
+        // zajęte, ziarna nie sypią się (restArea −1, Physics.faceGrains). Wysypane trafiały do wnętrza tamtej —
+        // blaszany robot pękający pod gumową kaczką napompował ją złomem jak balon aż do wybuchu (test 5.70).
+        let occupied = faceVertexInside(face.idxA) || faceVertexInside(face.idxB) || faceVertexInside(face.idxC);
+        let rest = select(face.restArea, -1.0, occupied);
+        faceDeaths.events[slot] = pack_face_death(FaceDeath(pa.pos.x, pa.pos.y, pb.pos.x, pb.pos.y, pc.pos.x, pc.pos.y, d.x, d.y, u32(pa.material), u32(pa.collisionGroupId), rest));
     }
 }

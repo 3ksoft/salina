@@ -820,6 +820,12 @@ export class Physics {
    * nawzajem. Sprawdzane przy kolejnych skanach sierot po śmierci ścianek (fragmentChecks), tylko w grupach,
    * w których ścianki umarły — grupa złożona z kilku części z założenia (np. chunki terenu) zostaje. */
   public fragmentGroups = true;
+  /**
+   * Rozdzieranie przecięciem (tearCrossedConstraints, raz na podkrok po kolizjach): więz łamliwej ruchomej bryły
+   * przecięty brzegiem innej bryły pęka — ruchoma na nieruchomej zawsze, z dwóch ruchomych miększa
+   * (complianceScale). Bryła, która weszła w drugą albo nadziała się na teren, przerywa ją zamiast w niej tkwić.
+   */
+  public tearOnCrossing = true;
   /** Odcięty kawałek statycznej siatki staje się ruchomy (reszta, największy kawałek, zostaje): ze statycznego
    * złoża wycina się bloki, które potem spadają. */
   public releaseStaticFragments = true;
@@ -863,6 +869,19 @@ export class Physics {
   private objectReportEpoch = 0;
   private breakQueue: number[] = [];
   private xpbdConversionInProgress = false;
+  /** Żeton bieżącej konwersji (kompaktowanie, eksport): reset go unieważnia i zdejmuje flagę, a zaległa konwersja
+   * starego świata nie zdejmie już flagi nowej. Dawniej flaga z kompaktowania w locie przeżywała reset i step()
+   * nowego świata nic nie liczył, dopóki odczyty starego nie wróciły (test 5.71 po 5.70). */
+  private xpbdConversionToken = 0;
+
+  private beginXpbdConversion(): number {
+    this.xpbdConversionInProgress = true;
+    return ++this.xpbdConversionToken;
+  }
+
+  private endXpbdConversion(token: number) {
+    if (token === this.xpbdConversionToken) this.xpbdConversionInProgress = false;
+  }
   private orphanScanPending = false;
   private physicsPaused = false;
   private orphanScanEpoch = 0;
@@ -1513,6 +1532,8 @@ export class Physics {
           this.runCompute(enc, "applyMeshDeltas");
           if (this.simulation.colliderCount > 0) this.runCompute(enc, "solveColliders");
         }
+        // Po kolizjach: więz łamliwej bryły przecięty cudzym brzegiem pęka (tearOnCrossing).
+        if (fracture && this.tearOnCrossing && this.hasBreakableMeshConstraints) this.runCompute(enc, "tearCrossedConstraints");
         if (!world) enc.copyBufferToBuffer(this.focusFrozenBuffers!.off, 0, this.buffers.simulationBuffer, this.focusFrozenOffset, 4);
         // Kod gry na GPU (kontroler postaci): koniec podkroku, po kolizjach — xpbd_acc.substepContacts
         // ma kontakty właśnie tego podkroku, a zmiany prędkości (prevPos) i napędu stopy działają od
@@ -1847,8 +1868,14 @@ export class Physics {
   /** Ziarna na trójkącie martwej ścianki: pole przy spawnie (restArea) × fractureGrainFill / odstęp² (zaokrąglone
    * losowo), masa i promień jak przy rozpadzie (degradeGrainSpacing). Ścianka rozciągnięta przed śmiercią sypie
    * więc tyle, ile miała, a nie tyle, ile urosła — w trójkącie zmniejszonym wokół środka do pola i rozmiaru
-   * z chwili spawnu (inaczej smuga ziaren przez całą rozciągniętą ściankę). Ściśnięta — w swoim obecnym trójkącie. */
+   * z chwili spawnu (inaczej smuga ziaren przez całą rozciągniętą ściankę). Ściśnięta (pole mniejsze niż przy
+   * spawnie) sypie tylko tyle, ile mieści jej obecny trójkąt — reszta masy przepada. Wcześniej sypała
+   * całe pole spawnu w zgnieciony trójkąt: galareta pod prasą (ścianki ściśnięte do ~10% pola) dostawała
+   * wielokrotną gęstość MPM w środku bryły, ciśnienie rozsadzało ją, a reakcja płynu na krawędzie (mpmGridSolve,
+   * do 1e5 na składową) wystrzeliwała lekkie cząstki z setkami wu/s (test 5.69). Ścianka w cudzej bryle
+   * (restArea < 0 z markDeadFaces) nie sypie nic — miejsce zajęte (test 5.70). */
   private faceGrains(e: S.FaceDeath): S.MpmParticle[] {
+    if (e.restArea < 0) return [];
     const sp = this.degradeGrainSpacing > 0 ? this.degradeGrainSpacing : this.mpmCellSize / 3;
     const area = Math.abs((e.bx - e.ax) * (e.cy - e.ay) - (e.by - e.ay) * (e.cx - e.ax)) / 2;
     const rest = e.restArea > 0 ? e.restArea : area;
@@ -1864,7 +1891,7 @@ export class Physics {
     const by = gy + (e.by - gy) * shrink;
     const cx = gx + (e.cx - gx) * shrink;
     const cy = gy + (e.cy - gy) * shrink;
-    const expected = (rest * this.fractureGrainFill) / (sp * sp);
+    const expected = (Math.min(rest, area) * this.fractureGrainFill) / (sp * sp);
     const n = Math.floor(expected + Math.random());
     if (n === 0) return [];
     const material = this.xpbdMaterialToMpm(SOLID_TYPE_BY_ID[e.material] ?? "rock");
@@ -2629,6 +2656,7 @@ export class Physics {
         return groups(this.particleCount);
 
       case "peelDanglingMeshConstraints":
+      case "tearCrossedConstraints":
         return groups(this.constraintCount);
 
       case "integrate":
@@ -3494,7 +3522,7 @@ export class Physics {
   ): Promise<boolean> {
     if (!this.ready || this.xpbdConversionInProgress || !shouldContinue()) return false;
 
-    this.xpbdConversionInProgress = true;
+    const conversion = this.beginXpbdConversion();
     const layoutEpoch = this.xpbdLayoutEpoch;
     const cpuWrites = this.xpbdCpuWrites;
     try {
@@ -3680,7 +3708,7 @@ export class Physics {
       }
       return true;
     } finally {
-      this.xpbdConversionInProgress = false;
+      this.endXpbdConversion(conversion);
     }
   }
 
@@ -4057,7 +4085,7 @@ export class Physics {
    */
   public async exportXpbd(): Promise<XpbdSnapshot | null> {
     if (!this.ready || this.xpbdConversionInProgress) return null;
-    this.xpbdConversionInProgress = true;
+    const conversion = this.beginXpbdConversion();
     try {
       const alloc = await this.readXpbdAllocatorBack();
       const [particles, constraints, faces, faceAlive] = await Promise.all([
@@ -4085,7 +4113,7 @@ export class Physics {
         maxParticleRadius: this.simulation.params.maxParticleRadius,
       };
     } finally {
-      this.xpbdConversionInProgress = false;
+      this.endXpbdConversion(conversion);
     }
   }
 
@@ -4225,6 +4253,9 @@ export class Physics {
     const none = { kind: "none" } as S.none;
     // Odczyty alokatora w locie opisują świat sprzed resetu — nie mogą przywrócić jego liczników.
     this.xpbdLayoutEpoch++;
+    // Kompaktowanie starego świata w locie odrzuci swój zrzut (epoka), ale nie może wstrzymywać kroków nowego.
+    this.xpbdConversionToken++;
+    this.xpbdConversionInProgress = false;
     this.breakQueue = [];
     this.device.queue.writeBuffer(this.buffers.constraintBreaksBuffer, 0, new Uint8Array(S.SIZEOF_ConstraintBreaks));
     this.burnEpoch++;

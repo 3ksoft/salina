@@ -99,6 +99,11 @@ export function resetState(p: Physics): void {
   p.degradeGrainSpacing = Physics.DEFAULT_DEGRADE_GRAIN_SPACING;
   Object.assign(p.air, structuredClone(Physics.DEFAULT_AIR));
   p.resetMaterials();
+  // Przełączniki pękania na instancji Physics (reset ich nie rusza) — test, który je zmienia, nie może ich zostawić.
+  p.fractureGrains = true;
+  p.fractureGrainFill = 0.92;
+  p.fractureMaterials = {};
+  p.tearOnCrossing = true;
   p.markSimulationDirty();
 }
 

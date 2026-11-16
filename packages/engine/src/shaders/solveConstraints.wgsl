@@ -1,3 +1,6 @@
+// Najdłuższy łamliwy więz odległości względem długości przy spawnie (originalRest) — dłuższy pęka od razu.
+const MAX_BREAKABLE_STRETCH: f32 = 3.0;
+
 // Zerwanie więzu (materiałowe) — indeks do pierścienia zdarzeń, który Physics zbiera co klatkę
 // (takeConstraintBreaks). Nadmiar ponad pojemność w jednej klatce przepada.
 fn reportBreak(i: u32) {
@@ -269,6 +272,10 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
             let overload = max(max(stretchUtilization, compressionUtilization) - 1.0, 0.0);
             dc.damage = clamp(dc.damage + overload * fracture.z * fractureStepDt()
                               - select(fracture.w * fractureStepDt(), 0.0, overload > 0.0), 0.0, 1.0);
+            // Bezpiecznik: łamliwy więz rozciągnięty ponad MAX_BREAKABLE_STRETCH długości pęka od razu, niezależnie
+            // od materiału i narastania uszkodzeń. Bez niego guma (próg z breakScale do 400%, wolne damageRate)
+            // ciągnęła trójkąty w kolce przez pół kosza i plątała bryłę w kłąb, którego nic nie rozplątywało.
+            if (stretchStrain > MAX_BREAKABLE_STRETCH - 1.0) { dc.damage = 1.0; }
             if (dc.damage >= 1.0) {
                 dc.broken = 1u;
                 reportBreak(i);
