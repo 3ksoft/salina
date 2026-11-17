@@ -156,6 +156,8 @@ const solids: {
   { name: "Jello block", hue: "red", label: "Jello", material: "jello" },
   { name: "Ice block", hue: "teal", label: "Ice", material: "ice" },
   { name: "Salt block", hue: "pink", label: "Salt", material: "salt" },
+  { name: "Ceramic block", hue: "yellow", label: "Ceramic", material: "ceramic" },
+  { name: "Fabric block", hue: "green", label: "Fabric", material: "fabric" },
   { name: "Clay block", hue: "orange", label: "Clay", material: "rock" },
   {
     name: "Styrofoam block",

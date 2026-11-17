@@ -407,6 +407,97 @@ async function timeSteps(p: Physics, device: GPUDevice, steps: number): Promise<
   return (performance.now() - t0) / steps;
 }
 
+// --- 8: koszt passów GPU — XPBD i MPM osobno (sonda Sandometer) ---------------------------------------
+// Świat jak w bosho-trash po skalowaniu ×2: Jacobi + Czebyszew, 16 iteracji więzów, 4 podkroki, 3 iteracje
+// kolizji, grawitacja 30, kosz 14 × 13 wu z koliderów (bez terenu — nie dokłada krawędzi XPBD), przedmioty
+// z buildSolidMesh (cząstka 0.12, odstęp 0.44, plastik, bez pękania), olej co 0.14 (promień 0.035).
+const PASS_GROUPS: [string, RegExp][] = [
+  ["solver", /^solveConstraints$|^applyJacobi$/],
+  ["kolizje XPBD", /Grid(Snap|SnapRadix)?$|^clearGrid$|^radix_sort_particles$|^accumulateGroupCentroids$|^resolvePenetrations$|^solveMeshCollisions$|^applyMeshDeltas$|^solveColliders$|^tearCrossedConstraints$/],
+  ["siatka więzów", /ConstraintGrid$|^radix_sort_constraints$/],
+  ["MPM", /^mpm|Mpm|^radix_sort_mpm$/],
+];
+const passGroup = (label: string) => PASS_GROUPS.find(([, re]) => re.test(label))?.[0] ?? "inne";
+
+function freshTrash(p: Physics) {
+  resetState(p);
+  const s = p.simulation.params;
+  Object.assign(s, {
+    substeps: 4,
+    collisionIterations: 3,
+    damping: 1,
+    jacobi: 1,
+    constraintIterations: 16,
+    chebyshevRho: 0.95,
+    chebyshevDelay: 1,
+    depenetrationSpeed: 5,
+    worldBounds: [-48, -40, 48, 48],
+  });
+  p.mpmCellSize = 0.25;
+  p.markSimulationDirty();
+  setForce(p, 0, { force: [0, -30], size: [1e4, 1e4, 0, 0], affectMpm: true, affectXpbd: true });
+  // Kosz: wnętrze x ∈ [−7, 7], dno y = −16, ścianki do y = −3.
+  p.setColliders([collider([0, -16.4], 7.8, 0.4), collider([-7.4, -9.5], 0.4, 6.9), collider([7.4, -9.5], 0.4, 6.9)]);
+}
+
+/** n przedmiotów-prostokątów ~5 × 3.5 wu (na zmianę obrócone) zrzuconych do kosza, dwa na rząd. Rzędy co 6 wu:
+ * przy 4.5 obrócone przedmioty nachodziły na siebie przy spawnie i stos wybuchał (krawędzie po 100 wu). */
+async function dropItems(p: Physics, n: number) {
+  const { buildSolidMesh } = await import("../../../sandbox/src/loader/solidMesh");
+  for (let k = 0; k < n; k++) {
+    const row = Math.floor(k / 2);
+    const at: V2 = [(k % 2 ? 3.3 : -3.3) + (row % 2) * 0.4, -13 + row * 6];
+    const poly = boxPoly(at, k % 3 === 0 ? 1.9 : 2.5, 1.7, (k * 23) % 40 - 20);
+    const mesh = buildSolidMesh(
+      poly.map(([x, y]) => ({ x, y })),
+      { material: "plastic", radius: 0.12, polyDensity: 0.44, objectId: 0, isStatic: false, breakThreshold: 0 },
+    );
+    if (!mesh) throw new Error("bench 8: buildSolidMesh nie zbudował przedmiotu");
+    p.spawnMeshObject(mesh as unknown as S.MeshObject);
+  }
+}
+
+/** Olej: n cząstek siatką co 0.14 od dna kosza w górę. */
+function pourOil(p: Physics, n: number) {
+  const v = new DataView(new ArrayBuffer(1));
+  S.serializeMpmType("oil", v, 0);
+  const density = p.simulation.materials[v.getUint8(0)]!.density;
+  const sp = 0.14;
+  const cols = Math.floor(13.6 / sp);
+  const oil: S.MpmParticle[] = [];
+  for (let i = 0; i < n; i++) {
+    const x = -6.8 + (i % cols) * sp;
+    const y = -15.9 + Math.floor(i / cols) * sp;
+    oil.push({ ...mkMpmParticle([x, y], { material: "oil", mass: density * sp * sp }), radius: 0.035 });
+  }
+  p.spawnMpm(oil);
+}
+
+/** Średnie czasy passów (ms na krok) z `steps` zmierzonych kroków; null — bez timestamp-query. */
+async function passTimes(p: Physics, steps: number): Promise<{ total: number; byLabel: Map<string, number> } | null> {
+  if (!p.attachSandometer()) return null;
+  const byLabel = new Map<string, number>();
+  let total = 0;
+  try {
+    for (let k = 0; k < steps; k++) {
+      const report = await new Promise<import("@sandblaster/core").SandometerReport>((resolve) => {
+        p.onSandometerReport = resolve;
+        p.step(DT, false);
+      });
+      total += report.gpuNs;
+      for (const pass of report.passes) {
+        const label = pass.label.replace(/^pass_/, "");
+        byLabel.set(label, (byLabel.get(label) ?? 0) + pass.durationNs);
+      }
+    }
+  } finally {
+    p.onSandometerReport = null;
+    p.detachSandometer();
+  }
+  for (const [k, v] of byLabel) byLabel.set(k, v / steps / 1e6);
+  return { total: total / steps / 1e6, byLabel };
+}
+
 export const BENCH_TESTS: UnitTest[] = [
   test("bench 0 koszt — scena z bryłami i linami: ms na krok i dispatche więzów", async (p, device) => {
     // 120 brył 4×4 cząstki (siatka z polami i krawędziami), 10 lin po 24 odcinki zwisających ze
@@ -667,5 +758,69 @@ export const BENCH_TESTS: UnitTest[] = [
             });
             row("7d rzut", `${kind.name}, ${b.count} cząstek, ${wall}, ${v} wu/s`, { "na końcu": through ? "PRZESZŁA" : "ok" });
           }
+  }),
+  test("bench 8 koszt passów — XPBD i MPM osobno (świat bosho-trash)", async (p, device) => {
+    // Rozgrzewka 120 kroków (przedmioty opadają i leżą), potem czas zwykłego kroku (dispatche sklejone,
+    // jak w grze) i 20 kroków z sondą — każdy przebieg we własnym passie, ms GPU na krok wg grup.
+    const cases: { name: string; items: number; oil: number }[] = [
+      { name: "pusto", items: 0, oil: 0 },
+      { name: "XPBD", items: 2, oil: 0 },
+      { name: "XPBD", items: 6, oil: 0 },
+      { name: "XPBD", items: 12, oil: 0 },
+      { name: "MPM", items: 0, oil: 300 },
+      { name: "MPM", items: 0, oil: 3000 },
+      { name: "MPM", items: 0, oil: 10000 },
+      { name: "oba", items: 6, oil: 300 },
+      { name: "oba", items: 6, oil: 3000 },
+      { name: "oba", items: 12, oil: 10000 },
+    ];
+    for (const c of cases) {
+      freshTrash(p);
+      if (c.items > 0) await dropItems(p, c.items);
+      if (c.oil > 0) pourOil(p, c.oil);
+      stepN(p, 120);
+      const ms = await timeSteps(p, device, 30);
+      const t = await passTimes(p, 20);
+      const ps = (await p.readParticlesBack()).slice(0, p.particleCount);
+      assertFinite(ps, "bench 8");
+      // Diagnostyka broad-phase solveMeshCollisions: krawędź brzegowa przegląda komórki z obrysu (+ pad 0.5+r, komórka 1.6).
+      let longest = 0;
+      let wide = 0;
+      let cellsMax = 0;
+      const cellOf = (v: number) => Math.min(63, Math.max(0, Math.floor((v + 51.2) / 1.6)));
+      for (const con of await p.readConstraintsBack()) {
+        if (con.kind !== "distance_constraint" || !con.isBoundary) continue;
+        const a = ps[con.idxA];
+        const b = ps[con.idxB];
+        if (!a || !b || a.mass <= 0 || b.mass <= 0) continue;
+        longest = Math.max(longest, Math.hypot(a.pos[0]! - b.pos[0]!, a.pos[1]! - b.pos[1]!));
+        const pad = Math.max(a.radius, b.radius) + 0.5;
+        const nx = cellOf(Math.max(a.pos[0]!, b.pos[0]!) + pad) - cellOf(Math.min(a.pos[0]!, b.pos[0]!) - pad) + 1;
+        const ny = cellOf(Math.max(a.pos[1]!, b.pos[1]!) + pad) - cellOf(Math.min(a.pos[1]!, b.pos[1]!) - pad) + 1;
+        cellsMax = Math.max(cellsMax, nx * ny);
+        if (nx * ny > 9) wide++;
+      }
+      const live = ps.filter((q) => q.mass > 0);
+      const ys = live.map((q) => q.pos[1]!);
+      const metrics: Record<string, string> = {
+        "ms/krok (gra)": ms.toFixed(2),
+        "najdł. krawędź": longest.toFixed(2),
+        "komórek max": `${cellsMax}`,
+        "krawędzi >3×3": `${wide}`,
+        "y min..max": live.length ? `${Math.min(...ys).toFixed(1)}..${Math.max(...ys).toFixed(1)}` : "-",
+      };
+      if (t) {
+        const groups = new Map<string, number>();
+        for (const [label, v] of t.byLabel) groups.set(passGroup(label), (groups.get(passGroup(label)) ?? 0) + v);
+        metrics["GPU passy"] = t.total.toFixed(2);
+        for (const g of ["kolizje XPBD", "MPM", "solver", "siatka więzów", "inne"]) metrics[g] = (groups.get(g) ?? 0).toFixed(2);
+        metrics["najdroższe"] = [...t.byLabel]
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 4)
+          .map(([k, v]) => `${k} ${v.toFixed(2)}`)
+          .join(", ");
+      }
+      row("8 passy", `${c.name}: ${p.particleCount} cząstek, ${p.constraintCount} więzów, ${p.mpmParticleCount} MPM`, metrics);
+    }
   }),
 ];

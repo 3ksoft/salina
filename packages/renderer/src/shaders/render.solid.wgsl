@@ -27,6 +27,12 @@ fn material_color_solid(m: u32) -> vec3<f32> {
 		case SolidType_styrofoam: { return vec3<f32>(0.94, 0.94, 0.91); }
 		// Sól kamienna: szarobiała, lekko ciepła.
 		case SolidType_salt: { return vec3<f32>(0.80, 0.78, 0.74); }
+		// Ceramika: kremowobiała glazura.
+		case SolidType_ceramic: { return vec3<f32>(0.88, 0.84, 0.76); }
+		// Tkanina: przygaszona czerwień filcu.
+		case SolidType_fabric: { return vec3<f32>(0.72, 0.40, 0.38); }
+		// Papier i karton: szarobrązowy karton.
+		case SolidType_paper: { return vec3<f32>(0.78, 0.68, 0.52); }
 		default: { return vec3<f32>(0.80, 0.82, 0.88); }
 	}
 }
@@ -125,6 +131,24 @@ fn material_texture(m: u32, p_in: vec2<f32>, seed: f32) -> f32 {
 			let seam = smoothstep(0.44, 0.5, max(abs(e.x), abs(e.y)));
 			let speck = step(0.95, hash21(floor(p * 5.0)));
 			return 0.90 + g * 0.14 - seam * 0.05 - speck * 0.12;
+		}
+		case SolidType_ceramic: {
+			// Glazura: gładka, z szerokim połyskiem i rzadką siatką spękań (krakelura).
+			let sheen = 0.5 + 0.5 * sin((p.x + p.y * 0.6) * 0.3 + seed * 5.0);
+			let n = value_noise(p * 0.9) * 3.0;
+			let craze = smoothstep(0.03, 0.0, abs(fract(n) - 0.5));
+			return 0.98 + sheen * 0.07 - craze * 0.06;
+		}
+		case SolidType_fabric: {
+			// Splot: drobna kratka osnowy i wątku plus miękkie plamy.
+			let weave = abs(sin(p.x * 9.0)) * abs(sin(p.y * 9.0));
+			return 0.92 + weave * 0.08 + value_noise(p * 0.7) * 0.05;
+		}
+		case SolidType_paper: {
+			// Karton: włókna (szum rozciągnięty) i fala tektury w pasmach.
+			let fibre = value_noise(vec2<f32>(p.x * 3.0, p.y * 0.6));
+			let flute = 0.5 + 0.5 * sin(p.y * 3.0);
+			return 0.93 + fibre * 0.06 + flute * 0.03;
 		}
 		default: {
 			return 0.97 + value_noise(p * 0.8) * 0.06;

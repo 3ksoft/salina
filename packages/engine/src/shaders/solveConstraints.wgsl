@@ -1,5 +1,9 @@
 // Najdłuższy łamliwy więz odległości względem długości przy spawnie (originalRest) — dłuższy pęka od razu.
 const MAX_BREAKABLE_STRETCH: f32 = 3.0;
+// Najdłuższy bok łamliwego trójkąta (kwadrat) na jednostkę pola ze spawnu: (MAX_BREAKABLE_STRETCH · 2.5)², gdzie
+// 2.5·√pole to skala boku trójkąta o tym polu (jak w Physics.faceGrains; prostokątny z siatki ma przeciwprostokątną
+// 2·√pole). Dłuższy — drzazga trzymana samym polem — pęka od razu. Lustro w markDeadFaces.wgsl.
+const SLIVER_EDGE_SQ_PER_AREA: f32 = 56.25;
 
 // Zerwanie więzu (materiałowe) — indeks do pierścienia zdarzeń, który Physics zbiera co klatkę
 // (takeConstraintBreaks). Nadmiar ponad pojemność w jednej klatce przepada.
@@ -192,6 +196,13 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
             let propagated = neighborDamage * getConstraintPropagationRate(ia, ib, ic);
             ac.damage = clamp(ac.damage + (overload * fracture.z + propagated) * fractureStepDt()
                               - select(fracture.w * fractureStepDt(), 0.0, overload > 0.0 || propagated > 0.0), 0.0, 1.0);
+            // Bezpiecznik drzazgi: pole prawie bez zmian, ale bok ponad SLIVER_EDGE_SQ_PER_AREA (skala trójkąta
+            // ze spawnu × MAX_BREAKABLE_STRETCH). Trójkąt, który trzyma już tylko więz pola (więzy boków pękły albo
+            // po rozszczepieniu zostały przy sąsiedzie), ciągnął wierzchołek w cienki kolec przez pół świata.
+            let ab = pB.pos - pA.pos;
+            let bc = pC.pos - pB.pos;
+            let ca = pA.pos - pC.pos;
+            if (max(dot(ab, ab), max(dot(bc, bc), dot(ca, ca))) > SLIVER_EDGE_SQ_PER_AREA * abs(orig)) { ac.damage = 1.0; }
             if (ac.damage >= 1.0) {
                 ac.broken = 1u;
                 reportBreak(i);

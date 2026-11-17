@@ -4,7 +4,7 @@ export const $materials = scope({
   ...binary.import(),
 
   MaterialPhase: "'fluid' | 'solid' | 'gas'",
-  SolidType: "'rock' | 'metal' | 'wood' | 'plastic' | 'glass'| 'ice'| 'rubber'| 'styrofoam'| 'jello' | 'salt'",
+  SolidType: "'rock' | 'metal' | 'wood' | 'plastic' | 'glass'| 'ice'| 'rubber'| 'styrofoam'| 'jello' | 'salt' | 'ceramic' | 'fabric' | 'paper'",
   FluidType: "'gravel' | 'junk' | 'splinter'| 'oil' | 'lava' | 'water' | 'brine' | 'saltgrain'",
   GasType: " 'methane'| 'co' | 'steam' | 'oxygen' | 'nitrogen'",
   MpmType: "GasType | FluidType",
@@ -236,6 +236,63 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     yieldThreshold: 0.95,
     plasticityRate: 0.0,
     damagePropagation: 0.8,
+  },
+  ceramic: {
+    // Ceramika i porcelana (bosho-trash: skarbonka, figurki): krucha jak szkło, ale nieprzezroczysta
+    // i mniej kaskadowa — pęknięcie biegnie wolniej i rzadziej przeskakuje na sąsiednie więzy, więc
+    // bryła rozpada się na kilka dużych skorup zamiast w drobny mak. Sypie się żwirem.
+    density: 2.3,
+    complianceScale: 0.9,  // E≈60 GPa (fajans–porcelana)
+    breakScale: 0.3,       // krucha: ~0.3% strain
+    compressionBreakScale: 4.0,
+    areaBreakScale: 1.3,
+    damageRate: 25.0,
+    damageRecoveryRate: 0.0,
+    fracturePropagationRate: 10.0,
+    friction: 0.5,
+    conductivity: 1.5,
+    specificHeat: 0.85,
+    yieldThreshold: 0.95,
+    plasticityRate: 0.0,
+    damagePropagation: 0.5,
+  },
+  fabric: {
+    // Tkanina i skóra (pluszaki, tornister): miękka, uderzenie jej nie łamie — ściskanie i pole prawie nie
+    // niszczą (compression/area ×10), rwie się dopiero przy dużym rozciągnięciu i rozdarcie lekko się niesie.
+    // Lekka (wypchany plusz). Trwale się mnie (plasticity).
+    density: 0.5,
+    complianceScale: 150.0, // miększa od gumy, sztywniejsza od galarety
+    breakScale: 40.0,       // rwie się ~40%
+    compressionBreakScale: 10.0,
+    areaBreakScale: 10.0,
+    damageRate: 2.0,
+    damageRecoveryRate: 1.0,
+    fracturePropagationRate: 1.5,
+    friction: 0.8,
+    conductivity: 0.05,
+    specificHeat: 1.4,
+    yieldThreshold: 0.3,
+    plasticityRate: 0.2,
+    damagePropagation: 0.15,
+  },
+  paper: {
+    // Papier i karton (pudełka, origami, lampiony): lekki, gnie się i mnie (plasticity) — ściskanie łatwo go
+    // gniecie (compressionBreakScale < 1 jak styropian), rozciąganie rwie przy kilku procentach. Sypie się
+    // drzazgami (palny jak drewno).
+    density: 0.5,
+    complianceScale: 15.0, // sztywny arkusz, ale wyraźnie mniej niż drewno
+    breakScale: 3.0,       // rwie się ~3%
+    compressionBreakScale: 0.7,
+    areaBreakScale: 1.5,
+    damageRate: 6.0,
+    damageRecoveryRate: 0.2,
+    fracturePropagationRate: 4.0,
+    friction: 0.6,
+    conductivity: 0.05,
+    specificHeat: 1.3,
+    yieldThreshold: 0.15,
+    plasticityRate: 0.4,
+    damagePropagation: 0.3,
   },
 };
 

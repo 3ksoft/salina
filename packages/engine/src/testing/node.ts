@@ -30,7 +30,9 @@ async function createDawnDevice(): Promise<GPUDevice> {
   }
   // Bez requiredLimits, jak przeglądarka (AppEngine/TestsView) — i tak nie wolno przekazywać
   // tu adapter.limits w całości, bo Dawn segfaultuje.
-  return adapter.requestDevice();
+  // timestamp-query: ławka czasów passów (bench 8, Physics.attachSandometer). Bez niego ławka mierzy samą sumę.
+  const requiredFeatures: GPUFeatureName[] = adapter.features.has("timestamp-query") ? ["timestamp-query"] : [];
+  return adapter.requestDevice({ requiredFeatures });
 }
 
 export function registerSuite(tests: readonly UnitTest[]): void {

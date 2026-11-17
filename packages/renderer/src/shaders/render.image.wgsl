@@ -15,6 +15,6 @@ fn fs_mesh_triangle_image(in: MeshTriOut) -> vec4<f32> {
 	if ((in.texInfo & 1u) == 0u || rect.z <= rect.x || tex.a < 0.02) { return base; }
 	// Atlas jest premultiplied (filtrowanie liniowe bez obwódki z koloru przezroczystych pikseli).
 	var rgb = tex.rgb / tex.a * in.color.rgb;
-	rgb = mix(rgb, vec3<f32>(0.45, 0.08, 0.05), clamp(in.damage, 0.0, 1.0) * 0.65);
+	rgb = damage_tint(rgb, in.damage);
 	return vec4<f32>(rgb, in.color.a);
 }

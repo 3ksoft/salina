@@ -85,7 +85,10 @@ export class AppEngine {
     }
     console.log("[AE] init: got adapter, requesting device");
 
-    this.device = await adapter.requestDevice();
+    // timestamp-query: sonda czasów passów GPU (Physics.attachSandometer). Sama prośba nic nie kosztuje —
+    // znaczniki pisze dopiero podpięta sonda.
+    const requiredFeatures: GPUFeatureName[] = adapter.features.has("timestamp-query") ? ["timestamp-query"] : [];
+    this.device = await adapter.requestDevice({ requiredFeatures });
     this.device.addEventListener("uncapturederror", (event) => {
       console.error("[WebGPU] uncaptured error:", (event as GPUUncapturedErrorEvent).error);
     });

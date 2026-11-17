@@ -28,8 +28,11 @@ export class RadixSort {
   private scatterBgs: [GPUBindGroup, GPUBindGroup] | null = null;
   /** count, dla którego parametry przebiegów są już w buforach uniform. */
   private paramsCount = -1;
+  /** Kto koduje compute pass sortu. Domyślnie surowy beginComputePass; Physics podaje tu
+   * engine.encodeComputePass Sandblastera, żeby sonda (Sandometer) widziała sort jak każdy inny pass. */
+  public encodePass: ((enc: GPUCommandEncoder, label: string, body: (cp: GPUComputePassEncoder) => void) => void) | null = null;
 
-  constructor(device: GPUDevice, maxElements: number) {
+  constructor(device: GPUDevice, maxElements: number, readonly label = "radix_sort") {
     if (!Number.isSafeInteger(maxElements) || maxElements <= 0) {
       throw new RangeError(`RadixSort maxElements must be a positive integer, got ${maxElements}`);
     }
@@ -231,30 +234,37 @@ export class RadixSort {
     // Wszystkie przebiegi (histogram → skan → rozrzut na każdą cyfrę) w JEDNYM compute passie:
     // kolejny dispatch widzi zapisy poprzedniego jak przy osobnych passach, a 3 passy na cyfrę
     // kosztowały begin/end i osobny zakres synchronizacji (kilkadziesiąt passów na krok).
-    const cp = enc.beginComputePass({ label: "radix_sort" });
-    for (let pass = 0; pass < passes; pass++) {
-      const histogramBg = histogramBgs[pass & 1]!;
-      const scatterBg = scatterBgs[pass & 1]!;
+    const body = (cp: GPUComputePassEncoder) => {
+      for (let pass = 0; pass < passes; pass++) {
+        const histogramBg = histogramBgs[pass & 1]!;
+        const scatterBg = scatterBgs[pass & 1]!;
 
-      // 1. Histogram
-      cp.setPipeline(this.histogramPipeline);
-      cp.setBindGroup(0, this.uniformBindGroups[pass]);
-      cp.setBindGroup(1, histogramBg);
-      cp.dispatchWorkgroups(activeWg);
+        // 1. Histogram
+        cp.setPipeline(this.histogramPipeline);
+        cp.setBindGroup(0, this.uniformBindGroups[pass]);
+        cp.setBindGroup(1, histogramBg);
+        cp.dispatchWorkgroups(activeWg);
 
-      // 2. Skan
-      cp.setPipeline(this.scanPipeline);
-      cp.setBindGroup(0, this.uniformBindGroups[pass]);
-      cp.setBindGroup(1, this.scanBindGroup);
-      cp.dispatchWorkgroups(1);
+        // 2. Skan
+        cp.setPipeline(this.scanPipeline);
+        cp.setBindGroup(0, this.uniformBindGroups[pass]);
+        cp.setBindGroup(1, this.scanBindGroup);
+        cp.dispatchWorkgroups(1);
 
-      // 3. Rozrzut
-      cp.setPipeline(this.scatterPipeline);
-      cp.setBindGroup(0, this.uniformBindGroups[pass]);
-      cp.setBindGroup(1, scatterBg);
-      cp.dispatchWorkgroups(activeWg);
+        // 3. Rozrzut
+        cp.setPipeline(this.scatterPipeline);
+        cp.setBindGroup(0, this.uniformBindGroups[pass]);
+        cp.setBindGroup(1, scatterBg);
+        cp.dispatchWorkgroups(activeWg);
+      }
+    };
+    if (this.encodePass) {
+      this.encodePass(enc, this.label, body);
+    } else {
+      const cp = enc.beginComputePass({ label: this.label });
+      body(cp);
+      cp.end();
     }
-    cp.end();
 
     if (passes % 2 === 1) {
       // Wynik w ping-pongu — z powrotem do wejścia (wołający czytają posortowane w miejscu).

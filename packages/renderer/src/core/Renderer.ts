@@ -72,6 +72,12 @@ export class Renderer {
   // Sandbox zostaje przy widoku debugowym (oba false).
   showOutline = false;
   hideMeshParticles = false;
+  /** Kropki cząstek z wysypem (Particle.flags: PARTICLE_SPILL_*) w kolorze ich MPM zamiast koloru bryły — co
+   * wyleci przy pęknięciu (sok w kartonie, woda w kuli). */
+  showSpill = false;
+  /** Tint uszkodzenia: ściany z narastającym damage ciemnieją i czerwienieją, zanim pękną (widać, gdzie bryła zaraz
+   * się rozsypie). Sandbox go chce, gra może wyłączyć. */
+  damageTint = true;
   /** Składanie płynów (metaballs) w scenie. false — splat i blur dalej się liczą, a pole gęstości
    * (fluidField) składa gra sama, np. na własnej warstwie, która zna teren. */
   compositeFluids = true;
@@ -413,6 +419,8 @@ export class Renderer {
     showBoundaries?: boolean;
     showOutline?: boolean;
     hideMeshParticles?: boolean;
+    showSpill?: boolean;
+    damageTint?: boolean;
   }) {
     if (opts.showConstraints !== undefined) this.showConstraints = opts.showConstraints;
     if (opts.showObjects !== undefined) this.showObjects = opts.showObjects;
@@ -424,6 +432,8 @@ export class Renderer {
     if (opts.showBoundaries !== undefined) this.showBoundaries = opts.showBoundaries;
     if (opts.showOutline !== undefined) this.showOutline = opts.showOutline;
     if (opts.hideMeshParticles !== undefined) this.hideMeshParticles = opts.hideMeshParticles;
+    if (opts.showSpill !== undefined) this.showSpill = opts.showSpill;
+    if (opts.damageTint !== undefined) this.damageTint = opts.damageTint;
     this.writeRenderParams();
   }
 
@@ -451,7 +461,9 @@ export class Renderer {
           (this.showBoundaries ? 16 : 0) |
           (this.hideMeshParticles ? 32 : 0) |
           (this.grainFieldOn ? 64 : 0) |
-          (this.motionFieldOn ? 128 : 0),
+          (this.motionFieldOn ? 128 : 0) |
+          (this.showSpill ? 256 : 0) |
+          (this.damageTint ? 0 : 512),
       } as S.RenderParams,
       new DataView(buf),
       0,

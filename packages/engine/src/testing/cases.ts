@@ -1,7 +1,7 @@
 // Case'y testów fizyki — patrz docs/physics-tests.md. Kolejność od podstaw.
 import { assert, assertApprox, assertFinite, assertPos, type UnitTest, test } from "./harness";
 import * as S from "../util";
-import { CONTACT_FLAGS, decodeGroupContacts, type Physics } from "../physics/Physics";
+import { CONTACT_FLAGS, decodeGroupContacts, type Physics, withParticleSpill } from "../physics/Physics";
 import {
   jointAngle,
   mkAnchor,
@@ -3808,7 +3808,7 @@ export const ALL_TESTS: UnitTest[] = [
     // Trójkąt prostokątny o polu `area` (przyprostokątne √(2·area)), pole przy spawnie 1.
     const face = (area: number): S.FaceDeath => {
       const k = Math.sqrt(2 * area);
-      return { ax: 0, ay: 0, bx: k, by: 0, cx: 0, cy: k, dx: 0, dy: 0, material: 0, group: 0, restArea: 1 };
+      return { ax: 0, ay: 0, bx: k, by: 0, cx: 0, cy: k, dx: 0, dy: 0, material: 0, group: 0, restArea: 1, spill: 0 };
     };
     const count = (area: number) => {
       let n = 0;
@@ -3821,6 +3821,53 @@ export const ALL_TESTS: UnitTest[] = [
     assert(crushed <= 0.1 * full * 1.2 + 1, `zgnieciona do 10% pola: ${crushed.toFixed(1)} ziaren (mieści się ~${(0.1 * full).toFixed(1)}, całe pole spawnu ${full.toFixed(1)})`);
     assertApprox(atRest, full, 0.1 * full + 1, "ścianka w spoczynku sypie pole spawnu");
     assertApprox(stretched, full, 0.1 * full + 1, "rozciągnięta sypie pole spawnu, nie rozciągnięte");
+  }),
+
+  test("5.74 wysyp (ENGINE.PARTICLE_SPILL_SHIFT): pęknięta ścianka i rozpad sypią zawartością zamiast gruzu materiału", async (p, device) => {
+    // Zawartość przedmiotu w bosho-trash: szklana kula z wodą, karton soku. Gruz wybiera materiał bryły
+    // (xpbdMaterialToMpm / fractureMaterials), więc szkło zawsze sypało żwirem. Cząstki z wysypem sypią swoim MPM —
+    // ścianka, gdy wysyp mają co najmniej dwa jej wierzchołki.
+    setParams(p, { damping: 1, substeps: 4, worldBounds: [-30, -30, 30, 30] });
+    const glassMesh = (ox: number, spill: S.MpmType | undefined) => {
+      const g = mkGridMesh([ox, 0], 3, 3, 0.25, { radius: 0.025, mass: 0.05, material: "glass" });
+      for (const q of g.particles) q.flags = withParticleSpill(q.flags, spill);
+      for (const c of g.constraints) (c as S.DistanceConstraint).breakThreshold = 0.5;
+      const cStart = p.constraintCount;
+      spawnMesh(p, g.particles, g.constraints, g.faces);
+      return Array.from({ length: g.constraints.length }, (_, k) => cStart + k);
+    };
+    const full = glassMesh(0, "water");
+    const plain = glassMesh(10, undefined);
+    stepN(p, 2);
+    breakConstraints(p, device, [...full, ...plain]);
+    stepN(p, 4);
+    await p.readParticlesBack();
+    stepN(p, 4);
+    const grains = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+    const left = grains.filter((q) => q.pos[0] < 5);
+    const right = grains.filter((q) => q.pos[0] >= 5);
+    assert(left.length > 0 && left.every((q) => q.material === "water"), `szkło z wysypem wody: ${left.map((q) => q.material).join(", ") || "nic"}`);
+    assert(right.length > 0 && right.every((q) => q.material === "gravel"), `szkło bez wysypu sypie żwirem: ${right.map((q) => q.material).join(", ") || "nic"}`);
+
+    // Ścianka sypie wysypem większości wierzchołków (faceGrains dostaje go z markDeadFaces); bez niego — materiał.
+    const faceGrains = (e: S.FaceDeath) => (p as unknown as { faceGrains(e: S.FaceDeath): S.MpmParticle[] }).faceGrains(e);
+    const view = new DataView(new ArrayBuffer(1));
+    S.serializeSolidType("glass", view, 0);
+    const glass = view.getUint8(0);
+    S.serializeMpmType("oil", view, 0);
+    const oil = view.getUint8(0) + 1;
+    const face = (spill: number): S.FaceDeath => ({ ax: 0, ay: 0, bx: 1, by: 0, cx: 0, cy: 1, dx: 0, dy: 0, material: glass, group: 0, restArea: 0.5, spill });
+    assert(faceGrains(face(oil)).every((q) => q.material === "oil"), "ścianka z wysypem oleju");
+    assert(faceGrains(face(0)).every((q) => q.material === "gravel"), "ścianka bez wysypu — żwir ze szkła");
+
+    // Rozpad cząstki (degradeXpbdParticles z toMpm) też sypie wysypem.
+    const before = p.mpmParticleCount;
+    const one = p.particleCount;
+    spawnMesh(p, [{ ...mkParticle([20, 0], { radius: 0.05, mass: 0.1, material: "glass" }), flags: withParticleSpill(0, "methane") }]);
+    stepN(p, 2);
+    assert(await p.degradeXpbdParticles([one]), "rozpad cząstki szkła z wysypem");
+    const gas = (await p.readMpmParticlesBack()).slice(before).filter((q) => q.mass > 0 && q.pos[0] > 15);
+    assert(gas.length > 0 && gas.every((q) => q.material === "methane"), `rozpad szkła z wysypem metanu: ${gas.map((q) => q.material).join(", ") || "nic"}`);
   }),
 
   test("5.70 rozdzieranie przecięciem: bryła w bryle przerywa miększą, nabita na nieruchomą rwie się z niej", async (p) => {
@@ -3920,6 +3967,30 @@ export const ALL_TESTS: UnitTest[] = [
     const q = (await p.readParticlesBack())[0]!;
     assert(q.pos[1] < 5, `pierwszy krok po resecie przesunął cząstkę (y = ${q.pos[1].toFixed(5)})`);
     assert((await pending) === false, "kompaktowanie starego świata odrzuca swój zrzut");
+  }),
+
+  test("5.73 drzazga trzymana samym polem pęka i znika, choć pole się nie zmieniło", async (p) => {
+    // Ścianka, której więzy boków pękły albo po rozszczepieniu zostały przy sąsiedzie, trzymała się samym więzem
+    // pola: wierzchołek odjeżdżał w cienki kolec pod kosz (bosho-trash), bo pole prawie się nie zmieniało, a krawędź
+    // bez więzu faceEdgeBroken uznaje za całą.
+    setParams(p, { damping: 1, substeps: 1, worldBounds: [-20, -20, 20, 20] });
+    const tri = (ox: number, cx: number) => {
+      const start = p.particleCount;
+      const q = [mkParticle([ox, 0], { mass: 0.05 }), mkParticle([ox + 0.25, 0], { mass: 0.05 }), mkParticle([ox + cx, 0.25], { mass: 0.05 })];
+      // Pole przy spawnie jak trójkąta (0,0) (0.25,0) (0,0.25) — drzazga ma je takie samo, tylko wierzchołek C daleko.
+      spawnMesh(p, q, [mkDistance(0, 1, 0.25, { breakThreshold: 0.5 }), mkArea(0, 1, 2, 0.03125, { breakThreshold: 0.5 })], [
+        { idxA: 0, idxB: 1, idxC: 2, objectId: 0, alive: true, restArea: 0.03125, brokenEdges: 0 },
+      ]);
+      return { face: p.meshFaceCount - 1, area: p.constraintCount - 1, start };
+    };
+    const sliver = tri(0, 3);
+    const normal = tri(10, 0);
+    stepN(p, 2);
+    const cs = (await p.readConstraintsBack()) as S.AreaConstraint[];
+    const faces = await p.readMeshFacesBack();
+    assert(cs[sliver.area]!.broken, "więz pola drzazgi pęka");
+    assert(!faces[sliver.face]!.alive, "ścianka drzazgi umiera");
+    assert(!cs[normal.area]!.broken && faces[normal.face]!.alive, "zwykły trójkąt o tym samym polu zostaje");
   }),
 
   test("5.67 reset w trakcie pękania: nowa bryła po resecie stoi (nic z poprzedniego świata — prędkość, MPM, kontakty)", async (p, device) => {

@@ -25,6 +25,9 @@ const XPBD_BY_HUE: Partial<Record<Hue, SolidType>> = {
   red: "jello",
   teal: "ice",
   white: "styrofoam",
+  pink: "salt",
+  yellow: "ceramic",
+  green: "fabric",
 };
 
 const MPM_BY_HUE: Partial<Record<Hue, MpmType>> = {

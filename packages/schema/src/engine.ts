@@ -22,6 +22,12 @@ export const ENGINE = {
   // zachowuje teksturę. Renderer (render.solid.wgsl) rozpakowuje to samo — zmiana tu = tam.
   PARTICLE_FLAG_UV: 1 << 24,
   PARTICLE_UV_RANGE: 32,
+  // Wysyp w Particle.flags: bity 25–29 = wartość MpmType + 1 (0 — wg materiału bryły, Physics.fractureMaterials).
+  // Cząstka z wysypem sypie przy śmierci ścianki (większość jej wierzchołków) i przy degradeXpbd* ten MPM
+  // zamiast gruzu materiału — zawartość przedmiotu: sok w kartonie, woda w szklanej kuli. Lustro
+  // w markDeadFaces.wgsl.
+  PARTICLE_SPILL_SHIFT: 25,
+  PARTICLE_SPILL_MASK: 0x1f << 25,
   COLLISION_GRID_SIZE: 64 * 64,
   WORKGROUPS: 512,
   // Sloty sensorów (Physics.setSensors rzuca powyżej).

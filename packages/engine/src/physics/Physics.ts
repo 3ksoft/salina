@@ -8,7 +8,7 @@ import {
 
 import { RadixSort } from "../util/RadixSort";
 import radixSortCode from "../shaders/radixSort.wgsl?raw";
-import type { AnyComputeHandle } from "@sandblaster/core";
+import type { AnyComputeHandle, Sandometer, SandometerOptions, SandometerReport } from "@sandblaster/core";
 import { createPhysicsRuntime, type GpuResources, type PhysicsRuntime } from "../physics.runtime";
 import type { PhysicsProgramName } from "../physics.layout";
 
@@ -39,6 +39,23 @@ const MPM_TYPE_BY_ID: S.MpmType[] = Array.from({ length: S.SIMULATION_MATERIALS_
 const SOLID_TYPE_BY_ID: S.SolidType[] = Array.from({ length: S.SIMULATION_XPBD_MATERIALS_LEN }, (_, v) =>
   S.deserializeSolidType(new DataView(Uint8Array.of(v).buffer), 0),
 );
+/** Wysyp cząstki (ENGINE.PARTICLE_SPILL_SHIFT): MPM, którym sypie zamiast gruzu swojego materiału, albo undefined. */
+export function particleSpill(flags: number): S.MpmType | undefined {
+  const v = (flags & S.ENGINE.PARTICLE_SPILL_MASK) >>> S.ENGINE.PARTICLE_SPILL_SHIFT;
+  return v > 0 ? MPM_TYPE_BY_ID[v - 1] : undefined;
+}
+
+/** Flagi cząstki z wysypem `spill` (undefined — gruz wg materiału, Physics.fractureMaterials). */
+export function withParticleSpill(flags: number, spill: S.MpmType | undefined): number {
+  let v = 0;
+  if (spill) {
+    const view = new DataView(new ArrayBuffer(1));
+    S.serializeMpmType(spill, view, 0);
+    v = view.getUint8(0) + 1;
+  }
+  return ((flags & ~S.ENGINE.PARTICLE_SPILL_MASK) | (v << S.ENGINE.PARTICLE_SPILL_SHIFT)) >>> 0;
+}
+
 /** Pierścień spalań (Spatials.burns) — ostatnie pole Spatials, patrz schema. */
 const BURNS_OFFSET = S.SIZEOF_Spatials - S.SIZEOF_MpmBurns;
 
@@ -127,10 +144,13 @@ const createDefaultSimulation = (): S.Simulation => {
   // kolejność DEKLARACJI → jello(enum 2) czytał parametry wood(decl 2) = sztywny "klocek", 7/9
   // materiałów myliło się (tylko rubber/styrofoam trafiały przypadkiem). Jawna lista alfabetyczna.
   const xpbdMaterials: S.XpbdMaterial[] = [
+    DEFAULT_SOLID_MATERIALS.ceramic,
+    DEFAULT_SOLID_MATERIALS.fabric,
     DEFAULT_SOLID_MATERIALS.glass,
     DEFAULT_SOLID_MATERIALS.ice,
     DEFAULT_SOLID_MATERIALS.jello,
     DEFAULT_SOLID_MATERIALS.metal,
+    DEFAULT_SOLID_MATERIALS.paper,
     DEFAULT_SOLID_MATERIALS.plastic,
     DEFAULT_SOLID_MATERIALS.rock,
     DEFAULT_SOLID_MATERIALS.rubber,
@@ -812,8 +832,8 @@ export class Physics {
   public fractureGrainFill = 0.92;
   /**
    * Materiał ziaren z bryły (pęknięte ścianki i degradeXpbd* z toMpm) wg jej materiału — nadpisuje domyślne: lód →
-   * woda, skała i szkło → żwir, drewno → drzazgi, sól → sól, reszta → złom (np. galareta → olej, plastik →
-   * drzazgi).
+   * woda, skała, szkło i ceramika → żwir, drewno i papier → drzazgi, sól → sól, reszta (też tkanina) → złom
+   * (np. galareta → olej, plastik → drzazgi). Cząstka z wysypem (ENGINE.PARTICLE_SPILL_SHIFT, withParticleSpill) sypie swoim MPM zamiast tego.
    */
   public fractureMaterials: Partial<Record<S.SolidType, S.MpmType>> = {};
   /** Kawałki rozciętej siatki dostają osobne grupy kolizji (splitFragmentGroups) — inaczej przenikały się
@@ -985,12 +1005,17 @@ export class Physics {
     console.log("[PHYS] init: buffers");
     this.initBuffers();
     if (radixSortCode) {
-      this.radixSort = new RadixSort(this.device, S.ENGINE.MAX_PARTICLES);
+      this.radixSort = new RadixSort(this.device, S.ENGINE.MAX_PARTICLES, "radix_sort_particles");
       await this.radixSort.init(radixSortCode);
-      this.constraintRadixSort = new RadixSort(this.device, S.ENGINE.MAX_CONSTRAINTS);
+      this.constraintRadixSort = new RadixSort(this.device, S.ENGINE.MAX_CONSTRAINTS, "radix_sort_constraints");
       await this.constraintRadixSort.init(radixSortCode);
-      this.mpmRadixSort = new RadixSort(this.device, S.ENGINE.MPM_MAX_PARTICLES);
+      this.mpmRadixSort = new RadixSort(this.device, S.ENGINE.MPM_MAX_PARTICLES, "radix_sort_mpm");
       await this.mpmRadixSort.init(radixSortCode);
+      // Sort przez Sandblastera: bez sondy ten sam strumień komend, z sondą — osobny, zmierzony pass.
+      const engine = this.runtime.engine;
+      for (const sorter of [this.radixSort, this.constraintRadixSort, this.mpmRadixSort]) {
+        sorter.encodePass = (enc, label, body) => engine.encodeComputePass(enc, (pass) => body(pass.gpu), { label });
+      }
     }
     console.log("[PHYS] init: pipelines DONE");
 
@@ -1229,6 +1254,33 @@ export class Physics {
    * Konsumenci (np. ZoneSystem w sandboxie) mutują `physics.simulation.*` bezpośrednio,
    * po czym wołają tę metodę.
    */
+  /** Sonda czasów passów GPU (Sandometer) na kroku fizyki — patrz attachSandometer. */
+  private sandometer: Sandometer | null = null;
+  private sandometerReading = false;
+  /** Raport sondy z jednego kroku fizyki (wszystkie podkroki). Przychodzi asynchronicznie, po zakończeniu kroku na GPU. */
+  public onSandometerReport: ((report: SandometerReport) => void) | null = null;
+
+  /**
+   * Pomiar czasów GPU kroku fizyki, pass po passie. Wymaga urządzenia z `timestamp-query` — bez niego null.
+   *
+   * Z sondą krok NIE skleja kolejnych dispatchy w jeden pass (batchCompute): każdy przebieg dostaje własny
+   * pass i własny czas. To zmienia harmonogram (więcej begin/end, barier między passami), więc suma wychodzi
+   * nieco wyżej niż w zwykłym kroku — ale proporcje między przebiegami są te same. Solver więzów zostaje
+   * jednym passem (wszystkie iteracje × kolory). Mierzony jest co któryś krok: sonda ma jeden bufor odczytu,
+   * a kroki w trakcie odczytu idą bez pomiaru.
+   */
+  public attachSandometer(options: SandometerOptions = {}): Sandometer | null {
+    this.sandometer = this.runtime.engine.attachSandometer({ capacity: 1024, label: "physics", ...options });
+    this.sandometerReading = false;
+    return this.sandometer;
+  }
+
+  public detachSandometer() {
+    this.runtime.engine.detachSandometer();
+    this.sandometer = null;
+    this.sandometerReading = false;
+  }
+
   public markSimulationDirty() {
     this.simulationDirty = true;
   }
@@ -1293,7 +1345,11 @@ export class Physics {
       );
     }
 
-    const enc = this.batchCompute(dev.createCommandEncoder());
+    const probe = this.sandometer;
+    const measure = probe !== null && !this.sandometerReading;
+    if (measure) probe.beginFrame();
+    // Z sondą każdy przebieg we własnym passie — inaczej widać tylko zbiorcze bloki dispatchy.
+    const enc = probe ? dev.createCommandEncoder() : this.batchCompute(dev.createCommandEncoder());
     let vertexSplitScheduled = false;
     if (this.collectSpatialStats) {
       enc.clearBuffer(
@@ -1670,7 +1726,23 @@ export class Physics {
       if (faceReadback || !this.fractureGrains) enc.clearBuffer(this.buffers.faceDeathsBuffer, 0, S.SIZEOF_FaceDeaths);
     }
 
+    if (measure) probe.resolve(enc);
     dev.queue.submit([enc.finish()]);
+    if (measure) {
+      // read() zapamiętuje passy przed pierwszym await, więc następny beginFrame mu ich nie skasuje.
+      this.sandometerReading = true;
+      void probe.read().then(
+        (report) => {
+          if (this.sandometer !== probe) return;
+          this.sandometerReading = false;
+          this.onSandometerReport?.(report);
+        },
+        (err) => {
+          console.error("[PHYS] sandometer:", err);
+          if (this.sandometer === probe) this.sandometerReading = false;
+        },
+      );
+    }
     if (faceReadback) void this.readFaceDeaths(faceReadback, this.faceEpoch);
     if (audioReadback) void this.readAudioImpacts(audioReadback, this.audioReadbackEpoch);
     if (breakReadback) void this.readBreaks(breakReadback, this.xpbdLayoutEpoch);
@@ -1894,7 +1966,7 @@ export class Physics {
     const expected = (Math.min(rest, area) * this.fractureGrainFill) / (sp * sp);
     const n = Math.floor(expected + Math.random());
     if (n === 0) return [];
-    const material = this.xpbdMaterialToMpm(SOLID_TYPE_BY_ID[e.material] ?? "rock");
+    const material = (e.spill > 0 ? MPM_TYPE_BY_ID[e.spill - 1] : undefined) ?? this.xpbdMaterialToMpm(SOLID_TYPE_BY_ID[e.material] ?? "rock");
     const mass = this.mpmDensity(material) * sp * sp;
     const h = Math.max(this.params.dt, 1e-6) / Math.max(1, this.params.substeps);
     const out: S.MpmParticle[] = [];
@@ -3439,8 +3511,10 @@ export class Physics {
         return "water";
       case "rock":
       case "glass":
+      case "ceramic":
         return "gravel";
       case "wood":
+      case "paper":
         return "splinter";
       case "salt":
         return "saltgrain";
@@ -3556,7 +3630,7 @@ export class Physics {
       const sp = this.degradeGrainSpacing;
       const spawned: S.MpmParticle[] = [];
       for (const p of toMpm ? converted : []) {
-        const material = this.xpbdMaterialToMpm(p.material);
+        const material = particleSpill(p.flags) ?? this.xpbdMaterialToMpm(p.material);
         const grain = (x: number, y: number, mass: number, radius: number): S.MpmParticle => ({
           kind: "mpm_particle",
           material,

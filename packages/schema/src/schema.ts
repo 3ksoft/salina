@@ -773,7 +773,7 @@ export const $ = scope({
     params: "SimulationParams",
     // Po jednym na wartość MpmType i SolidType (Physics.ts układa je w kolejności enuma).
     materials: `MpmMaterial[] == ${ENGINE.MPM_MATERIALS}`,
-    xpbd_materials: "XpbdMaterial[] == 10",
+    xpbd_materials: "XpbdMaterial[] == 13",
     xpbd_particles: "u32=0",
   },
 
@@ -1033,6 +1033,9 @@ export const $ = scope({
     // MeshFace.restArea — tyle pola sypie się ziarnami (0 — pole trójkąta a, b, c; < 0 — ścianka w cudzej
     // bryle, nic się nie sypie).
     restArea: "f32",
+    // Wysyp ścianki: MpmType + 1 wspólny dla większości jej wierzchołków (ENGINE.PARTICLE_SPILL_SHIFT), 0 — gruz
+    // wg materiału.
+    spill: "u32",
   },
   // Pierścień jak ConstraintBreaks; nadmiar przepada (kursor liczy dalej — Physics zlicza utracone).
   FaceDeaths: {

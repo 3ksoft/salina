@@ -17,9 +17,19 @@ fn deadFaceHash(key: u32) -> u32 {
     return x;
 }
 
+// Lustro SLIVER_EDGE_SQ_PER_AREA z solveConstraints.wgsl.
+const FACE_SLIVER_EDGE_SQ_PER_AREA: f32 = 56.25;
+
 // Wierzchołek siedzi w cudzej bryle albo z niej wychodzi (maska grup z resolvePenetrations).
 fn faceVertexInside(i: u32) -> bool {
     return i < XPBD_ACCUMULATORS_INSIDE_LEN && xpbd_acc.inside[i] != 0u;
+}
+
+// Lustro ENGINE.PARTICLE_SPILL_SHIFT (schema/src/engine.ts): wysyp cząstki, MpmType + 1 (0 — gruz wg materiału).
+const PARTICLE_SPILL_SHIFT: u32 = 25u;
+
+fn particleSpill(flags: u32) -> u32 {
+    return (flags >> PARTICLE_SPILL_SHIFT) & 31u;
 }
 
 fn faceEdgeBroken(a: u32, b: u32) -> bool {
@@ -58,6 +68,18 @@ fn markDeadFaces(@builtin(global_invocation_id) id: vec3<u32>) {
     mask |= select(0u, 1u, faceEdgeBroken(face.idxA, face.idxB));
     mask |= select(0u, 2u, faceEdgeBroken(face.idxB, face.idxC));
     mask |= select(0u, 4u, faceEdgeBroken(face.idxC, face.idxA));
+    // Drzazga: bok ponad skalę trójkąta ze spawnu × 3 (FACE_SLIVER_EDGE_SQ_PER_AREA, lustro bezpiecznika więzu pola
+    // w solveConstraints). Krawędź bez więzu (po rozszczepieniu został przy sąsiedzie) faceEdgeBroken uznaje za
+    // całą, więc ścianka trzymana samym polem żyła, rysując kolec przez pół świata.
+    if (face.restArea > 0.0) {
+        let qa = unpack_particle(particles[face.idxA]).pos;
+        let qb = unpack_particle(particles[face.idxB]).pos;
+        let qc = unpack_particle(particles[face.idxC]).pos;
+        let ab = qb - qa;
+        let bc = qc - qb;
+        let ca = qa - qc;
+        if (max(dot(ab, ab), max(dot(bc, bc), dot(ca, ca))) > FACE_SLIVER_EDGE_SQ_PER_AREA * face.restArea) { mask = 7u; }
+    }
     // Area constraint opisuje sztywność pola, nie istnienie powierzchni. Może
     // pęknąć wcześniej niż szkielet distance; usunięcie wtedy face wygryzało
     // duże połacie poprawnej geometrii. Face umiera dopiero po utracie większości
@@ -88,6 +110,12 @@ fn markDeadFaces(@builtin(global_invocation_id) id: vec3<u32>) {
         // blaszany robot pękający pod gumową kaczką napompował ją złomem jak balon aż do wybuchu (test 5.70).
         let occupied = faceVertexInside(face.idxA) || faceVertexInside(face.idxB) || faceVertexInside(face.idxC);
         let rest = select(face.restArea, -1.0, occupied);
-        faceDeaths.events[slot] = pack_face_death(FaceDeath(pa.pos.x, pa.pos.y, pb.pos.x, pb.pos.y, pc.pos.x, pc.pos.y, d.x, d.y, u32(pa.material), u32(pa.collisionGroupId), rest));
+        // Wysyp ścianki: wspólny dla co najmniej dwóch wierzchołków — brzeg zawartości (jeden wierzchołek we
+        // wnętrzu) sypie jeszcze gruzem skorupy.
+        let sa = particleSpill(pa.flags);
+        let sb = particleSpill(pb.flags);
+        let sc = particleSpill(pc.flags);
+        let spill = select(select(0u, sb, sb == sc), sa, sa == sb || sa == sc);
+        faceDeaths.events[slot] = pack_face_death(FaceDeath(pa.pos.x, pa.pos.y, pb.pos.x, pb.pos.y, pc.pos.x, pc.pos.y, d.x, d.y, u32(pa.material), u32(pa.collisionGroupId), rest, spill));
     }
 }

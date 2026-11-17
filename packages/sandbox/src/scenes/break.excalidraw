@@ -1,7 +1,7 @@
 {
   "type": "excalidraw",
   "version": 2,
-  "source": "http://localhost:3001",
+  "source": "http://localhost:3000",
   "elements": [
     {
       "id": "l60m4yirTO2abPEUXLiP1",
@@ -26,7 +26,7 @@
       "version": 2,
       "versionNonce": 1708466136,
       "isDeleted": false,
-      "boundElements": null,
+      "boundElements": [],
       "updated": 1784478643883,
       "link": null,
       "locked": false,
@@ -111,7 +111,7 @@
       "version": 3,
       "versionNonce": 1338394145,
       "isDeleted": false,
-      "boundElements": null,
+      "boundElements": [],
       "updated": 1784479098930,
       "link": null,
       "locked": true,
@@ -159,7 +159,7 @@
           "version": 1,
           "kind": "solid",
           "props": {
-            "material": "ice",
+            "material": "salt",
             "radius": 0.04,
             "polyDensity": 0.7,
             "stiffness": 99.91,
@@ -167,7 +167,7 @@
             "fill": "solid",
             "structuralConstraints": true,
             "collidesWithMpm": true,
-            "shearConstraints": true,
+            "shearConstraints": false,
             "areaConstraints": true,
             "bendingConstraints": false,
             "isStatic": false,
@@ -177,54 +177,10 @@
       }
     },
     {
-      "id": "CvbhE3eeIgok-KxHvDQi-",
-      "type": "rectangle",
-      "x": -328.34765625,
-      "y": 93.7265625,
-      "width": 639.52734375,
-      "height": 59.9140625,
-      "angle": 0,
-      "strokeColor": "#1e1e1e",
-      "backgroundColor": "transparent",
-      "fillStyle": "solid",
-      "strokeWidth": 2,
-      "strokeStyle": "solid",
-      "roughness": 1,
-      "opacity": 100,
-      "groupIds": [],
-      "frameId": null,
-      "index": "a8",
-      "roundness": {
-        "type": 3
-      },
-      "seed": 577492641,
-      "version": 202,
-      "versionNonce": 1015548161,
-      "isDeleted": false,
-      "boundElements": null,
-      "updated": 1784479713419,
-      "link": null,
-      "locked": false,
-      "customData": {
-        "salina": {
-          "version": 1,
-          "kind": "obstacle",
-          "props": {
-            "material": "rock",
-            "temp": 20,
-            "heatExchange": false,
-            "enabled": true,
-            "enableOnFrame": -1,
-            "disableOnFrame": -1
-          }
-        }
-      }
-    },
-    {
       "id": "FuhibZpQ1f9Yk9TN1Jxp2",
       "type": "line",
       "x": 86.73700807634873,
-      "y": 106.49124526185338,
+      "y": 105.79874037904088,
       "width": 67.65229408847485,
       "height": 79.99356352459077,
       "angle": 0.7863854438584417,
@@ -242,11 +198,11 @@
         "type": 2
       },
       "seed": 1620614244,
-      "version": 620,
-      "versionNonce": 1438096644,
+      "version": 621,
+      "versionNonce": 633167986,
       "isDeleted": false,
-      "boundElements": null,
-      "updated": 1784495870937,
+      "boundElements": [],
+      "updated": 1794782601826,
       "link": null,
       "locked": false,
       "customData": {
@@ -265,7 +221,7 @@
             "shearConstraints": true,
             "areaConstraints": true,
             "bendingConstraints": false,
-            "isStatic": false,
+            "isStatic": true,
             "temp": 20
           }
         }
@@ -351,7 +307,7 @@
             "shearConstraints": true,
             "areaConstraints": true,
             "bendingConstraints": false,
-            "isStatic": false,
+            "isStatic": true,
             "temp": 20
           }
         }

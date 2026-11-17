@@ -12,6 +12,17 @@ const DEBUG_FLAGS_SHOW_CONSTRAINTS: u32 = 1u;
 const DEBUG_FLAGS_SHOW_ALL_PARTICLES: u32 = 2u;
 const DEBUG_FLAGS_SHOW_STRUCTURAL_DEGREE: u32 = 8u;
 const DEBUG_FLAGS_SHOW_BOUNDARIES: u32 = 16u;
+// Renderer.showSpill: cząstka z wysypem (flags bity 25–29: MpmType + 1, ENGINE.PARTICLE_SPILL_*) w kolorze swojego MPM.
+const DEBUG_FLAGS_SHOW_SPILL: u32 = 256u;
+const PARTICLE_SPILL_SHIFT_R: u32 = 25u;
+// Renderer.damageTint = false: ściany bez czerwonego tintu uszkodzenia.
+const DEBUG_FLAGS_NO_DAMAGE_TINT: u32 = 512u;
+
+/** Tint pęknięcia: narastający damage przyciemnia i czerwieni ścianę ZANIM pęknie (wyłącza Renderer.damageTint). */
+fn damage_tint(rgb: vec3<f32>, damage: f32) -> vec3<f32> {
+	if ((renderParams.debugFlags & DEBUG_FLAGS_NO_DAMAGE_TINT) != 0u) { return rgb; }
+	return mix(rgb, vec3<f32>(0.45, 0.08, 0.05), clamp(damage, 0.0, 1.0) * 0.65);
+}
 const MESH_TRI_BREAK_RATIO: f32 = 3.0;
 const AREA_CONSTRAINT_INVALID_IDX: u32 = 0xFFFFFFFFu;
 
@@ -309,6 +320,10 @@ fn vs_particle(vi: u32, ii: u32) -> VertexOutput {
 	var base_color = object_base_color(objectId, material);
 	if ((renderParams.debugFlags & DEBUG_FLAGS_SHOW_ALL_PARTICLES) != 0u) {
 		base_color = vec4<f32>(debug_color_from_index(objectId), 1.0);
+	}
+	let spill = (p.flags >> PARTICLE_SPILL_SHIFT_R) & 0x1fu;
+	if ((renderParams.debugFlags & DEBUG_FLAGS_SHOW_SPILL) != 0u && spill > 0u) {
+		base_color = vec4<f32>(material_color_mpm(spill - 1u, 20.0), 1.0);
 	}
 	if ((renderParams.debugFlags & DEBUG_FLAGS_SHOW_STRUCTURAL_DEGREE) != 0u) {
 		let degreeRaw = structural_degree_window[ii];
@@ -839,9 +854,8 @@ fn fs_mesh_triangle(in: MeshTriOut) -> vec4<f32> {
 	} else {
 		rgb = rgb * mix(0.72, 1.0, edge);
 	}
-	// Tint pęknięcia: narastający damage przyciemnia i czerwieni trójkąt ZANIM pęknie —
-	// widać, gdzie mesh zaraz się rozsypie.
-	rgb = mix(rgb, vec3<f32>(0.45, 0.08, 0.05), clamp(in.damage, 0.0, 1.0) * 0.65);
+	// Tint pęknięcia: widać, gdzie mesh zaraz się rozsypie.
+	rgb = damage_tint(rgb, in.damage);
 	return vec4<f32>(rgb, in.color.a);
 }
 

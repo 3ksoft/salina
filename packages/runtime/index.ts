@@ -26,6 +26,8 @@ export {
   CONTACT_FLAGS,
   decodeGroupContacts,
   ObjectReportSnapshot,
+  particleSpill,
+  withParticleSpill,
   type AirGrid,
   type CombustionEvent,
   type GroupContacts,
