@@ -1895,6 +1895,83 @@ export const ALL_TESTS: UnitTest[] = [
     assert(maxSpeed < limit, `deski na krzyż wybuchają: max v=${maxSpeed.toFixed(1)} (limit ${limit.toFixed(1)}); co 10 kroków: ${trace.join(" ")}`);
   }),
 
+  ...[
+    { label: "więzy niełamliwe", breakThreshold: 0, collide: true, strandsPerBundle: 4 },
+    { label: "więzy łamliwe", breakThreshold: 0.08, collide: true, strandsPerBundle: 4 },
+    { label: "kontrola bez kolizji między nićmi", breakThreshold: 0, collide: false, strandsPerBundle: 4 },
+    { label: "40 nici niełamliwych", breakThreshold: 0, collide: true, strandsPerBundle: 20 },
+  ].map(({ label, breakThreshold, collide, strandsPerBundle }) => test(`5.77 skrzyżowane wiązki nici bez wybuchu (${label})`, async (p) => {
+    const dt = 1 / 60;
+    const substeps = 4;
+    setParams(p, { damping: S.SimulationParamsDefaults.globalDamping, substeps, collisionIterations: 5, worldBounds: [-51, -51, 51, 51] });
+    setForce(p, 0, { field: "gravity", force: [0, -30], size: [200, 200, 0, 0] });
+
+    // Dwie prostopadłe wiązki. Odstęp w wiązce jest mniejszy od średnicy nici (0.2 wu).
+    // Każda nić ma kotwicę na jednym końcu i własną grupę kolizji; topoIndex = [0, 0] jak w Zyziu.
+    const groups: number[] = [];
+    for (const horizontal of [true, false]) {
+      for (let i = 0; i < strandsPerBundle; i++) {
+        const offset = i * 0.012;
+        const span = horizontal ? 12.8 : 11.8;
+        const segments = Math.round(span / 0.5);
+        const rest = span / segments;
+        const particles = Array.from({ length: segments + 1 }, (_, j) => {
+          const d = j * rest;
+          const pos: [number, number] = horizontal ? [12 - d, -29 + offset] : [4 + offset, -22 - d];
+          return mkParticle(pos, { mass: 0.01, radius: 0.1, friction: 0.8, isStatic: j === 0 });
+        });
+        const constraints = Array.from({ length: segments }, (_, j) => mkDistance(j, j + 1, rest, {
+          isRope: true, isBoundary: true, maxRatio: 1, compliance: 1e-5, breakThreshold,
+        }));
+        spawnMesh(p, particles, constraints);
+        const group = particles[0]!.collisionGroupId;
+        if (!collide) {
+          for (const other of groups) p.setGroupsCollide(group, other, false);
+        }
+        groups.push(group);
+      }
+    }
+
+    const speedLimit = 100;
+    const trace: string[] = [];
+    let peakSpeed = 0;
+    for (let step = 1; step <= 6; step++) {
+      stepN(p, 1, dt);
+      const particles = await p.readParticlesBack();
+      const constraints = await p.readConstraintsBack();
+      assertFinite(particles, `5.77 ${label}, krok ${step}`);
+      const speed = Math.max(...particles.map((q) => distance2(q.pos, q.prevPos) / (dt / substeps)));
+      let peakStretch = 1;
+      let broken = 0;
+      for (const c of constraints) {
+        if (c.kind !== "distance_constraint") continue;
+        if (c.broken) broken++;
+        else peakStretch = Math.max(peakStretch, distance2(particles[c.idxA]!.pos, particles[c.idxB]!.pos) / c.originalRest);
+      }
+      peakSpeed = Math.max(peakSpeed, speed);
+      trace.push(`${step}: ${speed.toFixed(1)} wu/s, ${peakStretch.toFixed(2)}×, pęknięte ${broken}`);
+    }
+    assert(peakSpeed < speedLimit, `nici wybuchają (limit ${speedLimit} wu/s). Krok: prędkość, rozciągnięcie, pęknięcia | ${trace.join(" | ")}`);
+  })),
+
+  test("5.78 pękanie drewna zostawia smukły trójkąt statycznego terenu", async (p) => {
+    const terrain = [[0, 0], [7, 0], [0.02, 0.006]] as [number, number][];
+    spawnMesh(p, terrain.map((q) => mkParticle(q, { isStatic: true, radius: 0.1 })),
+      terrain.map((q, i) => mkDistance(i, (i + 1) % 3, distance2(q, terrain[(i + 1) % 3]!), { isBoundary: true })),
+      [{ idxA: 0, idxB: 1, idxC: 2, objectId: 0, alive: true, brokenEdges: 0, restArea: 0 }]);
+    const wood = mkGridMesh([0, 4], 1, 1, 0.5, { material: "wood", radius: 0.1 });
+    const edgeStart = p.constraintCount;
+    for (const c of wood.constraints) {
+      if (c.kind === "distance_constraint") c.breakThreshold = 0.12;
+    }
+    spawnMesh(p, wood.particles, wood.constraints, wood.faces);
+    p.debugBreakConstraint(edgeStart);
+    stepN(p, 1);
+    const faces = await p.readMeshFacesBack();
+    assert(faces[0]?.alive && faces[0].brokenEdges === 0, "statyczna ścianka terenu przeżywa uruchomienie pękania");
+    assert(faces.slice(1).some((f) => f.brokenEdges !== 0), "silnik zapisuje pęknięcie w drewnianej ściance");
+  }),
+
   test("5.11 szybka cząstka, która w substepie przeskoczyła brzeg, wraca na zewnątrz", async (p) => {
     setParams(p, { damping: 1, collisionIterations: 1, worldBounds: [-20, -20, 20, 20] });
     const box = mkGridMesh([-2, -1], 8, 4, 0.5, { isStatic: true, radius: 0.1 });

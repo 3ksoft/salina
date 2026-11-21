@@ -68,16 +68,17 @@ fn markDeadFaces(@builtin(global_invocation_id) id: vec3<u32>) {
     mask |= select(0u, 1u, faceEdgeBroken(face.idxA, face.idxB));
     mask |= select(0u, 2u, faceEdgeBroken(face.idxB, face.idxC));
     mask |= select(0u, 4u, faceEdgeBroken(face.idxC, face.idxA));
+    let pa = unpack_particle(particles[face.idxA]);
+    let pb = unpack_particle(particles[face.idxB]);
+    let pc = unpack_particle(particles[face.idxC]);
     // Drzazga: bok ponad skalę trójkąta ze spawnu × 3 (FACE_SLIVER_EDGE_SQ_PER_AREA, lustro bezpiecznika więzu pola
     // w solveConstraints). Krawędź bez więzu (po rozszczepieniu został przy sąsiedzie) faceEdgeBroken uznaje za
-    // całą, więc ścianka trzymana samym polem żyła, rysując kolec przez pół świata.
-    if (face.restArea > 0.0) {
-        let qa = unpack_particle(particles[face.idxA]).pos;
-        let qb = unpack_particle(particles[face.idxB]).pos;
-        let qc = unpack_particle(particles[face.idxC]).pos;
-        let ab = qb - qa;
-        let bc = qc - qb;
-        let ca = qa - qc;
+    // całą, więc ścianka trzymana samym polem żyła, rysując kolec przez pół świata. Trójkąty
+    // z trzema nieruchomymi wierzchołkami mogą być smukłe już w geometrii terenu.
+    if (face.restArea > 0.0 && (pa.isStatic == 0u || pb.isStatic == 0u || pc.isStatic == 0u)) {
+        let ab = pb.pos - pa.pos;
+        let bc = pc.pos - pb.pos;
+        let ca = pa.pos - pc.pos;
         if (max(dot(ab, ab), max(dot(bc, bc), dot(ca, ca))) > FACE_SLIVER_EDGE_SQ_PER_AREA * face.restArea) { mask = 7u; }
     }
     // Area constraint opisuje sztywność pola, nie istnienie powierzchni. Może
@@ -99,9 +100,6 @@ fn markDeadFaces(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // Zdarzenie dla Physics.fractureGrains: trójkąt teraz (zanim osierocone wierzchołki odpadną i wpadną
     // w bryłę — z własną bryłą się nie zderzają) i przesunięcie jego środka w tym podkroku.
-    let pa = unpack_particle(particles[face.idxA]);
-    let pb = unpack_particle(particles[face.idxB]);
-    let pc = unpack_particle(particles[face.idxC]);
     let slot = atomicAdd(&faceDeaths.cursor, 1u);
     if (slot < FACE_DEATHS_EVENTS_LEN) {
         let d = ((pa.pos - pa.prevPos) + (pb.pos - pb.prevPos) + (pc.pos - pc.prevPos)) / 3.0;

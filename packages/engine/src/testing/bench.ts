@@ -823,4 +823,61 @@ export const BENCH_TESTS: UnitTest[] = [
       row("8 passy", `${c.name}: ${p.particleCount} cząstek, ${p.constraintCount} więzów, ${p.mpmParticleCount} MPM`, metrics);
     }
   }),
+
+  test("bench 9 skrzynka na nici — podciąganie przez zaokrąglony róg terenu", async (p) => {
+    const corner: V2[] = [[0, -6], [6, -6], [6, 0], [0.35, 0], [0.216, -0.027], [0.102, -0.102], [0.027, -0.216], [0, -0.35]];
+    for (const mass of [0.1, 0.3]) {
+      fresh(p, false);
+      setParams(p, { ...PARAMS, collisionIterations: 5 });
+      setForce(p, 0, { field: "gravity", force: [0, -30], size: [200, 200, 0, 0] });
+      spawnTerrain(p, corner, 0.2);
+      const from: V2 = [-0.85, -2.05];
+      const to: V2 = [2, 0.31];
+      const rope = spawnRope(p, [from, [-0.3, -0.3], [-0.19, 0.16], [0.17, 0.32], to], ZYZIO, { a: "free", b: { anchor: to } });
+      const box = mkGridMesh([-1.22, -2.84], 2, 2, 0.36, { mass, radius: 0.1, material: "wood", friction: 0.6 });
+      const boxStart = p.particleCount;
+      spawnMesh(p, box.particles, box.constraints, box.faces);
+      // Dwa więzy do skrajnych górnych węzłów skrzynki, jak przy chwycie krawędzi w Zyziu.
+      p.addConstraints(box.particles.flatMap((q, i) =>
+        q.pos[1] > -2.2 && Math.abs(q.pos[0] - from[0]) > 0.2
+          ? [mkDistance(rope.start, boxStart + i, len(sub(posOf(box.particles, i), from)), { compliance: ZYZIO.compliance })]
+          : [],
+      ));
+
+      let step = 0;
+      let depth = 0;
+      let stretch = 0;
+      let peakSpeed = 0;
+      let peakUp = 0;
+      let speedSquares = 0;
+      let samples = 0;
+      await run(p, 106, 1, (t) => {
+        step = Math.round(t / DT) - 1;
+        const travel = Math.min(1.6, Math.max(0, (step - 25) * DT * 2));
+        p.setAnchorPos(rope.anchors[1], [to[0] + travel, to[1]]);
+      }, (ps) => {
+        if (step < 25) return;
+        depth = Math.max(depth, ropeDepth(ps, rope, corner));
+        stretch = Math.max(stretch, ropeLength(ps, rope) / rope.rest - 1);
+        for (let i = rope.start; i < rope.start + rope.count; i++) {
+          const pos = posOf(ps, i);
+          if (len(pos) > 0.8) continue;
+          const prev = ps[i]!.prevPos;
+          const v = mul(sub(pos, [prev[0]!, prev[1]!]), SUBSTEPS / DT);
+          const speed = len(v);
+          peakSpeed = Math.max(peakSpeed, speed);
+          peakUp = Math.max(peakUp, v[1]);
+          speedSquares += speed * speed;
+          samples++;
+        }
+      });
+      row("9 skrzynka na nici", `masa ${fmt(mass * box.particles.length, 1)}, ciągnięcie 2 wu/s, 5 iteracji kolizji`, {
+        "max v przy rogu (wu/s)": fmt(peakSpeed),
+        "max v w górę (wu/s)": fmt(peakUp),
+        "RMS v (wu/s)": fmt(Math.sqrt(speedSquares / Math.max(1, samples))),
+        "przebicie": fmt(depth),
+        "wydłużenie": pct(stretch),
+      });
+    }
+  }),
 ];

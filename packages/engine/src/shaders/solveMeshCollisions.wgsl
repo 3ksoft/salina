@@ -32,6 +32,21 @@ fn isGhost(g: u32) -> bool {
     return g != 0u && (xpbd_acc.collisionGhost[g >> 5u] & (1u << (g & 31u))) != 0u;
 }
 
+fn accumulatePointEdgeDelta(i: u32, delta: vec2<f32>, average: bool) {
+    if (!any(delta != vec2<f32>(0.0))) { return; }
+    let fixed = bitcast<vec2<u32>>(vec2<i32>(delta * MPM_FP_SCALE));
+    if (average) {
+        // Solver więzów opróżnił te bufory przed fazą kontaktów. applyMeshDeltas
+        // opróżni je ponownie po każdej iteracji kontaktów.
+        atomicAdd(&xpbd_acc.jacobiDelta[i].x, fixed.x);
+        atomicAdd(&xpbd_acc.jacobiDelta[i].y, fixed.y);
+        atomicAdd(&xpbd_acc.jacobiCount[i], 1u);
+    } else {
+        atomicAdd(&xpbd_acc.deltas[i].x, fixed.x);
+        atomicAdd(&xpbd_acc.deltas[i].y, fixed.y);
+    }
+}
+
 // Napęd w kontakcie grupy (Physics.setGroupTraction): prędkość poślizgu (wu/s), przyczepność μ,
 // najmniejsza normalna.y podłoża z napędem, flaga (1 = włączony), limit przyspieszenia stopy
 // (wu/s², 0 = bez), najmniejsza normalna.y zbocza z samym tarciem stopy (≥ minNy = brak),
@@ -342,6 +357,11 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                 if (crossing.y == 0.0 && insideGroup(xpbd_acc.inside[j], pA.collisionGroupId)) { continue; }
 
                 if (dist < minDist || crossing.y != 0.0) {
+                    let wP = invMassOfParticle(pj);
+                    // Ruchomy punkt i lina mogą dostać wiele sprzecznych kontaktów. Tak samo
+                    // kontakt z nieruchomą kotwicą, jeżeli drugi uczestnik też ma sztywny koniec.
+                    // Nieruchomy róg pod dwoma ruchomymi końcami liny zachowuje pełne CCD.
+                    let softRopeContact = flags.isRope != 0u && (wP > 0.0 || wA == 0.0 || wB == 0.0);
                     // Fallback przy dist≈0: prostopadła do segmentu, nie stałe (0,1) (bez biasu w górę).
                     var n = select(d_vec / dist, vec2<f32>(-ab.y, ab.x) * inverseSqrt(ab_len_sq), dist < 1e-5);
                     var penetration = minDist - dist;
@@ -351,7 +371,7 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                         penetration = abs(crossing.x);
                         relax = 1.0;
                         // Przeplecione: jak zwykły kontakt (relax 0.4), najwyżej o zasięg kontaktu na iterację.
-                        if (tangledPair) { penetration = min(penetration, minDist); relax = 0.4; }
+                        if (tangledPair || softRopeContact) { penetration = min(penetration, minDist); relax = 0.4; }
                     }
 
                     // Constraint punkt–segment: Q=(1-t)A+tB, C=|P-Q|-r. Gradienty ∇P=n, ∇A=-(1-t)n,
@@ -360,8 +380,12 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                     // wP → 0 dla static/paused/empty (nie spychamy przypiętych/przeszkód).
                     let u = 1.0 - t;
                     let v = t;
-                    let wP = invMassOfParticle(pj);
-                    let denom = wP + u * u * wA + v * v * wB;
+                    var denom = wP + u * u * wA + v * v * wB;
+                    if (softRopeContact) {
+                        // Blisko nieruchomego końca mianownik maleje kwadratowo, a przesunięcie
+                        // ruchomego końca liniowo. Ogranicz wzmocnienie korekty, zachowując jej podział.
+                        denom = max(denom, max(wA * u, wB * v));
+                    }
 
                     if (denom > 1e-8) {
                         let edgeVel = mix(pA.pos - contactPrevPos(pA), pB.pos - contactPrevPos(pB), t);
@@ -425,20 +449,9 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
 
                         // Akumulator atomowy: w jednej klatce wiele krawędzi wpisuje do tej samej
                         // cząstki (j) i wspólnych końców (idxA/B) — zapisy non-atomic byłyby race'em.
-                        let deltaP = corr * wP;
-                        atomicAdd(&xpbd_acc.deltas[j].x, bitcast<u32>(i32(deltaP.x * MPM_FP_SCALE)));
-                        atomicAdd(&xpbd_acc.deltas[j].y, bitcast<u32>(i32(deltaP.y * MPM_FP_SCALE)));
-
-                        if (wA > 0.0) {
-                            let dA = -corr * (wA * u);
-                            atomicAdd(&xpbd_acc.deltas[idxA].x, bitcast<u32>(i32(dA.x * MPM_FP_SCALE)));
-                            atomicAdd(&xpbd_acc.deltas[idxA].y, bitcast<u32>(i32(dA.y * MPM_FP_SCALE)));
-                        }
-                        if (wB > 0.0) {
-                            let dB = -corr * (wB * v);
-                            atomicAdd(&xpbd_acc.deltas[idxB].x, bitcast<u32>(i32(dB.x * MPM_FP_SCALE)));
-                            atomicAdd(&xpbd_acc.deltas[idxB].y, bitcast<u32>(i32(dB.y * MPM_FP_SCALE)));
-                        }
+                        accumulatePointEdgeDelta(j, corr * wP, softRopeContact);
+                        accumulatePointEdgeDelta(idxA, -corr * (wA * u), softRopeContact);
+                        accumulatePointEdgeDelta(idxB, -corr * (wB * v), softRopeContact);
                     }
                 }
             }
