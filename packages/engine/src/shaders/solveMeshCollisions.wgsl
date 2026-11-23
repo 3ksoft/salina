@@ -261,7 +261,8 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     let pA = unpack_particle(particles_snap[idxA]);
     let pB = unpack_particle(particles_snap[idxB]);
     if (pA.mass <= 0.0 || pB.mass <= 0.0) { return; }
-    
+    if (!boundaryEdgeLive(flags, pA.pos, pB.pos)) { return; }
+
     let posA = pA.pos;
     let posB = pB.pos;
     

@@ -149,6 +149,8 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     var local_water_mass = 0.0;
     var local_saltgrain_n = 0.0;
     var local_water_n = 0.0;
+    var local_acid_n = 0.0;
+    var local_debris_n = 0.0;
     // Zebrane z jądra 3×3: ciecz i sypkie osobno oraz ich suma (local_heavy_*), objętość szkieletu ziaren.
     var local_fluid_mass = 0.0;
     var local_grain_mass = 0.0;
@@ -223,6 +225,8 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
             local_water_mass += weight * bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].water));
             local_saltgrain_n += weight * bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].saltgrain));
             local_water_n += weight * bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].water_n));
+            local_acid_n += weight * bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].acid));
+            local_debris_n += weight * bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].debris));
         }
     }
 
@@ -643,6 +647,27 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
 
+    // Kwas żre gruz (mpmAcidRate, na parę sąsiadów — jak rozpuszczanie soli): sypkie przy kwasie znika
+    // z prawdopodobieństwem rate · (kwas wokół) · dt, kwas przy sypkim staje się solanką (zobojętniony)
+    // z prawdopodobieństwem rate / mpmAcidGrains · (sypkie wokół) · dt — na cząstkę kwasu znika średnio
+    // mpmAcidGrains ziaren. Sypkie = faza solid MPM (is_grain): żwir, złom, drzazgi, okruszki, sól, proch.
+    let acid_rate = simulation.params.mpmAcidRate;
+    let is_acid = pt.material == MpmType_acid;
+    if (acid_rate > 0.0 && (is_acid || is_grain) && pt.solidFraction < 0.5) {
+        let rate = select(acid_rate * local_acid_n, acid_rate / max(simulation.params.mpmAcidGrains, 1e-3) * local_debris_n, is_acid);
+        let r = f32(hash(bitcast<u32>(pt.pos.y) ^ (bitcast<u32>(pt.pos.x) * 11u) ^ (p * 2654435761u) ^ (state.tick * 0xC2B2AE35u)) >> 8u) / 16777216.0;
+        if (r < rate * state.dt) {
+            if (!is_acid) {
+                pt.mass = 0.0;
+                pt.vel = vec2<f32>(0.0);
+                pt.J = 1.0;
+                mpm_particles[p] = pack_mpm_particle(pt);
+                return;
+            }
+            pt.material = MpmType_brine;
+        }
+    }
+
     // Wsiąkanie (mpmSeepageRate): woda poniżej mpmSeepageTop znika z prawdopodobieństwem
     // rate · głębokość · dt. Losowanie 24-bitowe — rate·dt na podkrok bywa ~1e-5, poniżej kroku 16 bitów.
     if (simulation.params.mpmSeepageRate > 0.0 && pt.material == MpmType_water && pt.pos.y < simulation.params.mpmSeepageTop) {
@@ -684,7 +709,8 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         // parowaniu). Zalane wodą albo zasypane nie płonie. Liczone tylko przy paliwie, które może się
         // zapalić.
         let fuel = pt.material;
-        let flammable = fuel == MpmType_methane || fuel == MpmType_oil || fuel == MpmType_splinter;
+        let flammable = fuel == MpmType_methane || fuel == MpmType_oil || fuel == MpmType_splinter
+            || fuel == MpmType_scrap || fuel == MpmType_gunpowder || fuel == MpmType_crumbs;
         // Mokre paliwo (mpmQuenchWater): woda wokół zabiera mu tlen (też z cząstek) i trzyma je najwyżej
         // przy 100° — nie płonie i nie zapala sąsiadów (temp_max biorą tylko gorące).
         let quench = simulation.params.mpmQuenchWater;

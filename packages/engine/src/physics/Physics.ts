@@ -124,9 +124,12 @@ const createDefaultSimulation = (): S.Simulation => {
   // Object.values({ ...gases, ...fluids }) grupował materiały według źródłowych obiektów,
   // przez co prawie każdy typ poza `co` i `water` czytał parametry innego materiału.
   const mpmMaterials: S.MpmMaterial[] = [
+    DEFAULT_FLUID_MATERIALS.acid,
     DEFAULT_FLUID_MATERIALS.brine,
     DEFAULT_GAS_MATERIALS.co,
+    DEFAULT_FLUID_MATERIALS.crumbs,
     DEFAULT_FLUID_MATERIALS.gravel,
+    DEFAULT_FLUID_MATERIALS.gunpowder,
     DEFAULT_FLUID_MATERIALS.junk,
     DEFAULT_FLUID_MATERIALS.lava,
     DEFAULT_GAS_MATERIALS.methane,
@@ -134,6 +137,7 @@ const createDefaultSimulation = (): S.Simulation => {
     DEFAULT_FLUID_MATERIALS.oil,
     DEFAULT_GAS_MATERIALS.oxygen,
     DEFAULT_FLUID_MATERIALS.saltgrain,
+    DEFAULT_FLUID_MATERIALS.scrap,
     DEFAULT_FLUID_MATERIALS.splinter,
     DEFAULT_GAS_MATERIALS.steam,
     DEFAULT_FLUID_MATERIALS.water,
@@ -1966,7 +1970,13 @@ export class Physics {
     const expected = (Math.min(rest, area) * this.fractureGrainFill) / (sp * sp);
     const n = Math.floor(expected + Math.random());
     if (n === 0) return [];
-    const material = (e.spill > 0 ? MPM_TYPE_BY_ID[e.spill - 1] : undefined) ?? this.xpbdMaterialToMpm(SOLID_TYPE_BY_ID[e.material] ?? "rock");
+    const solid = SOLID_TYPE_BY_ID[e.material] ?? "rock";
+    // Spalona ścianka (najgorętszy wierzchołek ponad zapłonem materiału): ziarna gorącym paliwem — zapalają się
+    // od razu i grzeją sąsiednie ścianki. Wysyp (zawartość) ma pierwszeństwo.
+    const ignition = this.simulation.xpbd_materials[e.material]?.ignitionTemp ?? 0;
+    const burnt = ignition > 0 && e.temp >= ignition;
+    const material =
+      (e.spill > 0 ? MPM_TYPE_BY_ID[e.spill - 1] : undefined) ?? (burnt ? Physics.burnProduct(solid) : undefined) ?? this.xpbdMaterialToMpm(solid);
     const mass = this.mpmDensity(material) * sp * sp;
     const h = Math.max(this.params.dt, 1e-6) / Math.max(1, this.params.substeps);
     const out: S.MpmParticle[] = [];
@@ -1988,7 +1998,7 @@ export class Physics {
         F1: [0, 1],
         mass,
         radius: 1.4 * sp,
-        temp: 20,
+        temp: Math.max(20, e.temp),
         J: 1,
         solidFraction: 1,
         idle: 0,
@@ -3503,6 +3513,22 @@ export class Physics {
     return this.simulation.materials[v.getUint8(0)]?.density ?? 1;
   }
 
+  /** Paliwo ze spalonej ścianki (XpbdMaterial.ignitionTemp): włókniste — trociny, tworzywa — plastikowy złom. */
+  static burnProduct(material: S.SolidType): S.MpmType | undefined {
+    switch (material) {
+      case "wood":
+      case "paper":
+      case "fabric":
+        return "splinter";
+      case "plastic":
+      case "rubber":
+      case "styrofoam":
+        return "scrap";
+      default:
+        return undefined;
+    }
+  }
+
   private xpbdMaterialToMpm(material: S.SolidType): S.MpmType {
     const own = this.fractureMaterials[material];
     if (own) return own;
@@ -3518,6 +3544,10 @@ export class Physics {
         return "splinter";
       case "salt":
         return "saltgrain";
+      case "plastic":
+        return "scrap";
+      case "jello":
+        return "crumbs";
       default:
         return "junk";
     }

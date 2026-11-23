@@ -228,6 +228,18 @@ const HINTS: Record<string, Hint> = {
     step: 0.005,
     description: "Salt dissolving per water–grain neighbour pair: water next to grains turns to brine with probability value · (grains around) · dt per step, a grain next to water vanishes mpmBrineGrains times as often, so each brine particle takes mpmBrineGrains grains; brine does not dissolve more; 0 = off",
   }),
+  mpmAcidRate: f32("Reactions", {
+    min: 0,
+    max: 5,
+    step: 0.05,
+    description: "Acid eats debris per acid–grain neighbour pair: a grain (gravel, junk, splinter, crumbs, scrap, salt, gunpowder) next to acid vanishes with probability value · (acid around) · dt per step, acid next to grains turns to brine mpmAcidGrains times less often; 0 = off",
+  }),
+  mpmAcidGrains: f32("Reactions", {
+    min: 1,
+    max: 20,
+    step: 0.5,
+    description: "Grains one acid particle dissolves on average before it is neutralised into brine",
+  }),
   mpmBrineGrains: f32("Reactions", {
     min: 1,
     max: 10,

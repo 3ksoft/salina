@@ -44,6 +44,11 @@ fn lambdaShare(full: f32, applied: f32) -> f32 {
     return applied / full;
 }
 
+// Oba końce ramienia oznaczone przez pęknięcie więzu odległości (particles_set_damage 255 — jedyny zapis, nie maleje).
+fn armTorn(a: Particle, b: Particle) -> bool {
+    return a.damage >= 255u && b.damage >= 255u;
+}
+
 // Jacobi liczy wszystkie więzy w każdym dispatchu — kolor nie ma znaczenia.
 fn otherPhase(color: u32, phase: u32) -> bool {
     return simulation.params.jacobi == 0u && color != phase;
@@ -79,6 +84,15 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         let b0 = pB.pos;
         var pC = unpack_particle(particles[ic]);
         let c0 = pC.pos;
+        // Ramię po zerwanej krawędzi: kąt nie zależy od długości ramion, więc bending przez szczelinę trzymałby
+        // oderwaną cząstkę „pod kątem” z dowolnej odległości (widmowy więz przez pół kosza). Pękający distance
+        // znaczy oba końce damage = 255 — ramię z oboma końcami tak oznaczonymi to zerwana krawędź; bending pęka z nią.
+        if (armTorn(pA, pB) || armTorn(pB, pC)) {
+            bc.broken = 1u;
+            reportBreak(i);
+            constraints_set_bending_constraint_broken(i, bc.broken);
+            return;
+        }
         let wA = invMassOfParticle(pA); let wB = invMassOfParticle(pB); let wC = invMassOfParticle(pC);
         if (frozenInFocus(wA + wB + wC)) { return; }
         let mA = materialOfParticle(pA); let mB = materialOfParticle(pB); let mC = materialOfParticle(pC);

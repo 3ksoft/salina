@@ -57,22 +57,55 @@ export interface SolidMeshOptions {
 /** Bryła gotowa do `physics.spawnMeshObject` albo do dokumentu edytora. */
 export type BuiltMesh = Pick<MeshObject, "particles" | "constraints" | "faces">;
 
-// Resample obwodu wielokąta na punkty co ~spacing (jak subdivideRing w Mesh.ts): każda krawędź
-// dzielona na ceil(len/spacing) odcinków; pierwszy punkt krawędzi włączony (róg), ostatni nie
-// (= róg następnej krawędzi) → uporządkowana pętla bez duplikatów rogów.
+// Resample obwodu wielokąta na punkty w RÓWNYCH odstępach wzdłuż obwodu, sąsiednie NIE BLIŻEJ niż spacing (prosto,
+// nie po łuku) — pętla z cząstek o średnicy spacing (balonik, obręcz) nie ma zachodzących na siebie sąsiadów.
+// Punktów floor(obwód / spacing), a gdy cięciwa na zakręcie albo w rogu wychodzi krótsza — o jeden mniej, aż
+// wystarczy (co najmniej 3; gdy żadna liczba nie spełnia, ta z najdłuższą najkrótszą cięciwą). Dawniej każdy bok
+// osobno na ceil(len/spacing): kontur z obrazka dawał krawędzie 0.22–0.33 przy kroku 0.44, a powtórzony punkt
+// (kontur zamknięty: ostatni = pierwszy) — dwie cząstki w jednym miejscu i więz długości 0, który pękał od razu.
+// Rogi nie są przypinane: ostry róg ścina się najwyżej o pół kroku.
 export function resamplePerimeter(poly: Vec2[], spacing: number): Vec2[] {
-  const out: Vec2[] = [];
+  const cum = [0];
   for (let i = 0; i < poly.length; i++) {
     const a = poly[i]!;
     const b = poly[(i + 1) % poly.length]!;
-    const len = Math.hypot(b.x - a.x, b.y - a.y);
-    const segs = Math.max(1, Math.ceil(len / Math.max(spacing, 1e-3)));
-    for (let s = 0; s < segs; s++) {
-      const t = s / segs;
+    cum.push(cum[i]! + Math.hypot(b.x - a.x, b.y - a.y));
+  }
+  const total = cum[poly.length]!;
+  if (total < 1e-6) return [];
+  const sample = (n: number): Vec2[] => {
+    const out: Vec2[] = [];
+    let i = 0;
+    for (let k = 0; k < n; k++) {
+      const d = (k * total) / n;
+      while (cum[i + 1]! <= d && i < poly.length - 1) i++;
+      const a = poly[i]!;
+      const b = poly[(i + 1) % poly.length]!;
+      const len = cum[i + 1]! - cum[i]!;
+      const t = len > 1e-9 ? (d - cum[i]!) / len : 0;
       out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
     }
+    return out;
+  };
+  const minChord = (pts: Vec2[]) => {
+    let m = Infinity;
+    for (let k = 0; k < pts.length; k++) {
+      const a = pts[k]!;
+      const b = pts[(k + 1) % pts.length]!;
+      m = Math.min(m, Math.hypot(b.x - a.x, b.y - a.y));
+    }
+    return m;
+  };
+  const step = Math.max(spacing, 1e-3);
+  let best: Vec2[] = [];
+  let bestChord = -1;
+  for (let n = Math.max(3, Math.floor(total / step)); n >= 3; n--) {
+    const pts = sample(n);
+    const m = minChord(pts);
+    if (m >= step * (1 - 1e-6)) return pts;
+    if (m > bestChord) [best, bestChord] = [pts, m];
   }
-  return out;
+  return best;
 }
 
 const makeParticle = (pt: Vec2, mass: number, opts: SolidMeshOptions): Particle => ({

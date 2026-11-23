@@ -5,7 +5,7 @@ export const $materials = scope({
 
   MaterialPhase: "'fluid' | 'solid' | 'gas'",
   SolidType: "'rock' | 'metal' | 'wood' | 'plastic' | 'glass'| 'ice'| 'rubber'| 'styrofoam'| 'jello' | 'salt' | 'ceramic' | 'fabric' | 'paper'",
-  FluidType: "'gravel' | 'junk' | 'splinter'| 'oil' | 'lava' | 'water' | 'brine' | 'saltgrain'",
+  FluidType: "'gravel' | 'junk' | 'splinter'| 'oil' | 'lava' | 'water' | 'brine' | 'saltgrain' | 'gunpowder' | 'scrap' | 'crumbs' | 'acid'",
   GasType: " 'methane'| 'co' | 'steam' | 'oxygen' | 'nitrogen'",
   MpmType: "GasType | FluidType",
 
@@ -24,6 +24,12 @@ export const $materials = scope({
     yieldThreshold: "f32 = 0.5",
     plasticityRate: "f32 = 0.5",
     damagePropagation: "f32 = 0.5",
+    // Zapłon (°C): ścianka, której wierzchołek jest co najmniej tak gorący, płonie (markDeadFaces) — umiera jak
+    // pęknięta, a jej ziarna wychodzą gorącym paliwem (Physics.faceGrains: trociny, złom). 0 — niepalny.
+    ignitionTemp: "f32 = 0",
+    // Szansa spłonięcia gorącej ścianki na sekundę. Sąsiednie ścianki dzielą wierzchołki, więc bez losowania
+    // ogień przechodził przez bryłę o rząd ścianek na podkrok.
+    burnRate: "f32 = 1",
   },
 
   MpmMaterial: {
@@ -85,6 +91,8 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     yieldThreshold: 0.8,
     plasticityRate: 0.0,
     damagePropagation: 0.5,
+    ignitionTemp: 0,
+    burnRate: 1,
   },
   metal: {
     density: 7.8,
@@ -103,6 +111,8 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     yieldThreshold: 0.1,
     plasticityRate: 0.3,
     damagePropagation: 0.1,
+    ignitionTemp: 0,
+    burnRate: 1,
   },
   wood: {
     density: 0.8,
@@ -119,6 +129,8 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     yieldThreshold: 0.5,
     plasticityRate: 0.05,
     damagePropagation: 0.4,
+    ignitionTemp: 300,
+    burnRate: 0.6,
   },
   plastic: {
     density: 1.2,
@@ -137,6 +149,8 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     yieldThreshold: 0.1,
     plasticityRate: 0.3,
     damagePropagation: 0.2,
+    ignitionTemp: 350,
+    burnRate: 1.2,
   },
   glass: {
     density: 2.5,
@@ -153,6 +167,8 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     yieldThreshold: 0.95,
     plasticityRate: 0.0,
     damagePropagation: 1.0, // Pęknięcie natychmiast się rozchodzi
+    ignitionTemp: 0,
+    burnRate: 1,
   },
   ice: {
     density: 0.92,
@@ -169,6 +185,8 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     yieldThreshold: 0.9,
     plasticityRate: 0.0,
     damagePropagation: 0.8,
+    ignitionTemp: 0,
+    burnRate: 1,
   },
   rubber: {
     density: 1.1,
@@ -185,6 +203,8 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     yieldThreshold: 0.95,
     plasticityRate: 0.0, // Brak deformacji trwałej
     damagePropagation: 0.0,
+    ignitionTemp: 400,
+    burnRate: 0.5,
   },
   styrofoam: {
     density: 0.05, // Niezwykle lekkie
@@ -201,6 +221,8 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     yieldThreshold: 0.1,
     plasticityRate: 0.1,
     damagePropagation: 0.3,
+    ignitionTemp: 300,
+    burnRate: 3,
   },
   jello: {
     density: 1.0,           // Głównie woda
@@ -217,6 +239,8 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     yieldThreshold: 0.95,
     plasticityRate: 0,
     damagePropagation: 0,
+    ignitionTemp: 0,
+    burnRate: 1,
   },
   salt: {
     // Sól kamienna (theminer): na wzór szkła — krucha, łupie się — ale cięższa od niego (gra; prawdziwy
@@ -236,6 +260,8 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     yieldThreshold: 0.95,
     plasticityRate: 0.0,
     damagePropagation: 0.8,
+    ignitionTemp: 0,
+    burnRate: 1,
   },
   ceramic: {
     // Ceramika i porcelana (bosho-trash: skarbonka, figurki): krucha jak szkło, ale nieprzezroczysta
@@ -255,6 +281,8 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     yieldThreshold: 0.95,
     plasticityRate: 0.0,
     damagePropagation: 0.5,
+    ignitionTemp: 0,
+    burnRate: 1,
   },
   fabric: {
     // Tkanina i skóra (pluszaki, tornister): miękka, uderzenie jej nie łamie — ściskanie i pole prawie nie
@@ -274,6 +302,8 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     yieldThreshold: 0.3,
     plasticityRate: 0.2,
     damagePropagation: 0.15,
+    ignitionTemp: 260,
+    burnRate: 1.5,
   },
   paper: {
     // Papier i karton (pudełka, origami, lampiony): lekki, gnie się i mnie (plasticity) — ściskanie łatwo go
@@ -293,6 +323,8 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     yieldThreshold: 0.15,
     plasticityRate: 0.4,
     damagePropagation: 0.3,
+    ignitionTemp: 230,
+    burnRate: 3,
   },
 };
 
@@ -469,6 +501,29 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     plasticFlow: 0,
     friction: 0,
   },
+  acid: {
+    // Kwas (bosho-trash: bateria): ciecz jak solanka, tylko żre gruz — sypkie (gravel, junk, drzazgi, okruszki,
+    // złom, sól, proch) przy kwasie znika, a kwas po mpmAcidGrains ziarnach zobojętnia się w solankę
+    // (G2P, mpmAcidRate). Bryłom XPBD nic nie robi.
+    phase: "fluid",
+    porosity: 0,
+    blend: 0.98,
+    bulkModulus: 300,
+    gamma: 7,
+    negativePressureScale: 0.005,
+    pressureMultMax: 5,
+    density: 1.3,
+    conductivity: 0.6,
+    specificHeat: 3.5,
+    viscosity: 0.1,
+    latentHeat: 0,
+    gasExpansion: 0,
+    maxSpeed: 15,
+    shearModulus: 600,
+    yieldStrength: 120,
+    plasticFlow: 0,
+    friction: 0,
+  },
   saltgrain: {
     // Sypka sól (theminer): granulat jak drzazgi, ale ciężki (kryształy halitu) i niepalny.
     // Sztywność, wykładnik i limit prędkości ze strojenia żwiru w mniam (podobna gęstość): przy
@@ -492,6 +547,73 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     yieldStrength: 3,
     plasticFlow: 0.9,
     friction: 0.65,
+  },
+  gunpowder: {
+    // Czarny proch (bosho-trash: rakieta): drobny sypki jak sól, ale lekki (~1 g/cm³ nasypowo) i palny — ma
+    // utleniacz w sobie, więc płonie bez powietrza, także zasypany, i to w ułamku sekundy (reactions.wgsl:
+    // react_gunpowder). Mokry nie płonie (mpmQuenchWater).
+    phase: "solid",
+    porosity: 0.4,
+    blend: 0.7,
+    bulkModulus: 600,
+    gamma: 4,
+    negativePressureScale: 0.02,
+    pressureMultMax: 5,
+    density: 1.0,
+    conductivity: 0.3,
+    specificHeat: 1.0,
+    viscosity: 0.0,
+    latentHeat: 0.0,
+    gasExpansion: 0,
+    maxSpeed: 10,
+    shearModulus: 180,
+    yieldStrength: 1,
+    plasticFlow: 0.9,
+    friction: 0.6,
+  },
+  crumbs: {
+    // Okruszki (gruz jedzenia — galareta: tort, onigiri, bento): drobne, lekkie, lekko lepkie ziarna. Palą się jak
+    // trociny (przy tlenie), w dym.
+    phase: "solid",
+    porosity: 0.45,
+    blend: 0.7,
+    bulkModulus: 300,
+    gamma: 4,
+    negativePressureScale: 0.03,
+    pressureMultMax: 5,
+    density: 0.5,
+    conductivity: 0.2,
+    specificHeat: 2.0,
+    viscosity: 0.0,
+    latentHeat: 0.0,
+    gasExpansion: 0,
+    maxSpeed: 10,
+    shearModulus: 180,
+    yieldStrength: 4,
+    plasticFlow: 0.9,
+    friction: 0.75,
+  },
+  scrap: {
+    // Plastikowy złom (gruz plastiku): lekkie płatki jak drzazgi — zahaczają o siebie, unoszą się na wodzie.
+    // Płonie wolniej od trocin i tylko w dym (co) — kopci (reactions.wgsl).
+    phase: "solid",
+    porosity: 0.5,
+    blend: 0.7,
+    bulkModulus: 300,
+    gamma: 4,
+    negativePressureScale: 0.02,
+    pressureMultMax: 5,
+    density: 0.6,
+    conductivity: 0.2,
+    specificHeat: 1.5,
+    viscosity: 0.0,
+    latentHeat: 0.0,
+    gasExpansion: 0,
+    maxSpeed: 10,
+    shearModulus: 180,
+    yieldStrength: 3,
+    plasticFlow: 0.9,
+    friction: 0.7,
   },
 };
 

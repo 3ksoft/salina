@@ -1446,6 +1446,37 @@ export const ALL_TESTS: UnitTest[] = [
     assert(c.broken === true, "distance powinien być oznaczony jako broken po przekroczeniu breakThreshold");
   }),
 
+  test("3.6b bending pęka razem z zerwaną krawędzią ramienia", async (p) => {
+    // Kąt nie zależy od długości ramion: bending przez zerwaną krawędź trzymałby oderwaną cząstkę „pod kątem”
+    // z dowolnej odległości (słoik ze skorupy w bosho-trash — długie widmowe więzy przez pół kosza).
+    // Bending bez progu (breakThreshold 0): pęka tylko z ramieniem.
+    setParams(p, { constraintIterations: 1 });
+    const bend: S.BendingConstraint = {
+      kind: "bending_constraint",
+      idxA: 0,
+      idxB: 1,
+      idxC: 2,
+      restValue: Math.PI,
+      originalRest: Math.PI,
+      breakThreshold: 0,
+      damage: 0,
+      compliance: 1e-6,
+      color: 0,
+      broken: false,
+      lambda: 0,
+    };
+    spawnMesh(
+      p,
+      [mkParticle([-100, 0]), mkParticle([0, 0], { isStatic: true }), mkParticle([1, 0])],
+      [mkDistance(0, 1, 1, { breakThreshold: 0.1 }), mkDistance(1, 2, 1), bend],
+    );
+    stepN(p, 3);
+    const cs = await p.readConstraintsBack();
+    assert(cs[0]?.kind === "distance_constraint" && cs[0].broken, "krawędź A–B powinna pęknąć");
+    assert(cs[1]?.kind === "distance_constraint" && !cs[1].broken, "krawędź B–C cała");
+    assert(cs[2]?.kind === "bending_constraint" && cs[2].broken, "bending A–B–C powinien pęknąć z krawędzią A–B");
+  }),
+
   test("3.7 grawitacja + distance do statycznego punktu → długość zachowana", async (p) => {
     setParams(p, { damping: 1, constraintIterations: 8 });
     setGlobalForce(p, [0, -9.81]);
@@ -2332,7 +2363,7 @@ export const ALL_TESTS: UnitTest[] = [
     p.spawnMpm(water);
     stepN(p, 400);
     const rb = await p.readParticlesBack();
-    assertFinite(rb, "5.62");
+    assertFinite(rb, "5.70");
     const aLow = rb.slice(0, nA).filter((q) => q.pos[1] < 1.5).length;
     const bHigh = rb.slice(nA).filter((q) => q.mass > 0 && q.pos[1] > 1.2).length;
     assert(groupA > 0, `bryła powinna mieć grupę: ${groupA}`);
@@ -3885,7 +3916,7 @@ export const ALL_TESTS: UnitTest[] = [
     // Trójkąt prostokątny o polu `area` (przyprostokątne √(2·area)), pole przy spawnie 1.
     const face = (area: number): S.FaceDeath => {
       const k = Math.sqrt(2 * area);
-      return { ax: 0, ay: 0, bx: k, by: 0, cx: 0, cy: k, dx: 0, dy: 0, material: 0, group: 0, restArea: 1, spill: 0 };
+      return { ax: 0, ay: 0, bx: k, by: 0, cx: 0, cy: k, dx: 0, dy: 0, material: 0, group: 0, restArea: 1, spill: 0, temp: 20 };
     };
     const count = (area: number) => {
       let n = 0;
@@ -3898,6 +3929,63 @@ export const ALL_TESTS: UnitTest[] = [
     assert(crushed <= 0.1 * full * 1.2 + 1, `zgnieciona do 10% pola: ${crushed.toFixed(1)} ziaren (mieści się ~${(0.1 * full).toFixed(1)}, całe pole spawnu ${full.toFixed(1)})`);
     assertApprox(atRest, full, 0.1 * full + 1, "ścianka w spoczynku sypie pole spawnu");
     assertApprox(stretched, full, 0.1 * full + 1, "rozciągnięta sypie pole spawnu, nie rozciągnięte");
+  }),
+
+  test("5.75 ogień: bryła ponad zapłonem płonie w gorące paliwo, proch płonie bez powietrza, złom z plastiku", async (p) => {
+    // bosho-trash: świeczka na torcie, płonący olej w koszu. Ścianka, której wierzchołek przekroczył
+    // XpbdMaterial.ignitionTemp, umiera jak pęknięta (markDeadFaces) i sypie gorącym paliwem (faceGrains: trociny,
+    // złom); zimna bryła obok zostaje. Czarny proch ma utleniacz w sobie — płonie też bez powietrza; plastikowy
+    // złom bez tlenu nie.
+    setParams(p, { damping: 1, substeps: 4, worldBounds: [-30, -30, 30, 30] });
+    p.simulation.params.mpmAmbientAir = 0;
+    p.markSimulationDirty();
+    const cloth = (ox: number, temp: number) => {
+      const g = mkGridMesh([ox, 0], 3, 3, 0.25, { radius: 0.025, mass: 0.05, material: "fabric", temp });
+      for (const c of g.constraints) (c as S.DistanceConstraint).breakThreshold = 0.5;
+      spawnMesh(p, g.particles, g.constraints, g.faces);
+    };
+    cloth(0, 500);
+    cloth(6, 20);
+    const powder: S.MpmParticle[] = [];
+    const scrap: S.MpmParticle[] = [];
+    for (let i = 0; i < 5; i++)
+      for (let j = 0; j < 5; j++) {
+        powder.push(mkMpmParticle([20 + i * 0.1, j * 0.1], { material: "gunpowder", mass: 0.01, radius: 0.05, temp: i + j === 0 ? 600 : 20 }));
+        scrap.push(mkMpmParticle([-20 + i * 0.1, j * 0.1], { material: "scrap", mass: 0.006, radius: 0.05, temp: 400 }));
+      }
+    p.spawnMpm([...powder, ...scrap]);
+    // Zdarzenia śmierci ścianek wracają z GPU asynchronicznie (pierścień FaceDeaths), ziarna sypią się krok później.
+    for (let k = 0; k < 15; k++) {
+      stepN(p, 10);
+      await p.readParticlesBack();
+    }
+    stepN(p, 2);
+    await p.readParticlesBack();
+    stepN(p, 2);
+    const mpm = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+    const near = (x0: number, x1: number) => mpm.filter((q) => q.pos[0] >= x0 && q.pos[0] < x1);
+    const burnt = near(-3, 3);
+    assert(burnt.length > 0 && burnt.every((q) => ["splinter", "co", "steam"].includes(q.material)), `tkanina ponad zapłonem: ${burnt.map((q) => q.material).join(", ") || "nic"}`);
+    assert(near(3, 10).length === 0, `zimna tkanina nie płonie: ${near(3, 10).map((q) => q.material).join(", ")}`);
+    const left = near(15, 30).filter((q) => q.material === "gunpowder").length;
+    assert(left <= 5, `proch bez powietrza: zostało ${left}/25 ziaren`);
+    const scrapLeft = near(-30, -15).filter((q) => q.material === "scrap").length;
+    assert(scrapLeft === 25, `złom bez tlenu nie płonie: zostało ${scrapLeft}/25`);
+
+    // faceGrains: gorąca ścianka tkaniny sypie gorącymi trocinami, zimna — gruzem tkaniny (junk).
+    const faceGrains = (e: S.FaceDeath) => (p as unknown as { faceGrains(e: S.FaceDeath): S.MpmParticle[] }).faceGrains(e);
+    const view = new DataView(new ArrayBuffer(1));
+    S.serializeSolidType("fabric", view, 0);
+    const fabric = view.getUint8(0);
+    const face = (temp: number): S.FaceDeath => ({ ax: 0, ay: 0, bx: 1, by: 0, cx: 0, cy: 1, dx: 0, dy: 0, material: fabric, group: 0, restArea: 0.5, spill: 0, temp });
+    const hot = faceGrains(face(400));
+    assert(hot.length > 0 && hot.every((q) => q.material === "splinter" && q.temp === 400), `gorąca tkanina: ${hot.map((q) => `${q.material}@${q.temp}`).join(", ")}`);
+    assert(faceGrains(face(20)).every((q) => q.material === "junk"), "zimna tkanina — gruz junk");
+    // Galareta (jedzenie) sypie okruszkami.
+    S.serializeSolidType("jello", view, 0);
+    const jello = view.getUint8(0);
+    const crumbs = faceGrains({ ...face(20), material: jello });
+    assert(crumbs.length > 0 && crumbs.every((q) => q.material === "crumbs"), `galareta: ${crumbs.map((q) => q.material).join(", ")}`);
   }),
 
   test("5.74 wysyp (ENGINE.PARTICLE_SPILL_SHIFT): pęknięta ścianka i rozpad sypią zawartością zamiast gruzu materiału", async (p, device) => {
@@ -3933,7 +4021,7 @@ export const ALL_TESTS: UnitTest[] = [
     const glass = view.getUint8(0);
     S.serializeMpmType("oil", view, 0);
     const oil = view.getUint8(0) + 1;
-    const face = (spill: number): S.FaceDeath => ({ ax: 0, ay: 0, bx: 1, by: 0, cx: 0, cy: 1, dx: 0, dy: 0, material: glass, group: 0, restArea: 0.5, spill });
+    const face = (spill: number): S.FaceDeath => ({ ax: 0, ay: 0, bx: 1, by: 0, cx: 0, cy: 1, dx: 0, dy: 0, material: glass, group: 0, restArea: 0.5, spill, temp: 20 });
     assert(faceGrains(face(oil)).every((q) => q.material === "oil"), "ścianka z wysypem oleju");
     assert(faceGrains(face(0)).every((q) => q.material === "gravel"), "ścianka bez wysypu — żwir ze szkła");
 
@@ -4378,6 +4466,40 @@ export const ALL_TESTS: UnitTest[] = [
     } finally {
       p.mpmCellSize = 0.5;
     }
+  }),
+
+  test("5.76 kwas żre gruz: ziarno przy kwasie znika, kwas po k ziarnach zobojętnia się w solankę; woda gruzu nie rusza", async (p) => {
+    // Bez grawitacji: szachownica żwiru i kwasu — na cząstkę kwasu, która stała się solanką, znika średnio k ziaren
+    // (pary sąsiadów, jak rozpuszczanie soli). Szachownica żwiru i wody obok zostaje cała, sucha kupka też.
+    const sp = 0.1;
+    const k = 3;
+    type M = "gravel" | "acid" | "water";
+    const rho = (m: M) => S.DEFAULT_FLUID_MATERIALS[m].density;
+    const block = (x0: number, x1: number, pick: (i: number, j: number) => M) => {
+      const out: S.MpmParticle[] = [];
+      for (let i = 0; x0 + i * sp <= x1 + 1e-6; i++) {
+        for (let j = 0; j * sp <= 1 + 1e-6; j++) {
+          const material = pick(i, j);
+          out.push(mkMpmParticle([x0 + i * sp, j * sp], { material, mass: rho(material) * sp * sp, radius: sp / 2 }));
+        }
+      }
+      return out;
+    };
+    setParams(p, { damping: 1, worldBounds: [-10, -10, 10, 10], substeps: 4 });
+    Object.assign(p.simulation.params, { enableReactions: 1, mpmAcidRate: 0.5, mpmAcidGrains: k, mpmEvaporationRate: 0, mpmIsolatedLifetime: 0 });
+    p.markSimulationDirty();
+    const acid = block(-3, 0, (i, j) => ((i + j) % 2 === 0 ? "gravel" : "acid"));
+    const wet = block(3, 6, (i, j) => ((i + j) % 2 === 0 ? "gravel" : "water"));
+    p.spawnMpm([...acid, ...wet]);
+    stepN(p, 100);
+    const rb = await p.readMpmParticlesBack();
+    assertFinite(rb, "5.76");
+    const brine = rb.slice(0, acid.length).filter((q, n) => acid[n]!.material === "acid" && q.mass > 0 && q.material === "brine").length;
+    const eaten = rb.slice(0, acid.length).filter((q, n) => acid[n]!.material === "gravel" && q.mass <= 0).length;
+    assert(brine >= 20, `zobojętnionego kwasu: ${brine} (żwiru ubyło ${eaten})`);
+    const ratio = eaten / brine;
+    assert(ratio > 0.6 * k && ratio < 1.4 * k, `ziaren na cząstkę kwasu ${ratio.toFixed(2)} (${eaten} / ${brine}), oczekiwane ${k}`);
+    assert(rb.slice(acid.length).every((q) => q.mass > 0), "woda zjadła żwir");
   }),
 
   test("5.61 pojedyncze ziarno w wodzie opada z prędkością ≈ g/mpmPorousDrag", async (p) => {

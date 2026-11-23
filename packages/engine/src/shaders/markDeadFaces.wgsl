@@ -32,6 +32,22 @@ fn particleSpill(flags: u32) -> u32 {
     return (flags >> PARTICLE_SPILL_SHIFT) & 31u;
 }
 
+// Wierzchołek gorętszy niż zapłon swojego materiału (XpbdMaterial.ignitionTemp > 0).
+fn faceVertexHot(p: Particle) -> bool {
+    let ign = simulation.xpbd_materials[min(p.material, SIMULATION_XPBD_MATERIALS_LEN - 1u)].ignitionTemp;
+    return ign > 0.0 && p.temp >= ign;
+}
+
+fn faceBurnHash(faceIdx: u32, tick: u32) -> f32 {
+    var x = faceIdx * 747796405u + tick * 2891336453u + 1u;
+    x ^= x >> 16u;
+    x *= 0x7feb352du;
+    x ^= x >> 15u;
+    x *= 0x846ca68bu;
+    x ^= x >> 16u;
+    return f32(x >> 8u) / 16777216.0;
+}
+
 fn faceEdgeBroken(a: u32, b: u32) -> bool {
     let key = deadFaceEdgeKey(a, b);
     let start = deadFaceHash(key) & DEAD_FACE_EDGE_MASK;
@@ -81,6 +97,19 @@ fn markDeadFaces(@builtin(global_invocation_id) id: vec3<u32>) {
         let ca = pa.pos - pc.pos;
         if (max(dot(ab, ab), max(dot(bc, bc), dot(ca, ca))) > FACE_SLIVER_EDGE_SQ_PER_AREA * face.restArea) { mask = 7u; }
     }
+    // Zapłon: wierzchołek gorętszy niż zapłon jego materiału — ścianka płonie z szansą burnRate · dt na krok solvera
+    // (losowo: sąsiednie ścianki dzielą wierzchołki, bez tego ogień szedł o rząd ścianek na podkrok). Umiera jak
+    // pęknięta, a ziarna z FaceDeath.temp wychodzą gorącym paliwem (Physics.faceGrains).
+    {
+        var hot = pa;
+        if (faceVertexHot(pb) && (!faceVertexHot(hot) || pb.temp > hot.temp)) { hot = pb; }
+        if (faceVertexHot(pc) && (!faceVertexHot(hot) || pc.temp > hot.temp)) { hot = pc; }
+        if (faceVertexHot(hot)) {
+            let rate = simulation.xpbd_materials[min(hot.material, SIMULATION_XPBD_MATERIALS_LEN - 1u)].burnRate;
+            let state = unpack_words_to_simulation_state(state_raw);
+            if (faceBurnHash(faceIdx, state.tick) < rate * state.dt) { mask = 7u; }
+        }
+    }
     // Area constraint opisuje sztywność pola, nie istnienie powierzchni. Może
     // pęknąć wcześniej niż szkielet distance; usunięcie wtedy face wygryzało
     // duże połacie poprawnej geometrii. Face umiera dopiero po utracie większości
@@ -114,6 +143,10 @@ fn markDeadFaces(@builtin(global_invocation_id) id: vec3<u32>) {
         let sb = particleSpill(pb.flags);
         let sc = particleSpill(pc.flags);
         let spill = select(select(0u, sb, sb == sc), sa, sa == sb || sa == sc);
-        faceDeaths.events[slot] = pack_face_death(FaceDeath(pa.pos.x, pa.pos.y, pb.pos.x, pb.pos.y, pc.pos.x, pc.pos.y, d.x, d.y, u32(pa.material), u32(pa.collisionGroupId), rest, spill));
+        // Materiał najgorętszego wierzchołka: spalona ścianka sypie jego paliwem (brzeg drewna z plastikiem).
+        var hot = pa;
+        if (pb.temp > hot.temp) { hot = pb; }
+        if (pc.temp > hot.temp) { hot = pc; }
+        faceDeaths.events[slot] = pack_face_death(FaceDeath(pa.pos.x, pa.pos.y, pb.pos.x, pb.pos.y, pc.pos.x, pc.pos.y, d.x, d.y, u32(hot.material), u32(pa.collisionGroupId), rest, spill, hot.temp));
     }
 }

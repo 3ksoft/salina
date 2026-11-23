@@ -3,66 +3,70 @@
 
 const SMB_absorb_sensor: u32 = 0u;
 const SMB_absorber: u32 = 1u;
-const SMB_anchor_constraint: u32 = 2u;
-const SMB_angle_constraint: u32 = 3u;
-const SMB_area_constraint: u32 = 4u;
-const SMB_bending_constraint: u32 = 5u;
-const SMB_box: u32 = 6u;
-const SMB_break_sensor: u32 = 7u;
-const SMB_brine: u32 = 8u;
-const SMB_ceramic: u32 = 9u;
-const SMB_circle: u32 = 10u;
-const SMB_co: u32 = 11u;
-const SMB_cone: u32 = 12u;
-const SMB_distance_constraint: u32 = 13u;
-const SMB_drive: u32 = 14u;
-const SMB_ellipse: u32 = 15u;
-const SMB_fabric: u32 = 16u;
-const SMB_fluid: u32 = 17u;
-const SMB_force: u32 = 18u;
-const SMB_gas: u32 = 19u;
-const SMB_glass: u32 = 20u;
-const SMB_gravel: u32 = 21u;
-const SMB_gravity: u32 = 22u;
-const SMB_heater: u32 = 23u;
-const SMB_ice: u32 = 24u;
-const SMB_jello: u32 = 25u;
-const SMB_junk: u32 = 26u;
-const SMB_lava: u32 = 27u;
-const SMB_metal: u32 = 28u;
-const SMB_methane: u32 = 29u;
-const SMB_mpm: u32 = 30u;
-const SMB_mpm_particle: u32 = 31u;
-const SMB_mpm_result: u32 = 32u;
-const SMB_nitrogen: u32 = 33u;
-const SMB_none: u32 = 34u;
-const SMB_oil: u32 = 35u;
-const SMB_oxygen: u32 = 36u;
-const SMB_paper: u32 = 37u;
-const SMB_particle: u32 = 38u;
-const SMB_plastic: u32 = 39u;
-const SMB_radial: u32 = 40u;
-const SMB_radius_query: u32 = 41u;
-const SMB_region_sensor: u32 = 42u;
-const SMB_rhombus: u32 = 43u;
-const SMB_rock: u32 = 44u;
-const SMB_rounded_box: u32 = 45u;
-const SMB_rubber: u32 = 46u;
-const SMB_salt: u32 = 47u;
-const SMB_saltgrain: u32 = 48u;
-const SMB_solid: u32 = 49u;
-const SMB_spawn_mesh_object: u32 = 50u;
-const SMB_spawn_mpm: u32 = 51u;
-const SMB_spin: u32 = 52u;
-const SMB_splinter: u32 = 53u;
-const SMB_steam: u32 = 54u;
-const SMB_styrofoam: u32 = 55u;
-const SMB_telemetry_result: u32 = 56u;
-const SMB_vortex: u32 = 57u;
-const SMB_water: u32 = 58u;
-const SMB_wood: u32 = 59u;
-const SMB_xpbd: u32 = 60u;
-const SMB_xpbd_result: u32 = 61u;
+const SMB_acid: u32 = 2u;
+const SMB_anchor_constraint: u32 = 3u;
+const SMB_angle_constraint: u32 = 4u;
+const SMB_area_constraint: u32 = 5u;
+const SMB_bending_constraint: u32 = 6u;
+const SMB_box: u32 = 7u;
+const SMB_break_sensor: u32 = 8u;
+const SMB_brine: u32 = 9u;
+const SMB_ceramic: u32 = 10u;
+const SMB_circle: u32 = 11u;
+const SMB_co: u32 = 12u;
+const SMB_cone: u32 = 13u;
+const SMB_crumbs: u32 = 14u;
+const SMB_distance_constraint: u32 = 15u;
+const SMB_drive: u32 = 16u;
+const SMB_ellipse: u32 = 17u;
+const SMB_fabric: u32 = 18u;
+const SMB_fluid: u32 = 19u;
+const SMB_force: u32 = 20u;
+const SMB_gas: u32 = 21u;
+const SMB_glass: u32 = 22u;
+const SMB_gravel: u32 = 23u;
+const SMB_gravity: u32 = 24u;
+const SMB_gunpowder: u32 = 25u;
+const SMB_heater: u32 = 26u;
+const SMB_ice: u32 = 27u;
+const SMB_jello: u32 = 28u;
+const SMB_junk: u32 = 29u;
+const SMB_lava: u32 = 30u;
+const SMB_metal: u32 = 31u;
+const SMB_methane: u32 = 32u;
+const SMB_mpm: u32 = 33u;
+const SMB_mpm_particle: u32 = 34u;
+const SMB_mpm_result: u32 = 35u;
+const SMB_nitrogen: u32 = 36u;
+const SMB_none: u32 = 37u;
+const SMB_oil: u32 = 38u;
+const SMB_oxygen: u32 = 39u;
+const SMB_paper: u32 = 40u;
+const SMB_particle: u32 = 41u;
+const SMB_plastic: u32 = 42u;
+const SMB_radial: u32 = 43u;
+const SMB_radius_query: u32 = 44u;
+const SMB_region_sensor: u32 = 45u;
+const SMB_rhombus: u32 = 46u;
+const SMB_rock: u32 = 47u;
+const SMB_rounded_box: u32 = 48u;
+const SMB_rubber: u32 = 49u;
+const SMB_salt: u32 = 50u;
+const SMB_saltgrain: u32 = 51u;
+const SMB_scrap: u32 = 52u;
+const SMB_solid: u32 = 53u;
+const SMB_spawn_mesh_object: u32 = 54u;
+const SMB_spawn_mpm: u32 = 55u;
+const SMB_spin: u32 = 56u;
+const SMB_splinter: u32 = 57u;
+const SMB_steam: u32 = 58u;
+const SMB_styrofoam: u32 = 59u;
+const SMB_telemetry_result: u32 = 60u;
+const SMB_vortex: u32 = 61u;
+const SMB_water: u32 = 62u;
+const SMB_wood: u32 = 63u;
+const SMB_xpbd: u32 = 64u;
+const SMB_xpbd_result: u32 = 65u;
 
 alias QueryTag = u32;
 const QueryTag_none: QueryTag = 0u;
@@ -117,38 +121,47 @@ const SolidType_styrofoam: SolidType = 11u;
 const SolidType_wood: SolidType = 12u;
 
 alias FluidType = u32;
-const FluidType_brine: FluidType = 0u;
-const FluidType_gravel: FluidType = 2u;
-const FluidType_junk: FluidType = 3u;
-const FluidType_lava: FluidType = 4u;
-const FluidType_oil: FluidType = 7u;
-const FluidType_saltgrain: FluidType = 9u;
-const FluidType_splinter: FluidType = 10u;
-const FluidType_water: FluidType = 12u;
+const FluidType_acid: FluidType = 0u;
+const FluidType_brine: FluidType = 1u;
+const FluidType_crumbs: FluidType = 3u;
+const FluidType_gravel: FluidType = 4u;
+const FluidType_gunpowder: FluidType = 5u;
+const FluidType_junk: FluidType = 6u;
+const FluidType_lava: FluidType = 7u;
+const FluidType_oil: FluidType = 10u;
+const FluidType_saltgrain: FluidType = 12u;
+const FluidType_scrap: FluidType = 13u;
+const FluidType_splinter: FluidType = 14u;
+const FluidType_water: FluidType = 16u;
 
 alias GasType = u32;
-const GasType_co: GasType = 1u;
-const GasType_methane: GasType = 5u;
-const GasType_nitrogen: GasType = 6u;
-const GasType_oxygen: GasType = 8u;
-const GasType_steam: GasType = 11u;
+const GasType_co: GasType = 2u;
+const GasType_methane: GasType = 8u;
+const GasType_nitrogen: GasType = 9u;
+const GasType_oxygen: GasType = 11u;
+const GasType_steam: GasType = 15u;
 
 alias MpmType = u32;
-const MpmType_brine: MpmType = 0u;
-const MpmType_co: MpmType = 1u;
-const MpmType_gravel: MpmType = 2u;
-const MpmType_junk: MpmType = 3u;
-const MpmType_lava: MpmType = 4u;
-const MpmType_methane: MpmType = 5u;
-const MpmType_nitrogen: MpmType = 6u;
-const MpmType_oil: MpmType = 7u;
-const MpmType_oxygen: MpmType = 8u;
-const MpmType_saltgrain: MpmType = 9u;
-const MpmType_splinter: MpmType = 10u;
-const MpmType_steam: MpmType = 11u;
-const MpmType_water: MpmType = 12u;
+const MpmType_acid: MpmType = 0u;
+const MpmType_brine: MpmType = 1u;
+const MpmType_co: MpmType = 2u;
+const MpmType_crumbs: MpmType = 3u;
+const MpmType_gravel: MpmType = 4u;
+const MpmType_gunpowder: MpmType = 5u;
+const MpmType_junk: MpmType = 6u;
+const MpmType_lava: MpmType = 7u;
+const MpmType_methane: MpmType = 8u;
+const MpmType_nitrogen: MpmType = 9u;
+const MpmType_oil: MpmType = 10u;
+const MpmType_oxygen: MpmType = 11u;
+const MpmType_saltgrain: MpmType = 12u;
+const MpmType_scrap: MpmType = 13u;
+const MpmType_splinter: MpmType = 14u;
+const MpmType_steam: MpmType = 15u;
+const MpmType_water: MpmType = 16u;
 
 struct XpbdMaterial {
+	ignitionTemp: f32,
 	breakScale: f32,
 	complianceScale: f32,
 	conductivity: f32,
@@ -157,6 +170,7 @@ struct XpbdMaterial {
 	friction: f32,
 	plasticityRate: f32,
 	yieldThreshold: f32,
+	burnRate: f32,
 	density: f32,
 	specificHeat: f32,
 	areaBreakScale: f32,
@@ -209,6 +223,8 @@ struct MpmGridNode {
 	water: atomic<u32>,
 	saltgrain: atomic<u32>,
 	water_n: atomic<u32>,
+	acid: atomic<u32>,
+	debris: atomic<u32>,
 	temp_max: atomic<u32>,
 	air_velX: atomic<u32>,
 	air_velY: atomic<u32>,
@@ -742,13 +758,13 @@ struct AbsorbSensor {
 	enabled: u32,
 	tally: u32,
 	count: u32,
-	counts: array<u32, 13>,
+	counts: array<u32, 17>,
 	kind: AbsorbSensorKind,
 };
 
-const ABSORB_SENSOR_COUNTS_LEN: u32 = 13u;
+const ABSORB_SENSOR_COUNTS_LEN: u32 = 17u;
 
-alias Sensor = array<u32, 24>;
+alias Sensor = array<u32, 28>;
 
 alias MpmParticleKind = u32;
 const MpmParticleKind_mpm_particle: MpmParticleKind = 0u;
@@ -798,6 +814,8 @@ struct SimulationParams {
 	mpmBrineEvaporationRate: f32,
 	mpmDissolveRate: f32,
 	mpmBrineGrains: f32,
+	mpmAcidRate: f32,
+	mpmAcidGrains: f32,
 	mpmGrainSpacing: f32,
 	mpmSeepageRate: f32,
 	mpmSeepageTop: f32,
@@ -884,7 +902,7 @@ struct Simulation {
 	params: SimulationParams,
 	colliderCount: u32,
 	transferCount: u32,
-	materials: array<MpmMaterial, 13>,
+	materials: array<MpmMaterial, 17>,
 	xpbd_materials: array<XpbdMaterial, 13>,
 	xpbd_particles: u32,
 };
@@ -894,7 +912,7 @@ const SIMULATION_HEATERS_LEN: u32 = 16u;
 const SIMULATION_FORCES_LEN: u32 = 64u;
 const SIMULATION_COLLIDERS_LEN: u32 = 256u;
 const SIMULATION_TRANSFERS_LEN: u32 = 256u;
-const SIMULATION_MATERIALS_LEN: u32 = 13u;
+const SIMULATION_MATERIALS_LEN: u32 = 17u;
 const SIMULATION_XPBD_MATERIALS_LEN: u32 = 13u;
 
 alias QueryType = u32;
@@ -1003,7 +1021,7 @@ struct Spatials {
 	collision_next: array<u32, 32768>,
 	constraint_grid: array<atomic<u32>, 4096>,
 	constraint_next: array<u32, 65536>,
-	absorbed: array<atomic<u32>, 832>,
+	absorbed: array<atomic<u32>, 1088>,
 	transferCells: array<atomic<u32>, 128>,
 	transferBudget: array<u32, 256>,
 	transferTaken: array<atomic<u32>, 256>,
@@ -1015,7 +1033,7 @@ const SPATIALS_COLLISION_GRID_LEN: u32 = 4096u;
 const SPATIALS_COLLISION_NEXT_LEN: u32 = 32768u;
 const SPATIALS_CONSTRAINT_GRID_LEN: u32 = 4096u;
 const SPATIALS_CONSTRAINT_NEXT_LEN: u32 = 65536u;
-const SPATIALS_ABSORBED_LEN: u32 = 832u;
+const SPATIALS_ABSORBED_LEN: u32 = 1088u;
 const SPATIALS_TRANSFERCELLS_LEN: u32 = 128u;
 const SPATIALS_TRANSFERBUDGET_LEN: u32 = 256u;
 const SPATIALS_TRANSFERTAKEN_LEN: u32 = 256u;
@@ -1088,12 +1106,13 @@ struct FaceDeath {
 	group: u32,
 	restArea: f32,
 	spill: u32,
+	temp: f32,
 };
 
 
 struct FaceDeaths {
 	cursor: atomic<u32>,
-	events: array<array<u32, 12>, 1024>,
+	events: array<array<u32, 13>, 1024>,
 };
 
 const FACE_DEATHS_EVENTS_LEN: u32 = 1024u;

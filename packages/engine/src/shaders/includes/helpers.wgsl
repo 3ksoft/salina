@@ -43,6 +43,17 @@ fn effectiveConductivity(a: f32, b: f32) -> f32 {
     return select(0.0, 2.0 * ka * kb / (ka + kb), ka + kb > 1e-8);
 }
 
+// Zerwana krawędź brzegu zostaje geometrią szczeliny (Physics: fractureBoundary — woda nie wchodzi w pęknięcie),
+// ale tylko póki jej końce są blisko: najwyżej FRACTURE_EDGE_MAX_STRETCH długości ze spawnu. Dalej to już dwa
+// odłamki, a krawędź między nimi była niewidzialną ścianą przez pół świata — dla MPM (siatka krawędzi) i brył
+// (solveMeshCollisions).
+const FRACTURE_EDGE_MAX_STRETCH: f32 = 1.5;
+fn boundaryEdgeLive(e: DistanceConstraint, a: vec2<f32>, b: vec2<f32>) -> bool {
+    if (e.broken == 0u) { return true; }
+    let rest = select(e.restValue, e.originalRest, e.originalRest > 1e-6);
+    return length(b - a) <= FRACTURE_EDGE_MAX_STRETCH * rest;
+}
+
 // Czy cząstka wychodzi z bryły grupy g (maska xpbd_acc.inside z resolvePenetrations: do 4 × u8,
 // 0 = pusto).
 fn insideGroup(mask: u32, g: u32) -> bool {

@@ -362,6 +362,8 @@ fn material_color_mpm(m: u32, temp: f32) -> vec3<f32> {
 		case MpmType_water: { return vec3<f32>(0.392, 0.710, 0.965); }
 		// Solanka: woda, tylko ciemniejsza i mniej nasycona.
 		case MpmType_brine: { return vec3<f32>(0.235, 0.440, 0.590); }
+		// Kwas: jadowita żółtozielona.
+		case MpmType_acid: { return vec3<f32>(0.620, 0.880, 0.180); }
 		case MpmType_oil: { return vec3<f32>(0.820, 0.640, 0.220); }
 		case MpmType_lava: { return vec3<f32>(0.850, 0.300, 0.050); }
 		// Granulaty
@@ -369,6 +371,9 @@ fn material_color_mpm(m: u32, temp: f32) -> vec3<f32> {
 		case MpmType_junk: { return vec3<f32>(0.470, 0.430, 0.400); }
 		case MpmType_splinter: { return vec3<f32>(0.720, 0.550, 0.350); }
 		case MpmType_saltgrain: { return vec3<f32>(0.900, 0.890, 0.860); }
+		case MpmType_crumbs: { return vec3<f32>(0.890, 0.760, 0.480); }
+		case MpmType_gunpowder: { return vec3<f32>(0.150, 0.140, 0.150); }
+		case MpmType_scrap: { return vec3<f32>(0.780, 0.820, 0.860); }
 		// Gazy (pastelowe; fs obniża im alpha)
 		case MpmType_steam: { return vec3<f32>(0.914, 0.925, 0.937); }
 		case MpmType_oxygen: { return vec3<f32>(0.698, 0.949, 0.733); }
@@ -421,7 +426,7 @@ fn vs_mpm_particle(vi: u32, ii: u32) -> MpmOut {
 	let uv = quad[vi];
 	var r = mp.radius * sqrt(max(mp.J, 0.0)) + 0.02;
 	if (renderParams.overlayMode == OVERLAY_MODE_NONE && is_mpm_grain(mp.material)) {
-		r = mp.radius * select(GRAIN_SCALE, CHIP_SCALE, mp.material == MpmType_splinter);
+		r = mp.radius * select(GRAIN_SCALE, CHIP_SCALE, mp.material == MpmType_splinter || mp.material == MpmType_scrap);
 	}
 	let world = mp.pos + uv * r;
 	var out: MpmOut;
@@ -627,7 +632,7 @@ fn grain_color(uv: vec2<f32>, seed: u32, m: u32, base: vec3<f32>) -> vec4<f32> {
 	let light = vec2<f32>(-0.54, 0.84);
 	var col = base * (0.86 + 0.28 * r3);
 	var d: f32;
-	if (m == MpmType_splinter) {
+	if (m == MpmType_splinter || m == MpmType_scrap) {
 		let a = r0 * 6.2832;
 		let c = cos(a);
 		let sn = sin(a);
@@ -689,6 +694,7 @@ fn vs_constraint(vi: u32, ii: u32) -> ConstraintLineOut {
 	var colorIdx: u32 = 0u;
 	var broken = false;
 	var is_boundary = false;
+	var stale = false;
 	if (tag == ConstraintTag_DistanceConstraint) {
 		let dc = unpack_constraint_as_distance_constraint(c);
 		broken = dc.broken != 0u;
@@ -696,6 +702,10 @@ fn vs_constraint(vi: u32, ii: u32) -> ConstraintLineOut {
 		pB = unpack_particle(particles[dc.idxB]).pos;
 		colorIdx = dc.color;
 		is_boundary = dc.isBoundary != 0u;
+		// Zerwana krawędź szczeliny koliduje tylko do 1.5× długości ze spawnu (silnik: boundaryEdgeLive,
+		// FRACTURE_EDGE_MAX_STRETCH) — dłuższej nie ma też w widoku.
+		let rest = select(dc.restValue, dc.originalRest, dc.originalRest > 1e-6);
+		stale = broken && length(pB - pA) > 1.5 * rest;
 		if (vi >= 2u) { out.alive = 0u; }
 	} else if (tag == ConstraintTag_AreaConstraint) {
 		let ac = unpack_constraint_as_area_constraint(c);
@@ -740,7 +750,7 @@ fn vs_constraint(vi: u32, ii: u32) -> ConstraintLineOut {
 	}
 	// Zerwany constraint może nadal reprezentować boundary pęknięcia. Ukrywamy go
 	// w zwykłym widoku constraintów, ale pokazujemy w dedykowanym trybie Bounds.
-	if (broken && (!is_boundary || (renderParams.debugFlags & DEBUG_FLAGS_SHOW_BOUNDARIES) == 0u)) {
+	if (broken && (stale || !is_boundary || (renderParams.debugFlags & DEBUG_FLAGS_SHOW_BOUNDARIES) == 0u)) {
 		out.alive = 0u;
 	}
 	let p = select(pA, pB, (vi & 1u) == 1u);

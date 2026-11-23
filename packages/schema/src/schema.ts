@@ -39,6 +39,10 @@ export const $ = scope({
     // (mpmDissolveRate) liczy pary sąsiadów woda–ziarno.
     saltgrain: "au32",
     water_n: "au32",
+    // Cząstki kwasu i sypkich (gruzu) przy węźle — suma wag P2G, jak saltgrain/water_n: kwas żre gruz
+    // (mpmAcidRate) na parę sąsiadów kwas–ziarno.
+    acid: "au32",
+    debris: "au32",
     // Temperatura najgorętszej cząstki przy węźle (f32 przez bitcast, atomicMax — dodatnie f32
     // rosną jak u32). Pisze ją P2G tylko od gorących cząstek i tylko do najbliższego węzła; reakcje
     // zapalają od niej sąsiadów. Średnia `temp` rozmywała jedną gorącą cząstkę wśród zimnych
@@ -610,6 +614,11 @@ export const $ = scope({
     // cząstka znika — sól nie rośnie ponad objętość, którą miała w solance (nasycona solanka to ~26% soli
     // wagowo: przy ziarnie i cząstce wody podobnej wielkości k ≈ 0.1–0.2).
     mpmBrineGrains: "f32",
+    // Kwas żre gruz, na parę sąsiadów kwas–ziarno (wagi jądra MPM, 1/s), jak mpmDissolveRate: sypkie przy
+    // kwasie znika z prawdopodobieństwem mpmAcidRate · (kwas wokół) · dt na krok, a kwas przy sypkim zobojętnia
+    // się w solankę mpmAcidGrains razy rzadziej — na cząstkę kwasu znika średnio mpmAcidGrains ziaren. 0 = wyłączone.
+    mpmAcidRate: "f32",
+    mpmAcidGrains: "f32",
     // Odstęp ziaren sypkiego, które powstają w shaderze (solanka → sól): masa gęstość × odstęp², promień
     // 1.4 × odstęp, jak przy rozpadzie XPBD. Ustawia go Physics z degradeGrainSpacing przy każdym uploadzie
     // — nie ustawiać ręcznie.
@@ -1036,6 +1045,9 @@ export const $ = scope({
     // Wysyp ścianki: MpmType + 1 wspólny dla większości jej wierzchołków (ENGINE.PARTICLE_SPILL_SHIFT), 0 — gruz
     // wg materiału.
     spill: "u32",
+    // Najgorętszy wierzchołek (°C): ziarna wychodzą w tej temperaturze; ponad XpbdMaterial.ignitionTemp — ścianka
+    // spłonęła i sypie paliwem (Physics.faceGrains).
+    temp: "f32",
   },
   // Pierścień jak ConstraintBreaks; nadmiar przepada (kursor liczy dalej — Physics zlicza utracone).
   FaceDeaths: {
@@ -1106,6 +1118,8 @@ export const SimulationParamsDefaults = {
   mpmBrineEvaporationRate: 0,
   mpmDissolveRate: 0.05,
   mpmBrineGrains: 1,
+  mpmAcidRate: 0.5,
+  mpmAcidGrains: 3,
   mpmGrainSpacing: 0.085,
   mpmSeepageRate: 0,
   mpmSeepageTop: 0,

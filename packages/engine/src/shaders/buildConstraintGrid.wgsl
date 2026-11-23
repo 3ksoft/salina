@@ -1,6 +1,6 @@
 // Per-constraint: rejestruje boundary-distance constraint pod komórką jego punktu środkowego.
 // MPM-particle scan w mpmG2p szuka constraintów w 5×5 sąsiadujących komórkach (zob. NOTES.md #2).
-// Siatka obejmuje WSZYSTKIE żywe brzegi (też collidesWithMpm=false) — czyta ją też
+// Siatka obejmuje WSZYSTKIE żywe brzegi (też collidesWithMpm=false; zerwane — póki boundaryEdgeLive) — czyta ją też
 // resolvePenetrations; przebiegi MPM odsiewają flagę same.
 //
 // Krawędź martwej cząstki (masa 0) nie trafia do siatki — jak martwa cząstka do siatki cząstek
@@ -22,7 +22,7 @@ fn buildConstraintGrid(@builtin(global_invocation_id) id: vec3<u32>) {
         if (flags.isBoundary != 0u) {
             let a = unpack_particle(particles[flags.idxA]);
             let b = unpack_particle(particles[flags.idxB]);
-            if (a.mass > 0.0 && b.mass > 0.0) {
+            if (a.mass > 0.0 && b.mass > 0.0 && boundaryEdgeLive(flags, a.pos, b.pos)) {
                 let cellXY = getCellIDClamp((a.pos + b.pos) * 0.5);
                 key = cellXY.x + cellXY.y * GRID_CELL_SIZE;
                 if (invMassOfParticle(a) > 0.0 || invMassOfParticle(b) > 0.0) {

@@ -182,6 +182,29 @@ fn react_condensation(
     }
 }
 
+// Czarny proch: utleniacz ma w sobie — płonie bez tlenu (zasypany też), od 250° (sam albo sąsiad), w ułamku
+// sekundy (GUNPOWDER_BURN × mpmBurnRate na sekundę): ziarno w dym (co) w temperaturze wybuchu, gorący gaz
+// rozpycha kupkę i zapala sąsiednie ziarna w następnym kroku. Zwraca masę spalonego ziarna albo 0.
+const GUNPOWDER_BURN: f32 = 40.0;
+// Plastikowy złom płonie jak trociny, tylko wolniej (× mpmSplinterBurnRate) i zawsze w dym.
+const SCRAP_BURN: f32 = 0.5;
+
+fn react_gunpowder(pt: ptr<function, MpmParticle>, max_neighbor_temp: f32, burn_rate: f32) -> f32 {
+    let state = unpack_words_to_simulation_state(state_raw);
+    if ((*pt).temp < 250.0 && max_neighbor_temp <= 250.0) { return 0.0; }
+    (*pt).temp = max((*pt).temp, 600.0);
+    let reaction_chance = clamp(GUNPOWDER_BURN * burn_rate * state.dt, 0.0, 0.6);
+    if (get_reaction_rand((*pt).pos, (*pt).temp) >= reaction_chance) { return 0.0; }
+    (*pt).material = MpmType_co;
+    (*pt).temp = max((*pt).temp + 900.0, 1500.0);
+    (*pt).J = 1.0;
+    (*pt).C0 = vec2<f32>(0.0);
+    (*pt).C1 = vec2<f32>(0.0);
+    (*pt).F0 = vec2<f32>(1.0, 0.0);
+    (*pt).F1 = vec2<f32>(0.0, 1.0);
+    return (*pt).mass;
+}
+
 // `air` — tlen z powietrza dla tej cząstki (mpmAmbientAir × dostęp do powietrza, liczy G2P), dodawany
 // do tlenu z cząstek; `burn_rate` — mpmBurnRate (metan, tlen), `oil_burn_rate` — mpmOilBurnRate,
 // `splinter_burn_rate` — mpmSplinterBurnRate, `methane_steam_max` — mpmMethaneSteamMax, `boil_span` —
@@ -214,6 +237,15 @@ fn handle_thermodynamics_and_reactions(
     } else if (old_material == MpmType_splinter) {
         // Trociny płoną jak olej (żar, ten sam dym), tylko wolniej — własne tempo.
         return react_oil_combustion(pt, oxygen, max_neighbor_temp, splinter_burn_rate);
+    } else if (old_material == MpmType_scrap) {
+        let burnt = react_oil_combustion(pt, oxygen, max_neighbor_temp, splinter_burn_rate * SCRAP_BURN);
+        if (burnt > 0.0) { (*pt).material = MpmType_co; }
+        return burnt;
+    } else if (old_material == MpmType_crumbs) {
+        // Okruszki płoną jak trociny (to samo tempo i dym).
+        return react_oil_combustion(pt, oxygen, max_neighbor_temp, splinter_burn_rate);
+    } else if (old_material == MpmType_gunpowder) {
+        return react_gunpowder(pt, max_neighbor_temp, burn_rate);
     } else if (old_material == MpmType_oxygen) {
         react_oxygen_consumption(pt, local_oxygen_density, local_methane_density, max_neighbor_temp, burn_rate);
     } else if (old_material == MpmType_water || old_material == MpmType_brine) {

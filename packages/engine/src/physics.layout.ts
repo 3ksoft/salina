@@ -132,7 +132,7 @@ export const PHYSICS_PROGRAMS = {
   buildMeshTopology: ["mesh_faces", "mesh_topology"],
   attachMeshTopologyConstraints: ["constraints", "mesh_topology"],
   updateMeshBoundaries: ["particles", "constraints", "mesh_faces", "mesh_topology"],
-  markDeadFaces: ["particles", "constraints", "mesh_faces", "mesh_topology", "faceDeaths", "xpbd_acc"],
+  markDeadFaces: ["simulation", "state_raw", "particles", "constraints", "mesh_faces", "mesh_topology", "faceDeaths", "xpbd_acc"],
   tearCrossedConstraints: ["simulation", "state_raw", "spatials", "particles", "constraints", "xpbd_acc", "constraintBreaks"],
   initFaceComponents: ["mesh_topology"],
   unionFaceComponents: ["constraints", "mesh_topology"],
