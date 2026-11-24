@@ -817,6 +817,7 @@ struct SimulationParams {
 	mpmAcidRate: f32,
 	mpmAcidGrains: f32,
 	mpmGrainSpacing: f32,
+	mpmFluidRadius: f32,
 	mpmSeepageRate: f32,
 	mpmSeepageTop: f32,
 	mpmFluidDiffusion: f32,

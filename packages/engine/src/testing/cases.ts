@@ -1323,6 +1323,66 @@ export const ALL_TESTS: UnitTest[] = [
     assert(cool >= n * 0.9, `mokre trociny stygną do 100°: ${cool} z ${n}`);
   }),
 
+  test("2.26f spalone ziarno i skroplona para dostają promień płynu (mpmFluidRadius); 0 — promień bez zmian", async (p) => {
+    // Trociny z rozpadu drewna mają promień ziarna (1.4 × mpmGrainSpacing ≈ 0.12): spalone w dym albo parę
+    // zostawały z nim, a para skraplała się w wodę ~3× większą niż z rozlewu (mniam: wielkie krople po wybuchu
+    // zapałek).
+    const GRAIN = 0.12;
+    const FLUID = 0.035;
+    const burnScene = (fluidRadius: number) => {
+      p.reset();
+      setParams(p, { damping: 1, worldBounds: [-10, -10, 10, 10], substeps: 4 });
+      p.simulation.params.enableReactions = 1;
+      p.simulation.params.mpmAmbientAir = 1;
+      p.simulation.params.mpmSplinterBurnRate = 3;
+      p.simulation.params.mpmFluidRadius = fluidRadius;
+      p.markSimulationDirty();
+      const sp = 0.1;
+      const wood: S.MpmParticle[] = [];
+      for (let x = -2; x <= 2 + 1e-6; x += sp) {
+        for (let y = 0; y <= 0.5 + 1e-6; y += sp) wood.push(mkMpmParticle([x, y], { material: "splinter", mass: 0.8 * sp * sp, radius: GRAIN, temp: 300 }));
+      }
+      p.spawnMpm(wood);
+      return wood.length;
+    };
+    const burnt = async (n: number) => {
+      const rb = await p.readMpmParticlesBack();
+      assertFinite(rb, "2.26f spalanie");
+      return rb.slice(0, n);
+    };
+    let n = burnScene(FLUID);
+    stepN(p, 60);
+    let rb = await burnt(n);
+    const gas = rb.filter((q) => q.material !== "splinter");
+    assert(gas.length >= 2, `gorące trociny płoną: ${gas.length}`);
+    assert(gas.every((q) => Math.abs(q.radius - FLUID) < 1e-6), `spalone trociny z promieniem płynu: ${[...new Set(gas.map((q) => q.radius.toFixed(3)))].join(", ")}`);
+    assert(rb.filter((q) => q.material === "splinter").every((q) => Math.abs(q.radius - GRAIN) < 1e-6), "niespalone trociny zostają z promieniem ziarna");
+    n = burnScene(0);
+    stepN(p, 60);
+    rb = await burnt(n);
+    const keep = rb.filter((q) => q.material !== "splinter");
+    assert(keep.length >= 2 && keep.every((q) => Math.abs(q.radius - GRAIN) < 1e-6), `mpmFluidRadius 0: spalone zostają z promieniem ziarna (${keep.length})`);
+
+    // Zimna gęsta para z promieniem ziarna skrapla się od razu (P_v ≫ P_sat przy 20°).
+    p.reset();
+    setParams(p, { damping: 1, worldBounds: [-10, -10, 10, 10], substeps: 4 });
+    p.simulation.params.enableReactions = 1;
+    p.simulation.params.mpmFluidRadius = FLUID;
+    p.markSimulationDirty();
+    const sp = 0.1;
+    const steam: S.MpmParticle[] = [];
+    for (let x = -1; x <= 1 + 1e-6; x += sp) {
+      for (let y = -1; y <= 1 + 1e-6; y += sp) steam.push(mkMpmParticle([x, y], { material: "steam", mass: 0.62 * sp * sp, radius: GRAIN, temp: 20 }));
+    }
+    p.spawnMpm(steam);
+    stepN(p, 20);
+    const cond = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+    assertFinite(cond, "2.26f skraplanie");
+    const water = cond.filter((q) => q.material === "water");
+    assert(water.length >= cond.length * 0.5, `zimna gęsta para się skrapla: ${water.length} z ${cond.length}`);
+    assert(water.every((q) => Math.abs(q.radius - FLUID) < 1e-6), `skroplona woda z promieniem płynu: ${[...new Set(water.map((q) => q.radius.toFixed(3)))].join(", ")}`);
+  }),
+
   test("2.27 dym (co) rozwiewa się przy mpmSmokeFade, przy 0 zostaje", async (p) => {
     const scene = (fade: number) => {
       p.reset();

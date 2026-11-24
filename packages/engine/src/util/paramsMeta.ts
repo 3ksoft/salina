@@ -252,6 +252,12 @@ const HINTS: Record<string, Hint> = {
     step: 0.005,
     description: "Spacing of grains made by shader reactions (brine → salt): mass density · value², radius 1.4 · value; Physics sets it from degradeGrainSpacing on every upload",
   }),
+  mpmFluidRadius: f32("Reactions", {
+    min: 0,
+    max: 0.3,
+    step: 0.005,
+    description: "Radius given to a grain (splinter, crumbs, scrap, gunpowder) burnt into gas and to steam condensed into water; set it to the fluid particle radius of the game. 0 = keep the radius (a condensed splinter stays grain-sized)",
+  }),
   mpmSmokeFade: f32("Reactions", {
     min: 0,
     max: 2,

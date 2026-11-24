@@ -17,6 +17,16 @@ fn get_reaction_rand(pos: vec2<f32>, temp: f32) -> f32 {
     return f32(reactions_hash(seed) & 0xFFFFu) / 65535.0;
 }
 
+// Ziarno spalone w gaz i para skroplona w wodę dostają promień cząstki płynu (mpmFluidRadius; 0 = bez zmian).
+// Bez tego produkt zostawał z promieniem ziarna (trociny 1.4 × mpmGrainSpacing), a woda ze skroplonej pary
+// z trocin była ~3× większa niż z rozlewu.
+// Ustawia ją handle_thermodynamics_and_reactions (argument fluid_radius) — include bez wiązania simulation.
+var<private> reaction_fluid_radius: f32 = 0.0;
+
+fn take_fluid_radius(pt: ptr<function, MpmParticle>) {
+    if (reaction_fluid_radius > 0.0) { (*pt).radius = reaction_fluid_radius; }
+}
+
 // Płonący olej grzeje się co najmniej do tej temperatury (°C): świeci, zapala sąsiadów, gotuje wodę.
 const OIL_FLAME_TEMP: f32 = 700.0;
 
@@ -82,6 +92,7 @@ fn react_oil_combustion(
         (*pt).material = MpmType_co;
     }
     (*pt).temp += 80.0;
+    take_fluid_radius(pt);
     // Gaz zaczyna bez ciśnienia cieczy i bez jej pola afinicznego (jak kropla przy skraplaniu);
     // trociny (sypkie) — też bez odkształcenia F.
     (*pt).J = 1.0;
@@ -172,6 +183,7 @@ fn react_condensation(
     if (P_v > P_sat) {
         (*pt).material = MpmType_water;
         (*pt).solidFraction = 0.0;
+        take_fluid_radius(pt);
         (*pt).temp += 10.0;
         // Kropla zaczyna bez ciśnienia i bez afinicznego pola prędkości gazu (rozprężanie pary).
         // Dawne J = 0.8 to 20% ściśnięcia wody — przy gamma 7 ciśnienie ~3.8·bulk wybijało świeżą
@@ -197,6 +209,7 @@ fn react_gunpowder(pt: ptr<function, MpmParticle>, max_neighbor_temp: f32, burn_
     if (get_reaction_rand((*pt).pos, (*pt).temp) >= reaction_chance) { return 0.0; }
     (*pt).material = MpmType_co;
     (*pt).temp = max((*pt).temp + 900.0, 1500.0);
+    take_fluid_radius(pt);
     (*pt).J = 1.0;
     (*pt).C0 = vec2<f32>(0.0);
     (*pt).C1 = vec2<f32>(0.0);
@@ -209,7 +222,7 @@ fn react_gunpowder(pt: ptr<function, MpmParticle>, max_neighbor_temp: f32, burn_
 // do tlenu z cząstek; `burn_rate` — mpmBurnRate (metan, tlen), `oil_burn_rate` — mpmOilBurnRate,
 // `splinter_burn_rate` — mpmSplinterBurnRate, `methane_steam_max` — mpmMethaneSteamMax, `boil_span` —
 // ciepło parowania wody w °C nadwyżki (mpmBoilHeat / cp; 0 = od razu para), `brine_grain` — masa i promień
-// ziarna soli z odparowanej solanki (vaporize).
+// ziarna soli z odparowanej solanki (vaporize). `fluid_radius` — mpmFluidRadius (take_fluid_radius).
 // Zwraca masę paliwa, które właśnie spłonęło do końca (metan, olej, trociny), inaczej 0 — G2P zapisuje
 // z tego zdarzenie spalania.
 fn handle_thermodynamics_and_reactions(
@@ -225,8 +238,10 @@ fn handle_thermodynamics_and_reactions(
     methane_steam_max: f32,
     boil_span: f32,
     brine_grain: vec2<f32>,
+    fluid_radius: f32,
     grid_idx: i32
 ) -> f32 {
+    reaction_fluid_radius = fluid_radius;
     let old_material = (*pt).material;
     let oxygen = local_oxygen_density + air;
 

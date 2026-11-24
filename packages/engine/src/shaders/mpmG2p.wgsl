@@ -757,6 +757,7 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
             // Ciepło parowania w °C nadwyżki ponad 100 na całą przemianę (L / cp) — wrze woda i solanka.
             simulation.params.mpmBoilHeat / max(mat.specificHeat, 1e-3),
             brine_grain,
+            simulation.params.mpmFluidRadius,
             center_grid_idx
         );
         // Zdarzenie spalania dla gry (Physics.combustionEvents): nadmiar ponad pojemność przepada,

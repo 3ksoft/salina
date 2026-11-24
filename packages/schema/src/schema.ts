@@ -623,6 +623,10 @@ export const $ = scope({
     // 1.4 × odstęp, jak przy rozpadzie XPBD. Ustawia go Physics z degradeGrainSpacing przy każdym uploadzie
     // — nie ustawiać ręcznie.
     mpmGrainSpacing: "f32",
+    // Promień cząstki płynu (wu): taki dostaje ziarno (trociny, okruszki, złom, proch) spalone w gaz i para
+    // skroplona w wodę — bez tego produkt zostawał z promieniem ziarna (1.4 × mpmGrainSpacing), a woda ze
+    // skroplonego dymu z trocin wychodziła ~3× większa niż z rozlewu. 0 = promień bez zmian.
+    mpmFluidRadius: "f32",
     // Wsiąkanie w grunt: cząstka wody poniżej mpmSeepageTop (y) z prawdopodobieństwem
     // mpmSeepageRate · (mpmSeepageTop − y) · dt na krok znika — im głębiej, tym szybciej (woda nie
     // zbiera się w jeziora w głębi jaskiń, skąd nie ma jak wyparować). 0 = wyłączone.
@@ -1121,6 +1125,7 @@ export const SimulationParamsDefaults = {
   mpmAcidRate: 0.5,
   mpmAcidGrains: 3,
   mpmGrainSpacing: 0.085,
+  mpmFluidRadius: 0,
   mpmSeepageRate: 0,
   mpmSeepageTop: 0,
   mpmFluidDiffusion: 0,
