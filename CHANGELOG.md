@@ -32,6 +32,11 @@ Zmiana API (stąd 0.x.0):
 
 Nowe (bez zmian dla gier, które ich nie włączą):
 
+- Tłumienie XPBD (Macklin 2016) kotwicy i silnika kąta: `AnchorConstraint.damping` + `vel` (prędkość celu)
+  i `AngleConstraint.motorDamping` + `motorRate` (tempo obracania celu). Tłumi tylko ruch względem celu, więc
+  podatna kotwica nie buja się jak sprężyna, a ruch celu nie jest hamowany. `Physics.setAnchorPos(idx, pos, vel?)`.
+  Rozmiar więzu bez zmian, stare zapisy dostają 0. Literały kotwic w grze (`as S.Constraint`) potrzebują
+  `damping: 0, vel: [0, 0]` — serializacja czyta `vel`. Testy 10.2c, 10.4c.
 - `AngleConstraint.worldAxis`: kąt kierunku B→C względem osi x świata zamiast stawu A→B→C (idxA = idxB,
   nieużywane). Silnik i limity działają jak w stawie, ale gradient trafia tylko w B i C jako para sił —
   obraca bryłę bez przesuwania jej (chwyt i obrót trzymanego przedmiotu). Test 10.4b.

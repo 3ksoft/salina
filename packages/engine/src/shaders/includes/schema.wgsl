@@ -362,7 +362,9 @@ const AnchorConstraintKind_anchor_constraint: AnchorConstraintKind = 0u;
 
 struct AnchorConstraint {
 	pos: vec2<f32>,
+	vel: vec2<f32>,
 	maxForce: f32,
+	damping: f32,
 	color: u32,
 	idxA: u32,
 	lambda: f32,
@@ -372,6 +374,7 @@ struct AnchorConstraint {
 };
 
 const ANCHOR_CONSTRAINT_POS_LEN: u32 = 2u;
+const ANCHOR_CONSTRAINT_VEL_LEN: u32 = 2u;
 
 alias AngleConstraintKind = u32;
 const AngleConstraintKind_angle_constraint: AngleConstraintKind = 0u;
@@ -387,6 +390,8 @@ struct AngleConstraint {
 	motorCompliance: f32,
 	motorLambda: f32,
 	worldAxis: u32,
+	motorDamping: f32,
+	motorRate: f32,
 	color: u32,
 	idxA: u32,
 	lambda: f32,

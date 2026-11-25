@@ -348,8 +348,16 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         let n = d / dist;
         let C_val = dist;
         if (wA + alpha <= 0.0) { return; }
+        // Tłumienie XPBD (Macklin 2016): γ = α·damping/dt, ruch w tym podkroku względem celu
+        // (vel) wzdłuż ramienia. Bez podatności nie ma czego tłumić.
+        var gamma = 0.0;
+        var relMove = 0.0;
+        if (ac.damping > 0.0 && alpha > 0.0) {
+            gamma = ac.compliance * matScales.x * ac.damping / simulation.params.dt;
+            relMove = dot(n, (pA.pos - pA.prevPos) - ac.vel * simulation.params.dt);
+        }
         // XPBD: pełna forma z akumulacją λ (patrz komentarz w gałęzi bending).
-        var dLambda = (-C_val - alpha * ac.lambda) / (wA + alpha);
+        var dLambda = (-C_val - alpha * ac.lambda - gamma * relMove) / ((1.0 + gamma) * wA + alpha);
         // maxForce: limit impulsu na substep (λ ma jednostkę siła·dt²). 0 = bez limitu.
         if (ac.maxForce > 0.0) {
             let maxLambda = ac.maxForce * simulation.params.dt * simulation.params.dt;
@@ -424,7 +432,17 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         if (jc.motorTorque > 0.0) {
             let alphaM = jc.motorCompliance / dt2;
-            let want = (-diff - alphaM * jc.motorLambda) / (sumGradW + alphaM);
+            // Tłumienie silnika: obrót w tym podkroku (∇C·Δx) względem celu obracanego z motorRate.
+            var gammaM = 0.0;
+            var relM = 0.0;
+            if (jc.motorDamping > 0.0 && jc.motorCompliance > 0.0) {
+                gammaM = jc.motorCompliance * jc.motorDamping / simulation.params.dt;
+                relM = g_ix * (pA.pos.x - pA.prevPos.x) + g_iy * (pA.pos.y - pA.prevPos.y)
+                     + g_kx * (pC.pos.x - pC.prevPos.x) + g_ky * (pC.pos.y - pC.prevPos.y)
+                     + g_jx * (pB.pos.x - pB.prevPos.x) + g_jy * (pB.pos.y - pB.prevPos.y)
+                     - jc.motorRate * simulation.params.dt;
+            }
+            let want = (-diff - alphaM * jc.motorLambda - gammaM * relM) / ((1.0 + gammaM) * sumGradW + alphaM);
             let maxLambda = jc.motorTorque * dt2;
             let capped = clamp(jc.motorLambda + want, -maxLambda, maxLambda);
             dl += capped - jc.motorLambda;

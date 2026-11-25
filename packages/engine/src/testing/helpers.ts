@@ -136,6 +136,8 @@ export interface AnchorOpts {
   compliance?: number;
   /** Limit impulsu (siła); 0 = bez limitu. */
   maxForce?: number;
+  /** Tłumienie (siła na wu/s) ruchu względem celu; działa tylko z podatnością. */
+  damping?: number;
 }
 
 export function mkAnchor(idxA: number, pos: [number, number], o: AnchorOpts = {}): S.AnchorConstraint {
@@ -144,6 +146,8 @@ export function mkAnchor(idxA: number, pos: [number, number], o: AnchorOpts = {}
     idxA,
     pos: [...pos],
     maxForce: o.maxForce ?? 0,
+    damping: o.damping ?? 0,
+    vel: [0, 0],
     compliance: o.compliance ?? 1e-6,
     color: 0,
     broken: false,
@@ -160,6 +164,8 @@ export interface AngleOpts {
   motorCompliance?: number;
   /** Kąt B→C względem osi x świata (idxA pomijane — podaj idxB). */
   worldAxis?: boolean;
+  /** Tłumienie silnika (moment na rad/s). */
+  motorDamping?: number;
 }
 
 /** Staw A → B (wierzchołek) → C o spoczynkowym kącie `restAngle` (radiany, jak jointAngle). */
@@ -183,6 +189,8 @@ export function mkAngle(
     motorCompliance: o.motorCompliance ?? 0.002,
     motorLambda: 0,
     worldAxis: o.worldAxis ?? false,
+    motorDamping: o.motorDamping ?? 0,
+    motorRate: 0,
     compliance: o.compliance ?? 1e-6,
     color: 0,
     broken: false,

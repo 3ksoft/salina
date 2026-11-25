@@ -180,6 +180,12 @@ export const $ = scope({
     // Limit impulsu (siła; λ ma jednostkę siła·dt²): palec ciągnący ciężkie ciało ślizga się
     // zamiast je teleportować. 0 = bez limitu.
     maxForce: "f32 = 0",
+    // Tłumienie XPBD (Macklin 2016, γ = α·damping/dt): siła tłumienia damping × prędkość cząstki
+    // WZGLĘDEM celu (vel — prędkość punktu pos, którą podaje gra) wzdłuż ramienia. Podatna kotwica
+    // bez tłumienia to sprężyna bez końca bujająca ciałem; ruch celu nie jest hamowany. Przy
+    // compliance 0 nie działa (γ = 0).
+    damping: "f32 = 0",
+    vel: ["vec2f", "=", () => [0, 0]],
   },
 
   // Staw A → B (wierzchołek) → C. Kąt liczony tym samym atan2 co bending; restValue to
@@ -205,6 +211,10 @@ export const $ = scope({
     // Gradient działa tylko na B i C jako para sił: obraca bryłę bez ciągnięcia jej w bok (chwyt,
     // obrót trzymanego przedmiotu). restValue, minAngle, maxAngle — kąty świata.
     worldAxis: "boolean = false",
+    // Tłumienie silnika (moment na rad/s, γ = motorCompliance·motorDamping/dt) prędkości kątowej
+    // względem celu obracanego z motorRate rad/s (gra obraca cel — obrót nie jest hamowany).
+    motorDamping: "f32 = 0",
+    motorRate: "f32 = 0",
   },
 
   Constraint:

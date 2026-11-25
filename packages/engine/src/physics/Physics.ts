@@ -1179,12 +1179,15 @@ export class Physics {
   }
 
   /** Aktualizuje cel kotwicy (anchor constraint) — grab palcem/myszą. Pisze pojedynczy slot. */
-  public setAnchorPos(idx: number, pos: [number, number]) {
+  /** Nowy cel kotwicy; `vel` — prędkość celu (wu/s): tłumienie kotwicy (damping) hamuje tylko ruch
+   * względem niej. Bez `vel` zostaje poprzednia. */
+  public setAnchorPos(idx: number, pos: [number, number], vel?: [number, number]) {
     if (!this.ready) return;
     const c = this.constraints[idx];
     if (!c || c.kind !== "anchor_constraint") return;
     this.notifyXpbdWrite();
     c.pos = [pos[0], pos[1]];
+    if (vel) c.vel = [vel[0], vel[1]];
     const staging = new ArrayBuffer(S.SIZEOF_Constraint);
     S.serializeConstraint(c, new DataView(staging), 0);
     this.device.queue.writeBuffer(

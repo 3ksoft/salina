@@ -350,43 +350,48 @@ fn pack_area_constraint(unpacked: AreaConstraint) -> array<u32, 12> {
 	return pack_area_constraint_to_words(unpacked);
 }
 
-fn unpack_words_to_anchor_constraint(raw: array<u32, 10>) -> AnchorConstraint {
+fn unpack_words_to_anchor_constraint(raw: array<u32, 12>) -> AnchorConstraint {
 	var out: AnchorConstraint;
 	out.pos = vec2<f32>(bitcast<f32>(raw[0u + 0u]), bitcast<f32>(raw[0u + 1u]));
-	out.maxForce = bitcast<f32>(raw[2u]);
-	out.color = bitcast<u32>(raw[3u]);
-	out.idxA = bitcast<u32>(raw[4u]);
-	out.lambda = bitcast<f32>(raw[5u]);
-	out.compliance = bitcast<f32>(raw[6u]);
-	out.broken = bitcast<u32>(raw[7u]);
-	out.kind = AnchorConstraintKind(extractBits(raw[8u], 0u, 8u));
+	out.vel = vec2<f32>(bitcast<f32>(raw[2u + 0u]), bitcast<f32>(raw[2u + 1u]));
+	out.maxForce = bitcast<f32>(raw[4u]);
+	out.damping = bitcast<f32>(raw[5u]);
+	out.color = bitcast<u32>(raw[6u]);
+	out.idxA = bitcast<u32>(raw[7u]);
+	out.lambda = bitcast<f32>(raw[8u]);
+	out.compliance = bitcast<f32>(raw[9u]);
+	out.broken = bitcast<u32>(raw[10u]);
+	out.kind = AnchorConstraintKind(extractBits(raw[11u], 0u, 8u));
 	return out;
 }
 
-fn unpack_anchor_constraint(raw: array<u32, 10>) -> AnchorConstraint {
+fn unpack_anchor_constraint(raw: array<u32, 12>) -> AnchorConstraint {
 	return unpack_words_to_anchor_constraint(raw);
 }
 
-fn pack_anchor_constraint_to_words(unpacked: AnchorConstraint) -> array<u32, 10> {
-	var out: array<u32, 10>;
-	for (var w = 0u; w < 10u; w++) { out[w] = 0u; }
+fn pack_anchor_constraint_to_words(unpacked: AnchorConstraint) -> array<u32, 12> {
+	var out: array<u32, 12>;
+	for (var w = 0u; w < 12u; w++) { out[w] = 0u; }
 	out[0u + 0u] = bitcast<u32>(unpacked.pos.x);
 		out[0u + 1u] = bitcast<u32>(unpacked.pos.y);
-			out[2u] = bitcast<u32>(unpacked.maxForce);
-	out[3u] = bitcast<u32>(unpacked.color);
-	out[4u] = bitcast<u32>(unpacked.idxA);
-	out[5u] = bitcast<u32>(unpacked.lambda);
-	out[6u] = bitcast<u32>(unpacked.compliance);
-	out[7u] = bitcast<u32>(unpacked.broken);
-	out[8u] = insertBits(out[8u], u32(unpacked.kind), 0u, 8u);
+			out[2u + 0u] = bitcast<u32>(unpacked.vel.x);
+		out[2u + 1u] = bitcast<u32>(unpacked.vel.y);
+			out[4u] = bitcast<u32>(unpacked.maxForce);
+	out[5u] = bitcast<u32>(unpacked.damping);
+	out[6u] = bitcast<u32>(unpacked.color);
+	out[7u] = bitcast<u32>(unpacked.idxA);
+	out[8u] = bitcast<u32>(unpacked.lambda);
+	out[9u] = bitcast<u32>(unpacked.compliance);
+	out[10u] = bitcast<u32>(unpacked.broken);
+	out[11u] = insertBits(out[11u], u32(unpacked.kind), 0u, 8u);
 	return out;
 }
 
-fn pack_anchor_constraint(unpacked: AnchorConstraint) -> array<u32, 10> {
+fn pack_anchor_constraint(unpacked: AnchorConstraint) -> array<u32, 12> {
 	return pack_anchor_constraint_to_words(unpacked);
 }
 
-fn unpack_words_to_angle_constraint(raw: array<u32, 16>) -> AngleConstraint {
+fn unpack_words_to_angle_constraint(raw: array<u32, 18>) -> AngleConstraint {
 	var out: AngleConstraint;
 	out.idxB = bitcast<u32>(raw[0u]);
 	out.idxC = bitcast<u32>(raw[1u]);
@@ -398,22 +403,24 @@ fn unpack_words_to_angle_constraint(raw: array<u32, 16>) -> AngleConstraint {
 	out.motorCompliance = bitcast<f32>(raw[7u]);
 	out.motorLambda = bitcast<f32>(raw[8u]);
 	out.worldAxis = bitcast<u32>(raw[9u]);
-	out.color = bitcast<u32>(raw[10u]);
-	out.idxA = bitcast<u32>(raw[11u]);
-	out.lambda = bitcast<f32>(raw[12u]);
-	out.compliance = bitcast<f32>(raw[13u]);
-	out.broken = bitcast<u32>(raw[14u]);
-	out.kind = AngleConstraintKind(extractBits(raw[15u], 0u, 8u));
+	out.motorDamping = bitcast<f32>(raw[10u]);
+	out.motorRate = bitcast<f32>(raw[11u]);
+	out.color = bitcast<u32>(raw[12u]);
+	out.idxA = bitcast<u32>(raw[13u]);
+	out.lambda = bitcast<f32>(raw[14u]);
+	out.compliance = bitcast<f32>(raw[15u]);
+	out.broken = bitcast<u32>(raw[16u]);
+	out.kind = AngleConstraintKind(extractBits(raw[17u], 0u, 8u));
 	return out;
 }
 
-fn unpack_angle_constraint(raw: array<u32, 16>) -> AngleConstraint {
+fn unpack_angle_constraint(raw: array<u32, 18>) -> AngleConstraint {
 	return unpack_words_to_angle_constraint(raw);
 }
 
-fn pack_angle_constraint_to_words(unpacked: AngleConstraint) -> array<u32, 16> {
-	var out: array<u32, 16>;
-	for (var w = 0u; w < 16u; w++) { out[w] = 0u; }
+fn pack_angle_constraint_to_words(unpacked: AngleConstraint) -> array<u32, 18> {
+	var out: array<u32, 18>;
+	for (var w = 0u; w < 18u; w++) { out[w] = 0u; }
 	out[0u] = bitcast<u32>(unpacked.idxB);
 	out[1u] = bitcast<u32>(unpacked.idxC);
 	out[2u] = bitcast<u32>(unpacked.restValue);
@@ -424,16 +431,18 @@ fn pack_angle_constraint_to_words(unpacked: AngleConstraint) -> array<u32, 16> {
 	out[7u] = bitcast<u32>(unpacked.motorCompliance);
 	out[8u] = bitcast<u32>(unpacked.motorLambda);
 	out[9u] = bitcast<u32>(unpacked.worldAxis);
-	out[10u] = bitcast<u32>(unpacked.color);
-	out[11u] = bitcast<u32>(unpacked.idxA);
-	out[12u] = bitcast<u32>(unpacked.lambda);
-	out[13u] = bitcast<u32>(unpacked.compliance);
-	out[14u] = bitcast<u32>(unpacked.broken);
-	out[15u] = insertBits(out[15u], u32(unpacked.kind), 0u, 8u);
+	out[10u] = bitcast<u32>(unpacked.motorDamping);
+	out[11u] = bitcast<u32>(unpacked.motorRate);
+	out[12u] = bitcast<u32>(unpacked.color);
+	out[13u] = bitcast<u32>(unpacked.idxA);
+	out[14u] = bitcast<u32>(unpacked.lambda);
+	out[15u] = bitcast<u32>(unpacked.compliance);
+	out[16u] = bitcast<u32>(unpacked.broken);
+	out[17u] = insertBits(out[17u], u32(unpacked.kind), 0u, 8u);
 	return out;
 }
 
-fn pack_angle_constraint(unpacked: AngleConstraint) -> array<u32, 16> {
+fn pack_angle_constraint(unpacked: AngleConstraint) -> array<u32, 18> {
 	return pack_angle_constraint_to_words(unpacked);
 }
 
@@ -442,8 +451,8 @@ fn get_constraint_tag(val: array<u32, 20>) -> u32 {
 }
 
 fn unpack_constraint_as_anchor_constraint(val: array<u32, 20>) -> AnchorConstraint {
-	var tmp: array<u32, 10>;
-	for (var w = 0u; w < 10u; w++) {
+	var tmp: array<u32, 12>;
+	for (var w = 0u; w < 12u; w++) {
 		tmp[w] = val[w + 2u];
 	}
 	return unpack_words_to_anchor_constraint(tmp);
@@ -453,7 +462,7 @@ fn pack_constraint_from_anchor_constraint(unpacked: AnchorConstraint) -> array<u
 	var out: array<u32, 20>;
 	for (var w = 0u; w < 20u; w++) { out[w] = 0u; }
 	let tmp = pack_anchor_constraint_to_words(unpacked);
-	for (var w = 0u; w < 10u; w++) {
+	for (var w = 0u; w < 12u; w++) {
 		out[w + 2u] = tmp[w];
 	}
 	out[0u] = insertBits(out[0u], 1u, 0u, 8u);
@@ -461,8 +470,8 @@ fn pack_constraint_from_anchor_constraint(unpacked: AnchorConstraint) -> array<u
 }
 
 fn unpack_constraint_as_angle_constraint(val: array<u32, 20>) -> AngleConstraint {
-	var tmp: array<u32, 16>;
-	for (var w = 0u; w < 16u; w++) {
+	var tmp: array<u32, 18>;
+	for (var w = 0u; w < 18u; w++) {
 		tmp[w] = val[w + 2u];
 	}
 	return unpack_words_to_angle_constraint(tmp);
@@ -472,7 +481,7 @@ fn pack_constraint_from_angle_constraint(unpacked: AngleConstraint) -> array<u32
 	var out: array<u32, 20>;
 	for (var w = 0u; w < 20u; w++) { out[w] = 0u; }
 	let tmp = pack_angle_constraint_to_words(unpacked);
-	for (var w = 0u; w < 16u; w++) {
+	for (var w = 0u; w < 18u; w++) {
 		out[w + 2u] = tmp[w];
 	}
 	out[0u] = insertBits(out[0u], 2u, 0u, 8u);

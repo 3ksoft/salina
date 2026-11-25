@@ -61,6 +61,8 @@ export async function startGrab(
       idxA: best,
       pos: [pos[0], pos[1]],
       compliance: ANCHOR_COMPLIANCE,
+      damping: 0,
+      vel: [0, 0],
       lambda: 0,
       color: 0,
       broken: false,

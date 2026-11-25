@@ -1567,6 +1567,8 @@ export const ALL_TESTS: UnitTest[] = [
     const anchor: S.AnchorConstraint = {
       kind: "anchor_constraint",
       maxForce: 0,
+      damping: 0,
+      vel: [0, 0],
       idxA: 0,
       pos: [0, 0],
       color: 0,
@@ -4956,6 +4958,51 @@ export const ALL_TESTS: UnitTest[] = [
     assertApprox(rb[1].pos[0], 10, 0.05, "kotwica bez limitu dociąga do celu");
   }),
 
+  test("10.2c podatna kotwica z tłumieniem nie buja; tłumi tylko ruch względem celu (vel)", async (p) => {
+    // 4 podkroki i bez tłumienia globalnego (domyślne 0 testów zeruje prędkość) — jak w grach.
+    setParams(p, { constraintIterations: 8, substeps: 4, damping: 1 });
+    // Sprężyna k = 1/α = 25, masa 1: tłumienie krytyczne 2·√(k·m) = 10.
+    const alpha = 0.04;
+    const crit = 2 * Math.sqrt(1 / alpha);
+    spawnMesh(
+      p,
+      [mkParticle([1, 0]), mkParticle([1, 10])],
+      [mkAnchor(0, [0, 0], { compliance: alpha }), mkAnchor(1, [0, 10], { compliance: alpha, damping: crit })],
+    );
+    let swing = 0;
+    let settled = 0;
+    for (let k = 0; k < 150; k++) {
+      stepN(p, 1);
+      if (k < 120) continue;
+      const rb = await p.readParticlesBack();
+      swing = Math.max(swing, Math.abs(rb[0].pos[0]));
+      settled = Math.max(settled, Math.abs(rb[1].pos[0]));
+    }
+    assert(swing > 0.3, `bez tłumienia sprężyna powinna dalej bujać, |x| ≤ ${swing.toFixed(3)}`);
+    assert(settled < 0.02, `tłumiona krytycznie powinna stanąć, |x| = ${settled.toFixed(3)}`);
+
+    // Cel jedzie 1 wu/s: z vel celu tłumienie go nie hamuje (cząstka w miejscu celu), bez vel —
+    // ciągnie się za nim o tłumienie × v / k = 0.4.
+    p.reset();
+    setParams(p, { constraintIterations: 8, substeps: 4, damping: 1 });
+    spawnMesh(
+      p,
+      [mkParticle([0, 0]), mkParticle([0, 10])],
+      [mkAnchor(0, [0, 0], { compliance: alpha, damping: crit }), mkAnchor(1, [0, 10], { compliance: alpha, damping: crit })],
+    );
+    const dt = 0.016; // krok stepN
+    for (let k = 1; k <= 150; k++) {
+      p.setAnchorPos(0, [k * dt, 0], [1, 0]);
+      p.setAnchorPos(1, [k * dt, 10]);
+      stepN(p, 1);
+    }
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "10.2c");
+    const target = 150 * dt;
+    assertApprox(rb[0].pos[0], target, 0.03, "z prędkością celu cząstka jedzie z celem");
+    assertApprox(target - rb[1].pos[0], crit / (1 / alpha), 0.05, "bez prędkości celu zostaje w tyle o tłumienie·v/k");
+  }),
+
   test("10.3 staw z limitem ±0.1 rad trzyma ramię pod grawitacją; staw bez limitu opada", async (p) => {
     setParams(p, { constraintIterations: 8 });
     setGlobalForce(p, [0, -9.81]);
@@ -5033,6 +5080,35 @@ export const ALL_TESTS: UnitTest[] = [
     assertApprox(distance2(rb[0].pos, rb[1].pos), 1, 0.02, "pręt trzyma długość podczas obrotu");
     const held = Math.atan2(rb[3].pos[1] - rb[2].pos[1], rb[3].pos[0] - rb[2].pos[0]);
     assert(Math.abs(held) < 0.1, `pręt na kotwicy powinien zostać poziomo, kąt=${held.toFixed(3)}`);
+  }),
+
+  test("10.4c tłumiony silnik kąta świata staje na celu; nietłumiony buja", async (p) => {
+    setParams(p, { constraintIterations: 8, substeps: 4, damping: 1 });
+    const r = { radius: 0.1 };
+    // Pręt 1 wu, masy 1 na końcach: moment bezwładności wokół środka 0.5. Silnik k = 1/α = 5,
+    // tłumienie krytyczne 2·√(k·I) ≈ 3.2.
+    const alpha = 0.2;
+    const crit = 2 * Math.sqrt(0.5 / alpha);
+    spawnMesh(
+      p,
+      [mkParticle([-0.5, 0], r), mkParticle([0.5, 0], r), mkParticle([9.5, 0], r), mkParticle([10.5, 0], r)],
+      [
+        mkDistance(0, 1, 1), mkAngle(0, 0, 1, 1, { worldAxis: true, motorTorque: 100, motorCompliance: alpha }),
+        mkDistance(2, 3, 1), mkAngle(2, 2, 3, 1, { worldAxis: true, motorTorque: 100, motorCompliance: alpha, motorDamping: crit }),
+      ],
+    );
+    const ang = (q: readonly { pos: number[] }[], a: number) => Math.atan2(q[a + 1]!.pos[1]! - q[a]!.pos[1]!, q[a + 1]!.pos[0]! - q[a]!.pos[0]!);
+    let swing = 0;
+    let settled = 0;
+    for (let k = 0; k < 200; k++) {
+      stepN(p, 1);
+      if (k < 160) continue;
+      const rb = await p.readParticlesBack();
+      swing = Math.max(swing, Math.abs(ang(rb, 0) - 1));
+      settled = Math.max(settled, Math.abs(ang(rb, 2) - 1));
+    }
+    assert(swing > 0.2, `bez tłumienia pręt powinien dalej bujać, odchyłka ≤ ${swing.toFixed(3)}`);
+    assert(settled < 0.03, `tłumiony powinien stanąć na celu, odchyłka ${settled.toFixed(3)}`);
   }),
 
   test("10.5 RegionSensor: ułamek cząstek w prostokącie, count i próg", async (p) => {
