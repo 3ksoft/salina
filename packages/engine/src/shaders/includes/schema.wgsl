@@ -386,6 +386,7 @@ struct AngleConstraint {
 	motorTorque: f32,
 	motorCompliance: f32,
 	motorLambda: f32,
+	worldAxis: u32,
 	color: u32,
 	idxA: u32,
 	lambda: f32,

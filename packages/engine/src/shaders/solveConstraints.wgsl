@@ -388,15 +388,21 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         let dy1 = pC.pos.y - pB.pos.y;
         let len0Sq = dx0*dx0 + dy0*dy0;
         let len1Sq = dx1*dx1 + dy1*dy1;
-        if (len0Sq < 1e-12 || len1Sq < 1e-12) { return; }
+        // worldAxis: kąt B→C względem osi x świata, A nie bierze udziału (gradient A = 0).
+        let worldAxis = jc.worldAxis != 0u;
+        if (len1Sq < 1e-12 || (!worldAxis && len0Sq < 1e-12)) { return; }
 
-        let angle = atan2(dx0*dy1 - dy0*dx1, dx0*dx1 + dy0*dy1);
+        var angle = atan2(dy1, dx1);
+        var g_ix = 0.0; var g_iy = 0.0;
+        if (!worldAxis) {
+            angle = atan2(dx0*dy1 - dy0*dx1, dx0*dx1 + dy0*dy1);
+            g_ix = dy0 / len0Sq; g_iy = -dx0 / len0Sq;
+        }
         var diff = angle - jc.restValue;
         let PI = 3.14159265359;
         while (diff > PI) { diff -= 2.0 * PI; }
         while (diff < -PI) { diff += 2.0 * PI; }
 
-        let g_ix = dy0 / len0Sq; let g_iy = -dx0 / len0Sq;
         let g_kx = -dy1 / len1Sq; let g_ky = dx1 / len1Sq;
         let g_jx = -g_ix - g_kx; let g_jy = -g_iy - g_ky;
         let sumGradW = wA*(g_ix*g_ix + g_iy*g_iy) + wC*(g_kx*g_kx + g_ky*g_ky) + wB*(g_jx*g_jx + g_jy*g_jy);
@@ -428,7 +434,8 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
             pA.pos.x += wA * dl * g_ix; pA.pos.y += wA * dl * g_iy;
             pC.pos.x += wC * dl * g_kx; pC.pos.y += wC * dl * g_ky;
             pB.pos.x += wB * dl * g_jx; pB.pos.y += wB * dl * g_jy;
-            commitPos(ia, a0, pA.pos);
+            // worldAxis: idxA = idxB — drugi wpis tej samej cząstki rozcieńczałby średnią Jacobiego.
+            if (!worldAxis) { commitPos(ia, a0, pA.pos); }
             commitPos(ib, b0, pB.pos);
             commitPos(ic, c0, pC.pos);
         }

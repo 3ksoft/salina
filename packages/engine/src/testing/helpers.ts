@@ -158,6 +158,8 @@ export interface AngleOpts {
   maxAngle?: number;
   motorTorque?: number;
   motorCompliance?: number;
+  /** Kąt B→C względem osi x świata (idxA pomijane — podaj idxB). */
+  worldAxis?: boolean;
 }
 
 /** Staw A → B (wierzchołek) → C o spoczynkowym kącie `restAngle` (radiany, jak jointAngle). */
@@ -180,6 +182,7 @@ export function mkAngle(
     motorTorque: o.motorTorque ?? 0,
     motorCompliance: o.motorCompliance ?? 0.002,
     motorLambda: 0,
+    worldAxis: o.worldAxis ?? false,
     compliance: o.compliance ?? 1e-6,
     color: 0,
     broken: false,

@@ -201,6 +201,10 @@ export const $ = scope({
     motorTorque: "f32 = 0",
     motorCompliance: "f32 = 0.002",
     motorLambda: "f32 = 0",
+    // Kąt kierunku B→C względem osi x świata zamiast stawu A→B→C (A nieużywane — idxA = idxB).
+    // Gradient działa tylko na B i C jako para sił: obraca bryłę bez ciągnięcia jej w bok (chwyt,
+    // obrót trzymanego przedmiotu). restValue, minAngle, maxAngle — kąty świata.
+    worldAxis: "boolean = false",
   },
 
   Constraint:

@@ -54,7 +54,8 @@ fn countConstraintRefs(@builtin(global_invocation_id) id: vec3<u32>) {
         if (jc.broken != 0u) { return; }
         constraints_set_angle_constraint_lambda(i, 0.0);
         constraints_set_angle_constraint_motorLambda(i, 0.0);
-        atomicAdd(&xpbd_acc.deltas[jc.idxA].x, 1u);
+        // worldAxis: A nieużywane (idxA = idxB) — bez drugiego wpisu B w stopniu Jacobiego.
+        if (jc.worldAxis == 0u) { atomicAdd(&xpbd_acc.deltas[jc.idxA].x, 1u); }
         atomicAdd(&xpbd_acc.deltas[jc.idxB].x, 1u);
         atomicAdd(&xpbd_acc.deltas[jc.idxC].x, 1u);
     }

@@ -166,7 +166,7 @@ export const SIZEOF_BendingConstraint = 48;
 export const SIZEOF_AreaConstraint = 48;
 export const SIZEOF_AnchorConstraint = 40;
 export const ANCHOR_CONSTRAINT_POS_LEN = 2;
-export const SIZEOF_AngleConstraint = 60;
+export const SIZEOF_AngleConstraint = 64;
 export const SIZEOF_Constraint = 80;
 export const SIZEOF_Absorber = 48;
 export const ABSORBER_SIZE_LEN = 4;
@@ -1754,11 +1754,12 @@ export function deserializeAngleConstraint(view: DataView, offset: number, outOb
 			motorTorque: view.getFloat32(offset + 24, true),
 			motorCompliance: view.getFloat32(offset + 28, true),
 			motorLambda: view.getFloat32(offset + 32, true),
-			color: view.getUint32(offset + 36, true),
-			idxA: view.getUint32(offset + 40, true),
-			lambda: view.getFloat32(offset + 44, true),
-			compliance: view.getFloat32(offset + 48, true),
-			broken: (view.getUint8(offset + 52) !== 0),
+			worldAxis: (view.getUint8(offset + 36) !== 0),
+			color: view.getUint32(offset + 40, true),
+			idxA: view.getUint32(offset + 44, true),
+			lambda: view.getFloat32(offset + 48, true),
+			compliance: view.getFloat32(offset + 52, true),
+			broken: (view.getUint8(offset + 56) !== 0),
 			kind: "angle_constraint",
 		} as any;
 	}
@@ -1771,11 +1772,12 @@ export function deserializeAngleConstraint(view: DataView, offset: number, outOb
 	outObj.motorTorque = view.getFloat32(offset + 24, true);
 	outObj.motorCompliance = view.getFloat32(offset + 28, true);
 	outObj.motorLambda = view.getFloat32(offset + 32, true);
-	outObj.color = view.getUint32(offset + 36, true);
-	outObj.idxA = view.getUint32(offset + 40, true);
-	outObj.lambda = view.getFloat32(offset + 44, true);
-	outObj.compliance = view.getFloat32(offset + 48, true);
-	outObj.broken = (view.getUint8(offset + 52) !== 0);
+	outObj.worldAxis = (view.getUint8(offset + 36) !== 0);
+	outObj.color = view.getUint32(offset + 40, true);
+	outObj.idxA = view.getUint32(offset + 44, true);
+	outObj.lambda = view.getFloat32(offset + 48, true);
+	outObj.compliance = view.getFloat32(offset + 52, true);
+	outObj.broken = (view.getUint8(offset + 56) !== 0);
 	outObj.kind = "angle_constraint";
 	return outObj;
 }
@@ -1790,12 +1792,13 @@ export function serializeAngleConstraint(val: AngleConstraint, view: DataView, o
 	view.setFloat32(offset + 24, val.motorTorque, true);
 	view.setFloat32(offset + 28, val.motorCompliance, true);
 	view.setFloat32(offset + 32, val.motorLambda, true);
-	view.setUint32(offset + 36, val.color, true);
-	view.setUint32(offset + 40, val.idxA, true);
-	view.setFloat32(offset + 44, val.lambda, true);
-	view.setFloat32(offset + 48, val.compliance, true);
-	view.setUint8(offset + 52, (val.broken ? 1 : 0));
-	view.setUint8(offset + 56, 0);
+	view.setUint8(offset + 36, (val.worldAxis ? 1 : 0));
+	view.setUint32(offset + 40, val.color, true);
+	view.setUint32(offset + 44, val.idxA, true);
+	view.setFloat32(offset + 48, val.lambda, true);
+	view.setFloat32(offset + 52, val.compliance, true);
+	view.setUint8(offset + 56, (val.broken ? 1 : 0));
+	view.setUint8(offset + 60, 0);
 }
 
 export function patchAngleConstraint(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -1832,23 +1835,26 @@ export function patchAngleConstraint(path: (string | number)[], pathIdx: number,
 		case "motorLambda":
 			view.setFloat32(offset + 32, val, true);
 			break;
-		case "color":
-			view.setUint32(offset + 36, val, true);
+		case "worldAxis":
+			view.setUint8(offset + 36, (val ? 1 : 0));
 			break;
-		case "idxA":
+		case "color":
 			view.setUint32(offset + 40, val, true);
 			break;
-		case "lambda":
-			view.setFloat32(offset + 44, val, true);
+		case "idxA":
+			view.setUint32(offset + 44, val, true);
 			break;
-		case "compliance":
+		case "lambda":
 			view.setFloat32(offset + 48, val, true);
 			break;
+		case "compliance":
+			view.setFloat32(offset + 52, val, true);
+			break;
 		case "broken":
-			view.setUint8(offset + 52, (val ? 1 : 0));
+			view.setUint8(offset + 56, (val ? 1 : 0));
 			break;
 		case "kind":
-			view.setUint8(offset + 56, 0);
+			view.setUint8(offset + 60, 0);
 			break;
 		default: break;
 	}

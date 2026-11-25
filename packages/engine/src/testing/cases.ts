@@ -5007,6 +5007,34 @@ export const ALL_TESTS: UnitTest[] = [
     assertApprox(distance2(rb[1].pos, rb[2].pos), 1, 0.02, "ramię trzyma długość podczas napędu");
   }),
 
+  test("10.4b motor kąta świata (worldAxis) obraca swobodny pręt bez przesuwania; trzyma pręt na kotwicy poziomo", async (p) => {
+    setParams(p);
+    const r = { radius: 0.1 };
+    const target = 1.0;
+    // Pręt 0–1 swobodny, bez grawitacji (siła tylko w polu przy drugim pręcie). Pręt 2–3 przypięty
+    // kotwicą za koniec 2 — bez motoru zwisłby pionowo.
+    spawnMesh(
+      p,
+      [mkParticle([-0.5, 0], r), mkParticle([0.5, 0], r), mkParticle([10, 0], r), mkParticle([11, 0], r)],
+      [
+        mkDistance(0, 1, 1), mkAngle(0, 0, 1, target, { worldAxis: true, motorTorque: 50 }),
+        mkDistance(2, 3, 1), mkAnchor(2, [10, 0]), mkAngle(2, 2, 3, 0, { worldAxis: true, motorTorque: 200 }),
+      ],
+    );
+    setForce(p, 0, { force: [0, -9.81], pos: [10.5, 0], size: [3, 3, 0, 0], affectXpbd: true });
+    stepN(p, 300);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "10.4b");
+    const rod = Math.atan2(rb[1].pos[1] - rb[0].pos[1], rb[1].pos[0] - rb[0].pos[0]);
+    assertApprox(rod, target, 0.05, "swobodny pręt: kąt świata");
+    const cx = (rb[0].pos[0] + rb[1].pos[0]) / 2;
+    const cy = (rb[0].pos[1] + rb[1].pos[1]) / 2;
+    assert(Math.hypot(cx, cy) < 0.01, `motor kąta świata przesunął środek pręta: (${cx.toFixed(3)}, ${cy.toFixed(3)})`);
+    assertApprox(distance2(rb[0].pos, rb[1].pos), 1, 0.02, "pręt trzyma długość podczas obrotu");
+    const held = Math.atan2(rb[3].pos[1] - rb[2].pos[1], rb[3].pos[0] - rb[2].pos[0]);
+    assert(Math.abs(held) < 0.1, `pręt na kotwicy powinien zostać poziomo, kąt=${held.toFixed(3)}`);
+  }),
+
   test("10.5 RegionSensor: ułamek cząstek w prostokącie, count i próg", async (p) => {
     setParams(p);
     const r = { radius: 0.1 };

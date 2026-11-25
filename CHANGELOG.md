@@ -32,6 +32,9 @@ Zmiana API (stąd 0.x.0):
 
 Nowe (bez zmian dla gier, które ich nie włączą):
 
+- `AngleConstraint.worldAxis`: kąt kierunku B→C względem osi x świata zamiast stawu A→B→C (idxA = idxB,
+  nieużywane). Silnik i limity działają jak w stawie, ale gradient trafia tylko w B i C jako para sił —
+  obraca bryłę bez przesuwania jej (chwyt i obrót trzymanego przedmiotu). Test 10.4b.
 - Skupienie czasu `Physics.focus = { objectId, timeScale }`: obiekt żyje w pełnym czasie kroku, reszta świata
   w `timeScale` (0..1]. Ten sam dt podkroku — świat robi podkrok co 1/timeScale podkroków obiektu, a w pozostałych
   stoi z masą odwrotną 0 (bez MPM, ciepła i pękania; więzy bez dynamicznego końca są pomijane, żeby zamrożone
