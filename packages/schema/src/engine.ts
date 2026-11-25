@@ -37,7 +37,7 @@ export const ENGINE = {
   // Sloty przeniesień — pomp (Physics.setTransfers rzuca powyżej).
   MAX_TRANSFERS: 256,
   // Materiały MPM: po jednym na wartość MpmType (Simulation.materials, liczniki absorberów).
-  MPM_MATERIALS: 17,
+  MPM_MATERIALS: 18,
   // Liczniki tally (Absorber.tally, Transfer.tally, AbsorbSensor.tally = 1..ABSORB_TALLIES),
   // każdy z osobną liczbą na materiał MPM (Spatials.absorbed).
   ABSORB_TALLIES: 64,

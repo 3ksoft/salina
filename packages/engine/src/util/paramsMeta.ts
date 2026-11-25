@@ -252,6 +252,24 @@ const HINTS: Record<string, Hint> = {
     step: 0.005,
     description: "Spacing of grains made by shader reactions (brine → salt): mass density · value², radius 1.4 · value; Physics sets it from degradeGrainSpacing on every upload",
   }),
+  mpmStickSkin: f32("MPM", {
+    min: 0,
+    max: 0.5,
+    step: 0.01,
+    description: "Sticky material (foam) sticks within this distance (wu) beyond the contact radius of a static XPBD edge or a still collider; the grid keeps grains ~1.3 cells off an edge, so the contact radius alone misses them. 0 = only crossing and contact radius",
+  }),
+  mpmStickNeighbors: f32("MPM", {
+    min: 0,
+    max: 2,
+    step: 0.01,
+    description: "Sticky material sticks next to stuck particles when the 3×3-kernel sum of their weights exceeds this (~0.35 = one stuck particle at the same spot); foam grows out from the wall. 0 = any stuck neighbour",
+  }),
+  mpmStickSpeed: f32("MPM", {
+    min: 0,
+    max: 10,
+    step: 0.1,
+    description: "Sticky material sticks only when slower than this (wu/s): a stream splats on the wall before it stops instead of freezing back along its path to the nozzle. 0 = no limit",
+  }),
   mpmFluidRadius: f32("Reactions", {
     min: 0,
     max: 0.3,

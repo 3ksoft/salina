@@ -62,6 +62,7 @@ export function mkMpmParticle(pos: [number, number], o: MpmParticleOpts = {}): S
     J: o.J ?? 1,
     solidFraction: o.solidFraction ?? 0,
     idle: 0,
+    stuck: false,
   };
 }
 

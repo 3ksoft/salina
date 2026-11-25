@@ -21,5 +21,9 @@ fn mpmClearGrid (@builtin(global_invocation_id) id: vec3<u32>) {
     atomicStore(&mpm_grid[idx].water, 0u);
     atomicStore(&mpm_grid[idx].saltgrain, 0u);
     atomicStore(&mpm_grid[idx].water_n, 0u);
+    // Liczniki sąsiadów (kwas, gruz, związane) — bez tego przy polu powietrza rosły z podkroku na podkrok.
+    atomicStore(&mpm_grid[idx].acid, 0u);
+    atomicStore(&mpm_grid[idx].debris, 0u);
+    atomicStore(&mpm_grid[idx].stuck, 0u);
     atomicStore(&mpm_grid[idx].temp_max, 0u);
 }

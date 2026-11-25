@@ -68,7 +68,12 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     // stronie wszystkich krawędzi naraz.
     let path_start = pt.pos - pt.vel * state.dt;
     // Rozsunięcie skupiska (mpmDeclump) wchodzi w tor kroku — CCD łapie przejście przez krawędź.
-    if (simulation.params.mpmDeclumpSpacing > 0.0) { pt.pos += unpack2x16float(spatial_sort.mpmShift[p]); }
+    // Związana (MpmParticle.stuck) stoi — rozsunięcie jej nie rusza.
+    if (simulation.params.mpmDeclumpSpacing > 0.0 && pt.stuck == 0u) { pt.pos += unpack2x16float(spatial_sort.mpmShift[p]); }
+    // Lepkie (MpmMaterial.sticky): dotknęło nieruchomego brzegu — wiąże się na końcu (stuck).
+    let sticky = mat.sticky != 0u;
+    let stick_skin = simulation.params.mpmStickSkin;
+    var stick = false;
     let path_end = pt.pos;
     let path = path_end - path_start;
     var hit_fraction = 2.0;
@@ -174,6 +179,8 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                     reportMpmContact(particleA.collisionGroupId, -d_vec / dist, mat.phase, pt.vel, mat.density);
                 }
 
+                // Lepkie przy nieruchomej krawędzi (teren) — w pasie, w którym trzyma je siatka.
+                if (sticky && dist < coll_r + stick_skin && invMassOfParticle(particleA) == 0.0 && invMassOfParticle(particleB) == 0.0) { stick = true; }
                 // Zwykły kontakt rozwiązuje grid MPM (widzi go APIC C i J); tu zostaje tylko
                 // wymiana ciepła z krawędzią w zasięgu kontaktu.
                 if (dist >= coll_r || dist <= 1e-5) { continue; }
@@ -224,6 +231,7 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     // w punkty w odległości kontaktu od obu (test 5.51).
     let solid_side = dot(pt.pos - solid_q, solid_out);
     if (solid_found && hit_fraction > 1.0 && solid_side < 0.0) {
+        stick = true;
         pt.pos += solid_out * (solid_r * mpm_landing(p, pt.pos) - solid_side);
         let vn = dot(pt.vel, solid_out);
         if (vn < 0.0) { pt.vel -= solid_out * vn; }
@@ -243,6 +251,7 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
         let inv_mass_mpm = 1.0 / max(pt.mass, 1e-8);
         let inv_mass_a = invMassOfParticle(particleA);
         let inv_mass_b = invMassOfParticle(particleB);
+        if (inv_mass_a == 0.0 && inv_mass_b == 0.0) { stick = true; }
         let wa = 1.0 - hit_t;
         let wb = hit_t;
         let edge_inv_mass = wa * wa * inv_mass_a + wb * wb * inv_mass_b;
@@ -335,6 +344,8 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
             depth = mpmRadius - s.x;
             n = s.yz;
         }
+        // Lepkie przy stojącym koliderze (przypięty do jadącej bryły — nie: zostałoby w powietrzu).
+        if (sticky && depth > -stick_skin && length(colliderVelocity(c, state.dt)) < 1e-3) { stick = true; }
         if (depth <= 0.0) { continue; }
         pt.pos += n * max(depth - mpmRadius * (1.0 - mpm_landing(p, pt.pos)), 0.0);
         // Prędkość względem brzegu (przypięty kolider jedzie z bryłą; zwykły stoi).
@@ -355,6 +366,9 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         pt.vel = cv + rel;
     }
+    let stick_speed = simulation.params.mpmStickSpeed;
+    if (sticky && stick && (stick_speed <= 0.0 || dot(pt.vel, pt.vel) < stick_speed * stick_speed)) { pt.stuck = 1u; }
+    if (pt.stuck != 0u) { pt.vel = vec2<f32>(0.0); }
 
     mpm_particles[p] = pack_mpm_particle(pt);
 }

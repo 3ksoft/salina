@@ -38,6 +38,7 @@ export class EmitterSystem extends BaseSystem {
           J: 1,
           solidFraction: 0,
           idle: 0,
+          stuck: false,
           temp: e.emitter.temp ?? 20,
         });
       }

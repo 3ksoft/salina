@@ -170,6 +170,7 @@ function mpmDisc(opts: {
         J: 1,
         solidFraction: 0,
         idle: 0,
+        stuck: false,
         material: opts.material,
       });
     }

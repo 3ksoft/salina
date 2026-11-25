@@ -22,6 +22,7 @@ var<workgroup> p2g_saltgrain: array<atomic<u32>, 128>;
 var<workgroup> p2g_water_n: array<atomic<u32>, 128>;
 var<workgroup> p2g_acid: array<atomic<u32>, 128>;
 var<workgroup> p2g_debris: array<atomic<u32>, 128>;
+var<workgroup> p2g_stuck: array<atomic<u32>, 128>;
 var<workgroup> p2g_min_x: atomic<u32>;
 var<workgroup> p2g_max_x: atomic<u32>;
 var<workgroup> p2g_min_y: atomic<u32>;
@@ -72,6 +73,7 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
         atomicStore(&p2g_water_n[node], 0u);
         atomicStore(&p2g_acid[node], 0u);
         atomicStore(&p2g_debris[node], 0u);
+        atomicStore(&p2g_stuck[node], 0u);
     }
     workgroupBarrier();
 
@@ -270,6 +272,7 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
                     atomicAddF32Workgroup(&p2g_acid[local_node], weight);
                 }
                 if (is_grain) { atomicAddF32Workgroup(&p2g_debris[local_node], weight); }
+                if (pt.stuck != 0u) { atomicAddF32Workgroup(&p2g_stuck[local_node], weight); }
             } else {
                 if (mat.phase == MaterialPhase_gas) {
                     atomicAddF32(&mpm_grid[grid_idx].gas_mass, m);
@@ -310,6 +313,8 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
                     atomicAddF32(&mpm_grid[grid_idx].acid, weight);
                 }
                 if (is_grain) { atomicAddF32(&mpm_grid[grid_idx].debris, weight); }
+                // Związane — lepkie przy nich wiąże się w G2P (mpmStickNeighbors).
+                if (pt.stuck != 0u) { atomicAddF32(&mpm_grid[grid_idx].stuck, weight); }
             }
         }
     }
@@ -350,6 +355,7 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
             atomicAddF32(&mpm_grid[grid_idx].water_n, bitcast<f32>(atomicLoad(&p2g_water_n[local_node])));
             atomicAddF32(&mpm_grid[grid_idx].acid, bitcast<f32>(atomicLoad(&p2g_acid[local_node])));
             atomicAddF32(&mpm_grid[grid_idx].debris, bitcast<f32>(atomicLoad(&p2g_debris[local_node])));
+            atomicAddF32(&mpm_grid[grid_idx].stuck, bitcast<f32>(atomicLoad(&p2g_stuck[local_node])));
         }
     }
 }

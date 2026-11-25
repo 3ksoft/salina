@@ -151,6 +151,7 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     var local_water_n = 0.0;
     var local_acid_n = 0.0;
     var local_debris_n = 0.0;
+    var local_stuck_n = 0.0;
     // Zebrane z jądra 3×3: ciecz i sypkie osobno oraz ich suma (local_heavy_*), objętość szkieletu ziaren.
     var local_fluid_mass = 0.0;
     var local_grain_mass = 0.0;
@@ -227,6 +228,7 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
             local_water_n += weight * bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].water_n));
             local_acid_n += weight * bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].acid));
             local_debris_n += weight * bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].debris));
+            local_stuck_n += weight * bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].stuck));
         }
     }
 
@@ -443,6 +445,15 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
             let allowed = max(e.d - mpmRadius - 0.05 * dx, 0.0) / max(state.dt, 1e-6);
             if (vn < -allowed) { pt.vel -= e.n * (vn + allowed); }
         }
+    }
+    // Lepkie (pianka): przy związanych sąsiadach wiąże się samo — narasta od ściany. Związana stoi:
+    // bez prędkości i pola afinicznego (F i J też stoją), więc adwekcja jej nie rusza.
+    let stick_speed = simulation.params.mpmStickSpeed;
+    let slow = stick_speed <= 0.0 || dot(pt.vel, pt.vel) < stick_speed * stick_speed;
+    if (mat.sticky != 0u && pt.stuck == 0u && slow && local_stuck_n > simulation.params.mpmStickNeighbors) { pt.stuck = 1u; }
+    if (pt.stuck != 0u) {
+        pt.vel = vec2<f32>(0.0);
+        c00 = 0.0; c01 = 0.0; c10 = 0.0; c11 = 0.0;
     }
     pt.pos += pt.vel * state.dt;
 

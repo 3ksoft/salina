@@ -43,6 +43,9 @@ export const $ = scope({
     // (mpmAcidRate) na parę sąsiadów kwas–ziarno.
     acid: "au32",
     debris: "au32",
+    // Związane cząstki (MpmParticle.stuck) przy węźle — suma wag P2G: lepkie (MpmMaterial.sticky) przy
+    // związanych wiąże się samo (mpmStickNeighbors) — pianka narasta od ściany.
+    stuck: "au32",
     // Temperatura najgorętszej cząstki przy węźle (f32 przez bitcast, atomicMax — dodatnie f32
     // rosną jak u32). Pisze ją P2G tylko od gorących cząstek i tylko do najbliższego węzła; reakcje
     // zapalają od niej sąsiadów. Średnia `temp` rozmywała jedną gorącą cząstkę wśród zimnych
@@ -561,6 +564,9 @@ export const $ = scope({
     solidFraction: "f32 = 0",
     // Ile sekund cząstka jest samotna (mało MPM wokół) — po mpmIsolatedLifetime znika (mpmG2p).
     idle: "f32 = 0",
+    // Związana: lepki materiał (MpmMaterial.sticky) dotknął nieruchomego brzegu (teren, stojący kolider)
+    // albo związanych sąsiadów — stoi w miejscu (prędkość 0, bez adwekcji). Gra może ją zamienić w teren.
+    stuck: "boolean = false",
   },
 
   SimulationParams: {
@@ -619,6 +625,16 @@ export const $ = scope({
     // się w solankę mpmAcidGrains razy rzadziej — na cząstkę kwasu znika średnio mpmAcidGrains ziaren. 0 = wyłączone.
     mpmAcidRate: "f32",
     mpmAcidGrains: "f32",
+    // Lepkie (MpmMaterial.sticky): wiąże się (MpmParticle.stuck) w odległości do mpmStickSkin (wu) poza
+    // promieniem kontaktu od nieruchomej krawędzi XPBD albo stojącego kolidera — siatka trzyma ziarna
+    // ~1.3 komórki od krawędzi, sam promień kontaktu by ich nie złapał — i przy związanych sąsiadach, gdy
+    // suma ich wag z jądra 3×3 (jak kwas) przekroczy mpmStickNeighbors (~0.35 — jedno związane w tym samym
+    // miejscu). 0 skin — tylko przecięcie i promień kontaktu. Wiąże się tylko wolniejsze niż mpmStickSpeed
+    // (wu/s): strumień rozbija się o brzeg i rozlewa, zanim stanie — bez progu ziarna w locie wiązały się
+    // od związanego czoła wstecz po torze aż do dyszy (słup zamiast plamy). 0 = bez progu.
+    mpmStickSkin: "f32",
+    mpmStickNeighbors: "f32",
+    mpmStickSpeed: "f32",
     // Odstęp ziaren sypkiego, które powstają w shaderze (solanka → sól): masa gęstość × odstęp², promień
     // 1.4 × odstęp, jak przy rozpadzie XPBD. Ustawia go Physics z degradeGrainSpacing przy każdym uploadzie
     // — nie ustawiać ręcznie.
@@ -1124,6 +1140,9 @@ export const SimulationParamsDefaults = {
   mpmBrineGrains: 1,
   mpmAcidRate: 0.5,
   mpmAcidGrains: 3,
+  mpmStickSkin: 0.15,
+  mpmStickNeighbors: 0.2,
+  mpmStickSpeed: 1.5,
   mpmGrainSpacing: 0.085,
   mpmFluidRadius: 0,
   mpmSeepageRate: 0,

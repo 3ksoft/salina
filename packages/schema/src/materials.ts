@@ -5,7 +5,7 @@ export const $materials = scope({
 
   MaterialPhase: "'fluid' | 'solid' | 'gas'",
   SolidType: "'rock' | 'metal' | 'wood' | 'plastic' | 'glass'| 'ice'| 'rubber'| 'styrofoam'| 'jello' | 'salt' | 'ceramic' | 'fabric' | 'paper'",
-  FluidType: "'gravel' | 'junk' | 'splinter'| 'oil' | 'lava' | 'water' | 'brine' | 'saltgrain' | 'gunpowder' | 'scrap' | 'crumbs' | 'acid'",
+  FluidType: "'gravel' | 'junk' | 'splinter'| 'oil' | 'lava' | 'water' | 'brine' | 'saltgrain' | 'gunpowder' | 'scrap' | 'crumbs' | 'acid' | 'foam'",
   GasType: " 'methane'| 'co' | 'steam' | 'oxygen' | 'nitrogen'",
   MpmType: "GasType | FluidType",
 
@@ -56,6 +56,9 @@ export const $materials = scope({
     // Porowatość sypkiego (0–1): ułamek objętości kupki zajęty porami. Ciecz w porach dostaje tylko
     // tyle miejsca (kotwica gęstości w G2P), a przez szkielet ziaren przesiąka (mpmPorousDrag). 0 = brak.
     porosity: "f32 = 0",
+    // Lepkie: przy nieruchomym brzegu i przy związanych sąsiadach wiąże się i staje (MpmParticle.stuck,
+    // mpmStickSkin, mpmStickNeighbors) — pianka montażowa.
+    sticky: "boolean = false",
   },
 });
 
@@ -335,6 +338,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
   gravel: {
     // Pokruszona skała (granulat)
     phase: "solid",
+    sticky: false,
     porosity: 0.35,
     blend: 0.85,
     bulkModulus: 1800,
@@ -365,6 +369,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
   junk: {
     // Zniszczone metale / twarde śmieci
     phase: "solid",
+    sticky: false,
     porosity: 0.4,
     blend: 0.7,
     bulkModulus: 2000,
@@ -389,6 +394,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
   splinter: {
     // Drzazgi i odpadki drewniane
     phase: "solid",
+    sticky: false,
     porosity: 0.5,
     blend: 0.7,
     // Z mniam: przy 800 bez limitu kupka spadająca na wodę albo olej wybuchała — lekkie ziarna
@@ -415,6 +421,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
   },
   oil: {
     phase: "fluid",
+    sticky: false,
     porosity: 0,
     blend: 0.9,           // Ogólna płynność (APIC). Gęstość ścinania steruje osobno `viscosity`.
     bulkModulus: 300,     // Jak woda (mniam): przy 700 rozrzucało rzadkie cząstki oleju z rozerwanych owoców.
@@ -436,6 +443,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
   lava: {
     // Płynna skała o wysokiej lepkości
     phase: "fluid",
+    sticky: false,
     porosity: 0,
     blend: 0.8,           // Najgęstsza z fluidów — najniższy blend (dalej w skali niż dawna lava)
     // Jak woda (mniam): przy 1500 spadająca kropla ściskała się przy lądowaniu i wybuchała, rozrzucając
@@ -458,6 +466,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
   },
   water: {
     phase: "fluid",
+    sticky: false,
     porosity: 0,
     blend: 0.98,          // Kalibracja: blend 0.999 marginalne (JDev~0.22, flipuje). 0.98 = zapas (JDev~0.11), wciąż płynne.
     // Z mniam: przy 1500 rozpędzone, rzadkie cząstki (strumień, rozbryzg) zderzały się w jednej komórce
@@ -483,6 +492,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     // Solanka (theminer): woda, tylko gęstsza (nasycona ~1.2) i trochę lepka. Bez ciepła utajonego —
     // zamarzanie i parowanie w G2P są tylko dla wody.
     phase: "fluid",
+    sticky: false,
     porosity: 0,
     blend: 0.98,
     bulkModulus: 300,
@@ -506,6 +516,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     // złom, sól, proch) przy kwasie znika, a kwas po mpmAcidGrains ziarnach zobojętnia się w solankę
     // (G2P, mpmAcidRate). Bryłom XPBD nic nie robi.
     phase: "fluid",
+    sticky: false,
     porosity: 0,
     blend: 0.98,
     bulkModulus: 300,
@@ -530,6 +541,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     // gamma 8 i bez limitu fala ciśnienia przechodziła w podkroku więcej niż komórkę i zrzucona
     // kupka wybuchała; rozpędzone ziarno w zbitej kupce to zalążek takiego wybuchu.
     phase: "solid",
+    sticky: false,
     porosity: 0.4,
     blend: 0.7,
     bulkModulus: 1800,
@@ -553,6 +565,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     // utleniacz w sobie, więc płonie bez powietrza, także zasypany, i to w ułamku sekundy (reactions.wgsl:
     // react_gunpowder). Mokry nie płonie (mpmQuenchWater).
     phase: "solid",
+    sticky: false,
     porosity: 0.4,
     blend: 0.7,
     bulkModulus: 600,
@@ -575,6 +588,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     // Okruszki (gruz jedzenia — galareta: tort, onigiri, bento): drobne, lekkie, lekko lepkie ziarna. Palą się jak
     // trociny (przy tlenie), w dym.
     phase: "solid",
+    sticky: false,
     porosity: 0.45,
     blend: 0.7,
     bulkModulus: 300,
@@ -597,6 +611,7 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     // Plastikowy złom (gruz plastiku): lekkie płatki jak drzazgi — zahaczają o siebie, unoszą się na wodzie.
     // Płonie wolniej od trocin i tylko w dym (co) — kopci (reactions.wgsl).
     phase: "solid",
+    sticky: false,
     porosity: 0.5,
     blend: 0.7,
     bulkModulus: 300,
@@ -615,6 +630,30 @@ export const DEFAULT_FLUID_MATERIALS: Record<
     plasticFlow: 0.9,
     friction: 0.7,
   },
+  foam: {
+    // Pianka montażowa (mniam: szybki beton z węża): lekka masa, która wiąże się w miejscu, gdzie trafi
+    // w teren albo w już związaną piankę (sticky) — narasta od ściany. Kohezja mała: lepka w locie
+    // zwijała się w sznury. Nie płonie. Zamianę związanej w teren robi gra.
+    phase: "solid",
+    sticky: true,
+    porosity: 0.6,
+    blend: 0.7,
+    bulkModulus: 300,
+    gamma: 4,
+    negativePressureScale: 0.02,
+    pressureMultMax: 5,
+    density: 0.5,
+    conductivity: 0.1,
+    specificHeat: 1.5,
+    viscosity: 0.0,
+    latentHeat: 0.0,
+    gasExpansion: 0,
+    maxSpeed: 10,
+    shearModulus: 200,
+    yieldStrength: 1,
+    plasticFlow: 0.9,
+    friction: 0.9,
+  },
 };
 
 export const DEFAULT_GAS_MATERIALS: Record<
@@ -625,6 +664,7 @@ export const DEFAULT_GAS_MATERIALS: Record<
     // Gęstość i limit prędkości z mniam. Bez limitu gorące produkty wybuchu rozlatywały się po pół
     // ekranu w trzy klatki (przy 6 kula ognia ma ~2–3 wu, potem dym wznosi się chmurą) — dym i para tak samo.
     phase: "gas",
+    sticky: false,
     porosity: 0,
     gasExpansion: 0.4,
     maxSpeed: 0,
@@ -650,6 +690,7 @@ export const DEFAULT_GAS_MATERIALS: Record<
     // i w ułamku sekundy rozlatywał się na pojedyncze cząstki po całym ekranie. Rozprężanie 0.1 (mniam):
     // chmura ciaśniejsza i gęstsza (ciemniejsza), wolniej się rozłazi.
     phase: "gas",
+    sticky: false,
     porosity: 0,
     gasExpansion: 0.1,
     maxSpeed: 0,
@@ -674,6 +715,7 @@ export const DEFAULT_GAS_MATERIALS: Record<
     // pojedyncze cząstki, za rzadkie, żeby skroplić się nawet zimne. Podciśnienie trzyma ją w kłębach;
     // gorąca dalej rozpręża się od temperatury.
     phase: "gas",
+    sticky: false,
     porosity: 0,
     gasExpansion: 0.4,
     maxSpeed: 0,
@@ -694,6 +736,7 @@ export const DEFAULT_GAS_MATERIALS: Record<
   },
   oxygen: {
     phase: "gas",
+    sticky: false,
     porosity: 0,
     gasExpansion: 1,
     maxSpeed: 0,
@@ -715,6 +758,7 @@ export const DEFAULT_GAS_MATERIALS: Record<
   nitrogen: {
     // Gaz neutralny (tło/powietrze)
     phase: "gas",
+    sticky: false,
     porosity: 0,
     gasExpansion: 1,
     maxSpeed: 0,

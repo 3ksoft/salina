@@ -128,6 +128,7 @@ const createDefaultSimulation = (): S.Simulation => {
     DEFAULT_FLUID_MATERIALS.brine,
     DEFAULT_GAS_MATERIALS.co,
     DEFAULT_FLUID_MATERIALS.crumbs,
+    DEFAULT_FLUID_MATERIALS.foam,
     DEFAULT_FLUID_MATERIALS.gravel,
     DEFAULT_FLUID_MATERIALS.gunpowder,
     DEFAULT_FLUID_MATERIALS.junk,
@@ -1892,7 +1893,7 @@ export class Physics {
       const n = Math.floor(extra + Math.random());
       for (let k = 0; k < n; k++) {
         const pos: [number, number] = [x + (Math.random() - 0.5) * sp, y + (Math.random() - 0.5) * sp];
-        out.push({ kind: "mpm_particle", material: "saltgrain", pos, vel: [0, 0], C0: [0, 0], C1: [0, 0], F0: [1, 0], F1: [0, 1], mass, radius: 1.4 * sp, temp: 20, J: 1, solidFraction: 1, idle: 0 });
+        out.push({ kind: "mpm_particle", material: "saltgrain", pos, vel: [0, 0], C0: [0, 0], C1: [0, 0], F0: [1, 0], F1: [0, 1], mass, radius: 1.4 * sp, temp: 20, J: 1, solidFraction: 1, idle: 0, stuck: false });
       }
     }
     if (out.length > 0 && this.mpmParticleCount + out.length <= S.ENGINE.MPM_MAX_PARTICLES) this.spawnMpm(out);
@@ -2002,6 +2003,7 @@ export class Physics {
         J: 1,
         solidFraction: 1,
         idle: 0,
+        stuck: false,
       });
     }
     return out;
@@ -3676,6 +3678,7 @@ export class Physics {
           J: 1,
           solidFraction: 1,
           idle: 0,
+          stuck: false,
         });
         if (sp <= 0) {
           spawned.push(grain(p.pos[0], p.pos[1], p.mass, p.radius));

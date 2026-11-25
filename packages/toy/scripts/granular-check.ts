@@ -57,7 +57,7 @@ try {
           for (let y = floor + size; y <= floor + 6; y += spacing) {
             parts.push({
               kind: "mpm_particle", pos: [x, y], vel: [0, 0], C0: [0, 0], C1: [0, 0],
-              F0: [1, 0], F1: [0, 1], mass, radius: size, temp: 20, J: 1, solidFraction: 0, idle: 0, material: m,
+              F0: [1, 0], F1: [0, 1], mass, radius: size, temp: 20, J: 1, solidFraction: 0, idle: 0, stuck: false, material: m,
             });
           }
         }

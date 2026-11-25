@@ -374,6 +374,8 @@ fn material_color_mpm(m: u32, temp: f32) -> vec3<f32> {
 		case MpmType_crumbs: { return vec3<f32>(0.890, 0.760, 0.480); }
 		case MpmType_gunpowder: { return vec3<f32>(0.150, 0.140, 0.150); }
 		case MpmType_scrap: { return vec3<f32>(0.780, 0.820, 0.860); }
+		// Pianka montażowa: kremowożółta.
+		case MpmType_foam: { return vec3<f32>(0.950, 0.860, 0.560); }
 		// Gazy (pastelowe; fs obniża im alpha)
 		case MpmType_steam: { return vec3<f32>(0.914, 0.925, 0.937); }
 		case MpmType_oxygen: { return vec3<f32>(0.698, 0.949, 0.733); }
