@@ -792,6 +792,7 @@ export class Physics {
   private constraintColorOffsets = new Uint32Array(ENGINE.MAX_COLORS);
   private constraintColorCounts = new Uint32Array(ENGINE.MAX_COLORS);
   public maxColor = 0;
+  private colorOverflowWarned = false;
 
   public isQuerying = false;
   public queriesEnabled = true;
@@ -1132,7 +1133,13 @@ export class Physics {
     const setC = c >= 0 ? this.particleColors[c] : undefined;
     while (setA?.has(color) || setB?.has(color) || setC?.has(color)) color++;
     if (color >= ENGINE.MAX_COLORS) {
-      throw new Error(`Constraint coloring exceeded MAX_COLORS=${ENGINE.MAX_COLORS}.`);
+      // Jacobi (domyślny) kolorów nie używa. Gauss-Seidel liczy ostatni kolor z wyścigami na
+      // wspólnych cząstkach — gorsza zbieżność, ale bez wyjątku przy gęstych węzłach (chwyt, kotwice).
+      color = ENGINE.MAX_COLORS - 1;
+      if (!this.colorOverflowWarned && !this.params.jacobi) {
+        this.colorOverflowWarned = true;
+        console.warn(`Kolorowanie więzów przekroczyło MAX_COLORS=${ENGINE.MAX_COLORS}: Gauss-Seidel liczy nadmiar w ostatnim kolorze z wyścigami (Jacobi bez zmian).`);
+      }
     }
     setA?.add(color);
     setB?.add(color);

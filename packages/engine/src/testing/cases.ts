@@ -1970,20 +1970,24 @@ export const ALL_TESTS: UnitTest[] = [
     const b = mkGridMesh([-0.15, -1.05], 1, 8, 0.3, { radius: 0.06 });
     spawnMesh(p, a.particles, a.constraints, a.faces);
     spawnMesh(p, b.particles, b.constraints, b.faces);
+    // Odczyt co krok: pik trwa 2–3 kroki i próbkowanie co 10 trafiało w niego albo nie.
     let maxSpeed = 0;
+    let maxAt = 0;
     const trace: string[] = [];
-    for (let k = 0; k < 24; k++) {
-      stepN(p, 10);
+    for (let k = 0; k < 240; k++) {
+      stepN(p, 1);
       const rb = await p.readParticlesBack();
       assertFinite(rb, "5.63");
       let m = 0;
       for (const q of rb) m = Math.max(m, Math.hypot(q.pos[0] - q.prevPos[0], q.pos[1] - q.prevPos[1]) / (0.016 / 4));
-      maxSpeed = Math.max(maxSpeed, m);
-      trace.push(m.toFixed(1));
+      if (m > maxSpeed) { maxSpeed = m; maxAt = k + 1; }
+      if (k % 10 === 9) trace.push(m.toFixed(1));
     }
-    // Spadek z 1 wu to ~5.5 wu/s; rozplątanie dokłada najwyżej depenetrationSpeed.
-    const limit = 6 + 2 * p.simulation.params.depenetrationSpeed;
-    assert(maxSpeed < limit, `deski na krzyż wybuchają: max v=${maxSpeed.toFixed(1)} (limit ${limit.toFixed(1)}); co 10 kroków: ${trace.join(" ")}`);
+    // Wybuch, przeciw któremu jest test, dawał ~2000 wu/s. Bez niego: spadek z 1 wu to ~5.5 wu/s,
+    // a gdy pionowa deska uderzy pierwsza, koniec poziomej zamiata — pik 10.5 w kolorach, 12.6
+    // w Jacobim (miększa deska). Limit z zapasem dla obu solverów.
+    const limit = 15;
+    assert(maxSpeed < limit, `deski na krzyż wybuchają: max v=${maxSpeed.toFixed(1)} w kroku ${maxAt} (limit ${limit}); co 10 kroków: ${trace.join(" ")}`);
   }),
 
   ...[
@@ -2310,14 +2314,19 @@ export const ALL_TESTS: UnitTest[] = [
     assertFinite(rb, "5.39");
     let from = 0;
     const span = meshes.map((m) => {
+      const base = from;
       const qs = rb.slice(from, (from += m.particles.length));
-      return { x0: Math.min(...qs.map((q) => q.pos[0])), x1: Math.max(...qs.map((q) => q.pos[0])), y0: Math.min(...qs.map((q) => q.pos[1])) };
+      const poly = m.outline.map((i) => rb[base + i]!.pos);
+      return { poly, x0: Math.min(...qs.map((q) => q.pos[0])), x1: Math.max(...qs.map((q) => q.pos[0])), y0: Math.min(...qs.map((q) => q.pos[1])) };
     });
     for (const [k, post] of [[0, -2], [1, 2]] as const) {
       const s = span[k]!;
-      // Nadziana = okrakiem na słupku i spodem niżej niż jego czubek.
-      const impaled = s.x0 < post && s.x1 > post && s.y0 < 1.5;
-      assert(!impaled, `bryła ${k} nadziana na słupek x=${post}: x ${s.x0.toFixed(2)}…${s.x1.toFixed(2)}, spód y=${s.y0.toFixed(2)}`);
+      // Nadziana = słupek przechodzi przez wnętrze bryły (punkt słupka w obrysie). Samo „okrakiem
+      // i spodem niżej niż czubek” łapało też bryłę przechyloną o 45°, opartą rogiem o czubek
+      // i bokiem o bryłę obok — to leżenie, nie nadzianie.
+      let pierced: number | null = null;
+      for (let y = 0.05; y <= 1.45 && pierced === null; y += 0.05) if (pointInPolygon([post, y], s.poly)) pierced = y;
+      assert(pierced === null, `bryła ${k} nadziana na słupek x=${post} (y=${pierced?.toFixed(2)} w obrysie): x ${s.x0.toFixed(2)}…${s.x1.toFixed(2)}, spód y=${s.y0.toFixed(2)}`);
     }
     // Na płaskim gruncie rogi nic nie dokładają: spód na r = 0.05 nad wierzchem.
     assert(Math.abs(span[2]!.y0 - 0.05) < 0.03, `bryła na gruncie powinna leżeć spodem na y≈0.05, y=${span[2]!.y0.toFixed(3)}`);

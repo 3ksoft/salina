@@ -750,10 +750,10 @@ export const $ = scope({
     // 0 = kontakt bez tarcia (tak było do 2026-10-02 dla krawędzi). Napęd grupy
     // (Physics.setGroupTraction) ma własną przyczepność i od tego nie zależy.
     contactFriction: "f32",
-    // Solver więzów: 0 — Gauss-Seidel po kolorach grafu (domyślnie), 1 — Jacobi: wszystkie więzy
-    // naraz z jednego stanu pozycji, przesunięcia uśrednione per cząstka (applyJacobi), opcjonalnie
-    // z przyspieszeniem Czebyszewa (Wang 2015). Bez kolorów: na iterację jeden dispatch więzów
-    // i jeden nakładania.
+    // Solver więzów: 1 — Jacobi (domyślnie): wszystkie więzy naraz z jednego stanu pozycji,
+    // przesunięcia uśrednione per cząstka (applyJacobi), z przyspieszeniem Czebyszewa (Wang 2015).
+    // Bez kolorów: na iterację jeden dispatch więzów i jeden nakładania. 0 — Gauss-Seidel po kolorach
+    // grafu (tryb porównawczy; więzy ponad MAX_COLORS kolorów liczy z wyścigami).
     jacobi: "u32",
     // Jacobi: mnożnik uśrednionego przesunięcia (γ; > 1 — nadrelaksacja).
     jacobiRelaxation: "f32",
@@ -1120,7 +1120,8 @@ export const schema = $.export();
 // duszenie dymem i parą, gaszenie wodą. Wsiąkanie (mpmSeepage*) zależy od geometrii świata — zostaje wyłączone.
 export const SimulationParamsDefaults = {
   substeps: 4,
-  constraintIterations: 8,
+  // Jacobi zbiega wolniej od Gaussa-Seidla na iterację — 16 z Czebyszewem trzyma kształt jak 8 po kolorach.
+  constraintIterations: 16,
   collisionIterations: 1,
   globalDamping: 0.99999,
   mpmDamping: 0.99995,
@@ -1191,10 +1192,10 @@ export const SimulationParamsDefaults = {
   depenetrationSpeed: 2.5,
   maxParticleRadius: 0.5,
   contactFriction: 1,
-  jacobi: 0,
+  jacobi: 1,
   jacobiRelaxation: 1,
-  chebyshevRho: 0,
-  chebyshevDelay: 2,
+  chebyshevRho: 0.95,
+  chebyshevDelay: 1,
 } satisfies typeof schema.SimulationParams.infer;
 
 export const SimulationStateDefaults = {

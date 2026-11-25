@@ -218,8 +218,10 @@ export const CUSTOM_DATA_TESTS: UnitTest[] = [
     const beamScene = (stiffness: number) => ({
       elements: [
         gamearea({ border: false }),
-        rect("pillar-l", salina("solid", { isStatic: true }), { x: -80, y: -6, width: 16, height: 40 }),
-        rect("pillar-r", salina("solid", { isStatic: true }), { x: 64, y: -6, width: 16, height: 40 }),
+        // Słupki 0.8 pod spodem belki (cząstki r 0.3): na starcie nic nie nachodzi. Wcześniej
+        // belka była narysowana w słupkach i test mierzył wybuch z przenikania, a nie zwis.
+        rect("pillar-l", salina("solid", { isStatic: true }), { x: -96, y: 14, width: 32, height: 40 }),
+        rect("pillar-r", salina("solid", { isStatic: true }), { x: 64, y: 14, width: 32, height: 40 }),
         rect("beam", salina("solid", {
           material: "rubber", // miękki materiał → duży zwis → wyraźny efekt mnożnika
           polyDensity: 2,
@@ -236,7 +238,8 @@ export const CUSTOM_DATA_TESTS: UnitTest[] = [
       const rb = await p.readParticlesBack();
       assertFinite(rb, "6.5e");
       let minY = Infinity;
-      for (const q of rb) minY = Math.min(minY, q.pos[1]);
+      // Tylko przęsło między słupkami (|x| < 6): cząstki słupków nie wchodzą do zwisu.
+      for (const q of rb) if (Math.abs(q.pos[0]) < 6) minY = Math.min(minY, q.pos[1]);
       return -0.6 - minY; // zwis poniżej startowego dołu belki
     };
     const soft = await sag(1);

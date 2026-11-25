@@ -22,6 +22,13 @@ Zmiana API (stąd 0.x.0):
   `1 << MpmType`, 0 = każdy, jak w Force i Transfer. Gry: `filterGas: mpmIndex(m)` →
   `filterMaterials: 1 << mpmIndex(m)`, a `0xFFFFFFFF` → 0 (domyślne). Uwaga: dawne 0 znaczyło „tylko
   MpmType 0”, nowe 0 to każdy materiał. Test 10.17.
+- Domyślny solver więzów to Jacobi z Czebyszewem: `jacobi: 1`, `chebyshevRho: 0.95`, `chebyshevDelay: 1`,
+  `constraintIterations: 16` (było: Gauss-Seidel po kolorach, 8 iteracji). Gra, która chce kolorów, ustawia
+  `jacobi: 0`. Kolorowanie nie rzuca już wyjątku po przekroczeniu MAX_COLORS (32) — nadmiar idzie do
+  ostatniego koloru (Gauss-Seidel liczy go z wyścigami i ostrzega raz), więc liczba więzów na cząstkę
+  nie ma już twardego limitu. Testy 5.39, 5.63 i 6.5e poprawione tak, żeby mierzyły to, co mają
+  (6.5e: belka zaczynała wbita w słupki; 5.39: przechylona bryła oparta o czubek liczyła się jako
+  nadziana; 5.63: odczyt co krok, limit 15 wu/s przy wybuchu ~2000) — przechodzą na obu solverach.
 
 Nowe (bez zmian dla gier, które ich nie włączą):
 
@@ -129,8 +136,8 @@ Nowe (bez zmian dla gier, które ich nie włączą):
 - Reakcje: trociny płoną jak olej, tylko wolniej (mpmSplinterBurnRate, domyślnie 0.15); dym i para
   duszą ogień (mpmSmotherDensity), ciepło parowania wody (mpmBoilHeat), mokre paliwo nie płonie
   (mpmQuenchWater) — trzy ostatnie domyślnie wyłączone. Testy 2.26b–e.
-- Solver więzów Jacobiego z przyspieszeniem Czebyszewa (params.jacobi, domyślnie wyłączony — kolory
-  jak dotąd) i ławka lin (`bun run bench`).
+- Solver więzów Jacobiego z przyspieszeniem Czebyszewa (params.jacobi; od 0.3.0
+  domyślny) i ławka lin (`bun run bench`).
 - Render: sypkie jako osobne ziarna (kamyczek, wiór), gaz jako miękka chmura (krycie Beer–Lambert,
   samocień) zamiast izolinii; Renderer.compositeGases / gasField jak compositeFluids / fluidField.
   W trybie obiektów cząstka ma prawdziwy promień.
