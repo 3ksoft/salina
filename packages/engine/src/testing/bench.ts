@@ -783,11 +783,13 @@ export const BENCH_TESTS: UnitTest[] = [
       const t = await passTimes(p, 20);
       const ps = (await p.readParticlesBack()).slice(0, p.particleCount);
       assertFinite(ps, "bench 8");
-      // Diagnostyka broad-phase solveMeshCollisions: krawędź brzegowa przegląda komórki z obrysu (+ pad 0.5+r, komórka 1.6).
+      // Diagnostyka broad-phase solveMeshCollisions: krawędź brzegowa przegląda komórki z obrysu (+ pad 0.5+r).
       let longest = 0;
       let wide = 0;
       let cellsMax = 0;
-      const cellOf = (v: number) => Math.min(63, Math.max(0, Math.floor((v + 51.2) / 1.6)));
+      const grid = p.collisionGrid;
+      const cellAxis = (v: number, axis: 0 | 1) =>
+        Math.min((axis === 0 ? grid.width : grid.height) - 1, Math.max(0, Math.floor((v - grid.origin[axis]) / grid.cellSize)));
       for (const con of await p.readConstraintsBack()) {
         if (con.kind !== "distance_constraint" || !con.isBoundary) continue;
         const a = ps[con.idxA];
@@ -795,8 +797,8 @@ export const BENCH_TESTS: UnitTest[] = [
         if (!a || !b || a.mass <= 0 || b.mass <= 0) continue;
         longest = Math.max(longest, Math.hypot(a.pos[0]! - b.pos[0]!, a.pos[1]! - b.pos[1]!));
         const pad = Math.max(a.radius, b.radius) + 0.5;
-        const nx = cellOf(Math.max(a.pos[0]!, b.pos[0]!) + pad) - cellOf(Math.min(a.pos[0]!, b.pos[0]!) - pad) + 1;
-        const ny = cellOf(Math.max(a.pos[1]!, b.pos[1]!) + pad) - cellOf(Math.min(a.pos[1]!, b.pos[1]!) - pad) + 1;
+        const nx = cellAxis(Math.max(a.pos[0]!, b.pos[0]!) + pad, 0) - cellAxis(Math.min(a.pos[0]!, b.pos[0]!) - pad, 0) + 1;
+        const ny = cellAxis(Math.max(a.pos[1]!, b.pos[1]!) + pad, 1) - cellAxis(Math.min(a.pos[1]!, b.pos[1]!) - pad, 1) + 1;
         cellsMax = Math.max(cellsMax, nx * ny);
         if (nx * ny > 9) wide++;
       }

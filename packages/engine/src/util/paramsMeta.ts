@@ -42,8 +42,12 @@ const u32 = (category: string, extra: Partial<Hint> = {}): Hint => ({
 const bool = (category: string): Hint => ({ category, type: "u32", editor: "bool" });
 
 // Pola wewnętrzne / plumbing — nie pokazujemy ich w panelu strojenia.
-// mpmAir* ustawia Physics z Physics.air przy każdym uploadzie (sprzężenie z polem powietrza).
-const HIDDEN = new Set(["worldBounds", "isPaused", "phase", "maxParticleRadius", "mpmAirField", "mpmAirChoke", "mpmAirDrag"]);
+// mpmAir* ustawia Physics z Physics.air przy każdym uploadzie (sprzężenie z polem powietrza),
+// collisionGrid{Origin,Width,Height} — z worldBounds (Physics.collisionGrid).
+const HIDDEN = new Set([
+  "worldBounds", "isPaused", "phase", "maxParticleRadius", "mpmAirField", "mpmAirChoke", "mpmAirDrag",
+  "collisionGridOrigin", "collisionGridWidth", "collisionGridHeight",
+]);
 
 // Overlay UI-hintów. Klucz == nazwa pola w SimulationParams.
 const HINTS: Record<string, Hint> = {
@@ -58,6 +62,12 @@ const HINTS: Record<string, Hint> = {
     max: 30,
     step: 0.5,
     description: "Max speed (wu/s) at which a particle is pulled out of another body",
+  }),
+  collisionGridCellSize: f32("Solver", {
+    min: 0.5,
+    max: 8,
+    step: 0.1,
+    description: "XPBD collision grid cell (wu), at least 2 × the particle radius; the grid covers worldBounds",
   }),
   contactFriction: f32("Solver", {
     min: 0,

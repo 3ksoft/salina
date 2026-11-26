@@ -23,8 +23,7 @@ fn buildConstraintGrid(@builtin(global_invocation_id) id: vec3<u32>) {
             let a = unpack_particle(particles[flags.idxA]);
             let b = unpack_particle(particles[flags.idxB]);
             if (a.mass > 0.0 && b.mass > 0.0 && boundaryEdgeLive(flags, a.pos, b.pos)) {
-                let cellXY = getCellIDClamp((a.pos + b.pos) * 0.5);
-                key = cellXY.x + cellXY.y * GRID_CELL_SIZE;
+                key = gridCellKey(getCellIDClamp((a.pos + b.pos) * 0.5));
                 if (invMassOfParticle(a) > 0.0 || invMassOfParticle(b) > 0.0) {
                     atomicOr(&xpbd_acc.dynamicCells[key >> 5u], 1u << (key & 31u));
                 }

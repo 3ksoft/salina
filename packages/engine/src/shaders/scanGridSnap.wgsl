@@ -4,7 +4,9 @@ var<workgroup> collision_block_offsets: array<u32, 256>;
 @compute @workgroup_size(256)
 fn scanGridSnap(@builtin(local_invocation_id) id: vec3<u32>) {
     let tid = id.x;
-    let cell_count = SPATIALS_COLLISION_GRID_LEN;
+    // Tylko używana część siatki (params.collisionGrid*): pojemność to 64k komórek, a jedna grupa
+    // robocza przechodzi je szeregowo — mały świat płaciłby za cały bufor.
+    let cell_count = min(gridCellCount(), SPATIALS_COLLISION_GRID_LEN);
     let block_size = (cell_count + 255u) / 256u;
     let begin = tid * block_size;
     let end = min(begin + block_size, cell_count);

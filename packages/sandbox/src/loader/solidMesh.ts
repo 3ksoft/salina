@@ -191,6 +191,7 @@ export function buildOutlineLoop(polygon: Vec2[], opts: SolidMeshOptions): Built
         solidSide: 0,
         restValue: rest,
         compliance: CONSTRAINT_BASE_COMPLIANCE * invStiffness,
+        damping: 0,
         breakThreshold: opts.breakThreshold,
         damage: 0,
         color: 0,
@@ -316,6 +317,7 @@ export function buildTriangleMesh(points: Vec2[], indices: ArrayLike<number>, op
       restValue: rest,
       // Baza × Stiffness; GPU domnaża complianceScale/breakScale materiału.
       compliance: CONSTRAINT_BASE_COMPLIANCE * invStiffness,
+      damping: 0,
       breakThreshold: opts.breakThreshold,
       damage: 0,
       color: 0,

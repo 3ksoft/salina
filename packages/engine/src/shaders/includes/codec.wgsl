@@ -209,7 +209,7 @@ fn pack_particle(unpacked: Particle) -> array<u32, 14> {
 	return pack_particle_to_words(unpacked);
 }
 
-fn unpack_words_to_distance_constraint(raw: array<u32, 17>) -> DistanceConstraint {
+fn unpack_words_to_distance_constraint(raw: array<u32, 18>) -> DistanceConstraint {
 	var out: DistanceConstraint;
 	out.isBoundary = bitcast<u32>(raw[0u]);
 	out.collidesWithMpm = bitcast<u32>(raw[1u]);
@@ -217,50 +217,52 @@ fn unpack_words_to_distance_constraint(raw: array<u32, 17>) -> DistanceConstrain
 	out.oneSided = bitcast<u32>(raw[3u]);
 	out.minRatio = bitcast<f32>(raw[4u]);
 	out.maxRatio = bitcast<f32>(raw[5u]);
-	out.color = bitcast<u32>(raw[6u]);
-	out.idxA = bitcast<u32>(raw[7u]);
-	out.idxB = bitcast<u32>(raw[8u]);
-	out.breakThreshold = bitcast<f32>(raw[9u]);
-	out.damage = bitcast<f32>(raw[10u]);
-	out.lambda = bitcast<f32>(raw[11u]);
-	out.originalRest = bitcast<f32>(raw[12u]);
-	out.restValue = bitcast<f32>(raw[13u]);
-	out.compliance = bitcast<f32>(raw[14u]);
-	out.broken = bitcast<u32>(raw[15u]);
-	out.solidSide = u32(extractBits(raw[16u], 0u, 8u));
-	out.kind = DistanceConstraintKind(extractBits(raw[16u], 8u, 8u));
+	out.damping = bitcast<f32>(raw[6u]);
+	out.color = bitcast<u32>(raw[7u]);
+	out.idxA = bitcast<u32>(raw[8u]);
+	out.idxB = bitcast<u32>(raw[9u]);
+	out.breakThreshold = bitcast<f32>(raw[10u]);
+	out.damage = bitcast<f32>(raw[11u]);
+	out.lambda = bitcast<f32>(raw[12u]);
+	out.originalRest = bitcast<f32>(raw[13u]);
+	out.restValue = bitcast<f32>(raw[14u]);
+	out.compliance = bitcast<f32>(raw[15u]);
+	out.broken = bitcast<u32>(raw[16u]);
+	out.solidSide = u32(extractBits(raw[17u], 0u, 8u));
+	out.kind = DistanceConstraintKind(extractBits(raw[17u], 8u, 8u));
 	return out;
 }
 
-fn unpack_distance_constraint(raw: array<u32, 17>) -> DistanceConstraint {
+fn unpack_distance_constraint(raw: array<u32, 18>) -> DistanceConstraint {
 	return unpack_words_to_distance_constraint(raw);
 }
 
-fn pack_distance_constraint_to_words(unpacked: DistanceConstraint) -> array<u32, 17> {
-	var out: array<u32, 17>;
-	for (var w = 0u; w < 17u; w++) { out[w] = 0u; }
+fn pack_distance_constraint_to_words(unpacked: DistanceConstraint) -> array<u32, 18> {
+	var out: array<u32, 18>;
+	for (var w = 0u; w < 18u; w++) { out[w] = 0u; }
 	out[0u] = bitcast<u32>(unpacked.isBoundary);
 	out[1u] = bitcast<u32>(unpacked.collidesWithMpm);
 	out[2u] = bitcast<u32>(unpacked.isRope);
 	out[3u] = bitcast<u32>(unpacked.oneSided);
 	out[4u] = bitcast<u32>(unpacked.minRatio);
 	out[5u] = bitcast<u32>(unpacked.maxRatio);
-	out[6u] = bitcast<u32>(unpacked.color);
-	out[7u] = bitcast<u32>(unpacked.idxA);
-	out[8u] = bitcast<u32>(unpacked.idxB);
-	out[9u] = bitcast<u32>(unpacked.breakThreshold);
-	out[10u] = bitcast<u32>(unpacked.damage);
-	out[11u] = bitcast<u32>(unpacked.lambda);
-	out[12u] = bitcast<u32>(unpacked.originalRest);
-	out[13u] = bitcast<u32>(unpacked.restValue);
-	out[14u] = bitcast<u32>(unpacked.compliance);
-	out[15u] = bitcast<u32>(unpacked.broken);
-	out[16u] = insertBits(out[16u], u32(unpacked.solidSide), 0u, 8u);
-	out[16u] = insertBits(out[16u], u32(unpacked.kind), 8u, 8u);
+	out[6u] = bitcast<u32>(unpacked.damping);
+	out[7u] = bitcast<u32>(unpacked.color);
+	out[8u] = bitcast<u32>(unpacked.idxA);
+	out[9u] = bitcast<u32>(unpacked.idxB);
+	out[10u] = bitcast<u32>(unpacked.breakThreshold);
+	out[11u] = bitcast<u32>(unpacked.damage);
+	out[12u] = bitcast<u32>(unpacked.lambda);
+	out[13u] = bitcast<u32>(unpacked.originalRest);
+	out[14u] = bitcast<u32>(unpacked.restValue);
+	out[15u] = bitcast<u32>(unpacked.compliance);
+	out[16u] = bitcast<u32>(unpacked.broken);
+	out[17u] = insertBits(out[17u], u32(unpacked.solidSide), 0u, 8u);
+	out[17u] = insertBits(out[17u], u32(unpacked.kind), 8u, 8u);
 	return out;
 }
 
-fn pack_distance_constraint(unpacked: DistanceConstraint) -> array<u32, 17> {
+fn pack_distance_constraint(unpacked: DistanceConstraint) -> array<u32, 18> {
 	return pack_distance_constraint_to_words(unpacked);
 }
 
@@ -527,8 +529,8 @@ fn pack_constraint_from_bending_constraint(unpacked: BendingConstraint) -> array
 }
 
 fn unpack_constraint_as_distance_constraint(val: array<u32, 20>) -> DistanceConstraint {
-	var tmp: array<u32, 17>;
-	for (var w = 0u; w < 17u; w++) {
+	var tmp: array<u32, 18>;
+	for (var w = 0u; w < 18u; w++) {
 		tmp[w] = val[w + 2u];
 	}
 	return unpack_words_to_distance_constraint(tmp);
@@ -538,7 +540,7 @@ fn pack_constraint_from_distance_constraint(unpacked: DistanceConstraint) -> arr
 	var out: array<u32, 20>;
 	for (var w = 0u; w < 20u; w++) { out[w] = 0u; }
 	let tmp = pack_distance_constraint_to_words(unpacked);
-	for (var w = 0u; w < 17u; w++) {
+	for (var w = 0u; w < 18u; w++) {
 		out[w + 2u] = tmp[w];
 	}
 	out[0u] = insertBits(out[0u], 5u, 0u, 8u);
@@ -1416,177 +1418,186 @@ fn pack_mpm_particle(unpacked: MpmParticle) -> array<u32, 20> {
 	return pack_mpm_particle_to_words(unpacked);
 }
 
-fn unpack_words_to_simulation_params(raw: array<u32, 80>) -> SimulationParams {
+fn unpack_words_to_simulation_params(raw: array<u32, 84>) -> SimulationParams {
 	var out: SimulationParams;
 	out.worldBounds = vec4<f32>(bitcast<f32>(raw[0u + 0u]), bitcast<f32>(raw[0u + 1u]), bitcast<f32>(raw[0u + 2u]), bitcast<f32>(raw[0u + 3u]));
-	out.substeps = bitcast<u32>(raw[4u]);
-	out.constraintIterations = bitcast<u32>(raw[5u]);
-	out.collisionIterations = bitcast<u32>(raw[6u]);
-	out.globalDamping = bitcast<f32>(raw[7u]);
-	out.mpmDamping = bitcast<f32>(raw[8u]);
-	out.mpmGasDamping = bitcast<f32>(raw[9u]);
-	out.mpmDrag = bitcast<f32>(raw[10u]);
-	out.mpmPorousDrag = bitcast<f32>(raw[11u]);
-	out.mpmGasJitter = bitcast<f32>(raw[12u]);
-	out.mpmAmbientTemp = bitcast<f32>(raw[13u]);
-	out.mpmAmbientCooling = bitcast<f32>(raw[14u]);
-	out.mpmIsolatedLifetime = bitcast<f32>(raw[15u]);
-	out.mpmIsolatedPacking = bitcast<f32>(raw[16u]);
-	out.mpmEvaporationRate = bitcast<f32>(raw[17u]);
-	out.mpmEvaporationTemp = bitcast<f32>(raw[18u]);
-	out.mpmEvaporationThin = bitcast<f32>(raw[19u]);
-	out.mpmBrineEvaporationRate = bitcast<f32>(raw[20u]);
-	out.mpmDissolveRate = bitcast<f32>(raw[21u]);
-	out.mpmBrineGrains = bitcast<f32>(raw[22u]);
-	out.mpmAcidRate = bitcast<f32>(raw[23u]);
-	out.mpmAcidGrains = bitcast<f32>(raw[24u]);
-	out.mpmStickSkin = bitcast<f32>(raw[25u]);
-	out.mpmStickNeighbors = bitcast<f32>(raw[26u]);
-	out.mpmStickSpeed = bitcast<f32>(raw[27u]);
-	out.mpmGrainSpacing = bitcast<f32>(raw[28u]);
-	out.mpmFluidRadius = bitcast<f32>(raw[29u]);
-	out.mpmSeepageRate = bitcast<f32>(raw[30u]);
-	out.mpmSeepageTop = bitcast<f32>(raw[31u]);
-	out.mpmFluidDiffusion = bitcast<f32>(raw[32u]);
-	out.jMin = bitcast<f32>(raw[33u]);
-	out.jMax = bitcast<f32>(raw[34u]);
-	out.jRelaxationRate = bitcast<f32>(raw[35u]);
-	out.mpmXpbdStiffness = bitcast<f32>(raw[36u]);
-	out.mpmXpbdMaxForce = bitcast<f32>(raw[37u]);
-	out.mpmXpbdGasResponse = bitcast<f32>(raw[38u]);
-	out.mpmXpbdFluidResponse = bitcast<f32>(raw[39u]);
-	out.mpmXpbdSolidResponse = bitcast<f32>(raw[40u]);
-	out.mpmWallDrag = bitcast<f32>(raw[41u]);
-	out.mpmEdgeSkin = bitcast<f32>(raw[42u]);
-	out.mpmSparseFluid = bitcast<f32>(raw[43u]);
-	out.mpmFluidJitter = bitcast<f32>(raw[44u]);
-	out.mpmFluidJitterVertical = bitcast<f32>(raw[45u]);
-	out.mpmDeclumpSpacing = bitcast<f32>(raw[46u]);
-	out.mpmAmbientAir = bitcast<f32>(raw[47u]);
-	out.mpmBurnRate = bitcast<f32>(raw[48u]);
-	out.mpmOilBurnRate = bitcast<f32>(raw[49u]);
-	out.mpmSplinterBurnRate = bitcast<f32>(raw[50u]);
-	out.mpmSmotherDensity = bitcast<f32>(raw[51u]);
-	out.mpmBoilHeat = bitcast<f32>(raw[52u]);
-	out.mpmQuenchWater = bitcast<f32>(raw[53u]);
-	out.mpmMethaneSteamMax = bitcast<f32>(raw[54u]);
-	out.mpmSmokeFade = bitcast<f32>(raw[55u]);
-	out.mpmFlameCooling = bitcast<f32>(raw[56u]);
-	out.mpmAirField = bitcast<u32>(raw[57u]);
-	out.mpmAirChoke = bitcast<f32>(raw[58u]);
-	out.mpmAirDrag = bitcast<f32>(raw[59u]);
-	out.enableReactions = bitcast<u32>(raw[60u]);
-	out.enableDistanceConstraints = bitcast<u32>(raw[61u]);
-	out.enableBendingConstraints = bitcast<u32>(raw[62u]);
-	out.enableAreaConstraints = bitcast<u32>(raw[63u]);
-	out.enableAnchorConstraints = bitcast<u32>(raw[64u]);
-	out.enableAngleConstraints = bitcast<u32>(raw[65u]);
-	out.isPaused = bitcast<u32>(raw[66u]);
-	out.focusObjectId = bitcast<u32>(raw[67u]);
-	out.focusTimeScale = bitcast<f32>(raw[68u]);
-	out.focusFrozen = bitcast<u32>(raw[69u]);
-	out.phase = bitcast<u32>(raw[70u]);
-	out.dt = bitcast<f32>(raw[71u]);
-	out.depenetrationSpeed = bitcast<f32>(raw[72u]);
-	out.maxParticleRadius = bitcast<f32>(raw[73u]);
-	out.contactFriction = bitcast<f32>(raw[74u]);
-	out.jacobi = bitcast<u32>(raw[75u]);
-	out.jacobiRelaxation = bitcast<f32>(raw[76u]);
-	out.chebyshevRho = bitcast<f32>(raw[77u]);
-	out.chebyshevDelay = bitcast<u32>(raw[78u]);
+	out.collisionGridOrigin = vec2<f32>(bitcast<f32>(raw[4u + 0u]), bitcast<f32>(raw[4u + 1u]));
+	out.substeps = bitcast<u32>(raw[6u]);
+	out.constraintIterations = bitcast<u32>(raw[7u]);
+	out.collisionIterations = bitcast<u32>(raw[8u]);
+	out.globalDamping = bitcast<f32>(raw[9u]);
+	out.mpmDamping = bitcast<f32>(raw[10u]);
+	out.mpmGasDamping = bitcast<f32>(raw[11u]);
+	out.mpmDrag = bitcast<f32>(raw[12u]);
+	out.mpmPorousDrag = bitcast<f32>(raw[13u]);
+	out.mpmGasJitter = bitcast<f32>(raw[14u]);
+	out.mpmAmbientTemp = bitcast<f32>(raw[15u]);
+	out.mpmAmbientCooling = bitcast<f32>(raw[16u]);
+	out.mpmIsolatedLifetime = bitcast<f32>(raw[17u]);
+	out.mpmIsolatedPacking = bitcast<f32>(raw[18u]);
+	out.mpmEvaporationRate = bitcast<f32>(raw[19u]);
+	out.mpmEvaporationTemp = bitcast<f32>(raw[20u]);
+	out.mpmEvaporationThin = bitcast<f32>(raw[21u]);
+	out.mpmBrineEvaporationRate = bitcast<f32>(raw[22u]);
+	out.mpmDissolveRate = bitcast<f32>(raw[23u]);
+	out.mpmBrineGrains = bitcast<f32>(raw[24u]);
+	out.mpmAcidRate = bitcast<f32>(raw[25u]);
+	out.mpmAcidGrains = bitcast<f32>(raw[26u]);
+	out.mpmStickSkin = bitcast<f32>(raw[27u]);
+	out.mpmStickNeighbors = bitcast<f32>(raw[28u]);
+	out.mpmStickSpeed = bitcast<f32>(raw[29u]);
+	out.mpmGrainSpacing = bitcast<f32>(raw[30u]);
+	out.mpmFluidRadius = bitcast<f32>(raw[31u]);
+	out.mpmSeepageRate = bitcast<f32>(raw[32u]);
+	out.mpmSeepageTop = bitcast<f32>(raw[33u]);
+	out.mpmFluidDiffusion = bitcast<f32>(raw[34u]);
+	out.jMin = bitcast<f32>(raw[35u]);
+	out.jMax = bitcast<f32>(raw[36u]);
+	out.jRelaxationRate = bitcast<f32>(raw[37u]);
+	out.mpmXpbdStiffness = bitcast<f32>(raw[38u]);
+	out.mpmXpbdMaxForce = bitcast<f32>(raw[39u]);
+	out.mpmXpbdGasResponse = bitcast<f32>(raw[40u]);
+	out.mpmXpbdFluidResponse = bitcast<f32>(raw[41u]);
+	out.mpmXpbdSolidResponse = bitcast<f32>(raw[42u]);
+	out.mpmWallDrag = bitcast<f32>(raw[43u]);
+	out.mpmEdgeSkin = bitcast<f32>(raw[44u]);
+	out.mpmSparseFluid = bitcast<f32>(raw[45u]);
+	out.mpmFluidJitter = bitcast<f32>(raw[46u]);
+	out.mpmFluidJitterVertical = bitcast<f32>(raw[47u]);
+	out.mpmDeclumpSpacing = bitcast<f32>(raw[48u]);
+	out.mpmAmbientAir = bitcast<f32>(raw[49u]);
+	out.mpmBurnRate = bitcast<f32>(raw[50u]);
+	out.mpmOilBurnRate = bitcast<f32>(raw[51u]);
+	out.mpmSplinterBurnRate = bitcast<f32>(raw[52u]);
+	out.mpmSmotherDensity = bitcast<f32>(raw[53u]);
+	out.mpmBoilHeat = bitcast<f32>(raw[54u]);
+	out.mpmQuenchWater = bitcast<f32>(raw[55u]);
+	out.mpmMethaneSteamMax = bitcast<f32>(raw[56u]);
+	out.mpmSmokeFade = bitcast<f32>(raw[57u]);
+	out.mpmFlameCooling = bitcast<f32>(raw[58u]);
+	out.mpmAirField = bitcast<u32>(raw[59u]);
+	out.mpmAirChoke = bitcast<f32>(raw[60u]);
+	out.mpmAirDrag = bitcast<f32>(raw[61u]);
+	out.enableReactions = bitcast<u32>(raw[62u]);
+	out.enableDistanceConstraints = bitcast<u32>(raw[63u]);
+	out.enableBendingConstraints = bitcast<u32>(raw[64u]);
+	out.enableAreaConstraints = bitcast<u32>(raw[65u]);
+	out.enableAnchorConstraints = bitcast<u32>(raw[66u]);
+	out.enableAngleConstraints = bitcast<u32>(raw[67u]);
+	out.collisionGridCellSize = bitcast<f32>(raw[68u]);
+	out.collisionGridWidth = bitcast<u32>(raw[69u]);
+	out.collisionGridHeight = bitcast<u32>(raw[70u]);
+	out.isPaused = bitcast<u32>(raw[71u]);
+	out.focusObjectId = bitcast<u32>(raw[72u]);
+	out.focusTimeScale = bitcast<f32>(raw[73u]);
+	out.focusFrozen = bitcast<u32>(raw[74u]);
+	out.phase = bitcast<u32>(raw[75u]);
+	out.dt = bitcast<f32>(raw[76u]);
+	out.depenetrationSpeed = bitcast<f32>(raw[77u]);
+	out.maxParticleRadius = bitcast<f32>(raw[78u]);
+	out.contactFriction = bitcast<f32>(raw[79u]);
+	out.jacobi = bitcast<u32>(raw[80u]);
+	out.jacobiRelaxation = bitcast<f32>(raw[81u]);
+	out.chebyshevRho = bitcast<f32>(raw[82u]);
+	out.chebyshevDelay = bitcast<u32>(raw[83u]);
 	return out;
 }
 
-fn unpack_simulation_params(raw: array<u32, 80>) -> SimulationParams {
+fn unpack_simulation_params(raw: array<u32, 84>) -> SimulationParams {
 	return unpack_words_to_simulation_params(raw);
 }
 
-fn pack_simulation_params_to_words(unpacked: SimulationParams) -> array<u32, 80> {
-	var out: array<u32, 80>;
-	for (var w = 0u; w < 80u; w++) { out[w] = 0u; }
+fn pack_simulation_params_to_words(unpacked: SimulationParams) -> array<u32, 84> {
+	var out: array<u32, 84>;
+	for (var w = 0u; w < 84u; w++) { out[w] = 0u; }
 	out[0u + 0u] = bitcast<u32>(unpacked.worldBounds.x);
 		out[0u + 1u] = bitcast<u32>(unpacked.worldBounds.y);
 		out[0u + 2u] = bitcast<u32>(unpacked.worldBounds.z);
 		out[0u + 3u] = bitcast<u32>(unpacked.worldBounds.w);
-			out[4u] = bitcast<u32>(unpacked.substeps);
-	out[5u] = bitcast<u32>(unpacked.constraintIterations);
-	out[6u] = bitcast<u32>(unpacked.collisionIterations);
-	out[7u] = bitcast<u32>(unpacked.globalDamping);
-	out[8u] = bitcast<u32>(unpacked.mpmDamping);
-	out[9u] = bitcast<u32>(unpacked.mpmGasDamping);
-	out[10u] = bitcast<u32>(unpacked.mpmDrag);
-	out[11u] = bitcast<u32>(unpacked.mpmPorousDrag);
-	out[12u] = bitcast<u32>(unpacked.mpmGasJitter);
-	out[13u] = bitcast<u32>(unpacked.mpmAmbientTemp);
-	out[14u] = bitcast<u32>(unpacked.mpmAmbientCooling);
-	out[15u] = bitcast<u32>(unpacked.mpmIsolatedLifetime);
-	out[16u] = bitcast<u32>(unpacked.mpmIsolatedPacking);
-	out[17u] = bitcast<u32>(unpacked.mpmEvaporationRate);
-	out[18u] = bitcast<u32>(unpacked.mpmEvaporationTemp);
-	out[19u] = bitcast<u32>(unpacked.mpmEvaporationThin);
-	out[20u] = bitcast<u32>(unpacked.mpmBrineEvaporationRate);
-	out[21u] = bitcast<u32>(unpacked.mpmDissolveRate);
-	out[22u] = bitcast<u32>(unpacked.mpmBrineGrains);
-	out[23u] = bitcast<u32>(unpacked.mpmAcidRate);
-	out[24u] = bitcast<u32>(unpacked.mpmAcidGrains);
-	out[25u] = bitcast<u32>(unpacked.mpmStickSkin);
-	out[26u] = bitcast<u32>(unpacked.mpmStickNeighbors);
-	out[27u] = bitcast<u32>(unpacked.mpmStickSpeed);
-	out[28u] = bitcast<u32>(unpacked.mpmGrainSpacing);
-	out[29u] = bitcast<u32>(unpacked.mpmFluidRadius);
-	out[30u] = bitcast<u32>(unpacked.mpmSeepageRate);
-	out[31u] = bitcast<u32>(unpacked.mpmSeepageTop);
-	out[32u] = bitcast<u32>(unpacked.mpmFluidDiffusion);
-	out[33u] = bitcast<u32>(unpacked.jMin);
-	out[34u] = bitcast<u32>(unpacked.jMax);
-	out[35u] = bitcast<u32>(unpacked.jRelaxationRate);
-	out[36u] = bitcast<u32>(unpacked.mpmXpbdStiffness);
-	out[37u] = bitcast<u32>(unpacked.mpmXpbdMaxForce);
-	out[38u] = bitcast<u32>(unpacked.mpmXpbdGasResponse);
-	out[39u] = bitcast<u32>(unpacked.mpmXpbdFluidResponse);
-	out[40u] = bitcast<u32>(unpacked.mpmXpbdSolidResponse);
-	out[41u] = bitcast<u32>(unpacked.mpmWallDrag);
-	out[42u] = bitcast<u32>(unpacked.mpmEdgeSkin);
-	out[43u] = bitcast<u32>(unpacked.mpmSparseFluid);
-	out[44u] = bitcast<u32>(unpacked.mpmFluidJitter);
-	out[45u] = bitcast<u32>(unpacked.mpmFluidJitterVertical);
-	out[46u] = bitcast<u32>(unpacked.mpmDeclumpSpacing);
-	out[47u] = bitcast<u32>(unpacked.mpmAmbientAir);
-	out[48u] = bitcast<u32>(unpacked.mpmBurnRate);
-	out[49u] = bitcast<u32>(unpacked.mpmOilBurnRate);
-	out[50u] = bitcast<u32>(unpacked.mpmSplinterBurnRate);
-	out[51u] = bitcast<u32>(unpacked.mpmSmotherDensity);
-	out[52u] = bitcast<u32>(unpacked.mpmBoilHeat);
-	out[53u] = bitcast<u32>(unpacked.mpmQuenchWater);
-	out[54u] = bitcast<u32>(unpacked.mpmMethaneSteamMax);
-	out[55u] = bitcast<u32>(unpacked.mpmSmokeFade);
-	out[56u] = bitcast<u32>(unpacked.mpmFlameCooling);
-	out[57u] = bitcast<u32>(unpacked.mpmAirField);
-	out[58u] = bitcast<u32>(unpacked.mpmAirChoke);
-	out[59u] = bitcast<u32>(unpacked.mpmAirDrag);
-	out[60u] = bitcast<u32>(unpacked.enableReactions);
-	out[61u] = bitcast<u32>(unpacked.enableDistanceConstraints);
-	out[62u] = bitcast<u32>(unpacked.enableBendingConstraints);
-	out[63u] = bitcast<u32>(unpacked.enableAreaConstraints);
-	out[64u] = bitcast<u32>(unpacked.enableAnchorConstraints);
-	out[65u] = bitcast<u32>(unpacked.enableAngleConstraints);
-	out[66u] = bitcast<u32>(unpacked.isPaused);
-	out[67u] = bitcast<u32>(unpacked.focusObjectId);
-	out[68u] = bitcast<u32>(unpacked.focusTimeScale);
-	out[69u] = bitcast<u32>(unpacked.focusFrozen);
-	out[70u] = bitcast<u32>(unpacked.phase);
-	out[71u] = bitcast<u32>(unpacked.dt);
-	out[72u] = bitcast<u32>(unpacked.depenetrationSpeed);
-	out[73u] = bitcast<u32>(unpacked.maxParticleRadius);
-	out[74u] = bitcast<u32>(unpacked.contactFriction);
-	out[75u] = bitcast<u32>(unpacked.jacobi);
-	out[76u] = bitcast<u32>(unpacked.jacobiRelaxation);
-	out[77u] = bitcast<u32>(unpacked.chebyshevRho);
-	out[78u] = bitcast<u32>(unpacked.chebyshevDelay);
+			out[4u + 0u] = bitcast<u32>(unpacked.collisionGridOrigin.x);
+		out[4u + 1u] = bitcast<u32>(unpacked.collisionGridOrigin.y);
+			out[6u] = bitcast<u32>(unpacked.substeps);
+	out[7u] = bitcast<u32>(unpacked.constraintIterations);
+	out[8u] = bitcast<u32>(unpacked.collisionIterations);
+	out[9u] = bitcast<u32>(unpacked.globalDamping);
+	out[10u] = bitcast<u32>(unpacked.mpmDamping);
+	out[11u] = bitcast<u32>(unpacked.mpmGasDamping);
+	out[12u] = bitcast<u32>(unpacked.mpmDrag);
+	out[13u] = bitcast<u32>(unpacked.mpmPorousDrag);
+	out[14u] = bitcast<u32>(unpacked.mpmGasJitter);
+	out[15u] = bitcast<u32>(unpacked.mpmAmbientTemp);
+	out[16u] = bitcast<u32>(unpacked.mpmAmbientCooling);
+	out[17u] = bitcast<u32>(unpacked.mpmIsolatedLifetime);
+	out[18u] = bitcast<u32>(unpacked.mpmIsolatedPacking);
+	out[19u] = bitcast<u32>(unpacked.mpmEvaporationRate);
+	out[20u] = bitcast<u32>(unpacked.mpmEvaporationTemp);
+	out[21u] = bitcast<u32>(unpacked.mpmEvaporationThin);
+	out[22u] = bitcast<u32>(unpacked.mpmBrineEvaporationRate);
+	out[23u] = bitcast<u32>(unpacked.mpmDissolveRate);
+	out[24u] = bitcast<u32>(unpacked.mpmBrineGrains);
+	out[25u] = bitcast<u32>(unpacked.mpmAcidRate);
+	out[26u] = bitcast<u32>(unpacked.mpmAcidGrains);
+	out[27u] = bitcast<u32>(unpacked.mpmStickSkin);
+	out[28u] = bitcast<u32>(unpacked.mpmStickNeighbors);
+	out[29u] = bitcast<u32>(unpacked.mpmStickSpeed);
+	out[30u] = bitcast<u32>(unpacked.mpmGrainSpacing);
+	out[31u] = bitcast<u32>(unpacked.mpmFluidRadius);
+	out[32u] = bitcast<u32>(unpacked.mpmSeepageRate);
+	out[33u] = bitcast<u32>(unpacked.mpmSeepageTop);
+	out[34u] = bitcast<u32>(unpacked.mpmFluidDiffusion);
+	out[35u] = bitcast<u32>(unpacked.jMin);
+	out[36u] = bitcast<u32>(unpacked.jMax);
+	out[37u] = bitcast<u32>(unpacked.jRelaxationRate);
+	out[38u] = bitcast<u32>(unpacked.mpmXpbdStiffness);
+	out[39u] = bitcast<u32>(unpacked.mpmXpbdMaxForce);
+	out[40u] = bitcast<u32>(unpacked.mpmXpbdGasResponse);
+	out[41u] = bitcast<u32>(unpacked.mpmXpbdFluidResponse);
+	out[42u] = bitcast<u32>(unpacked.mpmXpbdSolidResponse);
+	out[43u] = bitcast<u32>(unpacked.mpmWallDrag);
+	out[44u] = bitcast<u32>(unpacked.mpmEdgeSkin);
+	out[45u] = bitcast<u32>(unpacked.mpmSparseFluid);
+	out[46u] = bitcast<u32>(unpacked.mpmFluidJitter);
+	out[47u] = bitcast<u32>(unpacked.mpmFluidJitterVertical);
+	out[48u] = bitcast<u32>(unpacked.mpmDeclumpSpacing);
+	out[49u] = bitcast<u32>(unpacked.mpmAmbientAir);
+	out[50u] = bitcast<u32>(unpacked.mpmBurnRate);
+	out[51u] = bitcast<u32>(unpacked.mpmOilBurnRate);
+	out[52u] = bitcast<u32>(unpacked.mpmSplinterBurnRate);
+	out[53u] = bitcast<u32>(unpacked.mpmSmotherDensity);
+	out[54u] = bitcast<u32>(unpacked.mpmBoilHeat);
+	out[55u] = bitcast<u32>(unpacked.mpmQuenchWater);
+	out[56u] = bitcast<u32>(unpacked.mpmMethaneSteamMax);
+	out[57u] = bitcast<u32>(unpacked.mpmSmokeFade);
+	out[58u] = bitcast<u32>(unpacked.mpmFlameCooling);
+	out[59u] = bitcast<u32>(unpacked.mpmAirField);
+	out[60u] = bitcast<u32>(unpacked.mpmAirChoke);
+	out[61u] = bitcast<u32>(unpacked.mpmAirDrag);
+	out[62u] = bitcast<u32>(unpacked.enableReactions);
+	out[63u] = bitcast<u32>(unpacked.enableDistanceConstraints);
+	out[64u] = bitcast<u32>(unpacked.enableBendingConstraints);
+	out[65u] = bitcast<u32>(unpacked.enableAreaConstraints);
+	out[66u] = bitcast<u32>(unpacked.enableAnchorConstraints);
+	out[67u] = bitcast<u32>(unpacked.enableAngleConstraints);
+	out[68u] = bitcast<u32>(unpacked.collisionGridCellSize);
+	out[69u] = bitcast<u32>(unpacked.collisionGridWidth);
+	out[70u] = bitcast<u32>(unpacked.collisionGridHeight);
+	out[71u] = bitcast<u32>(unpacked.isPaused);
+	out[72u] = bitcast<u32>(unpacked.focusObjectId);
+	out[73u] = bitcast<u32>(unpacked.focusTimeScale);
+	out[74u] = bitcast<u32>(unpacked.focusFrozen);
+	out[75u] = bitcast<u32>(unpacked.phase);
+	out[76u] = bitcast<u32>(unpacked.dt);
+	out[77u] = bitcast<u32>(unpacked.depenetrationSpeed);
+	out[78u] = bitcast<u32>(unpacked.maxParticleRadius);
+	out[79u] = bitcast<u32>(unpacked.contactFriction);
+	out[80u] = bitcast<u32>(unpacked.jacobi);
+	out[81u] = bitcast<u32>(unpacked.jacobiRelaxation);
+	out[82u] = bitcast<u32>(unpacked.chebyshevRho);
+	out[83u] = bitcast<u32>(unpacked.chebyshevDelay);
 	return out;
 }
 
-fn pack_simulation_params(unpacked: SimulationParams) -> array<u32, 80> {
+fn pack_simulation_params(unpacked: SimulationParams) -> array<u32, 84> {
 	return pack_simulation_params_to_words(unpacked);
 }
 
@@ -1646,7 +1657,7 @@ fn pack_simulation_state(unpacked: SimulationState) -> array<u32, 24> {
 	return pack_simulation_state_to_words(unpacked);
 }
 
-fn unpack_words_to_simulation(raw: array<u32, 13564>) -> Simulation {
+fn unpack_words_to_simulation(raw: array<u32, 13568>) -> Simulation {
 	var out: Simulation;
 	for (var i_0 = 0u; i_0 < 32u; i_0++) {
 		for (var j_1 = 0u; j_1 < 24u; j_1++) { out.absorbers[i_0][j_1] = raw[0u + (i_0 * 24u) + j_1]; }
@@ -1672,37 +1683,37 @@ fn unpack_words_to_simulation(raw: array<u32, 13564>) -> Simulation {
 	}
 	}
 	{
-		var tmp: array<u32, 80>;
-		for (var j_0 = 0u; j_0 < 80u; j_0++) { tmp[j_0] = raw[12928u + j_0]; }
+		var tmp: array<u32, 84>;
+		for (var j_0 = 0u; j_0 < 84u; j_0++) { tmp[j_0] = raw[12928u + j_0]; }
 		out.params = unpack_words_to_simulation_params(tmp);
 	}
-	out.colliderCount = bitcast<u32>(raw[13008u]);
-	out.transferCount = bitcast<u32>(raw[13009u]);
+	out.colliderCount = bitcast<u32>(raw[13012u]);
+	out.transferCount = bitcast<u32>(raw[13013u]);
 	for (var i_0 = 0u; i_0 < 18u; i_0++) {
 		{
 		var tmp: array<u32, 19>;
-		for (var j_1 = 0u; j_1 < 19u; j_1++) { tmp[j_1] = raw[13010u + (i_0 * 19u) + j_1]; }
+		for (var j_1 = 0u; j_1 < 19u; j_1++) { tmp[j_1] = raw[13014u + (i_0 * 19u) + j_1]; }
 		out.materials[i_0] = unpack_words_to_mpm_material(tmp);
 	}
 	}
 	for (var i_0 = 0u; i_0 < 13u; i_0++) {
 		{
 		var tmp: array<u32, 16>;
-		for (var j_1 = 0u; j_1 < 16u; j_1++) { tmp[j_1] = raw[13352u + (i_0 * 16u) + j_1]; }
+		for (var j_1 = 0u; j_1 < 16u; j_1++) { tmp[j_1] = raw[13356u + (i_0 * 16u) + j_1]; }
 		out.xpbd_materials[i_0] = unpack_words_to_xpbd_material(tmp);
 	}
 	}
-	out.xpbd_particles = bitcast<u32>(raw[13560u]);
+	out.xpbd_particles = bitcast<u32>(raw[13564u]);
 	return out;
 }
 
-fn unpack_simulation(raw: array<u32, 13564>) -> Simulation {
+fn unpack_simulation(raw: array<u32, 13568>) -> Simulation {
 	return unpack_words_to_simulation(raw);
 }
 
-fn pack_simulation_to_words(unpacked: Simulation) -> array<u32, 13564> {
-	var out: array<u32, 13564>;
-	for (var w = 0u; w < 13564u; w++) { out[w] = 0u; }
+fn pack_simulation_to_words(unpacked: Simulation) -> array<u32, 13568> {
+	var out: array<u32, 13568>;
+	for (var w = 0u; w < 13568u; w++) { out[w] = 0u; }
 	for (var i_0 = 0u; i_0 < 32u; i_0++) {
 			for (var j_1 = 0u; j_1 < 24u; j_1++) { out[0u + (i_0 * 24u) + j_1] = unpacked.absorbers[i_0][j_1]; }
 		}
@@ -1726,27 +1737,27 @@ fn pack_simulation_to_words(unpacked: Simulation) -> array<u32, 13564> {
 		}
 	{
 		let tmp = pack_simulation_params_to_words(unpacked.params);
-		for (var j_0 = 0u; j_0 < 80u; j_0++) { out[12928u + j_0] = tmp[j_0]; }
+		for (var j_0 = 0u; j_0 < 84u; j_0++) { out[12928u + j_0] = tmp[j_0]; }
 	}
-	out[13008u] = bitcast<u32>(unpacked.colliderCount);
-	out[13009u] = bitcast<u32>(unpacked.transferCount);
+	out[13012u] = bitcast<u32>(unpacked.colliderCount);
+	out[13013u] = bitcast<u32>(unpacked.transferCount);
 	for (var i_0 = 0u; i_0 < 18u; i_0++) {
 			{
 		let tmp = pack_mpm_material_to_words(unpacked.materials[i_0]);
-		for (var j_1 = 0u; j_1 < 19u; j_1++) { out[13010u + (i_0 * 19u) + j_1] = tmp[j_1]; }
+		for (var j_1 = 0u; j_1 < 19u; j_1++) { out[13014u + (i_0 * 19u) + j_1] = tmp[j_1]; }
 	}
 		}
 	for (var i_0 = 0u; i_0 < 13u; i_0++) {
 			{
 		let tmp = pack_xpbd_material_to_words(unpacked.xpbd_materials[i_0]);
-		for (var j_1 = 0u; j_1 < 16u; j_1++) { out[13352u + (i_0 * 16u) + j_1] = tmp[j_1]; }
+		for (var j_1 = 0u; j_1 < 16u; j_1++) { out[13356u + (i_0 * 16u) + j_1] = tmp[j_1]; }
 	}
 		}
-	out[13560u] = bitcast<u32>(unpacked.xpbd_particles);
+	out[13564u] = bitcast<u32>(unpacked.xpbd_particles);
 	return out;
 }
 
-fn pack_simulation(unpacked: Simulation) -> array<u32, 13564> {
+fn pack_simulation(unpacked: Simulation) -> array<u32, 13568> {
 	return pack_simulation_to_words(unpacked);
 }
 

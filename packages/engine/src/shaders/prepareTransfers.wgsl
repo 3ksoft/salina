@@ -42,7 +42,9 @@ fn transferOutletPacking(t: Transfer, state: SimulationState) -> f32 {
 @compute @workgroup_size(64)
 fn prepareTransfers(@builtin(local_invocation_id) id: vec3<u32>) {
     let state = unpack_words_to_simulation_state(state_raw);
-    for (var w = id.x; w < SPATIALS_TRANSFERCELLS_LEN; w += 64u) {
+    // Tylko słowa używanej części siatki — dalszych komórek nikt nie czyta.
+    let words = min((gridCellCount() + 31u) / 32u, SPATIALS_TRANSFERCELLS_LEN);
+    for (var w = id.x; w < words; w += 64u) {
         atomicStore(&spatials.transferCells[w], 0u);
     }
     storageBarrier();
@@ -78,7 +80,7 @@ fn prepareTransfers(@builtin(local_invocation_id) id: vec3<u32>) {
         let hi = getCellIDClamp(t.pos + reach);
         for (var cy = lo.y; cy <= hi.y; cy++) {
             for (var cx = lo.x; cx <= hi.x; cx++) {
-                let key = cx + cy * GRID_CELL_SIZE;
+                let key = gridCellKey(vec2<u32>(cx, cy));
                 atomicOr(&spatials.transferCells[key >> 5u], 1u << (key & 31u));
             }
         }

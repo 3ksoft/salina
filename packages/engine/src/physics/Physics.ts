@@ -313,6 +313,65 @@ const OBJECT_REPORT_STRETCH_SCALE = 4096;
 const OBJECT_REPORT_AREA_SCALE = 4096;
 const OBJECT_REPORTS = S.SIZEOF_ObjectReports / S.SIZEOF_ObjectReport;
 
+/** Siatka kolizji XPBD (collision_grid, constraint_grid): komórka (cx, cy) obejmuje
+ * origin + [cx, cx + 1)·cellSize × [cy, cy + 1)·cellSize, klucz cx + cy·width. Patrz Physics.collisionGrid. */
+export interface CollisionGrid {
+  readonly origin: readonly [number, number];
+  readonly cellSize: number;
+  readonly width: number;
+  readonly height: number;
+  /** Prostokąt z worldBounds nie zmieścił się w ENGINE.COLLISION_GRID_SIZE i został przycięty. */
+  readonly clamped: boolean;
+}
+
+/** Najmniejszy prostokąt siatki kolizji: kwadrat, który pokrywała stała siatka 64 × 64 po 1.6 wu sprzed 0.3.0. */
+const COLLISION_GRID_MIN_HALF = 51.2;
+
+/**
+ * Siatka kolizji dla worldBounds: prostokąt worldBounds rozszerzony do co najmniej [-51.2, 51.2]².
+ * Rozszerzenie zamiast samego worldBounds, bo świat mieszczący się w tym kwadracie (domyślne
+ * [-25.6, -51.2, 25.6, 51.2] i prawie wszystkie gry) dostaje wtedy dokładnie dawną siatkę: te same
+ * komórki, ta sama kolejność kontaktów, ten sam wynik. Ciaśniejsza siatka dla małego świata nic by nie
+ * dała (64² komórek czyści się za grosze), a cząstki tuż za worldBounds (teren pod podłogą, kolce za
+ * ścianą) straciłyby własne komórki i zbiły się w skrajnych.
+ * Za duży prostokąt przycina najpierw dłuższą oś (pas zostaje pasem — krótka oś to zwykle cała
+ * wysokość gry), wycentrowaną na środku świata; cząstki poza siatką lądują w skrajnych komórkach.
+ */
+export function collisionGridFor(
+  worldBounds: readonly number[],
+  cellSize: number = S.SimulationParamsDefaults.collisionGridCellSize,
+  capacity: number = S.ENGINE.COLLISION_GRID_SIZE,
+): CollisionGrid {
+  const cs = Number.isFinite(cellSize) && cellSize > 0 ? cellSize : S.SimulationParamsDefaults.collisionGridCellSize;
+  const axis = (lo: number | undefined, hi: number | undefined) => {
+    const a = Math.min(lo ?? 0, -COLLISION_GRID_MIN_HALF);
+    const b = Math.max(hi ?? 0, COLLISION_GRID_MIN_HALF);
+    // 1e-6: 102.4 / 1.6 w double to 63.99…9 albo 64.00…1 — ma wyjść równe 64.
+    const cells = Math.ceil((b - a) / cs - 1e-6);
+    const center = Number.isFinite(a + b) ? (a + b) / 2 : 0;
+    return { a, cells: Number.isFinite(cells) ? Math.max(1, cells) : Infinity, center };
+  };
+  const x = axis(worldBounds[0], worldBounds[2]);
+  const y = axis(worldBounds[1], worldBounds[3]);
+  let width = x.cells;
+  let height = y.cells;
+  const clamped = width * height > capacity;
+  if (clamped) {
+    const side = Math.floor(Math.sqrt(capacity));
+    if (Math.min(width, height) > side) {
+      width = side;
+      height = side;
+    } else if (width >= height) {
+      width = Math.floor(capacity / height);
+    } else {
+      height = Math.floor(capacity / width);
+    }
+  }
+  const origin = (ax: { a: number; cells: number; center: number }, cells: number) =>
+    cells === ax.cells ? ax.a : ax.center - (cells * cs) / 2;
+  return { origin: [origin(x, width), origin(y, height)], cellSize: cs, width, height, clamped };
+}
+
 /** Siatka pola powietrza: węzeł (i, j) leży w origin + (i, j)·dx, indeks w buforach to j·res + i. Przebieg
  * idzie po prostokącie [x0, x0 + w) × [y0, y0 + h), który pokrywa worldBounds. */
 export interface AirGrid {
@@ -564,8 +623,6 @@ const TRACTION_WORDS = S.XPBD_ACCUMULATORS_GROUPTRACTION_LEN / 256;
 /** Bity klucza sortowania, gdy kluczami są indeksy z [0, n) albo 0xffffffff (pusty slot): radix
  * sortuje tylko tyle młodszych bitów (po 4 na przebieg), a pusty slot i tak ląduje na końcu. */
 const keyBitsFor = (n: number) => Math.ceil(Math.log2(n + 1));
-/** Klucze siatki kolizji (krawędzie, cząstki): komórka z COLLISION_GRID_SIZE — 4 przebiegi zamiast 8. */
-const GRID_KEY_BITS = keyBitsFor(S.ENGINE.COLLISION_GRID_SIZE);
 const GHOST_OFFSET = TRACTION_OFFSET + S.XPBD_ACCUMULATORS_GROUPTRACTION_LEN * Uint32Array.BYTES_PER_ELEMENT;
 const DROP_OFFSET = GHOST_OFFSET + S.XPBD_ACCUMULATORS_COLLISIONGHOST_LEN * Uint32Array.BYTES_PER_ELEMENT;
 const FILTER_OFFSET = DROP_OFFSET + S.XPBD_ACCUMULATORS_DROPTHROUGH_LEN * Uint32Array.BYTES_PER_ELEMENT;
@@ -654,6 +711,13 @@ function assignSolidSides(
     const cross = (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pb[1] - pa[1]) * (pc[0] - pa[0]);
     c.solidSide = cross > 0 ? 1 : 2;
   }
+}
+
+/** Pola dodane do więzów później niż literały w grach (np. DistanceConstraint.damping) — brakujące dostają
+ * domyślną wartość, zanim serializer zapisze je jako NaN. Zmienia obiekt w miejscu i go zwraca. */
+function withConstraintDefaults(c: S.Constraint): S.Constraint {
+  if (c.kind === "distance_constraint") c.damping ??= 0;
+  return c;
 }
 
 export class Physics {
@@ -955,6 +1019,10 @@ export class Physics {
   public degradeGrainSpacing = Physics.DEFAULT_DEGRADE_GRAIN_SPACING;
   /** Rozdzielczość siatki MPM z ostatniego uploadu stanu (dispatch i czyszczenie gridu). */
   private mpmGridRes = 256;
+  /** Używane komórki siatki kolizji (width × height z syncCollisionGrid): tyle czyści clear, skanuje
+   * scanGridSnap i tyle bitów klucza sortuje radix. */
+  private collisionGridCells = S.SimulationParamsDefaults.collisionGridWidth * S.SimulationParamsDefaults.collisionGridHeight;
+  private collisionGridWarned = false;
 
   /**
    * Pole powietrza (wentylacja), przepływ potencjalny na węzłach siatki MPM — patrz S.AirPort. Gra
@@ -1029,6 +1097,7 @@ export class Physics {
   }
 
   private initBuffers() {
+    this.syncCollisionGrid();
     S.serializeSimulation(this.simulation, this.simulationDataView, 0);
     this.device.queue.writeBuffer(this.buffers.simulationBuffer, 0, this.simulationCpuBuffer);
 
@@ -1300,6 +1369,45 @@ export class Physics {
     this.simulationDirty = true;
   }
 
+  /**
+   * Siatka kolizji XPBD dla bieżących worldBounds i params.collisionGridCellSize (collisionGridFor):
+   * gra ustawia tylko worldBounds, a pas 1000 × 60 wu dostaje siatkę 625 × 64 komórek zamiast
+   * kwadratu ±51.2 ze skrajnymi kolumnami pełnymi wszystkiego, co dalej.
+   */
+  public get collisionGrid(): CollisionGrid {
+    return collisionGridFor(this.simulation.params.worldBounds, this.simulation.params.collisionGridCellSize);
+  }
+
+  /** Przepisuje siatkę kolizji do params (shadery: grid.wgsl); true, gdy coś się zmieniło. */
+  private syncCollisionGrid(): boolean {
+    const grid = this.collisionGrid;
+    if (grid.clamped && !this.collisionGridWarned) {
+      this.collisionGridWarned = true;
+      const wb = this.simulation.params.worldBounds;
+      console.warn(
+        `[PHYS] siatka kolizji: worldBounds [${wb.join(", ")}] przy komórce ${grid.cellSize} nie mieści się w ` +
+          `${S.ENGINE.COLLISION_GRID_SIZE} komórkach — przycięta do ${grid.width} × ${grid.height} ` +
+          `od (${grid.origin[0].toFixed(1)}, ${grid.origin[1].toFixed(1)}); dalej wszystko ląduje w skrajnych komórkach.`,
+      );
+    }
+    this.collisionGridCells = grid.width * grid.height;
+    const p = this.simulation.params;
+    if (
+      p.collisionGridCellSize === grid.cellSize &&
+      p.collisionGridOrigin[0] === grid.origin[0] &&
+      p.collisionGridOrigin[1] === grid.origin[1] &&
+      p.collisionGridWidth === grid.width &&
+      p.collisionGridHeight === grid.height
+    ) {
+      return false;
+    }
+    p.collisionGridCellSize = grid.cellSize;
+    p.collisionGridOrigin = [grid.origin[0], grid.origin[1]];
+    p.collisionGridWidth = grid.width;
+    p.collisionGridHeight = grid.height;
+    return true;
+  }
+
   public async waitForGpu(): Promise<void> {
     await this.device.queue.onSubmittedWorkDone();
   }
@@ -1330,6 +1438,8 @@ export class Physics {
       this.simulation.params.mpmGrainSpacing = grain;
       this.simulationDirty = true;
     }
+
+    if (this.syncCollisionGrid()) this.simulationDirty = true;
 
     // Sprzężenie MPM z polem powietrza (mpmAir*) idzie z Physics.air.
     const p = this.simulation.params;
@@ -1433,7 +1543,7 @@ export class Physics {
             size: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
           },
           this.constraintCount,
-          GRID_KEY_BITS,
+          keyBitsFor(this.collisionGridCells),
         );
         this.runCompute(enc, "finalizeConstraintGrid");
         if (world) {
@@ -1586,7 +1696,7 @@ export class Physics {
                 size: S.ENGINE.MAX_PARTICLES * Uint32Array.BYTES_PER_ELEMENT,
               },
               this.particleCount,
-              GRID_KEY_BITS,
+              keyBitsFor(this.collisionGridCells),
             );
             this.runCompute(enc, "finalizeGridSnapRadix");
           } else {
@@ -2792,9 +2902,10 @@ export class Physics {
       case "mpmGridSolve":
         return groups(this.mpmGridRes * this.mpmGridRes);
 
+      // Tylko używana część siatki kolizji (reszty pojemności nikt nie czyta).
       case "clearGrid":
       case "clearConstraintGrid":
-        return groups(S.ENGINE.COLLISION_GRID_SIZE);
+        return groups(this.collisionGridCells);
 
       case "processSensors":
         return Math.max(1, this.sensorCount);
@@ -3010,7 +3121,7 @@ export class Physics {
       const c = mesh.constraints[i];
       if (c.kind === "none" || c.broken) continue;
 
-      const remapped = { ...c } as S.Constraint;
+      const remapped = withConstraintDefaults({ ...c } as S.Constraint);
       if (remapped.kind !== "none") remapped.idxA += particleOffset;
       if (
         remapped.kind === "distance_constraint" ||
@@ -3170,7 +3281,7 @@ export class Physics {
   public addConstraints(constraints: S.Constraint[]) {
     if (!this.ready) return;
 
-    const activeConstraints = constraints.filter((c) => c.kind !== "none" && !c.broken);
+    const activeConstraints = constraints.filter((c) => c.kind !== "none" && !c.broken).map(withConstraintDefaults);
     if (activeConstraints.length === 0) return;
 
     if (this.constraintCount + activeConstraints.length > S.ENGINE.MAX_CONSTRAINTS) {

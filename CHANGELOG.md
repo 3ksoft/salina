@@ -32,11 +32,29 @@ Zmiana API (stąd 0.x.0):
 
 Nowe (bez zmian dla gier, które ich nie włączą):
 
+- Siatka kolizji XPBD (collision_grid, constraint_grid — kontakty, rozplątywanie, krawędzie XPBD widziane przez
+  MPM) jest prostokątem z `worldBounds`, a nie stałym kwadratem 64 × 64 po 1.6 wu na ±51.2: wszystko za
+  |x| > 51.2 wpadało dotąd do skrajnej kolumny. Grze wystarczy ustawić `worldBounds` — bieżnia
+  [-500, -10, 500, 50] dostaje 625 × 64 komórek. Prostokąt to `worldBounds` rozszerzone do co najmniej
+  [-51.2, 51.2]², więc świat w tym kwadracie (domyślny i prawie każda gra) ma dokładnie dawną siatkę. Nowe pola
+  SimulationParams: `collisionGridCellSize` (gra może zmienić, domyślnie 1.6, ≥ 2 × promień cząstki) oraz
+  `collisionGridOrigin`, `collisionGridWidth`, `collisionGridHeight` (liczy Physics, nie ustawiać);
+  `Physics.collisionGrid` i `collisionGridFor(worldBounds)` pokazują wynik. Pojemność `ENGINE.COLLISION_GRID_SIZE`
+  64² → 64 · 1024 komórek (Spatials +0.5 MB); co się nie mieści, jest przycinane w dłuższej osi z ostrzeżeniem
+  w konsoli. Czyszczenie, skan (scanGridSnap) i bity klucza radixa idą po używanej części, więc mały świat płaci
+  tyle co dotąd. `GRID_CELL_SIZE` znika z constants.wgsl (`PHYSICS_CONSTANTS_WGSL`) — shadery siatki biorą
+  wymiary z `grid.wgsl` (`getCellIDClamp`, `gridCellKey`, `gridCellKeyAt`). Test 5.79.
 - Tłumienie XPBD (Macklin 2016) kotwicy i silnika kąta: `AnchorConstraint.damping` + `vel` (prędkość celu)
   i `AngleConstraint.motorDamping` + `motorRate` (tempo obracania celu). Tłumi tylko ruch względem celu, więc
   podatna kotwica nie buja się jak sprężyna, a ruch celu nie jest hamowany. `Physics.setAnchorPos(idx, pos, vel?)`.
   Rozmiar więzu bez zmian, stare zapisy dostają 0. Literały kotwic w grze (`as S.Constraint`) potrzebują
   `damping: 0, vel: [0, 0]` — serializacja czyta `vel`. Testy 10.2c, 10.4c.
+- Tłumienie XPBD więzu odległości: `DistanceConstraint.damping` (jak w kotwicy: γ = α·damping/dt) — tłumi względny
+  ruch końców wzdłuż więzu, więc podatny więz (miękka podeszwa, guma, sprężysta lina) nie sprężynuje, a ruchu
+  i obrotu bryły jako całości nie hamuje. Przy compliance 0 nie działa. Unia więzów bez zmian (DistanceConstraint
+  68 → 72 B z 80), stare zapisy dostają 0. Literały bez pola dostają 0 w `spawnMeshObject` i `addConstraints`
+  (serializer zapisałby NaN). Typ wymaga pola: literały w loaderach i toyu uzupełnione, w grach literał bez
+  rzutowania `as S.Constraint` potrzebuje `damping: 0`. Test 10.2d.
 - `AngleConstraint.worldAxis`: kąt kierunku B→C względem osi x świata zamiast stawu A→B→C (idxA = idxB,
   nieużywane). Silnik i limity działają jak w stawie, ale gradient trafia tylko w B i C jako para sił —
   obraca bryłę bez przesuwania jej (chwyt i obrót trzymanego przedmiotu). Test 10.4b.

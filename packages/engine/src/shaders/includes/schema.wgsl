@@ -304,6 +304,7 @@ struct DistanceConstraint {
 	oneSided: u32,
 	minRatio: f32,
 	maxRatio: f32,
+	damping: f32,
 	color: u32,
 	idxA: u32,
 	idxB: u32,
@@ -555,7 +556,7 @@ struct XpbdAccumulators {
 	groupMotionPos: array<AtomicVec2i, 256>,
 	groupMotionVel: array<AtomicVec2i, 256>,
 	tangled: array<atomic<u32>, 2048>,
-	dynamicCells: array<atomic<u32>, 128>,
+	dynamicCells: array<atomic<u32>, 2048>,
 	jacobiDelta: array<AtomicVec2i, 32768>,
 	jacobiCount: array<atomic<u32>, 32768>,
 	jacobiPrev: array<u32, 65536>,
@@ -580,7 +581,7 @@ const XPBD_ACCUMULATORS_GROUPMOTIONMASS_LEN: u32 = 256u;
 const XPBD_ACCUMULATORS_GROUPMOTIONPOS_LEN: u32 = 256u;
 const XPBD_ACCUMULATORS_GROUPMOTIONVEL_LEN: u32 = 256u;
 const XPBD_ACCUMULATORS_TANGLED_LEN: u32 = 2048u;
-const XPBD_ACCUMULATORS_DYNAMICCELLS_LEN: u32 = 128u;
+const XPBD_ACCUMULATORS_DYNAMICCELLS_LEN: u32 = 2048u;
 const XPBD_ACCUMULATORS_JACOBIDELTA_LEN: u32 = 32768u;
 const XPBD_ACCUMULATORS_JACOBICOUNT_LEN: u32 = 32768u;
 const XPBD_ACCUMULATORS_JACOBIPREV_LEN: u32 = 65536u;
@@ -807,6 +808,7 @@ const MPM_PARTICLE_F1_LEN: u32 = 2u;
 
 struct SimulationParams {
 	worldBounds: vec4<f32>,
+	collisionGridOrigin: vec2<f32>,
 	substeps: u32,
 	constraintIterations: u32,
 	collisionIterations: u32,
@@ -869,6 +871,9 @@ struct SimulationParams {
 	enableAreaConstraints: u32,
 	enableAnchorConstraints: u32,
 	enableAngleConstraints: u32,
+	collisionGridCellSize: f32,
+	collisionGridWidth: u32,
+	collisionGridHeight: u32,
 	isPaused: u32,
 	focusObjectId: u32,
 	focusTimeScale: f32,
@@ -885,6 +890,7 @@ struct SimulationParams {
 };
 
 const SIMULATION_PARAMS_WORLDBOUNDS_LEN: u32 = 4u;
+const SIMULATION_PARAMS_COLLISIONGRIDORIGIN_LEN: u32 = 2u;
 
 struct SimulationState {
 	worldBounds: vec4<f32>,
@@ -1033,24 +1039,24 @@ struct MpmBurns {
 const MPM_BURNS_EVENTS_LEN: u32 = 256u;
 
 struct Spatials {
-	collision_grid: array<atomic<u32>, 4096>,
+	collision_grid: array<atomic<u32>, 65536>,
 	collision_next: array<u32, 32768>,
-	constraint_grid: array<atomic<u32>, 4096>,
+	constraint_grid: array<atomic<u32>, 65536>,
 	constraint_next: array<u32, 65536>,
 	absorbed: array<atomic<u32>, 1152>,
-	transferCells: array<atomic<u32>, 128>,
+	transferCells: array<atomic<u32>, 2048>,
 	transferBudget: array<u32, 256>,
 	transferTaken: array<atomic<u32>, 256>,
 	transferCredit: array<u32, 256>,
 	burns: MpmBurns,
 };
 
-const SPATIALS_COLLISION_GRID_LEN: u32 = 4096u;
+const SPATIALS_COLLISION_GRID_LEN: u32 = 65536u;
 const SPATIALS_COLLISION_NEXT_LEN: u32 = 32768u;
-const SPATIALS_CONSTRAINT_GRID_LEN: u32 = 4096u;
+const SPATIALS_CONSTRAINT_GRID_LEN: u32 = 65536u;
 const SPATIALS_CONSTRAINT_NEXT_LEN: u32 = 65536u;
 const SPATIALS_ABSORBED_LEN: u32 = 1152u;
-const SPATIALS_TRANSFERCELLS_LEN: u32 = 128u;
+const SPATIALS_TRANSFERCELLS_LEN: u32 = 2048u;
 const SPATIALS_TRANSFERBUDGET_LEN: u32 = 256u;
 const SPATIALS_TRANSFERTAKEN_LEN: u32 = 256u;
 const SPATIALS_TRANSFERCREDIT_LEN: u32 = 256u;

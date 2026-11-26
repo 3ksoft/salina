@@ -22,8 +22,9 @@ fn declump_near_edges(pos: vec2<f32>, shift_in: vec2<f32>, mpm_radius: f32, dx: 
         for (var dx_c = -2; dx_c <= 2; dx_c++) {
             let cell_x = i32(cell.x) + dx_c;
             let cell_y = i32(cell.y) + dy_c;
-            if (cell_x < 0 || cell_x >= i32(GRID_CELL_SIZE) || cell_y < 0 || cell_y >= i32(GRID_CELL_SIZE)) { continue; }
-            let range = atomicLoad(&spatials.constraint_grid[u32(cell_x) + u32(cell_y) * GRID_CELL_SIZE]);
+            let ncell = gridCellKeyAt(cell_x, cell_y);
+            if (ncell == NO_IDX) { continue; }
+            let range = atomicLoad(&spatials.constraint_grid[ncell]);
             let start = select(range & 0xffffu, 0u, range == 0xffffffffu);
             let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);
             for (var item = start; item < start + count; item++) {

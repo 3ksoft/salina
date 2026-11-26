@@ -1,7 +1,7 @@
 // Case'y testów fizyki — patrz docs/physics-tests.md. Kolejność od podstaw.
 import { assert, assertApprox, assertFinite, assertPos, type UnitTest, test } from "./harness";
 import * as S from "../util";
-import { CONTACT_FLAGS, decodeGroupContacts, type Physics, withParticleSpill } from "../physics/Physics";
+import { collisionGridFor, CONTACT_FLAGS, decodeGroupContacts, type Physics, withParticleSpill } from "../physics/Physics";
 import {
   jointAngle,
   mkAnchor,
@@ -1691,6 +1691,110 @@ export const ALL_TESTS: UnitTest[] = [
       `mesh collision delta powinna być signed i mała, pos=${rb[2]!.pos}`,
     );
     assert(rb[2]!.pos[0] < -0.2, `cząstka powinna zostać wypchnięta w lewo, pos=${rb[2]!.pos}`);
+  }),
+
+  test("5.79 siatka kolizji z worldBounds: w długim pasie bryły przy x = 400 zderzają się jak przy x = 0, każda we własnych komórkach, a MPM stoi na krawędzi", async (p, device) => {
+    // Świat jak bieżnia w redecathlonie: 1000 × 60 wu. Dawna siatka 64 × 64 na ±51.2 wrzucała wszystko
+    // za x = 51.2 do skrajnej kolumny — kontakty działały, ale cały koniec bieżni był jedną komórką.
+    const wb: [number, number, number, number] = [-500, -10, 500, 50];
+    // Świat w ±51.2 (domyślne worldBounds) dostaje dokładnie dawną siatkę; za długi pas — przycięty w długiej osi.
+    const def = collisionGridFor(S.SimulationParamsDefaults.worldBounds);
+    assert(def.width === 64 && def.height === 64 && def.origin[0] === -51.2 && def.origin[1] === -51.2 && !def.clamped,
+      `domyślna siatka ${def.width} × ${def.height} od (${def.origin}), oczekiwano 64 × 64 od -51.2`);
+    const long = collisionGridFor([-5000, -10, 5000, 50]);
+    assert(long.clamped && long.height === 64 && long.width * long.height <= S.ENGINE.COLLISION_GRID_SIZE && Math.abs(long.origin[0] + (long.width * 1.6) / 2) < 1e-6,
+      `przycięty pas: ${long.width} × ${long.height} od ${long.origin[0]}`);
+    const readGrid = async (): Promise<number[]> => {
+      await device.queue.onSubmittedWorkDone();
+      const staging = device.createBuffer({ size: S.SIZEOF_Spatials, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      try {
+        const enc = device.createCommandEncoder();
+        enc.copyBufferToBuffer(p.buffers.spatialsBuffer, 0, staging, 0, S.SIZEOF_Spatials);
+        device.queue.submit([enc.finish()]);
+        await staging.mapAsync(GPUMapMode.READ);
+        return S.deserializeSpatials(new DataView(staging.getMappedRange()), 0).collision_grid;
+      } finally {
+        if (staging.mapState === "mapped") staging.unmap();
+        staging.destroy();
+      }
+    };
+    // Przy x = 400 f32 ma ~300× grubszą rozdzielczość niż przy zerze, więc odbicie (czułe na ułamki
+    // penetracji) różni się o ~0.1 wu. Porównujemy to, co od niej nie zależy: czy bryły się nie minęły
+    // i na jakiej wysokości bryła spoczęła na drugiej (w pionie rozdzielczość jest ta sama).
+    const scene = async (cx: number) => {
+      p.reset();
+      setParams(p, { damping: 1, substeps: 2, collisionIterations: 2, worldBounds: wb });
+      const spawn = (origin: [number, number], nx: number, ny: number, o: Parameters<typeof mkGridMesh>[4]) => {
+        const m = mkGridMesh(origin, nx, ny, 0.5, { radius: 0.1, ...o });
+        const first = p.particleCount;
+        spawnMesh(p, m.particles, m.constraints, m.faces);
+        return [first, first + m.particles.length] as const;
+      };
+      // Dwie bryły 1 × 1 wu lecą na siebie po ~3 wu/s (bez kontaktu minęłyby się o ~2 wu), wysoko nad resztą.
+      const a = spawn([cx - 1.75, 20], 2, 2, { vel: [0.025, 0] });
+      const b = spawn([cx + 0.75, 20], 2, 2, { vel: [-0.025, 0] });
+      // Bryła 1 × 1 spada z 0.5 wu na nieruchomą płytę 6 × 0.5 (wierzch y = 0).
+      spawn([cx - 3, -0.5], 12, 1, { isStatic: true });
+      const drop = spawn([cx - 0.5, 0.5], 2, 2, {});
+      setForce(p, 0, { force: [0, -9.81], size: [10, 4, 0, 0], pos: [cx, 0], affectXpbd: true });
+      stepN(p, 150);
+      const rb = await p.readParticlesBack();
+      assertFinite(rb, `5.79 x=${cx}`);
+      const xs = ([i, j]: readonly [number, number]) => rb.slice(i, j).map((q) => q.pos[0] - cx);
+      return {
+        aMax: Math.max(...xs(a)),
+        bMin: Math.min(...xs(b)),
+        dropY: Math.min(...rb.slice(drop[0], drop[1]).map((q) => q.pos[1])),
+        dropX: Math.min(...xs(drop)),
+        live: rb.filter((q) => q.mass > 0).length,
+        grid: await readGrid(),
+      };
+    };
+
+    const near = await scene(0);
+    const far = await scene(400);
+    const g = p.collisionGrid;
+    assert(!g.clamped && g.width === 625 && g.height === 64, `siatka ${g.width} × ${g.height} (przycięta: ${g.clamped}), oczekiwano 625 × 64`);
+    assertApprox(g.origin[0], -500, 1e-9, "początek siatki x");
+    assertApprox(g.origin[1], -51.2, 1e-9, "początek siatki y (co najmniej dawne ±51.2)");
+    const cellX = (x: number) => Math.min(g.width - 1, Math.max(0, Math.floor((x - g.origin[0]) / g.cellSize)));
+
+    for (const [label, r] of [["x = 0", near], ["x = 400", far]] as const) {
+      assert(r.aMax < r.bMin + 0.1, `${label}: bryły przeszły przez siebie (prawa krawędź A ${r.aMax.toFixed(3)}, lewa B ${r.bMin.toFixed(3)})`);
+      // Spoczywa na płycie: dół bryły ≈ wierzch płyty + 2 promienie (0.2).
+      assert(r.dropY > 0.1 && r.dropY < 0.3, `${label}: bryła nie leży na płycie, dół y=${r.dropY.toFixed(3)}`);
+    }
+    assertApprox(far.dropY, near.dropY, 0.01, "x = 400 vs x = 0: wysokość bryły na płycie");
+    // Przy zerze bryła pełznie ~0.03 wu w bok (asymetria przekątnych mkGridMesh), przy x = 400 ten ruch
+    // ginie poniżej rozdzielczości f32 — tolerancja na to, nie na zjazd.
+    assertApprox(far.dropX, near.dropX, 0.1, "x = 400 vs x = 0: bryła na płycie nie zjeżdża w bok");
+
+    // Siatka na GPU: wszystko przy x ≈ 400 leży w kolumnach wokół 562, nie w skrajnej (624).
+    const count = (grid: number[], x0: number, x1: number) => {
+      let n = 0;
+      for (let cy = 0; cy < g.height; cy++) for (let cx = x0; cx <= x1; cx++) n += grid[cx + cy * g.width]! >>> 16;
+      return n;
+    };
+    const lo = cellX(396);
+    const hi = cellX(404);
+    assert(hi - lo >= 4 && hi < g.width - 1, `kolumny sceny przy x = 400: ${lo}..${hi} z ${g.width}`);
+    assert(count(far.grid, lo, hi) === far.live, `w kolumnach ${lo}..${hi} ${count(far.grid, lo, hi)} cząstek, oczekiwano ${far.live}`);
+    assert(count(far.grid, g.width - 1, g.width - 1) === 0, "skrajna kolumna siatki powinna być pusta");
+
+    // MPM też szuka krawędzi XPBD w tej siatce (grid solve, G2P, CCD): woda przy x = 30 (domena MPM
+    // ma 128 wu wokół środka) stoi na statycznej krawędzi, a bez kontaktu z MPM przez nią spada.
+    for (const collidesWithMpm of [true, false]) {
+      p.reset();
+      setParams(p, { worldBounds: wb });
+      setForce(p, 0, { force: [0, -9.81], size: [2000, 200, 0, 0], affectMpm: true, affectXpbd: false });
+      const edge = { ...mkDistance(0, 1, 6, { compliance: 1e-8, breakThreshold: 0 }), isBoundary: true, collidesWithMpm } as S.Constraint;
+      spawnMesh(p, [mkParticle([27, 0], { isStatic: true, radius: 0.2 }), mkParticle([33, 0], { isStatic: true, radius: 0.2 })], [edge]);
+      p.spawnMpm([mkMpmParticle([30, 2], { material: "water", mass: 0.09 })]);
+      stepN(p, 180);
+      const y = (await p.readMpmParticlesBack())[0]!.pos[1];
+      if (collidesWithMpm) assert(y > -0.1, `MPM przy x = 30 przeszło przez krawędź XPBD, y=${y}`);
+      else assert(y < -1, `krawędź bez collidesWithMpm zatrzymała MPM przy x = 30, y=${y}`);
+    }
   }),
 
   test("5.4 MPM nie przenika przez statyczną krawędź XPBD", async (p) => {
@@ -5001,6 +5105,50 @@ export const ALL_TESTS: UnitTest[] = [
     const target = 150 * dt;
     assertApprox(rb[0].pos[0], target, 0.03, "z prędkością celu cząstka jedzie z celem");
     assertApprox(target - rb[1].pos[0], crit / (1 / alpha), 0.05, "bez prędkości celu zostaje w tyle o tłumienie·v/k");
+  }),
+
+  test("10.2d podatny distance z tłumieniem nie buja; ruchu i obrotu pary nie hamuje", async (p) => {
+    // Sprężyna wzdłuż x: koniec 0 trzyma sztywna kotwica, koniec 1 startuje rozciągnięty o 0.5.
+    // k = 1/α = 25, masa 1: tłumienie krytyczne 2·√(k·m) = 10.
+    const alpha = 0.04;
+    const crit = 2 * Math.sqrt(1 / alpha);
+    const spring = async (damping: number) => {
+      p.reset();
+      setParams(p, { constraintIterations: 8, substeps: 4, damping: 1 });
+      spawnMesh(p, [mkParticle([0, 0]), mkParticle([1.5, 0])], [mkAnchor(0, [0, 0], { compliance: 1e-9 }), mkDistance(0, 1, 1, { compliance: alpha, damping })]);
+      let swing = 0;
+      for (let k = 0; k < 150; k++) {
+        stepN(p, 1);
+        if (k < 120) continue;
+        const rb = await p.readParticlesBack();
+        swing = Math.max(swing, Math.abs(rb[1].pos[0] - 1));
+      }
+      return swing;
+    };
+    const free = await spring(0);
+    const damped = await spring(crit);
+    assert(free > 0.2, `bez tłumienia sprężyna powinna dalej bujać, |x − 1| ≤ ${free.toFixed(3)}`);
+    assert(damped < 0.02, `tłumiona krytycznie powinna stanąć, |x − 1| = ${damped.toFixed(3)}`);
+
+    // Para wiruje (ω = 2 rad/s) i leci (1 wu/s w x) — tłumienie wzdłuż więzu nie zabiera ani obrotu, ani pędu.
+    p.reset();
+    setParams(p, { constraintIterations: 8, substeps: 4, damping: 1 });
+    const sub = 0.016 / 4;
+    const omega = 2;
+    spawnMesh(
+      p,
+      [mkParticle([-0.5, 0], { vel: [1 * sub, -omega * 0.5 * sub] }), mkParticle([0.5, 0], { vel: [1 * sub, omega * 0.5 * sub] })],
+      [mkDistance(0, 1, 1, { compliance: alpha, damping: crit * 4 })],
+    );
+    const steps = 50;
+    stepN(p, steps);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "10.2d");
+    const t = steps * 0.016;
+    const cx = (rb[0].pos[0] + rb[1].pos[0]) / 2;
+    assertApprox(cx, t, 0.03, "środek pary leci dalej 1 wu/s");
+    const turned = Math.atan2(rb[1].pos[1] - rb[0].pos[1], rb[1].pos[0] - rb[0].pos[0]);
+    assertApprox(turned, omega * t, 0.08, "para obraca się dalej z ω");
   }),
 
   test("10.3 staw z limitem ±0.1 rad trzyma ramię pod grawitacją; staw bez limitu opada", async (p) => {

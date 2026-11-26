@@ -75,21 +75,6 @@ fn materialInMask(mask: u32, material: u32) -> bool {
     return mask == 0u || ((mask >> min(material, 31u)) & 1u) != 0u;
 }
 
-fn getCellIDClamp(pos: vec2<f32>) -> vec2<u32> {
-    // cellSize musi być >= maksymalna odległość interakcji (radius * 2 = 1.0).
-    // Dla pionowych granic świata 102.4 ([-51.2, 51.2]) ustawiamy cellSize = 1.6,
-    // dzięki czemu siatka 64x64 pokrywa pionowo dokładnie cały obszar gry,
-    // eliminując ciasny 'clamping' na krawędziach.
-    let cellSize = 1.6; 
-    let gridW = 64u; 
-    let gridH = 64u;
-    
-    // Offset 51.2 centruje siatkę na punkcie (0.0, 0.0) układu współrzędnych świata
-    let x = clamp(u32(floor((pos.x + 51.2) / cellSize)), 0u, gridW - 1u);
-    let y = clamp(u32(floor((pos.y + 51.2) / cellSize)), 0u, gridH - 1u);
-    return vec2<u32>(x, y);
-}
-
 // Szybki, bezstanowy hasz całkowitoliczbowy dla GPU
 fn hash(x: u32) -> u32 {
     var a = x;

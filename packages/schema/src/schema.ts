@@ -160,6 +160,10 @@ export const $ = scope({
     // może zwisać. Wewnątrz zakresu solver nie koryguje i zeruje λ.
     minRatio: "f32 = 0",
     maxRatio: "f32 = 0",
+    // Tłumienie XPBD (Macklin 2016, γ = α·damping/dt): siła tłumienia damping × względna prędkość końców wzdłuż
+    // więzu. Gasi drgania podatnego więzu (sprężyna bez końca bujająca bryłą), nie hamuje ruchu bryły jako całości
+    // ani obrotu. Przy compliance 0 nie działa (γ = 0). Mieści się w unii więzów (rozmiar bez zmian).
+    damping: "f32 = 0",
     kind: "'distance_constraint'",
   },
 
@@ -742,6 +746,15 @@ export const $ = scope({
     enableAnchorConstraints: "u32",
     enableAngleConstraints: "u32",
     worldBounds: "vec4f",
+    // Siatka kolizji XPBD (collision_grid, constraint_grid — kontakty, rozplątywanie, krawędzie dla
+    // MPM): komórka (cx, cy) obejmuje origin + [cx, cx + 1)·cellSize × [cy, cy + 1)·cellSize, klucz
+    // cx + cy·width. Komórka musi być ≥ 2 × typowy promień cząstki — skany idą po 3×3 / 5×5 komórek.
+    // collisionGridCellSize ustawia gra (domyślnie 1.6); origin, width i height liczy Physics
+    // z worldBounds przy każdym uploadzie (Physics.collisionGrid) — nie ustawiać ręcznie.
+    collisionGridCellSize: "f32",
+    collisionGridOrigin: "vec2f",
+    collisionGridWidth: "u32",
+    collisionGridHeight: "u32",
     isPaused: "u32",
     // Skupienie czasu (Physics.focus): obiekt w pełnym czasie (0 — bez skupienia) i skala czasu reszty
     // świata. Tarcie i napęd stopy obiektu widzą prędkość świata przeskalowaną do jego czasu.
@@ -963,7 +976,7 @@ export const $ = scope({
     // siedzi w drugiej. Kontakt dwustronny takiej pary milknie w obie strony (inaczej trzyma
     // bryłę w środku pustej jak worek), rozplątuje ją resolvePenetrations. Co substep od nowa.
     tangled: "au32[] == 2048",
-    // Komórki siatki krawędzi (bit cx + cy·GRID_CELL_SIZE) z żywą krawędzią brzegową, której
+    // Komórki siatki krawędzi (bit cx + cy·params.collisionGridWidth) z żywą krawędzią brzegową, której
     // koniec jest ruchomy — buildConstraintGrid, po środku odcinka, raz na substep. Nieruchoma
     // cząstka (teren) rozplątuje się tylko z ruchomą bryłą, więc resolvePenetrations przegląda dla
     // niej tylko takie komórki (tysiące cząstek terenu skanowały po 5×5 komórek krawędzi terenu).
@@ -1197,6 +1210,12 @@ export const SimulationParamsDefaults = {
   enableAnchorConstraints: 1,
   enableAngleConstraints: 1,
   worldBounds: [-25.6, -51.2, 25.6, 51.2] as [number, number, number, number],
+  // Stała siatka sprzed 0.3.0: 64 × 64 komórki po 1.6 wu na [-51.2, 51.2]² — tyle Physics daje też
+  // światu mieszczącemu się w tym kwadracie (Physics.collisionGrid).
+  collisionGridCellSize: 1.6,
+  collisionGridOrigin: [-51.2, -51.2] as [number, number],
+  collisionGridWidth: 64,
+  collisionGridHeight: 64,
   isPaused: 0,
   focusObjectId: 0,
   focusTimeScale: 1,

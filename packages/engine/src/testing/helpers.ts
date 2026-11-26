@@ -79,6 +79,8 @@ export interface DistanceOpts {
   solidSide?: number;
   /** Segment liny (dwustronny, z testem przejścia punktu przez segment). */
   isRope?: boolean;
+  /** Tłumienie XPBD względnego ruchu końców wzdłuż więzu. */
+  damping?: number;
 }
 
 export function mkDistance(
@@ -103,6 +105,7 @@ export function mkDistance(
     breakThreshold: o.breakThreshold ?? 0,
     damage: 0,
     compliance: o.compliance ?? 1e-6,
+    damping: o.damping ?? 0,
     color: 0,
     broken: false,
     lambda: 0,

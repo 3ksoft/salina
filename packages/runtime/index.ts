@@ -29,6 +29,7 @@ export {
   particleSpill,
   withParticleSpill,
   type AirGrid,
+  type CollisionGrid,
   type CombustionEvent,
   type GroupContacts,
   type MpmSnapshot,

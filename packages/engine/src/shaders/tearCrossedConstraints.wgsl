@@ -55,8 +55,9 @@ fn tearCrossedConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         for (var dx = -2; dx <= 2; dx++) {
             let cx = i32(cell.x) + dx;
             let cy = i32(cell.y) + dy;
-            if (cx < 0 || cx >= i32(GRID_CELL_SIZE) || cy < 0 || cy >= i32(GRID_CELL_SIZE)) { continue; }
-            let range = atomicLoad(&spatials.constraint_grid[u32(cx) + u32(cy) * GRID_CELL_SIZE]);
+            let ncell = gridCellKeyAt(cx, cy);
+            if (ncell == NO_IDX) { continue; }
+            let range = atomicLoad(&spatials.constraint_grid[ncell]);
             let start = select(range & 0xffffu, 0u, range == 0xffffffffu);
             let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);
             for (var item = start; item < start + count; item++) {

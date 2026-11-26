@@ -285,8 +285,7 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
 
     for (var cy = cellMin.y; cy <= cellMax.y; cy++) {
         for (var cx = cellMin.x; cx <= cellMax.x; cx++) {
-            let ncell = cx + cy * GRID_CELL_SIZE;
-            if (ncell < 0 || ncell >= SPATIALS_COLLISION_GRID_LEN) { continue; }
+            let ncell = gridCellKey(vec2<u32>(cx, cy));
             
             let range = atomicLoad(&spatials.collision_grid[ncell]);
             let start = range & 0xffffu;

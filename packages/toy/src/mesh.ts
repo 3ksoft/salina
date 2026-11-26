@@ -88,6 +88,7 @@ export function buildBoxMesh(opts: BoxMeshOpts): S.MeshObject {
       solidSide: 0,
       restValue: rest,
       compliance: CONSTRAINT_BASE_COMPLIANCE,
+      damping: 0,
       breakThreshold,
       damage: 0,
       color: 0,

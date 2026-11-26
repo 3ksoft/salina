@@ -226,6 +226,7 @@ export function buildRagdoll(opts: {
       solidSide: 0,
       restValue: rest,
       compliance,
+      damping: 0,
       breakThreshold: bt,
       damage: 0,
       color: 0,

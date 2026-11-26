@@ -29,6 +29,7 @@ export * from "./physics.layout";
 export const PHYSICS_INCLUDE_NAMES = [
   "constants",
   "helpers",
+  "grid",
   "xpbdHelpers",
   "reactions",
   "sdf",
@@ -42,6 +43,7 @@ export type PhysicsIncludeName = (typeof PHYSICS_INCLUDE_NAMES)[number];
  * Dokładnie ta sama reguła, którą miał `shaders/physics.ts`: `helpers.wgsl` odwołuje się
  * do bindingów `simulation`/`state_raw`, a `xpbdHelpers.wgsl` dodatkowo do `particles` —
  * wrzucenie ich do programu, który tych buforów nie ma, to niezadeklarowany identyfikator.
+ * `grid.wgsl` (siatka kolizji z params.collisionGrid*) czyta samo `simulation`.
  */
 export function includesFor(resources: readonly PhysicsBufferName[]): PhysicsIncludeName[] {
   const has = (name: PhysicsBufferName) => resources.includes(name);
@@ -49,6 +51,7 @@ export function includesFor(resources: readonly PhysicsBufferName[]): PhysicsInc
   return [
     "constants",
     ...(usesSimulation ? (["helpers", "reactions"] as const) : []),
+    ...(has("simulation") ? (["grid"] as const) : []),
     ...(usesSimulation && has("particles") ? (["xpbdHelpers"] as const) : []),
     "sdf",
   ];

@@ -27,8 +27,7 @@ fn applyZonesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
     // 1b. Przeniesienia (pompy): tylko w komórkach, w które sięga jakiś wlot (prepareTransfers).
     // Pierwszy pasujący wlot z wolnym budżetem przestawia cząstkę do swojego wylotu.
     if (pt.mass > 0.0 && simulation.transferCount > 0u) {
-        let cell = getCellIDClamp(pt.pos);
-        let key = cell.x + cell.y * GRID_CELL_SIZE;
+        let key = gridCellKey(getCellIDClamp(pt.pos));
         if ((atomicLoad(&spatials.transferCells[key >> 5u]) & (1u << (key & 31u))) != 0u) {
             let count = min(simulation.transferCount, SIMULATION_TRANSFERS_LEN);
             for (var i = 0u; i < count; i++) {

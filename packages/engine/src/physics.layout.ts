@@ -116,7 +116,8 @@ export const PHYSICS_PROGRAMS = {
   processSensors: ["simulation", "state_raw", "spatials", "particles", "constraints", "xpbd_alloc", "mpm_particles", "sensors"],
   clearGrid: ["spatials"],
   buildGridSnap: ["simulation", "state_raw", "spatials", "particles_snap", "spatial_sort"],
-  scanGridSnap: ["spatials", "spatial_sort"],
+  // simulation — skan idzie tylko po używanej części siatki (params.collisionGrid*); state_raw dla helpers.
+  scanGridSnap: ["simulation", "state_raw", "spatials", "spatial_sort"],
   scatterGridSnap: ["spatials", "spatial_sort"],
   finalizeGridSnapRadix: ["spatials", "xpbd_alloc", "spatial_sort"],
   accumulateGroupCentroids: ["simulation", "state_raw", "particles", "particles_snap", "xpbd_acc"],

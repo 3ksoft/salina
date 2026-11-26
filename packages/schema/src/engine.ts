@@ -28,7 +28,10 @@ export const ENGINE = {
   // w markDeadFaces.wgsl.
   PARTICLE_SPILL_SHIFT: 25,
   PARTICLE_SPILL_MASK: 0x1f << 25,
-  COLLISION_GRID_SIZE: 64 * 64,
+  // Pojemność siatki kolizji XPBD (collision_grid, constraint_grid) w komórkach. Faktyczny prostokąt
+  // liczy Physics z worldBounds (params.collisionGrid*), np. pas 1100 × 120 wu przy komórce 1.6 to
+  // ~690 × 75 ≈ 52k komórek. Czyszczenie, skan i radix idą tylko po używanej części.
+  COLLISION_GRID_SIZE: 64 * 1024,
   WORKGROUPS: 512,
   // Sloty sensorów (Physics.setSensors rzuca powyżej).
   MAX_SENSORS: 64,

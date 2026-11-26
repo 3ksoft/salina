@@ -55,7 +55,7 @@ fn processQueriesXpbd(@builtin(global_invocation_id) id: vec3<u32>) {
             let cell_max = getCellIDClamp(center + vec2<f32>(r));
             for (var cy = cell_min.y; cy <= cell_max.y; cy++) {
                 for (var cx = cell_min.x; cx <= cell_max.x; cx++) {
-                    let ncell = cx + cy * GRID_CELL_SIZE;
+                    let ncell = gridCellKey(vec2<u32>(cx, cy));
                     let range = atomicLoad(&spatials.collision_grid[ncell]);
                     let start = range & 0xffffu;
                     let range_count = range >> 16u;

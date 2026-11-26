@@ -272,8 +272,16 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         if (jacobiMain) { share = lambdaShare(wSum, wA / jacobiDegree(ia) + wB / jacobiDegree(ib)); }
         if (wSum + alpha <= 0.0) { return; }
 
+        // Tłumienie XPBD (Macklin 2016): γ = α·damping/dt, względny ruch końców w tym podkroku wzdłuż więzu.
+        // Bez podatności nie ma czego tłumić. Ruch bryły jako całości i obrót nie zmieniają długości — nie hamuje ich.
+        var gamma = 0.0;
+        var relMove = 0.0;
+        if (dc.damping > 0.0 && alpha > 0.0) {
+            gamma = dc.compliance * matScales.x * dc.damping / simulation.params.dt;
+            relMove = dot(n, (pA.pos - pA.prevPos) - (pB.pos - pB.prevPos));
+        }
         // XPBD: pełna forma z akumulacją λ (patrz komentarz w gałęzi bending).
-        let dLambda = (-C_val - alpha * dc.lambda) / (wSum + alpha);
+        let dLambda = (-C_val - alpha * dc.lambda - gamma * relMove) / ((1.0 + gamma) * wSum + alpha);
         dc.lambda += dLambda * share;
         pA.pos += n * (dLambda * wA);
         pB.pos -= n * (dLambda * wB);

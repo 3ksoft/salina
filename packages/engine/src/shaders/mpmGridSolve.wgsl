@@ -171,8 +171,8 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
         for (var dx_c = -2; dx_c <= 2; dx_c++) {
             let cell_x = i32(boundary_cell.x) + dx_c;
             let cell_y = i32(boundary_cell.y) + dy_c;
-            if (cell_x < 0 || cell_x >= i32(GRID_CELL_SIZE) || cell_y < 0 || cell_y >= i32(GRID_CELL_SIZE)) { continue; }
-            let ncell = u32(cell_x) + u32(cell_y) * GRID_CELL_SIZE;
+            let ncell = gridCellKeyAt(cell_x, cell_y);
+            if (ncell == NO_IDX) { continue; }
             let range = atomicLoad(&spatials.constraint_grid[ncell]);
             let start = select(range & 0xffffu, 0u, range == 0xffffffffu);
             let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);
