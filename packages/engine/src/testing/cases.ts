@@ -53,8 +53,24 @@ const asBreak = (sensor: S.Sensor | undefined, what: string): S.BreakSensor => {
   return sensor;
 };
 
+// Blok żwiru jak wysyp w grze: ziarna co 0.08 z lekkim (deterministycznym) rozrzutem, prędkość początkowa vel.
+const gravelBlock = (x0: number, x1: number, y0: number, y1: number, vel: [number, number]): S.MpmParticle[] => {
+  const sp = 0.08;
+  const out: S.MpmParticle[] = [];
+  let k = 0;
+  for (let x = x0; x <= x1; x += sp) {
+    for (let y = y0; y <= y1; y += sp) {
+      const jx = (((k * 7919) % 101) / 101 - 0.5) * sp * 0.3;
+      const jy = (((k * 104729) % 97) / 97 - 0.5) * sp * 0.3;
+      k++;
+      out.push(mkMpmParticle([x + jx, y + jy], { material: "gravel", mass: sp * sp * S.DEFAULT_FLUID_MATERIALS.gravel.density, radius: sp / 2, vel }));
+    }
+  }
+  return out;
+};
+
 // Kolider (Physics.setColliders): statyczny prostokąt bez cząstek.
-const collider = (pos: [number, number], hx: number, hy: number, o: Partial<S.Collider> = {}): S.Collider => ({
+const collider =(pos: [number, number], hx: number, hy: number, o: Partial<S.Collider> = {}): S.Collider => ({
   shape: "box",
   size: [hx, hy, 0, 0],
   pos,
@@ -3288,6 +3304,60 @@ export const ALL_TESTS: UnitTest[] = [
       assert(halfWidth < 2.2, `żwir rozlał się zamiast usypać: ${info}`);
       assert(top > 1.1, `kupka za płaska: ${info}`);
       assert(median < 0.2, `żwir dalej płynie: ${info}`);
+    } finally {
+      p.mpmCellSize = 0.5;
+    }
+  }),
+
+  test("5.28b żwir na koliderze usypuje się w kupkę, nie rozlewa w placek (tarcie o kolider)", async (p) => {
+    // Jak 5.28, ale podłogą jest kolider (Physics.setColliders), nie kontur XPBD. Grid solve robi przy
+    // koliderze tylko poślizg, kontakt cząstki z tarciem (solveMpmXpbdCollisions) prawie nie zachodzi
+    // (siatka trzyma MPM ~komórkę od brzegu), a tarcie warstwy przyściennej w G2P działało tylko przy
+    // ścianach świata i krawędziach XPBD — sypkie na koliderze leżały na lodzie.
+    try {
+      p.mpmCellSize = 0.25;
+      setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 4 });
+      setForce(p, 0, { force: [0, -15], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+      // Wierzch kolidera na y = 0; tarcie kolidera 1 (μ = materiał × kolider).
+      p.setColliders([collider([0, -1], 9, 1, { friction: 1 })]);
+      p.spawnMpm(gravelBlock(-1, 1, 0.15, 1.55, [0, 0]));
+      stepN(p, 400);
+      const pile = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+      assertFinite(pile, "5.28b");
+      const xs = pile.map((q) => q.pos[0]).sort((a, b) => a - b);
+      const halfWidth = (xs[Math.floor(xs.length * 0.98)]! - xs[Math.floor(xs.length * 0.02)]!) / 2;
+      const top = Math.max(...pile.map((q) => q.pos[1]));
+      const speeds = pile.map((q) => Math.hypot(q.vel[0], q.vel[1])).sort((a, b) => a - b);
+      const median = speeds[speeds.length >> 1]!;
+      const info = `pół szerokości ${halfWidth.toFixed(2)}, wierzch ${top.toFixed(2)}, mediana prędkości ${median.toFixed(2)}`;
+      assert(halfWidth < 2.2, `żwir na koliderze rozlał się zamiast usypać: ${info}`);
+      assert(top > 1.1, `kupka na koliderze za płaska: ${info}`);
+      assert(median < 0.2, `żwir na koliderze dalej płynie: ${info}`);
+    } finally {
+      p.mpmCellSize = 0.5;
+    }
+  }),
+
+  test("5.28c warstwa żwiru pchnięta w bok po koliderze hamuje na tarciu, nie odjeżdża (piaskownica)", async (p) => {
+    // W redecathlonie cała piaskownica (dół z koliderów wypełniony żwirem) po lądowaniu zawodnika odjeżdżała
+    // o ~40 cm i wracała od ściany. Warstwa 6 × 0.3 z prędkością 2 wu/s: z tarciem μ·g hamuje na kilkunastu
+    // cm (v²/2μg ≈ 0.15), na lodzie jedzie ~2 wu/s przez cały pomiar.
+    try {
+      p.mpmCellSize = 0.25;
+      setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 4 });
+      setForce(p, 0, { force: [0, -15], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
+      p.setColliders([collider([0, -1], 9, 1, { friction: 1 })]);
+      const slab = gravelBlock(-3, 3, 0.05, 0.35, [2, 0]);
+      const meanX = (qs: S.MpmParticle[]) => qs.reduce((s, q) => s + q.pos[0], 0) / qs.length;
+      const x0 = meanX(slab);
+      p.spawnMpm(slab);
+      stepN(p, 120);
+      const out = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+      assertFinite(out, "5.28c");
+      const shift = meanX(out) - x0;
+      const vx = out.reduce((s, q) => s + q.vel[0], 0) / out.length;
+      assert(shift < 0.6, `warstwa żwiru odjechała po koliderze o ${shift.toFixed(2)} (średnia vx ${vx.toFixed(2)})`);
+      assert(Math.abs(vx) < 0.2, `warstwa żwiru dalej jedzie po koliderze: średnia vx ${vx.toFixed(2)}, przesunięcie ${shift.toFixed(2)}`);
     } finally {
       p.mpmCellSize = 0.5;
     }

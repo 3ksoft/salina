@@ -131,6 +131,12 @@ Nowe (bez zmian dla gier, które ich nie włączą):
 
 Poprawki:
 
+- Sypkie MPM (μ materiału > 0: żwir, piasek, gruz…) mają tarcie o kolidery (`Physics.setColliders`), jak dotąd
+  o ściany świata i krawędzie XPBD: warstwa przy koliderze hamuje styczną prędkość względem niego o μ·p·dt/(ρ·dx),
+  μ = materiał × `Collider.friction` (jak w kontakcie cząstki). Dotąd grid robił przy koliderze tylko poślizg,
+  a kontakt cząstki z tarciem prawie nie zachodził — sypkie leżały na lodzie: kupka na koliderze rozlewała się
+  w placek, a piaskownica z koliderów (redecathlon) odjeżdżała cała po lądowaniu zawodnika o ~40 cm (teraz ≤ 4 cm).
+  Gry ze żwirem na koliderach zobaczą kupki zamiast placków. Woda (μ 0) bez zmian. Testy 5.28b, 5.28c.
 - Bryły przebite na krzyż (np. cienkie deski, jedna przez drugą — spawn w zajęte miejsce, przebicie z rozpędu)
   wybuchały: przy docisku (podłoga) rozpędzały się do tysięcy wu/s, a na ekranie zostawały ścianki rozciągnięte
   przez pół świata. Kontakt cofał „świeże przejście przez krawędź” w całości, bez limitu depenetrationSpeed,

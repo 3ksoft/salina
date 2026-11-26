@@ -428,6 +428,51 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
                 pt.vel -= tangent * (min(tangent_speed, dvt) / tangent_speed);
             }
         }
+        // I przy koliderach (Physics.setColliders). Grid solve robi przy nich tylko poślizg (ten sam
+        // odstęp pół komórki co przy ścianach świata, więc ten sam pas), a kontakt cząstki z koliderem
+        // (solveMpmXpbdCollisions, tam jest tarcie) prawie nie zachodzi. Sypkie na koliderze leżały na
+        // lodzie: kupka rozlewała się w placek, a w redecathlonie cała piaskownica (dół z koliderów
+        // wypełniony żwirem) odjeżdżała po lądowaniu zawodnika o ~40 cm. μ jak w kontakcie cząstki:
+        // materiał × kolider; prędkość styczna względem kolidera (przypięty jedzie z bryłą). Najbliższy
+        // kolider w pasie — w narożniku dna i ściany dołu hamuje ten, do którego ziarno jest bliżej.
+        // Testy 5.28b, 5.28c.
+        var col_d = skin;
+        var col_n = vec2<f32>(0.0, 1.0);
+        var col_v = vec2<f32>(0.0);
+        var col_mu = 0.0;
+        let col_count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
+        for (var k = 0u; k < col_count; k++) {
+            let c = colliderPlaced(simulation.colliders[k]);
+            if (c.enabled == 0u || colliderPassesMpm(c, pt.material) || c.friction <= 0.0) { continue; }
+            var d = 0.0;
+            var n = vec2<f32>(0.0, 1.0);
+            if (c.oneWay != 0u) {
+                // Półka: tylko ziarna nad nią, w jej zakresie.
+                let shelf = colliderShelf(c, pt.pos, 0.0);
+                if (shelf.y == 0.0 || shelf.x < 0.0) { continue; }
+                d = shelf.x;
+                n = rotate(vec2<f32>(0.0, 1.0), c.rotation);
+            } else {
+                let s = colliderSdf(c, pt.pos);
+                d = max(s.x, 0.0);
+                n = s.yz;
+            }
+            if (d < col_d) {
+                col_d = d;
+                col_n = n;
+                col_v = colliderVelocity(c, state.dt);
+                col_mu = mat.friction * c.friction;
+            }
+        }
+        if (col_mu > 0.0) {
+            let rel = pt.vel - col_v;
+            let tangent = rel - dot(rel, col_n) * col_n;
+            let tangent_speed = length(tangent);
+            let dvc = col_mu * p_wall * state.dt / max(mat.density * dx, 1e-6);
+            if (tangent_speed > 1e-6) {
+                pt.vel -= tangent * (min(tangent_speed, dvc) / tangent_speed);
+            }
+        }
     }
     // Limit prędkości materiału (MpmMaterial.maxSpeed, 0 = bez) — przed adwekcją i przed kontaktem
     // z krawędzią poniżej, który liczy dozwolony ruch z już przyciętej prędkości.
