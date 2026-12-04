@@ -45,6 +45,13 @@ export function particleSpill(flags: number): S.MpmType | undefined {
   return v > 0 ? MPM_TYPE_BY_ID[v - 1] : undefined;
 }
 
+/** Flagi cząstki z sondą kontaktu w kanale `channel` (1..127, Physics.reserveContactGroups; 0 — bez sondy):
+ * kontakt cząstki liczy się do raportu jej grupy i do raportu kanału (ENGINE.PARTICLE_CONTACT_SHIFT). */
+export function withContactChannel(flags: number, channel: number): number {
+  if (!Number.isInteger(channel) || channel < 0 || channel > 127) throw new Error(`withContactChannel: kanał ${channel} poza 0..127`);
+  return ((flags & ~S.ENGINE.PARTICLE_CONTACT_MASK) | (channel << S.ENGINE.PARTICLE_CONTACT_SHIFT)) >>> 0;
+}
+
 /** Flagi cząstki z wysypem `spill` (undefined — gruz wg materiału, Physics.fractureMaterials). */
 export function withParticleSpill(flags: number, spill: S.MpmType | undefined): number {
   let v = 0;
@@ -819,6 +826,7 @@ export class Physics {
   }
 
   public mpmParticleCount = 0;
+  private mpmGridDirty = false;
   private mpmWriteCursor = 0;
   /** Martwe sloty MPM (mass 0) z ostatniego odczytu: spawnMpm bierze je pierwsze, żeby nie nadpisywać
    * żywych cząstek. Numer spawnu każdego slotu odsiewa te zajęte już po kopii, która trwa w mapAsync. */
@@ -1546,7 +1554,8 @@ export class Physics {
           keyBitsFor(this.collisionGridCells),
         );
         this.runCompute(enc, "finalizeConstraintGrid");
-        if (world) {
+        const needsMpmGrid = this.mpmParticleCount > 0 || this.air.enabled || this.simulation.transferCount > 0 || this.collectSpatialStats;
+        if (world && needsMpmGrid) {
           this.runCompute(enc, "buildMpmSortKeys");
           this.mpmRadixSort.encodeSortBindings(
             enc,
@@ -1595,6 +1604,11 @@ export class Physics {
           // Pompy: budżet, zatkany wylot (siatka po P2G tego podkroku) i mapa komórek wlotów.
           if (this.simulation.transferCount > 0) this.runCompute(enc, "prepareTransfers");
           this.runCompute(enc, "applyZonesMpm");
+          this.mpmGridDirty = true;
+        } else if (world && this.mpmGridDirty) {
+          // Po zakończeniu pracy wyzeruj siatkę raz, w tym trwałe pola wyłączonego powietrza.
+          enc.clearBuffer(this.buffers.mpmGridBuffer);
+          this.mpmGridDirty = false;
         }
 
         // Środek masy i prędkość brył pod polem spin (applyZonesXpbd czyta je w tym substepie).
@@ -2380,9 +2394,10 @@ export class Physics {
     enc.clearBuffer(this.buffers.airPortsBuffer);
     enc.clearBuffer(this.buffers.airGasBuffer);
     enc.clearBuffer(this.buffers.airGasTmpBuffer);
-    // Pole powietrza w węzłach MPM (air_*): reszta węzła i tak czyści się co podkrok.
+    // Pole powietrza w węzłach MPM (air_*) i pozostałe pola siatki.
     enc.clearBuffer(this.buffers.mpmGridBuffer);
     this.device.queue.submit([enc.finish()]);
+    this.mpmGridDirty = false;
   }
 
   /** Źródła gazów pola powietrza (oddech, kaganek) — zastępuje cały zestaw, do ENGINE.AIR_SOURCES. Gra woła co
@@ -2939,6 +2954,8 @@ export class Physics {
   /** Rezerwuje niezerowy identyfikator mieszczący się w polu Particle.objectId (u8). */
   private allocateObjectId(): number | null {
     const used = new Uint8Array(256);
+    // Kanały sond kontaktu (reserveContactGroups) — raport bryły z tym numerem zlałby się z raportem sondy.
+    for (const g of this.contactChannels) used[g] = 1;
     // Grupy kolizji też: kawałek rozciętej bryły ma własną (splitFragmentGroups), a nowa bryła dostaje
     // grupę równą objectId — z tym samym numerem by się z kawałkiem nie zderzała.
     for (const particle of this.particles) {
@@ -3384,6 +3401,35 @@ export class Physics {
 
   /** Grupy z raportem kontaktów (bit g), kopia xpbd_acc.contactReport. */
   private contactReport = new Uint32Array(8);
+  /** Kanały sond kontaktu zarezerwowane do resetu (reserveContactGroups). */
+  private contactChannels = new Set<number>();
+
+  /**
+   * Rezerwuje `count` kanałów sond kontaktu (grupy 1..127, których nie ma żadna cząstka jako objectId ani grupa
+   * kolizji, i których nowa bryła nie dostanie do resetu) i włącza ich raport kontaktów. Kanał wpisuje się
+   * cząstkom przed spawnem (withContactChannel w Particle.flags): kontakt takiej cząstki trafia do raportu jej
+   * grupy i do raportu kanału — ObjectReportSnapshot.contacts(kanał), ten sam krok co pozycje. Tak postać, która
+   * jest jedną grupą kolizji, wie osobno, czym dotyka ziemi podeszwa, dłoń albo głowa. null — za mało wolnych.
+   */
+  public reserveContactGroups(count: number): number[] | null {
+    if (!this.ready) return null;
+    const used = new Uint8Array(256);
+    for (const p of this.particles) {
+      if (p.mass <= 0) continue;
+      if (p.objectId > 0 && p.objectId <= 255) used[p.objectId] = 1;
+      if (p.collisionGroupId > 0 && p.collisionGroupId <= 255) used[p.collisionGroupId] = 1;
+    }
+    for (const g of this.contactChannels) used[g] = 1;
+    // Od końca zakresu: allocateObjectId idzie od 1 w górę, więc kanały rzadziej trafią na kolejne bryły.
+    const out: number[] = [];
+    for (let g = 127; g >= 1 && out.length < count; g--) if (!used[g]) out.push(g);
+    if (out.length < count) return null;
+    for (const g of out) {
+      this.contactChannels.add(g);
+      this.setGroupContactReport(g, true);
+    }
+    return out;
+  }
 
   /**
    * Raport kontaktów grupy: shadery kontaktu (krawędzie, kolidery, MPM) zbierają przez cały krok,
@@ -4234,6 +4280,103 @@ export class Physics {
     return result;
   }
 
+  /** Lustrzane odbicie bryły XPBD (wszystkie cząstki z `objectId`) względem pionowej osi x = `axisX` — np. obrót
+   * postaci w widoku z boku. Odbija położenia i prędkości (pos i prevPos), a więzy przestawia tak, żeby opisywały
+   * odbity kształt tymi samymi liczbami:
+   *  - kąt stawu i bending (kąt A→B→C ze znakiem): zamiana A↔C — odbicie odwraca znak kąta, zamiana końców odwraca
+   *    go z powrotem, więc restValue, limity i cel silnika zostają (gra dalej pisze te same cele);
+   *  - kąt świata (worldAxis, kierunek B→C względem osi x): θ → π − θ, limity [−max, −min], motorRate ze znakiem −;
+   *  - pole (ze znakiem) i ścianki meshu: zamiana B↔C — trójkąt zostaje CCW, a pole dodatnie (bity pękniętych krawędzi
+   *    ścianki idą za nimi);
+   *  - krawędź brzegowa ze stroną bryły (solidSide, oneSided): zamiana A↔B — bryła zostaje po tej samej stronie;
+   *  - kotwica: cel i jego prędkość odbite.
+   * Stan bierze z GPU (odczyt całych buforów), więc na czas odczytu i zapisu step() stoi jak przy kompaktowaniu; kopie
+   * CPU (particles, constraints, meshFaces) dostają odbite wartości. false — bryły nie ma, trwa inna konwersja albo
+   * świat zresetowano w trakcie. */
+  public async mirrorXpbdObject(objectId: number, axisX: number): Promise<boolean> {
+    if (!this.ready || this.xpbdConversionInProgress || objectId <= 0) return false;
+    const token = this.beginXpbdConversion();
+    const epoch = this.xpbdLayoutEpoch;
+    try {
+      const [particles, constraints, faces] = await Promise.all([
+        this.readParticlesBack(this.particleCount),
+        this.readConstraintsBack(this.constraintCount),
+        this.readMeshFacesBack(this.meshFaceCount),
+      ]);
+      if (token !== this.xpbdConversionToken || epoch !== this.xpbdLayoutEpoch) return false;
+      const mx = (x: number) => 2 * axisX - x;
+      const owned = new Set<number>();
+      particles.forEach((p, i) => {
+        if (p.objectId !== objectId || p.mass <= 0) return;
+        owned.add(i);
+        p.pos = [mx(p.pos[0]), p.pos[1]];
+        p.prevPos = [mx(p.prevPos[0]), p.prevPos[1]];
+      });
+      if (owned.size === 0) return false;
+      const wrap = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
+      const touched: number[] = [];
+      constraints.forEach((c, i) => {
+        if (c.kind === "none" || !owned.has(c.idxA)) return;
+        touched.push(i);
+        if (c.kind === "distance_constraint") {
+          if (c.isBoundary && (c.oneSided || c.solidSide)) [c.idxA, c.idxB] = [c.idxB, c.idxA];
+        } else if (c.kind === "bending_constraint") {
+          [c.idxA, c.idxC] = [c.idxC, c.idxA];
+        } else if (c.kind === "area_constraint") {
+          [c.idxB, c.idxC] = [c.idxC, c.idxB];
+        } else if (c.kind === "angle_constraint") {
+          if (c.worldAxis) {
+            c.restValue = wrap(Math.PI - c.restValue);
+            c.originalRest = wrap(Math.PI - c.originalRest);
+            [c.minAngle, c.maxAngle] = [-c.maxAngle, -c.minAngle];
+            c.motorRate = -c.motorRate;
+          } else [c.idxA, c.idxC] = [c.idxC, c.idxA];
+        } else if (c.kind === "anchor_constraint") {
+          c.pos = [mx(c.pos[0]), c.pos[1]];
+          c.vel = [-c.vel[0], c.vel[1]];
+        }
+      });
+      const faceTouched: number[] = [];
+      faces.forEach((f, i) => {
+        if (f.objectId !== objectId) return;
+        faceTouched.push(i);
+        [f.idxB, f.idxC] = [f.idxC, f.idxB];
+        // Krawędzie AB, BC, CA → po zamianie: AC (dawna CA), CB (BC), BA (AB).
+        const e = f.brokenEdges;
+        f.brokenEdges = ((e >> 2) & 1) | (e & 2) | ((e & 1) << 2);
+      });
+
+      // Zapis ciągłymi odcinkami (jeden writeBuffer na odcinek — mnóstwo małych zapisów rozklejało meshe na Adreno).
+      const runs = (indices: number[]) => {
+        const out: [number, number][] = [];
+        for (const i of indices) {
+          const last = out.at(-1);
+          if (last && last[0] + last[1] === i) last[1]++;
+          else out.push([i, 1]);
+        }
+        return out;
+      };
+      const upload = <T>(buffer: GPUBuffer, list: T[], indices: number[], size: number, write: (item: T, view: DataView, offset: number) => void) => {
+        for (const [start, count] of runs(indices)) {
+          const raw = new ArrayBuffer(count * size);
+          const view = new DataView(raw);
+          for (let k = 0; k < count; k++) write(list[start + k]!, view, k * size);
+          this.device.queue.writeBuffer(buffer, start * size, raw);
+        }
+      };
+      this.notifyXpbdWrite();
+      upload(this.buffers.particlesBuffer, particles, [...owned].sort((a, b) => a - b), S.SIZEOF_Particle, S.serializeParticle);
+      upload(this.buffers.constraintsBuffer, constraints, touched, S.SIZEOF_Constraint, S.serializeConstraint);
+      upload(this.buffers.meshFacesBuffer, faces, faceTouched, S.SIZEOF_MeshFace, S.serializeMeshFace);
+      for (const i of owned) if (this.particles[i]) this.particles[i] = particles[i]!;
+      for (const i of touched) this.constraints[i] = constraints[i]!;
+      for (const i of faceTouched) if (this.meshFaces[i]) this.meshFaces[i] = faces[i]!;
+      return true;
+    } finally {
+      this.endXpbdConversion(token);
+    }
+  }
+
   public async readConstraintsBack(count = this.constraintCount): Promise<S.Constraint[]> {
     if (count === 0) return [];
     const staging = this.device.createBuffer({
@@ -4533,6 +4676,7 @@ export class Physics {
     this.collisionGhost.fill(0);
     this.dropThrough.fill(0);
     this.contactReport.fill(0);
+    this.contactChannels.clear();
     this.groupTraction.fill(0);
     this.groupMpmCoupling.fill(0);
     this.simulation.xpbd_particles = 0;

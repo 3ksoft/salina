@@ -297,6 +297,11 @@ export const $ = scope({
     // Tylko cząstki MPM tych materiałów: maska bitów 1 << MpmType, 0 = każdy — np. ssanie węża
     // tylko wody (żwiru nie ciągnie) albo pług tylko dla sypkich.
     filterMaterials: "u32 = 0",
+    // Wybuch rwie materiał (0..0.9, tylko z affectXpbd): łamliwe więzy odległości w strefie pękają przy
+    // (1 − tear·fade) swojego progu, bez narastania uszkodzeń. fade = 1 w środku strefy, 0 przy brzegu
+    // (promień: size.x, box/elipsa: większy z size.x, size.y). Z odpychaniem (radial, force.x < 0)
+    // rozrywa bryły przy środku zamiast tylko je pchać.
+    tear: "f32 = 0",
   },
 
   MeshFace: {
@@ -981,6 +986,12 @@ export const $ = scope({
     // cząstka (teren) rozplątuje się tylko z ruchomą bryłą, więc resolvePenetrations przegląda dla
     // niej tylko takie komórki (tysiące cząstek terenu skanowały po 5×5 komórek krawędzi terenu).
     dynamicCells: `au32[] == ${ENGINE.COLLISION_GRID_SIZE / 32}`,
+    // Komórki siatki (ten sam układ bitów co dynamicCells) z czymś nieruchomym: cząstką isStatic
+    // (buildGridSnap, siatka cząstek) albo krawędzią brzegową o obu końcach isStatic (buildConstraintGrid,
+    // po środku odcinka). Co substep od nowa. Duch (collisionGhost) zderza się i rozplątuje tylko
+    // z nieruchomym, więc solveMeshCollisions i resolvePenetrations przeglądają dla niego tylko te
+    // komórki — kopie postaci w jednym miejscu (np. gałęzie symulacji) nie skanują siebie nawzajem.
+    staticCells: `au32[] == ${ENGINE.COLLISION_GRID_SIZE / 32}`,
     // Solver Jacobiego (params.jacobi): przesunięcia od więzów w bieżącej iteracji (fixed-point
     // JACOBI_SCALE) i ich liczba per cząstka — applyJacobi uśrednia, nakłada i zeruje — oraz pozycja
     // sprzed poprzedniej iteracji (f32 przez bitcast, x i y) dla Czebyszewa.

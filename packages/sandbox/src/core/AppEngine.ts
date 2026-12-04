@@ -66,7 +66,7 @@ export class AppEngine {
     container.appendChild(this.canvas);
   }
 
-  async init() {
+  async init(options: { requiredLimits?: Record<string, number> } = {}) {
     console.log("[AE] init: requesting adapter", {
       w: this.canvas.width,
       h: this.canvas.height,
@@ -88,7 +88,7 @@ export class AppEngine {
     // timestamp-query: sonda czasów passów GPU (Physics.attachSandometer). Sama prośba nic nie kosztuje —
     // znaczniki pisze dopiero podpięta sonda.
     const requiredFeatures: GPUFeatureName[] = adapter.features.has("timestamp-query") ? ["timestamp-query"] : [];
-    this.device = await adapter.requestDevice({ requiredFeatures });
+    this.device = await adapter.requestDevice({ requiredFeatures, requiredLimits: options.requiredLimits });
     this.device.addEventListener("uncapturederror", (event) => {
       console.error("[WebGPU] uncaptured error:", (event as GPUUncapturedErrorEvent).error);
     });

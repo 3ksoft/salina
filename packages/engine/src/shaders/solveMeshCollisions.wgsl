@@ -100,6 +100,12 @@ fn reportContact(g: u32, n: vec2<f32>, kind: u32) {
     contactOr(k + 7u, kind);
 }
 
+// Sonda kontaktu (contactChannel w constants.wgsl): ten sam kontakt także do raportu kanału cząstki.
+fn reportProbe(flags: u32, n: vec2<f32>, kind: u32) {
+    let c = contactChannel(flags);
+    if (c != 0u) { reportContact(c, n, kind); }
+}
+
 // Para dynamicznych brył przepleciona w tym substepie (bitmapa z resolvePenetrations).
 fn pairTangled(a: u32, b: u32) -> bool {
     if (a == 0u || b == 0u || a == b) { return false; }
@@ -227,6 +233,7 @@ fn solveColliderCorners(pA: Particle, pB: Particle, idxA: u32, idxB: u32, wA: f3
             if (denom <= 1e-8) { continue; }
             let lambda = depth / denom * relax;
             reportContact(pA.collisionGroupId, n, CONTACT_COLLIDER);
+            reportProbe(pA.flags, n, CONTACT_COLLIDER);
             // Tarcie Coulomba pozycyjne jak w kontakcie punkt–odcinek (kolider stoi).
             let tang = vec2<f32>(n.y, -n.x);
             let edgeMove = mix(pA.pos - contactPrevPos(pA), pB.pos - contactPrevPos(pB), t);
@@ -283,10 +290,16 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     let wB = invMassOfParticle(pB);
     if (wA + wB > 0.0) { solveColliderCorners(pA, pB, idxA, idxB, wA, wB, select(flags.solidSide, 0u, flags.isRope != 0u)); }
 
+    // Ruchoma krawędź ducha zderza się tylko z nieruchomymi cząstkami (niżej: pj.isStatic == 0 → pomijamy),
+    // więc komórki bez nich (xpbd_acc.staticCells z buildGridSnap) nic nie wniosą — nie przeglądamy ich.
+    // Kopie postaci w jednym miejscu inaczej czytają nawzajem wszystkie swoje cząstki.
+    let ghostEdge = !(pA.isStatic != 0u && pB.isStatic != 0u) && isGhost(pA.collisionGroupId);
+
     for (var cy = cellMin.y; cy <= cellMax.y; cy++) {
         for (var cx = cellMin.x; cx <= cellMax.x; cx++) {
             let ncell = gridCellKey(vec2<u32>(cx, cy));
-            
+            if (ghostEdge && (atomicLoad(&xpbd_acc.staticCells[ncell >> 5u]) & (1u << (ncell & 31u))) == 0u) { continue; }
+
             let range = atomicLoad(&spatials.collision_grid[ncell]);
             let start = range & 0xffffu;
             let count = range >> 16u;
@@ -406,6 +419,8 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                         // krawędź — cząstkę P (normalna −n).
                         reportContact(pj.collisionGroupId, n, select(CONTACT_DYNAMIC, CONTACT_STATIC, edgeStatic));
                         reportContact(pA.collisionGroupId, -n, select(CONTACT_DYNAMIC, CONTACT_STATIC, pj.isStatic != 0u));
+                        reportProbe(pj.flags, n, select(CONTACT_DYNAMIC, CONTACT_STATIC, edgeStatic));
+                        reportProbe(pA.flags, -n, select(CONTACT_DYNAMIC, CONTACT_STATIC, pj.isStatic != 0u));
 
                         // Tarcie Coulomba, pozycyjne (jak kontakt w XPBD): przesunięcie styczne P
                         // względem krawędzi w tym podkroku ściągamy do zera, najwyżej μ·korekta

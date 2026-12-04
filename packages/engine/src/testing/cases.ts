@@ -1,7 +1,7 @@
 // Case'y testów fizyki — patrz docs/physics-tests.md. Kolejność od podstaw.
 import { assert, assertApprox, assertFinite, assertPos, type UnitTest, test } from "./harness";
 import * as S from "../util";
-import { collisionGridFor, CONTACT_FLAGS, decodeGroupContacts, type Physics, withParticleSpill } from "../physics/Physics";
+import { collisionGridFor, CONTACT_FLAGS, decodeGroupContacts, type Physics, withContactChannel, withParticleSpill } from "../physics/Physics";
 import {
   jointAngle,
   mkAnchor,
@@ -2305,6 +2305,37 @@ export const ALL_TESTS: UnitTest[] = [
     assert(y < -1.5 && y > -2.0, `duch powinien przelecieć przez płytę i leżeć na gruncie, y=${y.toFixed(2)}`);
   }),
 
+  test("5.80 duchy w jednym miejscu: kopie bryły spadają na nieruchomy grunt bit w bit jak jedna (staticCells)", async (p) => {
+    // Gałęzie symulacji: kilka identycznych brył-duchów nałożonych na siebie. Krawędź ducha przegląda tylko
+    // komórki z czymś nieruchomym (xpbd_acc.staticCells), więc kopie nie czytają siebie nawzajem — ale
+    // wynik musi być ten sam co bez pominięcia: każda kopia ląduje na gruncie, tak samo jak pierwsza.
+    setParams(p, { damping: 1, collisionIterations: 2, worldBounds: [-20, -20, 20, 20] });
+    setGlobalForce(p, [0, -9.81]);
+    const ground = mkGridMesh([-4, -3], 16, 2, 0.5, { isStatic: true, radius: 0.1 });
+    spawnMesh(p, ground.particles, ground.constraints, ground.faces);
+    const ng = ground.particles.length;
+    const COPIES = 4;
+    let n = 0;
+    for (let k = 0; k < COPIES; k++) {
+      const box = mkGridMesh([-0.5, 0], 3, 3, 0.25, { radius: 0.08 });
+      spawnMesh(p, box.particles, box.constraints, box.faces);
+      n = box.particles.length;
+      p.setGroupGhost(p.particles[ng + k * n]!.collisionGroupId, true);
+    }
+    stepN(p, 150);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.80");
+    // Grunt ma wierzch na y=-2: kopie leżą na nim (nie przeleciały, nie wypchnęły się nawzajem).
+    const low = Math.min(...rb.slice(ng, ng + n).map((q) => q.pos[1]));
+    assert(low > -2.0 && low < -1.6, `kopia powinna leżeć na gruncie, najniższa cząstka y=${low.toFixed(3)}`);
+    for (let k = 1; k < COPIES; k++) {
+      for (let i = 0; i < n; i++) {
+        const a = rb[ng + i]!.pos, b = rb[ng + k * n + i]!.pos;
+        assert(a[0] === b[0] && a[1] === b[1], `kopia ${k}, cząstka ${i}: (${b[0]}, ${b[1]}) zamiast (${a[0]}, ${a[1]})`);
+      }
+    }
+  }),
+
   test("5.17 kolider: korytko trzyma cząstkę XPBD i wodę, wypycha z wnętrza", async (p) => {
     setParams(p, { damping: 1, worldBounds: [-10, -6, 10, 10], substeps: 4 });
     setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: true });
@@ -4359,6 +4390,28 @@ export const ALL_TESTS: UnitTest[] = [
     assert(!cs[near]!.broken, `więz gumy rozciągnięty do 2.5× (poniżej progu gumy) trzyma`);
   }),
 
+  test("5.81 strefa siły z tear (wybuch) rwie łamliwy więz przy środku, przy brzegu i poza strefą więz trzyma", async (p) => {
+    // bosho-trash: wybuch rakiety tylko odpychał — pluszowy miś przy samym wybuchu odlatywał w całości.
+    setParams(p, { damping: 1, substeps: 1, worldBounds: [-20, -20, 20, 20] });
+    // Bez siły (force 0): sprawdza samo obniżenie progu, nie pchnięcie.
+    setForce(p, 0, { field: "radial", shape: "circle", size: [3, 0, 0, 0], pos: [0, 0], force: [0, 0], tear: 0.9 });
+    const pair = (x: number, y: number) => {
+      const a = mkParticle([x - 0.75, y], { mass: 1, material: "rubber" });
+      const b = mkParticle([x + 0.75, y], { mass: 1, material: "rubber" });
+      // Długość spoczynkowa 1, cząstki na 1.5 (+50%) — guma (próg 400%) normalnie to wytrzymuje.
+      spawnMesh(p, [a, b], [mkDistance(0, 1, 1, { breakThreshold: 0.08, compliance: 1 })]);
+      return p.constraintCount - 1;
+    };
+    const center = pair(0, 0);
+    const edge = pair(0, 2.7);
+    const outside = pair(10, 0);
+    stepN(p, 1);
+    const cs = (await p.readConstraintsBack()) as S.DistanceConstraint[];
+    assert(cs[center]!.broken, `więz w środku strefy z tear 0.9 pęka przy +50% (damage ${cs[center]!.damage.toFixed(2)})`);
+    assert(!cs[edge]!.broken, "więz przy brzegu strefy (fade 0.1) trzyma");
+    assert(!cs[outside]!.broken, "więz poza strefą trzyma");
+  }),
+
   test("5.72 reset w trakcie kompaktowania: nowy świat liczy od pierwszego kroku", async (p) => {
     // Kompaktowanie (degradeXpbd*, skan sierot) wstrzymuje step() na czas odczytów z GPU. Jego flaga przeżywała
     // reset: zaległe kompaktowanie starego świata trzymało ją, aż odczyty wróciły, a step() nowego nic nie liczył
@@ -5327,6 +5380,76 @@ export const ALL_TESTS: UnitTest[] = [
     }
     assert(swing > 0.2, `bez tłumienia pręt powinien dalej bujać, odchyłka ≤ ${swing.toFixed(3)}`);
     assert(settled < 0.03, `tłumiony powinien stanąć na celu, odchyłka ${settled.toFixed(3)}`);
+  }),
+
+  test("10.4e sonda kontaktu: kanał w Particle.flags raportuje kontakt samej cząstki obok raportu grupy", async (p) => {
+    setParams(p, { damping: 1, substeps: 4, collisionIterations: 3, worldBounds: [-10, -10, 10, 10] });
+    setGlobalForce(p, [0, -9.81]);
+    p.setColliders([collider([0, -0.5], 6, 0.5)]);
+    const [foot, head] = p.reserveContactGroups(2) ?? [];
+    assert(foot !== undefined && head !== undefined, "powinny być wolne kanały");
+    // Prostokąt 1 × 0.6 tuż nad podłogą: lewy dolny róg — sonda „stopa", lewy górny — sonda „głowa".
+    const r = { radius: 0.05 };
+    const pts = [mkParticle([-0.5, 0.06], r), mkParticle([0.5, 0.06], r), mkParticle([0.5, 0.66], r), mkParticle([-0.5, 0.66], r)];
+    pts[0]!.flags = withContactChannel(pts[0]!.flags, foot!);
+    pts[3]!.flags = withContactChannel(pts[3]!.flags, head!);
+    const d = Math.hypot(1, 0.6);
+    spawnMesh(p, pts, [mkDistance(0, 1, 1), mkDistance(1, 2, 0.6), mkDistance(2, 3, 1), mkDistance(3, 0, 0.6), mkDistance(0, 2, d), mkDistance(1, 3, d)]);
+    const group = p.particles[0]!.collisionGroupId;
+    assert(group !== foot && group !== head, `bryła nie dostaje zarezerwowanego kanału (grupa ${group}, kanały ${foot}, ${head})`);
+    p.setGroupContactReport(group, true);
+    stepN(p, 40);
+    const words = await p.readContactReport();
+    const footC = decodeGroupContacts(words, foot!);
+    const headC = decodeGroupContacts(words, head!);
+    const all = decodeGroupContacts(words, group);
+    assert(footC.support.count > 0 && footC.support.ny > 0.95, `sonda stopy stoi na podłodze: ${JSON.stringify(footC.support)}`);
+    assert((footC.flags & CONTACT_FLAGS.collider) !== 0, `sonda stopy dotyka kolidera: flagi ${footC.flags}`);
+    assert(headC.all.count === 0 && headC.flags === 0, `sonda głowy nic nie dotyka: ${JSON.stringify(headC.all)}`);
+    assert(all.support.count > footC.support.count, `raport grupy dalej liczy obie dolne cząstki: grupa ${all.support.count}, stopa ${footC.support.count}`);
+    // Kolejna bryła też nie trafi na kanał.
+    spawnMesh(p, [mkParticle([3, 1], r)]);
+    const next = p.particles[p.particleCount - 1]!.objectId;
+    assert(next !== foot && next !== head, `nowa bryła ma objectId ${next} poza kanałami`);
+  }),
+
+  test("10.4d mirrorXpbdObject: odbite położenia, a staw, pole i kąt świata trzymają odbity kształt", async (p) => {
+    setParams(p, { constraintIterations: 8, substeps: 4, damping: 1 });
+    const r = { radius: 0.05 };
+    // Ramię zgięte o 1 rad w stawie B (silnik z limitem), trójkąt z polem i pręt na silniku kąta świata 0.4 rad.
+    const pts: [number, number][] = [
+      [0, 0], [1, 0], [1 + Math.cos(1), Math.sin(1)],
+      [3, 0], [4, 0], [3.5, 0.8],
+      [6, 0], [6 + Math.cos(0.4), Math.sin(0.4)],
+    ];
+    const bend = jointAngle(pts[0]!, pts[1]!, pts[2]!);
+    const area = triArea(pts[3]!, pts[4]!, pts[5]!);
+    const motor = { motorTorque: 100, motorCompliance: 0.01, motorDamping: 2 };
+    spawnMesh(
+      p,
+      pts.map((q) => mkParticle(q, r)),
+      [
+        mkDistance(0, 1, 1), mkDistance(1, 2, 1), mkAngle(0, 1, 2, bend, { ...motor, minAngle: -0.3, maxAngle: 0.3 }),
+        mkDistance(3, 4, 1), mkDistance(4, 5, Math.hypot(0.5, 0.8)), mkDistance(5, 3, Math.hypot(0.5, 0.8)), mkArea(3, 4, 5, area),
+        mkDistance(6, 7, 1), mkAngle(6, 6, 7, 0.4, { ...motor, worldAxis: true }),
+      ],
+    );
+    stepN(p, 30);
+    const before = await p.readParticlesBack();
+    const axis = 2;
+    assert(await p.mirrorXpbdObject(p.particles[0]!.objectId, axis), "odbicie powinno się udać");
+    const mirrored = await p.readParticlesBack();
+    for (const [i, q] of mirrored.entries()) {
+      assertApprox(q.pos[0], 2 * axis - before[i]!.pos[0], 1e-4, `cząstka ${i}: x odbite względem x = ${axis}`);
+      assertApprox(q.pos[1], before[i]!.pos[1], 1e-4, `cząstka ${i}: y bez zmian`);
+    }
+    stepN(p, 60);
+    const after = (await p.readParticlesBack()).map((q) => q.pos as [number, number]);
+    // Bez przestawienia więzów staw wracałby do +1 rad, trójkąt by się wywinął, a pręt wracał do 0.4 rad.
+    assertApprox(jointAngle(after[0]!, after[1]!, after[2]!), -bend, 0.05, "staw trzyma odbity kąt");
+    assertApprox(triArea(after[3]!, after[4]!, after[5]!), -area, 0.05 * area, "trójkąt trzyma odbite pole");
+    const rod = Math.atan2(after[7]![1] - after[6]![1], after[7]![0] - after[6]![0]);
+    assertApprox(wrapAngle(rod - (Math.PI - 0.4)), 0, 0.05, "pręt trzyma odbity kąt świata");
   }),
 
   test("10.5 RegionSensor: ułamek cząstek w prostokącie, count i próg", async (p) => {

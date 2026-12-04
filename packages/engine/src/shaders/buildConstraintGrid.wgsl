@@ -11,7 +11,8 @@
 // w miejscu, bo kontakt MPM nie sprawdzał masy. Test 5.25.
 //
 // Komórki z krawędzią, której koniec jest ruchomy, trafiają do xpbd_acc.dynamicCells — nieruchome
-// cząstki w resolvePenetrations przeglądają tylko je.
+// cząstki w resolvePenetrations przeglądają tylko je. Komórki z krawędzią nieruchomą — do
+// xpbd_acc.staticCells (razem z nieruchomymi cząstkami z buildGridSnap); duchy przeglądają tylko je.
 @compute @workgroup_size(64)
 fn buildConstraintGrid(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x; if (i >= arrayLength(&constraints)) { return; }
@@ -26,6 +27,10 @@ fn buildConstraintGrid(@builtin(global_invocation_id) id: vec3<u32>) {
                 key = gridCellKey(getCellIDClamp((a.pos + b.pos) * 0.5));
                 if (invMassOfParticle(a) > 0.0 || invMassOfParticle(b) > 0.0) {
                     atomicOr(&xpbd_acc.dynamicCells[key >> 5u], 1u << (key & 31u));
+                }
+                // Krawędź nieruchoma (oba końce isStatic) — tylko z takimi rozplątuje się duch.
+                if (a.isStatic != 0u && b.isStatic != 0u) {
+                    atomicOr(&xpbd_acc.staticCells[key >> 5u], 1u << (key & 31u));
                 }
             }
         }

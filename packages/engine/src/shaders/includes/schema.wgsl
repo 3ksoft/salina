@@ -476,6 +476,7 @@ struct Force {
 	driveGain: f32,
 	driveMaxAccel: f32,
 	filterMaterials: u32,
+	tear: f32,
 	kind: ForceKind,
 	field: ForceField,
 	shape: SdfShape,
@@ -557,6 +558,7 @@ struct XpbdAccumulators {
 	groupMotionVel: array<AtomicVec2i, 256>,
 	tangled: array<atomic<u32>, 2048>,
 	dynamicCells: array<atomic<u32>, 2048>,
+	staticCells: array<atomic<u32>, 2048>,
 	jacobiDelta: array<AtomicVec2i, 32768>,
 	jacobiCount: array<atomic<u32>, 32768>,
 	jacobiPrev: array<u32, 65536>,
@@ -582,6 +584,7 @@ const XPBD_ACCUMULATORS_GROUPMOTIONPOS_LEN: u32 = 256u;
 const XPBD_ACCUMULATORS_GROUPMOTIONVEL_LEN: u32 = 256u;
 const XPBD_ACCUMULATORS_TANGLED_LEN: u32 = 2048u;
 const XPBD_ACCUMULATORS_DYNAMICCELLS_LEN: u32 = 2048u;
+const XPBD_ACCUMULATORS_STATICCELLS_LEN: u32 = 2048u;
 const XPBD_ACCUMULATORS_JACOBIDELTA_LEN: u32 = 32768u;
 const XPBD_ACCUMULATORS_JACOBICOUNT_LEN: u32 = 32768u;
 const XPBD_ACCUMULATORS_JACOBIPREV_LEN: u32 = 65536u;

@@ -17,6 +17,11 @@ export const ENGINE = {
   MAX_COLORS: 32,
   TOPOLOGY_EDGE_SLOTS: 131072,
   PARTICLE_FLAG_MESH: 1,
+  // Sonda kontaktu w Particle.flags: bity 1–7 = kanał raportu kontaktów (grupa 1..127, Physics.reserveContactGroups;
+  // 0 — bez sondy). Kontakt takiej cząstki liczy się do raportu jej grupy kolizji ORAZ do raportu kanału — np. osobno
+  // podeszwa, dłoń, głowa postaci, która cała jest jedną grupą. Lustro w constants.wgsl (PARTICLE_CONTACT_*).
+  PARTICLE_CONTACT_SHIFT: 1,
+  PARTICLE_CONTACT_MASK: 0x7f << 1,
   // UV tekstury bryły w Particle.flags: bity 8–15 = u, 16–23 = v (0..255 na PARTICLE_UV_RANGE
   // wu od rogu bboxa mesha), bit 24 = UV ważne. Flags przeżywa GPU vertex-split, więc odłamek
   // zachowuje teksturę. Renderer (render.solid.wgsl) rozpakowuje to samo — zmiana tu = tam.

@@ -12,6 +12,26 @@ fn reportBreak(i: u32) {
     if (slot < CONSTRAINT_BREAKS_IDS_LEN) { constraintBreaks.ids[slot] = i; }
 }
 
+// Najsilniejsze rwanie strefy wybuchu (Force.tear): próg spada najwyżej do 1 − MAX_TEAR.
+const MAX_TEAR: f32 = 0.9;
+
+// Mnożnik progu pękania więzu w punkcie od stref siły z `tear` > 0 (wybuch): 1 − tear·fade, fade liniowo
+// od 1 w środku strefy do 0 przy brzegu; z kilku stref najsilniejsza. 1 = poza strefami.
+fn tearScale(at: vec2<f32>) -> f32 {
+    var s = 1.0;
+    for (var k = 0u; k < SIMULATION_FORCES_LEN; k++) {
+        if (get_game_object_tag(simulation.forces[k]) != GameObjectTag_Force) { continue; }
+        let f = unpack_game_object_as_force(simulation.forces[k]);
+        if (f.enabled == 0u || f.affectXpbd == 0u || f.tear <= 0.0) { continue; }
+        if (!sdfInside(at, f.pos, f.rotation, f.shape, f.size)) { continue; }
+        var reach = f.size.x;
+        if (f.shape != SdfShape_circle) { reach = max(f.size.x, f.size.y); }
+        let fade = clamp(1.0 - length(at - f.pos) / max(reach, 1e-3), 0.0, 1.0);
+        s = min(s, 1.0 - min(f.tear, MAX_TEAR) * fade);
+    }
+    return s;
+}
+
 // Nowa pozycja cząstki z więzu. Gauss-Seidel (kolory): zapis od razu — kolejny kolor ją widzi.
 // Jacobi (params.jacobi): pozycji nie ruszamy, wszystkie więzy liczą z tego samego stanu;
 // przesunięcie trafia do akumulatora (fixed-point), applyJacobi uśrednia je po przebiegu.
@@ -309,6 +329,13 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
             // od materiału i narastania uszkodzeń. Bez niego guma (próg z breakScale do 400%, wolne damageRate)
             // ciągnęła trójkąty w kolce przez pół kosza i plątała bryłę w kłąb, którego nic nie rozplątywało.
             if (stretchStrain > MAX_BREAKABLE_STRETCH - 1.0) { dc.damage = 1.0; }
+            // Wybuch (Force.tear): rozciągnięty ponad obniżony próg pęka od razu. Strefy sprawdza tylko więz
+            // rozciągnięty ponad (1 − MAX_TEAR) progu — spokojne nie płacą za pętlę po strefach (&& skraca).
+            // Poza strefami (skala 1) przeciążony więz zbiera uszkodzenia jak dotąd.
+            if (stretchStrain > eff_thresh * (1.0 - MAX_TEAR)) {
+                let torn = tearScale(0.5 * (pA.pos + pB.pos));
+                if (torn < 1.0 && stretchStrain > eff_thresh * torn) { dc.damage = 1.0; }
+            }
             if (dc.damage >= 1.0) {
                 dc.broken = 1u;
                 reportBreak(i);

@@ -8,5 +8,7 @@ fn buildGridSnap(@builtin(global_invocation_id) id: vec3<u32>) {
     atomicStore(&spatial_sort.values[i], i);
     if (is_active) {
         atomicAdd(&spatials.collision_grid[cell], 1u);
+        // Komórka z nieruchomą cząstką — tylko takie przegląda krawędź ducha w solveMeshCollisions.
+        if (snap.isStatic != 0u) { atomicOr(&xpbd_acc.staticCells[cell >> 5u], 1u << (cell & 31u)); }
     }
 }

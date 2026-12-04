@@ -66,6 +66,12 @@ fn reportContact(g: u32, n: vec2<f32>, kind: u32) {
     contactOr(k + 7u, kind);
 }
 
+// Sonda kontaktu (contactChannel w constants.wgsl): ten sam kontakt także do raportu kanału cząstki.
+fn reportProbe(flags: u32, n: vec2<f32>, kind: u32) {
+    let c = contactChannel(flags);
+    if (c != 0u) { reportContact(c, n, kind); }
+}
+
 @compute @workgroup_size(64)
 fn solveColliders(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x; if (i >= arrayLength(&particles)) { return; }
@@ -130,6 +136,7 @@ fn solveColliders(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         if (depth <= 0.0) { continue; }
         reportContact(pi.collisionGroupId, n, CONTACT_COLLIDER);
+        reportProbe(pi.flags, n, CONTACT_COLLIDER);
         pi.pos += n * depth;
         let tang = vec2<f32>(n.y, -n.x);
         var mu = sqrt(max(pi.friction * c.friction, 0.0)) * simulation.params.contactFriction;

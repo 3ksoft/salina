@@ -53,6 +53,11 @@ const CONTACT_COLLIDER: u32 = 4u;
 const CONTACT_MPM_SOLID: u32 = 8u;
 const CONTACT_MPM_FLUID: u32 = 16u;
 const CONTACT_MPM_GAS: u32 = 32u;
+// Sonda kontaktu (lustro ENGINE.PARTICLE_CONTACT_SHIFT / MASK, schema/src/engine.ts): bity 1–7 Particle.flags to kanał
+// raportu kontaktów (grupa 1..127), do którego kontakt cząstki trafia oprócz raportu jej grupy kolizji; 0 — bez sondy.
+const PARTICLE_CONTACT_SHIFT: u32 = 1u;
+const PARTICLE_CONTACT_BITS: u32 = 127u;
+fn contactChannel(flags: u32) -> u32 { return (flags >> PARTICLE_CONTACT_SHIFT) & PARTICLE_CONTACT_BITS; }
 
 // Zasięg szukania brzegu nieruchomej bryły dla MPM w jej środku (solveMpmXpbdCollisions). Skan ±2
 // komórek siatki krawędzi (1.6 wu) widzi środki odcinków do 3.2 wu — głębiej MPM zostaje w środku.

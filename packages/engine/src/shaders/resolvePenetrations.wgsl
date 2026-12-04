@@ -45,6 +45,11 @@ fn cellHasDynamicEdge(key: u32) -> bool {
     return (atomicLoad(&xpbd_acc.dynamicCells[key >> 5u]) & (1u << (key & 31u))) != 0u;
 }
 
+// Komórka z nieruchomą krawędzią albo cząstką (bitmapa z buildConstraintGrid i buildGridSnap).
+fn cellHasStatic(key: u32) -> bool {
+    return (atomicLoad(&xpbd_acc.staticCells[key >> 5u]) & (1u << (key & 31u))) != 0u;
+}
+
 @compute @workgroup_size(64)
 fn resolvePenetrations(@builtin(global_invocation_id) id: vec3<u32>) {
     let j = id.x; if (j >= XPBD_ACCUMULATORS_INSIDE_LEN) { return; }
@@ -61,6 +66,10 @@ fn resolvePenetrations(@builtin(global_invocation_id) id: vec3<u32>) {
     // wyłącznie komórki z krawędziami ruchomych brył. Cząstki terenu to zwykle większość wszystkich,
     // a każda przeglądała 5×5 komórek pełnych krawędzi terenu w każdym substepie.
     let staticP = wP <= 0.0;
+    // Ruchomy duch rozplątuje się tylko z krawędziami nieruchomymi: przegląda wyłącznie komórki
+    // z czymś nieruchomym (xpbd_acc.staticCells) — kopie postaci w jednym miejscu nie skanują siebie.
+    let g0 = pj.collisionGroupId;
+    let ghostP = pj.isStatic == 0u && (xpbd_acc.collisionGhost[g0 >> 5u] & (1u << (g0 & 31u))) != 0u;
 
     var slotGroup: array<u32, 4>;   // 0 = wolny
     var slotDist: array<f32, 4>;
@@ -87,6 +96,7 @@ fn resolvePenetrations(@builtin(global_invocation_id) id: vec3<u32>) {
             let ncell = gridCellKeyAt(cx, cy);
             if (ncell == NO_IDX) { continue; }
             if (staticP && !cellHasDynamicEdge(ncell)) { continue; }
+            if (ghostP && !cellHasStatic(ncell)) { continue; }
             let range = atomicLoad(&spatials.constraint_grid[ncell]);
             let start = select(range & 0xffffu, 0u, range == 0xffffffffu);
             let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);

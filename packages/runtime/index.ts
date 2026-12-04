@@ -27,6 +27,7 @@ export {
   decodeGroupContacts,
   ObjectReportSnapshot,
   particleSpill,
+  withContactChannel,
   withParticleSpill,
   type AirGrid,
   type CollisionGrid,

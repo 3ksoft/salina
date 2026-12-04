@@ -177,6 +177,9 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                 // poza zasięgiem kontaktu) — ciało leżące na żwirze podpiera głównie siatka, nie CCD.
                 if (dist < coll_r + 1.5 * state.mpm_dx && dist > 1e-5) {
                     reportMpmContact(particleA.collisionGroupId, -d_vec / dist, mat.phase, pt.vel, mat.density);
+                    // Sonda kontaktu (contactChannel w constants.wgsl): także do raportu kanału cząstki.
+                    let probe = contactChannel(particleA.flags);
+                    if (probe != 0u) { reportMpmContact(probe, -d_vec / dist, mat.phase, pt.vel, mat.density); }
                 }
 
                 // Lepkie przy nieruchomej krawędzi (teren) — w pasie, w którym trzyma je siatka.

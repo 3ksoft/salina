@@ -204,6 +204,9 @@ const fluids: { name: string; hue: Hue; label: string; material: MpmType }[] = [
   { name: "CO cloud", hue: "grape", label: "CO", material: "co" },
   { name: "Oxygen cloud", hue: "green", label: "Oxygen", material: "oxygen" },
   { name: "Nitrogen cloud", hue: "cyan", label: "Nitrogen", material: "nitrogen" },
+  // Kwas żre sypki gruz i zobojętnia się w solankę; proch zapala się od >250 °C i spala w gorący CO.
+  { name: "Acid blob", hue: "red", label: "Acid", material: "acid" },
+  { name: "Gunpowder pile", hue: "bronze", label: "Gunpowder", material: "gunpowder" },
 ];
 
 const fluidItems: LibraryItem[] = fluids.map((f, i) => {

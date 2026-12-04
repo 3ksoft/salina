@@ -361,6 +361,7 @@ export interface ForceOpts {
   driveGain?: number;
   driveMaxAccel?: number;
   filterMaterials?: number;
+  tear?: number;
 }
 
 /** Ustawia pojedynczy slot force-zone w Simulation. */
@@ -381,6 +382,7 @@ export function setForce(p: Physics, slot: number, o: ForceOpts): void {
     driveGain: o.driveGain ?? 0,
     driveMaxAccel: o.driveMaxAccel ?? 0,
     filterMaterials: o.filterMaterials ?? 0,
+    tear: o.tear ?? 0,
   };
   p.markSimulationDirty();
 }

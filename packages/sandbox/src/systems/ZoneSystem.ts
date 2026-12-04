@@ -103,6 +103,7 @@ export class ZoneSystem extends BaseSystem {
         driveMaxAccel: f.driveMaxAccel ?? 0,
         // Maska materiałów MPM (1 << MpmType), brak = każdy.
         filterMaterials: f.filterMaterials ?? 0,
+        tear: f.tear ?? 0,
       };
     }
 

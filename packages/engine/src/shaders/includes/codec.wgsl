@@ -687,9 +687,10 @@ fn unpack_words_to_force(raw: array<u32, 20>) -> Force {
 	out.driveGain = bitcast<f32>(raw[14u]);
 	out.driveMaxAccel = bitcast<f32>(raw[15u]);
 	out.filterMaterials = bitcast<u32>(raw[16u]);
-	out.kind = ForceKind(extractBits(raw[17u], 0u, 8u));
-	out.field = ForceField(extractBits(raw[17u], 8u, 8u));
-	out.shape = SdfShape(extractBits(raw[17u], 16u, 8u));
+	out.tear = bitcast<f32>(raw[17u]);
+	out.kind = ForceKind(extractBits(raw[18u], 0u, 8u));
+	out.field = ForceField(extractBits(raw[18u], 8u, 8u));
+	out.shape = SdfShape(extractBits(raw[18u], 16u, 8u));
 	return out;
 }
 
@@ -717,9 +718,10 @@ fn pack_force_to_words(unpacked: Force) -> array<u32, 20> {
 	out[14u] = bitcast<u32>(unpacked.driveGain);
 	out[15u] = bitcast<u32>(unpacked.driveMaxAccel);
 	out[16u] = bitcast<u32>(unpacked.filterMaterials);
-	out[17u] = insertBits(out[17u], u32(unpacked.kind), 0u, 8u);
-	out[17u] = insertBits(out[17u], u32(unpacked.field), 8u, 8u);
-	out[17u] = insertBits(out[17u], u32(unpacked.shape), 16u, 8u);
+	out[17u] = bitcast<u32>(unpacked.tear);
+	out[18u] = insertBits(out[18u], u32(unpacked.kind), 0u, 8u);
+	out[18u] = insertBits(out[18u], u32(unpacked.field), 8u, 8u);
+	out[18u] = insertBits(out[18u], u32(unpacked.shape), 16u, 8u);
 	return out;
 }
 

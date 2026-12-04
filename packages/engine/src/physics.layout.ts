@@ -115,7 +115,8 @@ export const PHYSICS_PROGRAMS = {
   processQueriesXpbd: ["simulation", "state_raw", "spatials", "particles", "constraints", "queries"],
   processSensors: ["simulation", "state_raw", "spatials", "particles", "constraints", "xpbd_alloc", "mpm_particles", "sensors"],
   clearGrid: ["spatials"],
-  buildGridSnap: ["simulation", "state_raw", "spatials", "particles_snap", "spatial_sort"],
+  // xpbd_acc — maska staticCells (komórki z nieruchomą cząstką) dla duchów.
+  buildGridSnap: ["simulation", "state_raw", "spatials", "particles_snap", "spatial_sort", "xpbd_acc"],
   // simulation — skan idzie tylko po używanej części siatki (params.collisionGrid*); state_raw dla helpers.
   scanGridSnap: ["simulation", "state_raw", "spatials", "spatial_sort"],
   scatterGridSnap: ["spatials", "spatial_sort"],

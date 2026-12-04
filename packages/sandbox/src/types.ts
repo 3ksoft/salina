@@ -56,6 +56,9 @@ export type ForceComp = ZoneSdf & {
   driveMaxAccel?: number;
   /** Tylko MPM tych materiałów: maska bitów 1 << MpmType; brak/0 = każdy. */
   filterMaterials?: number;
+  /** Wybuch rwie bryły (0..0.9): łamliwe więzy w strefie pękają przy (1 − tear·fade) progu, fade od 1 w środku
+   * do 0 przy brzegu. Brak/0 = strefa tylko pcha. */
+  tear?: number;
 };
 
 export type EmitterComp = {

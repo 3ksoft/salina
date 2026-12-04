@@ -32,6 +32,25 @@ Zmiana API (stąd 0.x.0):
 
 Nowe (bez zmian dla gier, które ich nie włączą):
 
+- Obrazki na bryłach (`setObjectImageAtlas`) bez schodków: przy pomniejszaniu shader uśrednia do 4×4 próbek
+  po śladzie piksela w atlasie (atlas nie ma mipmap, a kafelek 256 px na bryle ~100 px gubił cienkie kontury),
+  a pas siatki poza rysunkiem (promień cząstek za konturem) jest przezroczysty zamiast w kolorze obiektu —
+  sylwetka bryły to sylwetka rysunku z krawędzią wygładzoną alfą, bez jasnej obwódki. Przy powiększeniu jedna
+  próbka, jak dotąd (`render.image.wgsl`). Używają tego bosho-rush i bosho-trash.
+- Wybuch rwie bryły: strefa siły ma `tear` (0..0.9, domyślnie 0, `ForceComp.tear`). Łamliwe więzy odległości
+  w strefie pękają od razu przy (1 − tear·fade) swojego progu, fade liniowo od 1 w środku do 0 przy brzegu
+  (`solveConstraints.wgsl`: `tearScale`). Z odpychaniem (radial, `force.x < 0`) wybuch rozrywa bryłę przy
+  środku zamiast tylko ją pchać. Layout bez zmian (Force wciąż 80 B). Test 5.81. Używa tego bosho-trash
+  (rakieta z prochem).
+- Pusty świat MPM bez pola powietrza, pomp i statystyk siatki pomija przebiegi MPM w podkrokach.
+  Siatka MPM jest czyszczona raz po zakończeniu pracy. Siatka krawędzi nadal obsługuje kolizje XPBD.
+- Duchy (`setGroupGhost`) nie skanują ruchomych sąsiadów: krawędź ducha w `solveMeshCollisions` i cząstka
+  ducha w `resolvePenetrations` przeglądają tylko komórki siatki z czymś nieruchomym (nowa maska
+  `xpbd_acc.staticCells`, pisana przez `buildGridSnap` i `buildConstraintGrid`). Wynik bez zmian (duch i tak
+  pomijał ruchome pary), ale kopie bryły nałożone w jednym miejscu — np. gałęzie symulacji do pochodnych
+  w powidoku — kosztują prawie tylko więzy: postać 144 cząstek + 14 kopii, wszystkie duchami, 134 → 20 ms
+  GPU na krok, 40 kopii 33 ms. Bryła-duch na terenie z koliderów nie płaci też za kontakt z samą sobą (sama
+  postać 19.6 → 13.4 ms). Ruchoma bryła, która nie jest duchem, dalej skanuje wszystko obok siebie. Test 5.80.
 - Siatka kolizji XPBD (collision_grid, constraint_grid — kontakty, rozplątywanie, krawędzie XPBD widziane przez
   MPM) jest prostokątem z `worldBounds`, a nie stałym kwadratem 64 × 64 po 1.6 wu na ±51.2: wszystko za
   |x| > 51.2 wpadało dotąd do skrajnej kolumny. Grze wystarczy ustawić `worldBounds` — bieżnia
