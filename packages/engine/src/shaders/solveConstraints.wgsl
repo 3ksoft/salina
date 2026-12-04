@@ -314,7 +314,10 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
             let wet = (f32(pA.wetness) + f32(pB.wetness)) / (2.0 * 255.0);
             let dmgProp = 0.5 * (mA.damagePropagation + mB.damagePropagation);
             let dmg = (f32(pA.damage) + f32(pB.damage)) / (2.0 * 255.0);
-            let eff_thresh = effBreakThreshold * (1.0 - wet * 0.7) * (1.0 - dmg * 0.9 * dmgProp);
+            // Korozja od kwasu (Particle.salinity, bardziej przeżarty koniec): więz słabnie do 20% progu.
+            let corroded = max(pA.salinity, pB.salinity);
+            let corr = f32(corroded) / 255.0;
+            let eff_thresh = effBreakThreshold * (1.0 - wet * 0.7) * (1.0 - dmg * 0.9 * dmgProp) * (1.0 - corr * 0.8);
             var orig = dc.originalRest;
             if (orig <= 1e-6) { orig = dc.restValue; }
             let inv_orig = 1.0 / orig;
@@ -329,6 +332,8 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
             // od materiału i narastania uszkodzeń. Bez niego guma (próg z breakScale do 400%, wolne damageRate)
             // ciągnęła trójkąty w kolce przez pół kosza i plątała bryłę w kłąb, którego nic nie rozplątywało.
             if (stretchStrain > MAX_BREAKABLE_STRETCH - 1.0) { dc.damage = 1.0; }
+            // Przeżarta kwasem cząstka (korozja, salinity 255) traci wszystkie łamliwe więzy odległości — odpada jak gruz.
+            if (corroded >= 255u) { dc.damage = 1.0; }
             // Wybuch (Force.tear): rozciągnięty ponad obniżony próg pęka od razu. Strefy sprawdza tylko więz
             // rozciągnięty ponad (1 − MAX_TEAR) progu — spokojne nie płacą za pętlę po strefach (&& skraca).
             // Poza strefami (skala 1) przeciążony więz zbiera uszkodzenia jak dotąd.

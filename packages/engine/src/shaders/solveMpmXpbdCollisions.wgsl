@@ -50,6 +50,16 @@ fn mpmDecoupling(g: u32) -> vec2<f32> {
     return vec2<f32>(bitcast<f32>(xpbd_acc.groupMpmCoupling[g * 2u]), bitcast<f32>(xpbd_acc.groupMpmCoupling[g * 2u + 1u]));
 }
 
+// Kwas żre cząstkę bryły (XpbdMaterial.acidRate): +rate·dt pełnej korozji (255) z losowym zaokrągleniem —
+// w podkroku przyrost to ułamek jednostki u8. Zapis bez atomiku: kilka cząstek kwasu przy tej samej cząstce
+// bryły może zgubić przyrost (korozja tylko wolniejsza); reszta słowa cząstki w tym przebiegu się nie zmienia.
+fn corrodeParticle(i: u32, current: u32, rate: f32, dt: f32, seed: u32) {
+    if (rate <= 0.0 || current >= 255u) { return; }
+    let r = f32(hash(seed) >> 8u) / 16777216.0;
+    let inc = u32(floor(rate * dt * 255.0 + r));
+    if (inc > 0u) { particles_set_salinity(i, min(255u, current + inc)); }
+}
+
 @compute @workgroup_size(64)
 fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     let state = unpack_words_to_simulation_state(state_raw);
@@ -93,6 +103,10 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     var solid_out = vec2<f32>(0.0);
     var solid_r = 0.0;
     var solid_found = false;
+    // Kwas przy bryle z acidRate > 0: suma rate·waga z kontaktów — z niej szansa zobojętnienia po pętli.
+    // mpmAcidRate 0 wyłącza kwas w ogóle (gruz i bryły).
+    let is_acid = pt.material == MpmType_acid && simulation.params.mpmAcidRate > 0.0;
+    var acid_work = 0.0;
 
     let particleCell = getCellIDClamp(pt.pos);
     for (var dy_c = -2; dy_c <= 2; dy_c++) {
@@ -180,6 +194,19 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                     // Sonda kontaktu (contactChannel w constants.wgsl): także do raportu kanału cząstki.
                     let probe = contactChannel(particleA.flags);
                     if (probe != 0u) { reportMpmContact(probe, -d_vec / dist, mat.phase, pt.vel, mat.density); }
+                }
+
+                // Kwas żre końce krawędzi wagowo, w tym samym pasie co raport (płyn stoi ~1.3 komórki od krawędzi,
+                // poza promieniem kontaktu): przeżarta cząstka traci więzy (solveConstraints).
+                if (is_acid && dist < coll_r + 1.5 * state.mpm_dx) {
+                    let rateA = simulation.xpbd_materials[min(particleA.material, SIMULATION_XPBD_MATERIALS_LEN - 1u)].acidRate * (1.0 - t);
+                    let rateB = simulation.xpbd_materials[min(particleB.material, SIMULATION_XPBD_MATERIALS_LEN - 1u)].acidRate * t;
+                    if (rateA + rateB > 0.0) {
+                        let seed = (p * 2654435761u) ^ (ci * 0x9E3779B9u) ^ (state.tick * 0xC2B2AE35u);
+                        corrodeParticle(idxA, particleA.salinity, rateA, state.dt, seed);
+                        corrodeParticle(idxB, particleB.salinity, rateB, state.dt, seed ^ 0x68E31DA4u);
+                        acid_work += rateA + rateB;
+                    }
                 }
 
                 // Lepkie przy nieruchomej krawędzi (teren) — w pasie, w którym trzyma je siatka.
@@ -372,6 +399,13 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     let stick_speed = simulation.params.mpmStickSpeed;
     if (sticky && stick && (stick_speed <= 0.0 || dot(pt.vel, pt.vel) < stick_speed * stick_speed)) { pt.stuck = 1u; }
     if (pt.stuck != 0u) { pt.vel = vec2<f32>(0.0); }
+
+    // Kwas, który żarł bryłę, zobojętnia się w solankę: szansa acid_work·dt / mpmAcidGrains na podkrok, więc
+    // jedna cząstka kwasu przeżera średnio mpmAcidGrains cząstek bryły (jak ziaren gruzu w G2P).
+    if (acid_work > 0.0) {
+        let r = f32(hash((p * 0x85EBCA6Bu) ^ (state.tick * 0x27D4EB2Fu)) >> 8u) / 16777216.0;
+        if (r < acid_work * state.dt / max(simulation.params.mpmAcidGrains, 1e-3)) { pt.material = MpmType_brine; }
+    }
 
     mpm_particles[p] = pack_mpm_particle(pt);
 }

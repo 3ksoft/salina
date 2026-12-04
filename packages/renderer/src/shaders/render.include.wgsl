@@ -822,7 +822,9 @@ fn vs_mesh_triangle(vi: u32) -> MeshTriOut {
 	let pa = unpack_particle(particles[face.idxA]);
 	let pb = unpack_particle(particles[face.idxB]);
 	let pc = unpack_particle(particles[face.idxC]);
-	out.damage = f32(max(pa.damage, max(pb.damage, pc.damage))) / 255.0;
+	// Uszkodzenie albo korozja od kwasu (Particle.salinity) — ten sam odcień rdzy.
+	let worst = max(max(pa.damage, pa.salinity), max(max(pb.damage, pb.salinity), max(pc.damage, pc.salinity)));
+	out.damage = f32(worst) / 255.0;
 	// Tekstura tylko gdy WSZYSTKIE trzy wierzchołki mają UV — mieszany trójkąt rozmazałby wzór.
 	out.uv = particle_uv(p.flags);
 	if (particle_has_uv(pa.flags) && particle_has_uv(pb.flags) && particle_has_uv(pc.flags) &&

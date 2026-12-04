@@ -92,6 +92,9 @@ export const $ = scope({
     objectId: "u8",
     collisionGroupId: "u8",
     wetness: "u8 = 0",
+    // Korozja od kwasu (0..255, XpbdMaterial.acidRate). Nazwa historyczna — pole było martwe, a gry tworzą
+    // cząstki z `salinity: 0`, więc zmiana nazwy albo nowe pole psułyby je wszystkie. Osłabia więzy cząstki,
+    // przy 255 wszystkie jej więzy odległości pękają (solveConstraints); renderer barwi ją jak uszkodzenie.
     salinity: "u8 = 0",
     // damage: akumulator uszkodzeń brittle-fracture (0..255 → 0..1). Pęknięty constraint
     // deponuje tu damagePropagation materiału; sąsiednie constrainty obniżają próg pęknięcia

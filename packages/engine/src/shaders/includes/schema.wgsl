@@ -164,6 +164,7 @@ const MpmType_steam: MpmType = 16u;
 const MpmType_water: MpmType = 17u;
 
 struct XpbdMaterial {
+	acidRate: f32,
 	ignitionTemp: f32,
 	breakScale: f32,
 	complianceScale: f32,

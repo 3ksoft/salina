@@ -3785,6 +3785,57 @@ export class Physics {
     return this.degradeXpbdWhere((_particle, index) => indices.has(index));
   }
 
+  /**
+   * Małe kawałki brył (odłamki po pękaniu, cięciu, wybuchu) znikają albo idą w MPM. Kawałek to spójna składowa
+   * cząstek po niezerwanych więzach (z migawki GPU, więc także po rozszczepieniach wierzchołków); `pick` dostaje
+   * każdy kawałek bez cząstek statycznych — objectId (pierwszej cząstki), liczbę cząstek i środek (średnia pozycji)
+   * — i mówi, czy go zabrać (np. „najwyżej 15% pierwotnej bryły i leży w koszu”). `toMpm` domyślnie false.
+   * Zwraca false, gdy nic nie wybrał albo migawka się zdezaktualizowała (jak degradeXpbdObjects).
+   */
+  public async degradeXpbdFragments(
+    pick: (fragment: { objectId: number; count: number; center: [number, number] }) => boolean,
+    options: { toMpm?: boolean } = {},
+  ): Promise<boolean> {
+    return this.degradeXpbdWhere(() => false, undefined, options.toMpm ?? false, false, (particles, constraints) => {
+      const parent = new Int32Array(particles.length).map((_, i) => i);
+      const find = (i: number): number => {
+        while (parent[i] !== i) {
+          parent[i] = parent[parent[i]!]!;
+          i = parent[i]!;
+        }
+        return i;
+      };
+      for (const c of constraints) {
+        if (c.kind === "none" || !("idxB" in c) || c.broken) continue;
+        const ends = "idxC" in c ? [c.idxA, c.idxB, c.idxC] : [c.idxA, c.idxB];
+        for (const e of ends) {
+          if (e < 0 || e >= particles.length) continue;
+          const a = find(ends[0]!);
+          const b = find(e);
+          if (a !== b) parent[b] = a;
+        }
+      }
+      const parts = new Map<number, { objectId: number; count: number; x: number; y: number; fixed: boolean }>();
+      particles.forEach((p, i) => {
+        if (p.mass <= 0) return;
+        const r = find(i);
+        const f = parts.get(r) ?? { objectId: p.objectId, count: 0, x: 0, y: 0, fixed: false };
+        f.count++;
+        f.x += p.pos[0];
+        f.y += p.pos[1];
+        f.fixed ||= p.isStatic;
+        parts.set(r, f);
+      });
+      const take = new Set<number>();
+      for (const [r, f] of parts) {
+        if (!f.fixed && pick({ objectId: f.objectId, count: f.count, center: [f.x / f.count, f.y / f.count] })) take.add(r);
+      }
+      const out = new Set<number>();
+      if (take.size > 0) particles.forEach((p, i) => p.mass > 0 && take.has(find(i)) && out.add(i));
+      return out;
+    });
+  }
+
   private async degradeXpbdWhere(
     selected: (particle: S.Particle, index: number) => boolean,
     shouldContinue: () => boolean = () => true,
@@ -3792,6 +3843,8 @@ export class Physics {
     toMpm = true,
     // Kawałki rozciętych siatek w osobne grupy kolizji (splitFragmentGroups) — także bez cząstek do usunięcia.
     regroup = false,
+    // Wybór z całej migawki naraz (degradeXpbdFragments: składowe po więzach) zamiast `selected` po cząstce.
+    pick?: (particles: readonly S.Particle[], constraints: readonly S.Constraint[]) => ReadonlySet<number>,
   ): Promise<boolean> {
     if (!this.ready || this.xpbdConversionInProgress || !shouldContinue()) return false;
 
@@ -3817,8 +3870,9 @@ export class Physics {
       }
       const selectedIndices = new Set<number>();
       const converted: S.Particle[] = [];
+      const picked = pick?.(gpuParticles, gpuConstraints);
       gpuParticles.forEach((particle, index) => {
-        if (particle.mass > 0 && selected(particle, index)) {
+        if (particle.mass > 0 && (picked ? picked.has(index) : selected(particle, index))) {
           selectedIndices.add(index);
           converted.push(particle);
         }

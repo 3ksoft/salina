@@ -42,6 +42,15 @@ Nowe (bez zmian dla gier, które ich nie włączą):
   (`solveConstraints.wgsl`: `tearScale`). Z odpychaniem (radial, `force.x < 0`) wybuch rozrywa bryłę przy
   środku zamiast tylko ją pchać. Layout bez zmian (Force wciąż 80 B). Test 5.81. Używa tego bosho-trash
   (rakieta z prochem).
+- Kwas żre metal: `XpbdMaterial.acidRate` (metal 1, reszta 0). Cząstka bryły w pasie kontaktu z kwasem
+  (`solveMpmXpbdCollisions`) rdzewieje — `Particle.salinity` (dawniej martwe, nazwa została, bo gry tworzą
+  cząstki z `salinity: 0`) rośnie do 255. Korozja osłabia więzy odległości do 20% progu, przy 255 wszystkie
+  łamliwe więzy cząstki pękają, a gruz rozpuszcza dalej `mpmAcidRate`. Kwas zobojętnia się w solankę średnio
+  po `mpmAcidGrains` przeżartych cząstkach; `mpmAcidRate` 0 wyłącza też to. Renderer barwi korozję jak
+  uszkodzenie. XpbdMaterial 64 → 68 B — gry z własną tabelą materiałów dopisują `acidRate`. Test 5.82.
+- `Physics.degradeXpbdFragments(pick, { toMpm })`: małe kawałki brył znikają (albo idą w MPM). Kawałek to spójna
+  składowa po niezerwanych więzach z migawki GPU; `pick` dostaje jego objectId, liczbę cząstek i środek, kawałki
+  ze statyczną cząstką pomija. Używa tego bosho-trash („usuń gruz” zabiera też odłamki). Test 0.11.
 - Pusty świat MPM bez pola powietrza, pomp i statystyk siatki pomija przebiegi MPM w podkrokach.
   Siatka MPM jest czyszczona raz po zakończeniu pracy. Siatka krawędzi nadal obsługuje kolizje XPBD.
 - Duchy (`setGroupGhost`) nie skanują ruchomych sąsiadów: krawędź ducha w `solveMeshCollisions` i cząstka

@@ -402,6 +402,29 @@ export const ALL_TESTS: UnitTest[] = [
     );
   }),
 
+  test("0.11 degradeXpbdFragments zabiera małe kawałki (składowe po niezerwanych więzach), statyczne zostają", async (p) => {
+    // bosho-trash: „usuń gruz” zabiera też odłamki brył, nie tylko ziarna MPM.
+    setParams(p);
+    // Jedna bryła z zerwanym więzem: kawałek 3 cząstek (x 0..2) i kawałek 2 cząstek (x 5..6).
+    spawnMesh(
+      p,
+      [mkParticle([0, 0]), mkParticle([1, 0]), mkParticle([2, 0]), mkParticle([5, 0]), mkParticle([6, 0])],
+      [mkDistance(0, 1, 1), mkDistance(1, 2, 1), { ...mkDistance(2, 3, 3), broken: true }, mkDistance(3, 4, 1)],
+    );
+    // Mały, ale przypięty (statyczna cząstka) — nie jest gruzem.
+    spawnMesh(p, [mkParticle([10, 0], { isStatic: true }), mkParticle([11, 0])], [mkDistance(0, 1, 1)]);
+    const seen: { count: number; center: [number, number] }[] = [];
+    const ok = await p.degradeXpbdFragments((f) => {
+      seen.push({ count: f.count, center: f.center });
+      return f.count <= 2;
+    });
+    assert(ok, "coś zabrał");
+    assert(seen.length === 2, `kawałki bez statycznych: 2, było ${JSON.stringify(seen)}`);
+    assert(seen.some((f) => f.count === 2 && Math.abs(f.center[0] - 5.5) < 1e-4), `kawałek 2 cząstek ze środkiem x 5.5: ${JSON.stringify(seen)}`);
+    const xs = (await p.readParticlesBack()).filter((q) => q.mass > 0).map((q) => q.pos[0]).sort((a, b) => a - b);
+    assert(JSON.stringify(xs) === "[0,1,2,10,11]", `zostały x ${JSON.stringify(xs)}`);
+  }),
+
   // === Poziom 1 — pojedyncza cząstka w próżni ===
   test("1.1 cząstka w próżni trzyma pozycję (100 kroków)", async (p) => {
     setParams(p);
@@ -4410,6 +4433,53 @@ export const ALL_TESTS: UnitTest[] = [
     assert(cs[center]!.broken, `więz w środku strefy z tear 0.9 pęka przy +50% (damage ${cs[center]!.damage.toFixed(2)})`);
     assert(!cs[edge]!.broken, "więz przy brzegu strefy (fade 0.1) trzyma");
     assert(!cs[outside]!.broken, "więz poza strefą trzyma");
+  }),
+
+  test("5.82 kwas żre metal: cząstki metalu przy kwasie rdzewieją i tracą więzy, kwas zobojętnia się; plastik w kwasie stoi", async (p) => {
+    // bosho-trash: kwas z baterii nie ruszał blaszanego robota — żarł tylko sypki gruz (5.76).
+    const sp = 0.1;
+    setParams(p, { damping: 1, worldBounds: [-10, -10, 10, 10], substeps: 4 });
+    Object.assign(p.simulation.params, { enableReactions: 1, mpmAcidRate: 0.5, mpmAcidGrains: 3, mpmEvaporationRate: 0, mpmIsolatedLifetime: 0 });
+    p.markSimulationDirty();
+    // Płytka 1 × 0.5 wu (bez grawitacji, nie statyczna — więzy między nieruchomymi cząstkami się nie liczą).
+    const plate = (x0: number, material: S.SolidType) => {
+      const g = mkGridMesh([x0, 0.3], 4, 2, 0.25, { radius: 0.05, mass: 0.05, material });
+      for (const c of g.constraints) (c as S.DistanceConstraint).breakThreshold = 0.05;
+      const first = p.particleCount;
+      const firstC = p.constraintCount;
+      spawnMesh(p, g.particles, g.constraints, g.faces);
+      return { first, n: g.particles.length, firstC, m: g.constraints.length };
+    };
+    const metal = plate(-3, "metal");
+    const plastic = plate(2, "plastic");
+    // Kwas dookoła płytek, z odstępem na promienie.
+    const rho = S.DEFAULT_FLUID_MATERIALS.acid.density;
+    const acid: S.MpmParticle[] = [];
+    for (const x0 of [-3, 2]) {
+      for (let i = -5; i <= 15; i++) {
+        for (let j = -3; j <= 11; j++) {
+          const [x, y] = [x0 + i * sp, j * sp];
+          if (x > x0 - 0.15 && x < x0 + 1.15 && y > 0.15 && y < 0.95) continue;
+          acid.push(mkMpmParticle([x, y], { material: "acid", mass: rho * sp * sp, radius: sp / 2 }));
+        }
+      }
+    }
+    const metalAcid = acid.length / 2;
+    p.spawnMpm(acid);
+    stepN(p, 240);
+    const ps = await p.readParticlesBack();
+    const cs = (await p.readConstraintsBack()) as S.DistanceConstraint[];
+    const mpm = await p.readMpmParticlesBack();
+    const corroded = (o: { first: number; n: number }) => ps.slice(o.first, o.first + o.n).filter((q) => q.salinity > 0).length;
+    const broken = (o: { firstC: number; m: number }) => cs.slice(o.firstC, o.firstC + o.m).filter((c) => c.broken).length;
+    const brine = (from: number, to: number) => mpm.slice(from, to).filter((q) => q.mass > 0 && q.material === "brine").length;
+    const info = `metal: ${corroded(metal)}/${metal.n} cząstek z korozją, ${broken(metal)}/${metal.m} więzów pękło, ` +
+      `solanki ${brine(0, metalAcid)}; plastik: ${corroded(plastic)} z korozją, ${broken(plastic)} pękło, solanki ${brine(metalAcid, acid.length)}`;
+    assert(corroded(metal) >= metal.n / 2, `metal rdzewieje przy kwasie (${info})`);
+    assert(broken(metal) > 0, `przeżarty metal traci więzy (${info})`);
+    assert(brine(0, metalAcid) > 0, `kwas przy metalu zobojętnia się w solankę (${info})`);
+    assert(corroded(plastic) === 0 && broken(plastic) === 0, `plastik w kwasie stoi (${info})`);
+    assert(brine(metalAcid, acid.length) === 0, `kwas przy plastiku się nie zużywa (${info})`);
   }),
 
   test("5.72 reset w trakcie kompaktowania: nowy świat liczy od pierwszego kroku", async (p) => {

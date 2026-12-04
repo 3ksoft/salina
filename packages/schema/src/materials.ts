@@ -30,6 +30,11 @@ export const $materials = scope({
     // Szansa spłonięcia gorącej ścianki na sekundę. Sąsiednie ścianki dzielą wierzchołki, więc bez losowania
     // ogień przechodził przez bryłę o rząd ścianek na podkrok.
     burnRate: "f32 = 1",
+    // Kwas (MPM acid) żre bryłę: cząstka bryły w kontakcie z kwasem rdzewieje (Particle.salinity) w tempie
+    // acidRate pełnej korozji na sekundę na cząstkę kwasu przy krawędzi; przeżarta (255) traci wszystkie więzy
+    // i odpada jak gruz, który kwas rozpuszcza dalej (mpmAcidRate). Kwas przy tym zobojętnia się w solankę.
+    // 0 — kwasoodporny.
+    acidRate: "f32 = 0",
   },
 
   MpmMaterial: {
@@ -96,6 +101,7 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     damagePropagation: 0.5,
     ignitionTemp: 0,
     burnRate: 1,
+    acidRate: 0,
   },
   metal: {
     density: 7.8,
@@ -116,6 +122,8 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     damagePropagation: 0.1,
     ignitionTemp: 0,
     burnRate: 1,
+    // Kwas żre metal: przeżarta cząstka w ~1 s przy jednej cząstce kwasu, w kałuży szybciej.
+    acidRate: 1,
   },
   wood: {
     density: 0.8,
@@ -134,6 +142,7 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     damagePropagation: 0.4,
     ignitionTemp: 300,
     burnRate: 0.6,
+    acidRate: 0,
   },
   plastic: {
     density: 1.2,
@@ -154,6 +163,7 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     damagePropagation: 0.2,
     ignitionTemp: 350,
     burnRate: 1.2,
+    acidRate: 0,
   },
   glass: {
     density: 2.5,
@@ -172,6 +182,7 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     damagePropagation: 1.0, // Pęknięcie natychmiast się rozchodzi
     ignitionTemp: 0,
     burnRate: 1,
+    acidRate: 0,
   },
   ice: {
     density: 0.92,
@@ -190,6 +201,7 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     damagePropagation: 0.8,
     ignitionTemp: 0,
     burnRate: 1,
+    acidRate: 0,
   },
   rubber: {
     density: 1.1,
@@ -208,6 +220,7 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     damagePropagation: 0.0,
     ignitionTemp: 400,
     burnRate: 0.5,
+    acidRate: 0,
   },
   styrofoam: {
     density: 0.05, // Niezwykle lekkie
@@ -226,6 +239,7 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     damagePropagation: 0.3,
     ignitionTemp: 300,
     burnRate: 3,
+    acidRate: 0,
   },
   jello: {
     density: 1.0,           // Głównie woda
@@ -244,6 +258,7 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     damagePropagation: 0,
     ignitionTemp: 0,
     burnRate: 1,
+    acidRate: 0,
   },
   salt: {
     // Sól kamienna (theminer): na wzór szkła — krucha, łupie się — ale cięższa od niego (gra; prawdziwy
@@ -265,6 +280,7 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     damagePropagation: 0.8,
     ignitionTemp: 0,
     burnRate: 1,
+    acidRate: 0,
   },
   ceramic: {
     // Ceramika i porcelana (bosho-trash: skarbonka, figurki): krucha jak szkło, ale nieprzezroczysta
@@ -286,6 +302,7 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     damagePropagation: 0.5,
     ignitionTemp: 0,
     burnRate: 1,
+    acidRate: 0,
   },
   fabric: {
     // Tkanina i skóra (pluszaki, tornister): miękka, uderzenie jej nie łamie — ściskanie i pole prawie nie
@@ -307,6 +324,7 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     damagePropagation: 0.15,
     ignitionTemp: 260,
     burnRate: 1.5,
+    acidRate: 0,
   },
   paper: {
     // Papier i karton (pudełka, origami, lampiony): lekki, gnie się i mnie (plasticity) — ściskanie łatwo go
@@ -328,6 +346,7 @@ export const DEFAULT_SOLID_MATERIALS: Record<
     damagePropagation: 0.3,
     ignitionTemp: 230,
     burnRate: 3,
+    acidRate: 0,
   },
 };
 
