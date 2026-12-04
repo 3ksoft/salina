@@ -30,6 +30,15 @@ Zmiana API (stąd 0.x.0):
   (6.5e: belka zaczynała wbita w słupki; 5.39: przechylona bryła oparta o czubek liczyła się jako
   nadziana; 5.63: odczyt co krok, limit 15 wu/s przy wybuchu ~2000) — przechodzą na obu solverach.
 
+Poprawka, którą widać w grach:
+
+- Wysyp z pękniętej bryły (`fractureGrains`) dostaje `solidFraction` wg materiału: sypkie 1, ciecz i gaz 0.
+  Dotąd zawsze 1, więc woda z zawartości przedmiotu startowała w `mpmG2p` jako lód w ¾ przy 0° (entalpia:
+  cp·20 < ciepło topnienia) i topniała dopiero od otoczenia. Teraz wylewa się od razu jako woda. Wysyp
+  (`PARTICLE_SPILL`) bierze też temperaturę ścianki bez dolnego progu 20°: gra może schłodzić wnętrze
+  bryły poniżej zera (woda wysypie się jako lód, `solidFraction` 1) albo je rozgrzać (gorąca lawa). Gruz
+  skorupy jak dotąd najmniej 20°. Test 5.75. Używa tego bosho-trash (kula śnieżna, lampa z lawą).
+
 Nowe (bez zmian dla gier, które ich nie włączą):
 
 - Obrazki na bryłach (`setObjectImageAtlas`) bez schodków: przy pomniejszaniu shader uśrednia do 4×4 próbek

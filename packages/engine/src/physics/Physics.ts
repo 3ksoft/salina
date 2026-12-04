@@ -2113,6 +2113,12 @@ export class Physics {
     const material =
       (e.spill > 0 ? MPM_TYPE_BY_ID[e.spill - 1] : undefined) ?? (burnt ? Physics.burnProduct(solid) : undefined) ?? this.xpbdMaterialToMpm(solid);
     const mass = this.mpmDensity(material) * sp * sp;
+    // Wysyp (zawartość) ma temperaturę ścianki, także poniżej 20° — gra może schłodzić wnętrze (lód) albo je
+    // rozgrzać (lawa). Gruz skorupy jak dotąd najmniej 20°.
+    const temp = e.spill > 0 ? e.temp : Math.max(20, e.temp);
+    // Ziarno sypkie: 1. Ciecz i gaz: 0, a woda poniżej zera — lód (1). Woda z 1 przy 20° startowała w mpmG2p
+    // (entalpia: cp·20 < ciepło topnienia) jako lód w ¾ i topniała dopiero od otoczenia.
+    const solidFraction = this.mpmMaterial(material)?.phase === "solid" || (material === "water" && temp < 0) ? 1 : 0;
     const h = Math.max(this.params.dt, 1e-6) / Math.max(1, this.params.substeps);
     const out: S.MpmParticle[] = [];
     for (let k = 0; k < n; k++) {
@@ -2133,9 +2139,9 @@ export class Physics {
         F1: [0, 1],
         mass,
         radius: 1.4 * sp,
-        temp: Math.max(20, e.temp),
+        temp,
         J: 1,
-        solidFraction: 1,
+        solidFraction,
         idle: 0,
         stuck: false,
       });
@@ -3676,10 +3682,14 @@ export class Physics {
   }
 
   /** Gęstość materiału MPM z bieżącej tablicy (gra może ją podmienić): indeks = wartość enuma MpmType. */
-  private mpmDensity(material: S.MpmType): number {
+  private mpmMaterial(material: S.MpmType) {
     const v = new DataView(new ArrayBuffer(1));
     S.serializeMpmType(material, v, 0);
-    return this.simulation.materials[v.getUint8(0)]?.density ?? 1;
+    return this.simulation.materials[v.getUint8(0)];
+  }
+
+  private mpmDensity(material: S.MpmType): number {
+    return this.mpmMaterial(material)?.density ?? 1;
   }
 
   /** Paliwo ze spalonej ścianki (XpbdMaterial.ignitionTemp): włókniste — trociny, tworzywa — plastikowy złom. */

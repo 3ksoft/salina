@@ -4285,6 +4285,19 @@ export const ALL_TESTS: UnitTest[] = [
     const jello = view.getUint8(0);
     const crumbs = faceGrains({ ...face(20), material: jello });
     assert(crumbs.length > 0 && crumbs.every((q) => q.material === "crumbs"), `galareta: ${crumbs.map((q) => q.material).join(", ")}`);
+    assert(crumbs.every((q) => q.solidFraction === 1), "okruszki (sypkie) — solidFraction 1");
+    // Wysyp: ciecz z solidFraction 0 (woda z 1 startowała jako lód), temperatura ścianki bez progu 20°.
+    const spillOf = (m: S.MpmType) => {
+      S.serializeMpmType(m, view, 0);
+      return view.getUint8(0) + 1;
+    };
+    const water = faceGrains({ ...face(20), spill: spillOf("water") });
+    assert(water.length > 0 && water.every((q) => q.material === "water" && q.solidFraction === 0 && q.temp === 20), `woda z wysypu: ${water.map((q) => `${q.material}@${q.temp}/${q.solidFraction}`).join(", ")}`);
+    const ice = faceGrains({ ...face(-10), spill: spillOf("water") });
+    assert(ice.length > 0 && ice.every((q) => q.temp === -10 && q.solidFraction === 1), `zimna woda z wysypu — lód: ${ice.map((q) => `${q.temp}/${q.solidFraction}`).join(", ")}`);
+    const lava = faceGrains({ ...face(1000), spill: spillOf("lava") });
+    assert(lava.length > 0 && lava.every((q) => q.material === "lava" && q.temp === 1000 && q.solidFraction === 0), `gorąca lawa z wysypu: ${lava.map((q) => `${q.material}@${q.temp}/${q.solidFraction}`).join(", ")}`);
+    assert(faceGrains(face(-10)).every((q) => q.temp === 20), "gruz skorupy najmniej 20°");
   }),
 
   test("5.74 wysyp (ENGINE.PARTICLE_SPILL_SHIFT): pęknięta ścianka i rozpad sypią zawartością zamiast gruzu materiału", async (p, device) => {
