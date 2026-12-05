@@ -46,10 +46,12 @@ export function generateGridMeshWithHoles(
   outerPolygon: Vec2[],
   holes: Vec2[][],
   spacing: number,
+  boundarySpacing = spacing,
 ): Mesh {
   // 1. Subdivide all boundaries, tracking each ring separately for segment queries
-  const outerSubdiv = subdivideRing(outerPolygon, spacing);
-  const holeSubdivs = holes.map((h) => subdivideRing(h, spacing));
+  const ringSpacing = Number.isFinite(boundarySpacing) && boundarySpacing > 0 ? boundarySpacing : spacing;
+  const outerSubdiv = subdivideRing(outerPolygon, ringSpacing);
+  const holeSubdivs = holes.map((h) => subdivideRing(h, ringSpacing));
   const boundaryPoints = [...outerSubdiv, ...holeSubdivs.flat()];
 
   // Build closed boundary segments from each subdivided ring
@@ -206,6 +208,10 @@ export function generateGridMeshWithHoles(
   const finalIndices: number[] = [];
   const finalPoints: Vec2[] = [];
   const pointIndexMap = new Map<number, number>();
+  const maxInteriorEdgeSq = (2.5 * spacing) ** 2;
+  const maxBoundaryEdgeSq = Math.max(2.5 * spacing, ringSpacing + spacing) ** 2;
+  const maxEdgeSq = (a: number, b: number) =>
+    a < boundaryPoints.length || b < boundaryPoints.length ? maxBoundaryEdgeSq : maxInteriorEdgeSq;
 
   // 6. Filter triangles
   for (let i = 0; i < delaunay.triangles.length; i += 3) {
@@ -217,7 +223,6 @@ export function generateGridMeshWithHoles(
     const p2 = allPoints[i2_orig];
     const p3 = allPoints[i3_orig];
 
-    const maxEdgeSq = spacing * 2.5 * (spacing * 2.5);
     const dx12 = p1.x - p2.x,
       dy12 = p1.y - p2.y;
     const dx23 = p2.x - p3.x,
@@ -225,9 +230,9 @@ export function generateGridMeshWithHoles(
     const dx31 = p3.x - p1.x,
       dy31 = p3.y - p1.y;
     if (
-      dx12 * dx12 + dy12 * dy12 > maxEdgeSq ||
-      dx23 * dx23 + dy23 * dy23 > maxEdgeSq ||
-      dx31 * dx31 + dy31 * dy31 > maxEdgeSq
+      dx12 * dx12 + dy12 * dy12 > maxEdgeSq(i1_orig, i2_orig) ||
+      dx23 * dx23 + dy23 * dy23 > maxEdgeSq(i2_orig, i3_orig) ||
+      dx31 * dx31 + dy31 * dy31 > maxEdgeSq(i3_orig, i1_orig)
     ) {
       continue;
     }
@@ -278,7 +283,7 @@ export function generateGridMeshWithHoles(
   return { points: finalPoints, indices: finalIndices };
 }
 
-export function createGridMeshFromPolygons(polygons: Vec2[][], hTarget: number): Mesh {
+export function createGridMeshFromPolygons(polygons: Vec2[][], hTarget: number, boundarySpacing = hTarget): Mesh {
   if (polygons.length === 0) {
     return { points: [], indices: [] };
   }
@@ -324,7 +329,7 @@ export function createGridMeshFromPolygons(polygons: Vec2[][], hTarget: number):
       const hb = holeBoxes[i]!;
       return hb.minX <= ob.maxX && hb.maxX >= ob.minX && hb.minY <= ob.maxY && hb.maxY >= ob.minY;
     });
-    const mesh = generateGridMeshWithHoles(outer, overlappingHoles, hTarget);
+    const mesh = generateGridMeshWithHoles(outer, overlappingHoles, hTarget, boundarySpacing);
     finalMeshes.push(mesh);
   }
 

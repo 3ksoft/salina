@@ -33,6 +33,10 @@ export const ENGINE = {
   // w markDeadFaces.wgsl.
   PARTICLE_SPILL_SHIFT: 25,
   PARTICLE_SPILL_MASK: 0x1f << 25,
+  /** Trójkąty z tych cząstek rysujemy przed kompozycją płynu MPM. */
+  PARTICLE_FLAG_BEHIND_FLUID: 1 << 30,
+  /** Węzły konstrukcyjne bez własnego gruzu. Przy pęknięciu nie wnoszą pola do wysypu MPM. */
+  PARTICLE_FLAG_NO_DEBRIS: 0x80000000,
   // Pojemność siatki kolizji XPBD (collision_grid, constraint_grid) w komórkach. Faktyczny prostokąt
   // liczy Physics z worldBounds (params.collisionGrid*), np. pas 1100 × 120 wu przy komórce 1.6 to
   // ~690 × 75 ≈ 52k komórek. Czyszczenie, skan i radix idą tylko po używanej części.
@@ -45,7 +49,7 @@ export const ENGINE = {
   // Sloty przeniesień — pomp (Physics.setTransfers rzuca powyżej).
   MAX_TRANSFERS: 256,
   // Materiały MPM: po jednym na wartość MpmType (Simulation.materials, liczniki absorberów).
-  MPM_MATERIALS: 18,
+  MPM_MATERIALS: 19,
   // Liczniki tally (Absorber.tally, Transfer.tally, AbsorbSensor.tally = 1..ABSORB_TALLIES),
   // każdy z osobną liczbą na materiał MPM (Spatials.absorbed).
   ABSORB_TALLIES: 64,

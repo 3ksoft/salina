@@ -18,6 +18,13 @@ commitem sandblastera było sprawdzone.
 
 Zmiana API (stąd 0.x.0):
 
+- Szkło sypie odłamkami `glass_shard`. Doszedł materiał MPM, więc zapisane binarne bufory MPM,
+  maski materiałów i tablice indeksowane `MpmType` wymagają odtworzenia z nazw aktualnym kodekiem.
+- `ENGINE.PARTICLE_FLAG_NO_DEBRIS` oznacza cząstki konstrukcyjne bez własnego gruzu. Przy pęknięciu
+  zmniejszają pole sypiącej ścianki i same nie przechodzą w MPM, np. podpory w pustym akwarium.
+- `SolidType` ma dwa nowe materiały XPBD: pływającą tkankę `flesh` i miękkie, kruszące się `food`.
+  Indeksy enuma i układ bufora `Simulation` się zmieniły. W kodzie gier używaj nazw materiałów i kodeka
+  Saliny. Binarne bufory zapisane ze starszym schematem wymagają ponownego wygenerowania.
 - Absorber: `filterGas` (jeden materiał albo 0xFFFFFFFF) zastępuje maska `filterMaterials` — bity
   `1 << MpmType`, 0 = każdy, jak w Force i Transfer. Gry: `filterGas: mpmIndex(m)` →
   `filterMaterials: 1 << mpmIndex(m)`, a `0xFFFFFFFF` → 0 (domyślne). Uwaga: dawne 0 znaczyło „tylko
@@ -40,6 +47,13 @@ Poprawka, którą widać w grach:
   skorupy jak dotąd najmniej 20°. Test 5.75. Używa tego bosho-trash (kula śnieżna, lampa z lawą).
 
 Nowe (bez zmian dla gier, które ich nie włączą):
+
+- `buildSolidMesh` przyjmuje opcjonalne `boundarySpacing`. Krok próbkowania obwodu pełnej siatki
+  można ustawić niezależnie od kroku `polyDensity` we wnętrzu. Bez opcji obydwa kroki wciąż są takie same.
+- `Renderer.showBackgroundMeshes` włącza warstwę pod płynem MPM. Do niej trafiają trójkąty,
+  których cząstki mają flagę `ENGINE.PARTICLE_FLAG_BEHIND_FLUID` (np. szkło za wodą w akwarium).
+  Druga mapa przekazana do `Renderer.setObjectImages` może nadać tym samym bryłom przezroczysty
+  detal rysowany przed wodą, np. przedni rant szkła.
 
 - Obrazki na bryłach (`setObjectImageAtlas`) bez schodków: przy pomniejszaniu shader uśrednia do 4×4 próbek
   po śladzie piksela w atlasie (atlas nie ma mipmap, a kafelek 256 px na bryle ~100 px gubił cienkie kontury),

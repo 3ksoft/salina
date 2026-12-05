@@ -368,6 +368,7 @@ fn material_color_mpm(m: u32, temp: f32) -> vec3<f32> {
 		case MpmType_lava: { return vec3<f32>(0.850, 0.300, 0.050); }
 		// Granulaty
 		case MpmType_gravel: { return vec3<f32>(0.560, 0.560, 0.590); }
+		case MpmType_glass_shard: { return vec3<f32>(0.56, 0.82, 0.90); }
 		case MpmType_junk: { return vec3<f32>(0.470, 0.430, 0.400); }
 		case MpmType_splinter: { return vec3<f32>(0.720, 0.550, 0.350); }
 		case MpmType_saltgrain: { return vec3<f32>(0.900, 0.890, 0.860); }
@@ -428,7 +429,7 @@ fn vs_mpm_particle(vi: u32, ii: u32) -> MpmOut {
 	let uv = quad[vi];
 	var r = mp.radius * sqrt(max(mp.J, 0.0)) + 0.02;
 	if (renderParams.overlayMode == OVERLAY_MODE_NONE && is_mpm_grain(mp.material)) {
-		r = mp.radius * select(GRAIN_SCALE, CHIP_SCALE, mp.material == MpmType_splinter || mp.material == MpmType_scrap);
+		r = mp.radius * select(GRAIN_SCALE, CHIP_SCALE, mp.material == MpmType_splinter || mp.material == MpmType_scrap || mp.material == MpmType_glass_shard);
 	}
 	let world = mp.pos + uv * r;
 	var out: MpmOut;
@@ -634,7 +635,14 @@ fn grain_color(uv: vec2<f32>, seed: u32, m: u32, base: vec3<f32>) -> vec4<f32> {
 	let light = vec2<f32>(-0.54, 0.84);
 	var col = base * (0.86 + 0.28 * r3);
 	var d: f32;
-	if (m == MpmType_splinter || m == MpmType_scrap) {
+	if (m == MpmType_glass_shard) {
+		let a = r0 * 6.2832;
+		let c = cos(a);
+		let sn = sin(a);
+		let p = vec2<f32>(c * uv.x + sn * uv.y, -sn * uv.x + c * uv.y);
+		d = max(-p.y - 0.32, 0.65 * abs(p.x + (r1 - 0.5) * p.y) + 0.52 * p.y - 0.37);
+		col = mix(col, vec3<f32>(0.88, 0.97, 1.0), 0.4 * smoothstep(-0.15, 0.3, p.x));
+	} else if (m == MpmType_splinter || m == MpmType_scrap) {
 		let a = r0 * 6.2832;
 		let c = cos(a);
 		let sn = sin(a);
@@ -654,8 +662,8 @@ fn grain_color(uv: vec2<f32>, seed: u32, m: u32, base: vec3<f32>) -> vec4<f32> {
 	let w = max(fwidth(d), 1e-4);
 	let alpha = clamp(0.5 - d / w, 0.0, 1.0);
 	let rim = clamp((d + GRAIN_OUTLINE_PX * w) / w, 0.0, 1.0);
-	col = mix(col, base * 0.42, rim);
-	return vec4<f32>(col, alpha);
+	col = mix(col, select(base * 0.42, vec3<f32>(0.83, 0.94, 0.98), m == MpmType_glass_shard), rim);
+	return vec4<f32>(col, alpha * select(1.0, 0.68, m == MpmType_glass_shard));
 }
 
 fn fs_mpm_particle(in: MpmOut) -> vec4<f32> {
@@ -784,13 +792,16 @@ struct MeshTriOut {
 	alive: u32,
 	bary: vec3<f32>,
 	damage: f32,
-	// UV tekstury (wu, render.solid.wgsl) i info: bit 0 = UV ważne na całym trójkącie,
+	// UV tekstury (wu, render.solid.wgsl) i info: bit 0 = UV ważne, bit 1 = warstwa przed płynem,
 	// bity 8+ = objectId (ziarno wzoru).
 	uv: vec2<f32>,
 	texInfo: u32,
 };
 
-fn vs_mesh_triangle(vi: u32) -> MeshTriOut {
+// Lustro ENGINE.PARTICLE_FLAG_BEHIND_FLUID. Flaga jedzie z wierzchołkami po rozpadzie.
+const PARTICLE_FLAG_BEHIND_FLUID: u32 = 1u << 30u;
+
+fn mesh_triangle(vi: u32, behindFluid: bool) -> MeshTriOut {
 	// Render czyta dokładnie tę samą topologię, którą seam split przepisuje na GPU
 	// i updateMeshBoundaries wykorzystuje do kolizji. Constraint area nie jest geometrią.
 	let faceIdx = vi / 3u;
@@ -811,6 +822,17 @@ fn vs_mesh_triangle(vi: u32) -> MeshTriOut {
 	if (vtxInTri == 1u) { pi = face.idxB; }
 	else if (vtxInTri == 2u) { pi = face.idxC; }
 	let p = unpack_particle(particles[pi]);
+	let layered = (p.flags & PARTICLE_FLAG_BEHIND_FLUID) != 0u;
+	if (behindFluid && !layered) { return out; }
+	let foreground = layered && !behindFluid;
+
+	let pa = unpack_particle(particles[face.idxA]);
+	let pb = unpack_particle(particles[face.idxB]);
+	let pc = unpack_particle(particles[face.idxC]);
+	let debug = (renderParams.debugFlags & DEBUG_FLAGS_SHOW_ALL_PARTICLES) != 0u;
+	let textured = particle_has_uv(pa.flags) && particle_has_uv(pb.flags) && particle_has_uv(pc.flags) &&
+		renderParams.overlayMode == OVERLAY_MODE_NONE && !debug;
+	if (foreground && !textured) { return out; }
 
 	out.pos = view_proj() * vec4<f32>(p.pos, 0.0, 1.0);
 	out.material = p.material;
@@ -819,17 +841,13 @@ fn vs_mesh_triangle(vi: u32) -> MeshTriOut {
 	if (vtxInTri == 0u) { out.bary = vec3<f32>(1.0, 0.0, 0.0); }
 	else if (vtxInTri == 1u) { out.bary = vec3<f32>(0.0, 1.0, 0.0); }
 	else { out.bary = vec3<f32>(0.0, 0.0, 1.0); }
-	let pa = unpack_particle(particles[face.idxA]);
-	let pb = unpack_particle(particles[face.idxB]);
-	let pc = unpack_particle(particles[face.idxC]);
 	// Uszkodzenie albo korozja od kwasu (Particle.salinity) — ten sam odcień rdzy.
 	let worst = max(max(pa.damage, pa.salinity), max(max(pb.damage, pb.salinity), max(pc.damage, pc.salinity)));
 	out.damage = f32(worst) / 255.0;
 	// Tekstura tylko gdy WSZYSTKIE trzy wierzchołki mają UV — mieszany trójkąt rozmazałby wzór.
 	out.uv = particle_uv(p.flags);
-	if (particle_has_uv(pa.flags) && particle_has_uv(pb.flags) && particle_has_uv(pc.flags) &&
-		renderParams.overlayMode == OVERLAY_MODE_NONE) {
-		out.texInfo = 1u | (p.objectId << 8u);
+	if (textured) {
+		out.texInfo = 1u | select(0u, 2u, foreground) | (p.objectId << 8u);
 	}
 
 	var val: f32 = 0.0;
@@ -843,13 +861,20 @@ fn vs_mesh_triangle(vi: u32) -> MeshTriOut {
 		val = f32(p.wetness);
 	}
 	var base_color = object_base_color(p.objectId, p.material);
-	if ((renderParams.debugFlags & DEBUG_FLAGS_SHOW_ALL_PARTICLES) != 0u) {
+	if (debug) {
 		base_color = vec4<f32>(debug_color_from_index(p.objectId), 1.0);
-		out.texInfo = 0u;
 	}
 	out.color = get_overlay_color(base_color, val, renderParams.minVal, renderParams.maxVal, renderParams.overlayMode);
 
 	return out;
+}
+
+fn vs_mesh_triangle(vi: u32) -> MeshTriOut {
+	return mesh_triangle(vi, false);
+}
+
+fn vs_mesh_triangle_behind_fluid(vi: u32) -> MeshTriOut {
+	return mesh_triangle(vi, true);
 }
 
 fn fs_mesh_triangle(in: MeshTriOut) -> vec4<f32> {

@@ -136,7 +136,12 @@ fn markDeadFaces(@builtin(global_invocation_id) id: vec3<u32>) {
         // zajęte, ziarna nie sypią się (restArea −1, Physics.faceGrains). Wysypane trafiały do wnętrza tamtej —
         // blaszany robot pękający pod gumową kaczką napompował ją złomem jak balon aż do wybuchu (test 5.70).
         let occupied = faceVertexInside(face.idxA) || faceVertexInside(face.idxB) || faceVertexInside(face.idxC);
-        let rest = select(face.restArea, -1.0, occupied);
+        // ENGINE.PARTICLE_FLAG_NO_DEBRIS: podpory we wnętrzu pustej skorupy nie są materiałem na odłamki.
+        let support = 0x80000000u;
+        let materialVertices = select(1.0, 0.0, (pa.flags & support) != 0u)
+            + select(1.0, 0.0, (pb.flags & support) != 0u)
+            + select(1.0, 0.0, (pc.flags & support) != 0u);
+        let rest = select(face.restArea * (materialVertices / 3.0), -1.0, occupied || materialVertices == 0.0);
         // Wysyp ścianki: wspólny dla co najmniej dwóch wierzchołków — brzeg zawartości (jeden wierzchołek we
         // wnętrzu) sypie jeszcze gruzem skorupy.
         let sa = particleSpill(pa.flags);

@@ -81,6 +81,8 @@ export class Renderer {
   /** Składanie płynów (metaballs) w scenie. false — splat i blur dalej się liczą, a pole gęstości
    * (fluidField) składa gra sama, np. na własnej warstwie, która zna teren. */
   compositeFluids = true;
+  /** Rysuj trójkąty z flagą PARTICLE_FLAG_BEHIND_FLUID przed kompozycją MPM. */
+  showBackgroundMeshes = false;
   /** To samo dla gazów (gasField). */
   compositeGases = true;
   /** Pole gęstości sypkich (grainField): splat i blur ziaren jak płynów. Domyślnie wyłączone — składanie saliny go
@@ -282,13 +284,22 @@ export class Renderer {
    * Obiekt z prostokątem rysuje bitmapę zamiast tekstury materiału, pomnożoną przez swój kolor (setObjectColors —
    * biały: bez zmian); poza nieprzezroczystymi pikselami zostaje kolor obiektu. UV cząstek takiej bryły podaje
    * loader (Particle.flags z PARTICLE_FLAG_UV: 0..255 na cały prostokąt) — spawnMeshObject ich wtedy nie nadpisuje.
-   * Nadpisuje całą tablicę 256 wpisów.
+   * Dla brył oznaczonych BEHIND_FLUID drugi zestaw prostokątów rysuje detale na wierzchu płynu.
    */
-  setObjectImages(images: Map<number, readonly [number, number, number, number]>) {
-    const arr = new Float32Array(256 * 4);
+  setObjectImages(
+    images: ReadonlyMap<number, readonly [number, number, number, number]>,
+    foreground?: ReadonlyMap<number, readonly [number, number, number, number]>,
+  ) {
+    const arr = new Float32Array(512 * 4);
     for (const [id, rect] of images) {
       if (id < 0 || id >= 256) continue;
       arr.set(rect, id * 4);
+    }
+    if (foreground) {
+      for (const [id, rect] of foreground) {
+        if (id < 0 || id >= 256) continue;
+        arr.set(rect, (id + 256) * 4);
+      }
     }
     this.device.queue.writeBuffer(this.objectImagesBuffer, 0, arr);
   }
@@ -598,8 +609,11 @@ export class Renderer {
             pass.setPipeline(this.programs.absorberZones);
             pass.draw(6, S.SIMULATION_ABSORBERS_LEN, 0, 0);
           }
-          // Composite gazów i płynów pod obiektami XPBD (mesh/constrainty/cząstki rysują
-          // się na wierzchu). Gaz pierwszy — chmura jest ZA taflą płynu.
+          if (this.showBackgroundMeshes && this.showTriangles && this.physics.meshFaceCount > 0) {
+            pass.setPipeline(this.programs.meshBehindFluid);
+            pass.draw(this.physics.meshFaceCount * 3, 1, 0, 0);
+          }
+          // Gaz pierwszy, chmura jest za taflą płynu. Zwykłe obiekty XPBD idą nad płynem.
           if (wantFluid) {
             if (this.compositeGases) {
               pass.setPipeline(this.programs.gasComposite);

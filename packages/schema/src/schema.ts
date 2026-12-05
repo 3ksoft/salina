@@ -837,7 +837,7 @@ export const $ = scope({
     params: "SimulationParams",
     // Po jednym na wartość MpmType i SolidType (Physics.ts układa je w kolejności enuma).
     materials: `MpmMaterial[] == ${ENGINE.MPM_MATERIALS}`,
-    xpbd_materials: "XpbdMaterial[] == 13",
+    xpbd_materials: "XpbdMaterial[] == 15",
     xpbd_particles: "u32=0",
   },
 

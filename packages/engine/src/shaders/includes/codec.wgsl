@@ -1261,36 +1261,36 @@ fn pack_break_sensor(unpacked: BreakSensor) -> array<u32, 7> {
 	return pack_break_sensor_to_words(unpacked);
 }
 
-fn unpack_words_to_absorb_sensor(raw: array<u32, 22>) -> AbsorbSensor {
+fn unpack_words_to_absorb_sensor(raw: array<u32, 23>) -> AbsorbSensor {
 	var out: AbsorbSensor;
 	out.enabled = bitcast<u32>(raw[0u]);
 	out.tally = bitcast<u32>(raw[1u]);
 	out.count = bitcast<u32>(raw[2u]);
-	for (var i_0 = 0u; i_0 < 18u; i_0++) {
+	for (var i_0 = 0u; i_0 < 19u; i_0++) {
 		out.counts[i_0] = bitcast<u32>(raw[3u + (i_0 * 1u)]);
 	}
-	out.kind = AbsorbSensorKind(extractBits(raw[21u], 0u, 8u));
+	out.kind = AbsorbSensorKind(extractBits(raw[22u], 0u, 8u));
 	return out;
 }
 
-fn unpack_absorb_sensor(raw: array<u32, 22>) -> AbsorbSensor {
+fn unpack_absorb_sensor(raw: array<u32, 23>) -> AbsorbSensor {
 	return unpack_words_to_absorb_sensor(raw);
 }
 
-fn pack_absorb_sensor_to_words(unpacked: AbsorbSensor) -> array<u32, 22> {
-	var out: array<u32, 22>;
-	for (var w = 0u; w < 22u; w++) { out[w] = 0u; }
+fn pack_absorb_sensor_to_words(unpacked: AbsorbSensor) -> array<u32, 23> {
+	var out: array<u32, 23>;
+	for (var w = 0u; w < 23u; w++) { out[w] = 0u; }
 	out[0u] = bitcast<u32>(unpacked.enabled);
 	out[1u] = bitcast<u32>(unpacked.tally);
 	out[2u] = bitcast<u32>(unpacked.count);
-	for (var i_0 = 0u; i_0 < 18u; i_0++) {
+	for (var i_0 = 0u; i_0 < 19u; i_0++) {
 			out[3u + (i_0 * 1u)] = bitcast<u32>(unpacked.counts[i_0]);
 		}
-	out[21u] = insertBits(out[21u], u32(unpacked.kind), 0u, 8u);
+	out[22u] = insertBits(out[22u], u32(unpacked.kind), 0u, 8u);
 	return out;
 }
 
-fn pack_absorb_sensor(unpacked: AbsorbSensor) -> array<u32, 22> {
+fn pack_absorb_sensor(unpacked: AbsorbSensor) -> array<u32, 23> {
 	return pack_absorb_sensor_to_words(unpacked);
 }
 
@@ -1299,8 +1299,8 @@ fn get_sensor_tag(val: array<u32, 28>) -> u32 {
 }
 
 fn unpack_sensor_as_absorb_sensor(val: array<u32, 28>) -> AbsorbSensor {
-	var tmp: array<u32, 22>;
-	for (var w = 0u; w < 22u; w++) {
+	var tmp: array<u32, 23>;
+	for (var w = 0u; w < 23u; w++) {
 		tmp[w] = val[w + 4u];
 	}
 	return unpack_words_to_absorb_sensor(tmp);
@@ -1310,7 +1310,7 @@ fn pack_sensor_from_absorb_sensor(unpacked: AbsorbSensor) -> array<u32, 28> {
 	var out: array<u32, 28>;
 	for (var w = 0u; w < 28u; w++) { out[w] = 0u; }
 	let tmp = pack_absorb_sensor_to_words(unpacked);
-	for (var w = 0u; w < 22u; w++) {
+	for (var w = 0u; w < 23u; w++) {
 		out[w + 4u] = tmp[w];
 	}
 	out[0u] = insertBits(out[0u], 1u, 0u, 8u);
@@ -1661,7 +1661,7 @@ fn pack_simulation_state(unpacked: SimulationState) -> array<u32, 24> {
 	return pack_simulation_state_to_words(unpacked);
 }
 
-fn unpack_words_to_simulation(raw: array<u32, 13580>) -> Simulation {
+fn unpack_words_to_simulation(raw: array<u32, 13632>) -> Simulation {
 	var out: Simulation;
 	for (var i_0 = 0u; i_0 < 32u; i_0++) {
 		for (var j_1 = 0u; j_1 < 24u; j_1++) { out.absorbers[i_0][j_1] = raw[0u + (i_0 * 24u) + j_1]; }
@@ -1693,31 +1693,31 @@ fn unpack_words_to_simulation(raw: array<u32, 13580>) -> Simulation {
 	}
 	out.colliderCount = bitcast<u32>(raw[13012u]);
 	out.transferCount = bitcast<u32>(raw[13013u]);
-	for (var i_0 = 0u; i_0 < 18u; i_0++) {
+	for (var i_0 = 0u; i_0 < 19u; i_0++) {
 		{
 		var tmp: array<u32, 19>;
 		for (var j_1 = 0u; j_1 < 19u; j_1++) { tmp[j_1] = raw[13014u + (i_0 * 19u) + j_1]; }
 		out.materials[i_0] = unpack_words_to_mpm_material(tmp);
 	}
 	}
-	for (var i_0 = 0u; i_0 < 13u; i_0++) {
+	for (var i_0 = 0u; i_0 < 15u; i_0++) {
 		{
 		var tmp: array<u32, 17>;
-		for (var j_1 = 0u; j_1 < 17u; j_1++) { tmp[j_1] = raw[13356u + (i_0 * 17u) + j_1]; }
+		for (var j_1 = 0u; j_1 < 17u; j_1++) { tmp[j_1] = raw[13375u + (i_0 * 17u) + j_1]; }
 		out.xpbd_materials[i_0] = unpack_words_to_xpbd_material(tmp);
 	}
 	}
-	out.xpbd_particles = bitcast<u32>(raw[13577u]);
+	out.xpbd_particles = bitcast<u32>(raw[13630u]);
 	return out;
 }
 
-fn unpack_simulation(raw: array<u32, 13580>) -> Simulation {
+fn unpack_simulation(raw: array<u32, 13632>) -> Simulation {
 	return unpack_words_to_simulation(raw);
 }
 
-fn pack_simulation_to_words(unpacked: Simulation) -> array<u32, 13580> {
-	var out: array<u32, 13580>;
-	for (var w = 0u; w < 13580u; w++) { out[w] = 0u; }
+fn pack_simulation_to_words(unpacked: Simulation) -> array<u32, 13632> {
+	var out: array<u32, 13632>;
+	for (var w = 0u; w < 13632u; w++) { out[w] = 0u; }
 	for (var i_0 = 0u; i_0 < 32u; i_0++) {
 			for (var j_1 = 0u; j_1 < 24u; j_1++) { out[0u + (i_0 * 24u) + j_1] = unpacked.absorbers[i_0][j_1]; }
 		}
@@ -1745,23 +1745,23 @@ fn pack_simulation_to_words(unpacked: Simulation) -> array<u32, 13580> {
 	}
 	out[13012u] = bitcast<u32>(unpacked.colliderCount);
 	out[13013u] = bitcast<u32>(unpacked.transferCount);
-	for (var i_0 = 0u; i_0 < 18u; i_0++) {
+	for (var i_0 = 0u; i_0 < 19u; i_0++) {
 			{
 		let tmp = pack_mpm_material_to_words(unpacked.materials[i_0]);
 		for (var j_1 = 0u; j_1 < 19u; j_1++) { out[13014u + (i_0 * 19u) + j_1] = tmp[j_1]; }
 	}
 		}
-	for (var i_0 = 0u; i_0 < 13u; i_0++) {
+	for (var i_0 = 0u; i_0 < 15u; i_0++) {
 			{
 		let tmp = pack_xpbd_material_to_words(unpacked.xpbd_materials[i_0]);
-		for (var j_1 = 0u; j_1 < 17u; j_1++) { out[13356u + (i_0 * 17u) + j_1] = tmp[j_1]; }
+		for (var j_1 = 0u; j_1 < 17u; j_1++) { out[13375u + (i_0 * 17u) + j_1] = tmp[j_1]; }
 	}
 		}
-	out[13577u] = bitcast<u32>(unpacked.xpbd_particles);
+	out[13630u] = bitcast<u32>(unpacked.xpbd_particles);
 	return out;
 }
 
-fn pack_simulation(unpacked: Simulation) -> array<u32, 13580> {
+fn pack_simulation(unpacked: Simulation) -> array<u32, 13632> {
 	return pack_simulation_to_words(unpacked);
 }
 

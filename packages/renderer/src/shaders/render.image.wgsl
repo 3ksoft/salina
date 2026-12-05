@@ -14,7 +14,10 @@ fn fs_mesh_triangle_image(in: MeshTriOut) -> vec4<f32> {
 	// Zwykłe ściany: fwidth w środku też musi być w jednorodnym przepływie, a discard (martwa ścianka) i tak kończy
 	// fragment.
 	let base = fs_mesh_triangle(in);
-	let rect = object_images[(in.texInfo >> 8u) & 0xffu];
+	let foreground = (in.texInfo & 2u) != 0u;
+	let objectId = (in.texInfo >> 8u) & 0xffu;
+	let rect = object_images[objectId + select(0u, 256u, foreground)];
+	if (foreground && rect.z <= rect.x) { return vec4<f32>(0.0); }
 	if ((in.texInfo & 1u) == 0u || rect.z <= rect.x) { return base; }
 	// Ślad piksela w UV atlasu; przy pomniejszaniu średnia n×n próbek po tym śladzie (zamiast mipmap), przy
 	// powiększeniu jedna. textureSampleLevel: bez pochodnych, więc wolno w przepływie zależnym od obiektu.

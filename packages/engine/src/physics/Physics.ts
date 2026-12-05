@@ -127,49 +127,7 @@ function focusFrozenOffset(): number {
 const createDefaultSimulation = (): S.Simulation => {
   const emptyArray = (length: number): (typeof S.none)[] => Array(length).fill({ kind: "none" });
 
-  // Musi odpowiadać indeksom wygenerowanego MpmType (unia jest sortowana przez schema-pop).
-  // Object.values({ ...gases, ...fluids }) grupował materiały według źródłowych obiektów,
-  // przez co prawie każdy typ poza `co` i `water` czytał parametry innego materiału.
-  const mpmMaterials: S.MpmMaterial[] = [
-    DEFAULT_FLUID_MATERIALS.acid,
-    DEFAULT_FLUID_MATERIALS.brine,
-    DEFAULT_GAS_MATERIALS.co,
-    DEFAULT_FLUID_MATERIALS.crumbs,
-    DEFAULT_FLUID_MATERIALS.foam,
-    DEFAULT_FLUID_MATERIALS.gravel,
-    DEFAULT_FLUID_MATERIALS.gunpowder,
-    DEFAULT_FLUID_MATERIALS.junk,
-    DEFAULT_FLUID_MATERIALS.lava,
-    DEFAULT_GAS_MATERIALS.methane,
-    DEFAULT_GAS_MATERIALS.nitrogen,
-    DEFAULT_FLUID_MATERIALS.oil,
-    DEFAULT_GAS_MATERIALS.oxygen,
-    DEFAULT_FLUID_MATERIALS.saltgrain,
-    DEFAULT_FLUID_MATERIALS.scrap,
-    DEFAULT_FLUID_MATERIALS.splinter,
-    DEFAULT_GAS_MATERIALS.steam,
-    DEFAULT_FLUID_MATERIALS.water,
-  ];
-
-  // Analogicznie do MPM: shader indeksuje xpbd_materials[particle.material] wartością enuma
-  // SolidType (schema-pop sortuje ALFABETYCZNIE), a Object.values(DEFAULT_SOLID_MATERIALS) dawał
-  // kolejność DEKLARACJI → jello(enum 2) czytał parametry wood(decl 2) = sztywny "klocek", 7/9
-  // materiałów myliło się (tylko rubber/styrofoam trafiały przypadkiem). Jawna lista alfabetyczna.
-  const xpbdMaterials: S.XpbdMaterial[] = [
-    DEFAULT_SOLID_MATERIALS.ceramic,
-    DEFAULT_SOLID_MATERIALS.fabric,
-    DEFAULT_SOLID_MATERIALS.glass,
-    DEFAULT_SOLID_MATERIALS.ice,
-    DEFAULT_SOLID_MATERIALS.jello,
-    DEFAULT_SOLID_MATERIALS.metal,
-    DEFAULT_SOLID_MATERIALS.paper,
-    DEFAULT_SOLID_MATERIALS.plastic,
-    DEFAULT_SOLID_MATERIALS.rock,
-    DEFAULT_SOLID_MATERIALS.rubber,
-    DEFAULT_SOLID_MATERIALS.salt,
-    DEFAULT_SOLID_MATERIALS.styrofoam,
-    DEFAULT_SOLID_MATERIALS.wood,
-  ];
+  const mpmMaterials = { ...DEFAULT_FLUID_MATERIALS, ...DEFAULT_GAS_MATERIALS };
 
   // Kopie: parametry i materiały zmienia się w biegu (gra, sandbox, testy), a bez kopii zmiana
   // nadpisywała po cichu domyślne (wspólne obiekty) — kolejny świat startował z cudzymi.
@@ -182,8 +140,8 @@ const createDefaultSimulation = (): S.Simulation => {
     transfers: Array.from({ length: S.SIMULATION_TRANSFERS_LEN }, emptyTransfer),
     transferCount: 0,
     params: { ...S.SimulationParamsDefaults, worldBounds: [...S.SimulationParamsDefaults.worldBounds] },
-    materials: mpmMaterials.map((m) => ({ ...m })),
-    xpbd_materials: xpbdMaterials.map((m) => ({ ...m })),
+    materials: MPM_TYPE_BY_ID.map((name) => ({ ...mpmMaterials[name] })),
+    xpbd_materials: SOLID_TYPE_BY_ID.map((name) => ({ ...DEFAULT_SOLID_MATERIALS[name] })),
     xpbd_particles: 0,
   });
 };
@@ -3714,8 +3672,9 @@ export class Physics {
     switch (material) {
       case "ice":
         return "water";
-      case "rock":
       case "glass":
+        return "glass_shard";
+      case "rock":
       case "ceramic":
         return "gravel";
       case "wood":
@@ -3726,6 +3685,7 @@ export class Physics {
       case "plastic":
         return "scrap";
       case "jello":
+      case "food":
         return "crumbs";
       default:
         return "junk";
@@ -3893,6 +3853,7 @@ export class Physics {
       const sp = this.degradeGrainSpacing;
       const spawned: S.MpmParticle[] = [];
       for (const p of toMpm ? converted : []) {
+        if ((p.flags & S.ENGINE.PARTICLE_FLAG_NO_DEBRIS) !== 0) continue;
         const material = particleSpill(p.flags) ?? this.xpbdMaterialToMpm(p.material);
         const grain = (x: number, y: number, mass: number, radius: number): S.MpmParticle => ({
           kind: "mpm_particle",

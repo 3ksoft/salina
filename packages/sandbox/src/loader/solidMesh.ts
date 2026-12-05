@@ -27,6 +27,8 @@ export interface SolidMeshOptions {
   radius: number;
   /** Krok siatki (world units) — odległość między cząstkami. */
   polyDensity: number;
+  /** Maksymalny krok próbkowania obwodu pełnej siatki; domyślnie taki jak w środku. */
+  boundarySpacing?: number;
   /** 0 = "nieustawione" (silnik przydzieli w spawnMeshObject). */
   objectId: number;
   isStatic: boolean;
@@ -233,7 +235,7 @@ export function buildSolidMesh(polygon: Vec2[], opts: SolidMeshOptions): BuiltMe
   // trafiłby do dziur. Orientujemy TĄ SAMĄ funkcją (polygonArea): outer dodatni, dziury ujemne.
   const oriented = orientPolygon(polygon);
   const holePolys = (opts.holes ?? []).map((h) => orientPolygon(h).slice().reverse());
-  const mesh = createGridMeshFromPolygons([oriented, ...holePolys], opts.polyDensity);
+  const mesh = createGridMeshFromPolygons([oriented, ...holePolys], opts.polyDensity, opts.boundarySpacing);
   if (mesh.points.length === 0) return null;
   return buildTriangleMesh(mesh.points, mesh.indices, opts);
 }

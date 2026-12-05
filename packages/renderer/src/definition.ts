@@ -100,14 +100,14 @@ export function defineRenderer(include: string, fieldInclude: string, imageInclu
   const sampler = engine.sampler({ label: "fieldSampler", magFilter: "linear", minFilter: "linear" });
 
   // Obrazki na bryłach: atlas (1×1 do pierwszego setObjectImageAtlas) i prostokąt w nim dla każdego objectId
-  // (zera — obiekt bez obrazka).
+  // (zera — obiekt bez obrazka). Druga połowa tablicy mieści opcjonalne warstwy przed płynem.
   const objectAtlas = engine.texture({
     label: "object_atlas",
     size: [1, 1],
     format: OBJECT_ATLAS_FORMAT,
     usage: TEXTURE_BINDING_USAGE | COPY_DST_USAGE | RENDER_ATTACHMENT_USAGE,
   });
-  const objectImages = engine.buffer(engine.type("vec4f" as never), { label: "object_images", count: 256 });
+  const objectImages = engine.buffer(engine.type("vec4f" as never), { label: "object_images", count: 512 });
   const imageResources = {
     object_atlas: {
       resource: objectAtlas,
@@ -195,6 +195,26 @@ export function defineRenderer(include: string, fieldInclude: string, imageInclu
       { resources: sampled(source), targets, common: fieldCommon },
     );
 
+  const meshPass = (label: string, vertex: string) => scenePass(
+    label,
+    { vertex, fragment: "fs_mesh_triangle", struct: "MeshTriOut" },
+    {
+      material: "f0_u32",
+      color: "l1_vec4f",
+      alive: "f2_u32",
+      bary: "l3_vec3f",
+      damage: "f4_f32",
+      uv: "l5_vec2f",
+      texInfo: "f6_u32",
+    },
+    vertexOnly,
+    {
+      resources: imageResources,
+      common: imageCommon,
+      fragmentCode: "out.color = fs_mesh_triangle_image(v);",
+    },
+  );
+
   const programs = {
     particles: scenePass(
       "particles",
@@ -224,25 +244,8 @@ export function defineRenderer(include: string, fieldInclude: string, imageInclu
       // przeniesieniem na Sandblastera; triangle-list zjadało je bez śladu.
       { topology: "line-list" },
     ),
-    meshTriangles: scenePass(
-      "meshTriangles",
-      { vertex: "vs_mesh_triangle", fragment: "fs_mesh_triangle", struct: "MeshTriOut" },
-      {
-        material: "f0_u32",
-        color: "l1_vec4f",
-        alive: "f2_u32",
-        bary: "l3_vec3f",
-        damage: "f4_f32",
-        uv: "l5_vec2f",
-        texInfo: "f6_u32",
-      },
-      vertexOnly,
-      {
-        resources: imageResources,
-        common: imageCommon,
-        fragmentCode: "out.color = fs_mesh_triangle_image(v);",
-      },
-    ),
+    meshTriangles: meshPass("meshTriangles", "vs_mesh_triangle"),
+    meshBehindFluid: meshPass("meshBehindFluid", "vs_mesh_triangle_behind_fluid"),
     outline: scenePass(
       "outline",
       { vertex: "vs_outline", fragment: "fs_outline", struct: "OutlineOut" },

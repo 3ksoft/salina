@@ -23,6 +23,8 @@ fn material_color_solid(m: u32) -> vec3<f32> {
 		case SolidType_glass: { return vec3<f32>(0.58, 0.84, 0.90); }
 		case SolidType_rubber: { return vec3<f32>(0.44, 0.38, 0.66); }
 		case SolidType_jello: { return vec3<f32>(0.90, 0.36, 0.42); }
+		case SolidType_flesh: { return vec3<f32>(0.81, 0.45, 0.51); }
+		case SolidType_food: { return vec3<f32>(0.82, 0.64, 0.35); }
 		case SolidType_ice: { return vec3<f32>(0.74, 0.92, 0.94); }
 		case SolidType_styrofoam: { return vec3<f32>(0.94, 0.94, 0.91); }
 		// Sól kamienna: szarobiała, lekko ciepła.

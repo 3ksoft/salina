@@ -4023,8 +4023,8 @@ export const ALL_TESTS: UnitTest[] = [
   }),
 
   test("5.54 tablice materiałów w kolejności enumów (sól, solanka, sypka sól); sól degraduje się do sypkiej soli", async (p) => {
-    // Shader czyta materials[MpmType] i xpbd_materials[SolidType]; Physics.ts układa je ręcznie, a nowe
-    // nazwy przesuwają indeksy (enum sortowany alfabetycznie) — każdy materiał musi czytać swoje parametry.
+    // Shader czyta materials[MpmType] i xpbd_materials[SolidType]. Nowe nazwy przesuwają indeksy
+    // (enum sortowany alfabetycznie) — każdy materiał musi czytać swoje parametry.
     const view = new DataView(new ArrayBuffer(1));
     const mpm = { ...S.DEFAULT_GAS_MATERIALS, ...S.DEFAULT_FLUID_MATERIALS };
     assert(p.simulation.materials.length === Object.keys(mpm).length, `materials: ${p.simulation.materials.length} zamiast ${Object.keys(mpm).length}`);
@@ -4280,12 +4280,11 @@ export const ALL_TESTS: UnitTest[] = [
     const hot = faceGrains(face(400));
     assert(hot.length > 0 && hot.every((q) => q.material === "splinter" && q.temp === 400), `gorąca tkanina: ${hot.map((q) => `${q.material}@${q.temp}`).join(", ")}`);
     assert(faceGrains(face(20)).every((q) => q.material === "junk"), "zimna tkanina — gruz junk");
-    // Galareta (jedzenie) sypie okruszkami.
-    S.serializeSolidType("jello", view, 0);
-    const jello = view.getUint8(0);
-    const crumbs = faceGrains({ ...face(20), material: jello });
-    assert(crumbs.length > 0 && crumbs.every((q) => q.material === "crumbs"), `galareta: ${crumbs.map((q) => q.material).join(", ")}`);
-    assert(crumbs.every((q) => q.solidFraction === 1), "okruszki (sypkie) — solidFraction 1");
+    for (const material of ["jello", "food"] as const) {
+      S.serializeSolidType(material, view, 0);
+      const crumbs = faceGrains({ ...face(20), material: view.getUint8(0) });
+      assert(crumbs.length > 0 && crumbs.every((q) => q.material === "crumbs" && q.solidFraction === 1), `${material}: oczekiwano sypkich okruszków`);
+    }
     // Wysyp: ciecz z solidFraction 0 (woda z 1 startowała jako lód), temperatura ścianki bez progu 20°.
     const spillOf = (m: S.MpmType) => {
       S.serializeMpmType(m, view, 0);
@@ -4301,13 +4300,11 @@ export const ALL_TESTS: UnitTest[] = [
   }),
 
   test("5.74 wysyp (ENGINE.PARTICLE_SPILL_SHIFT): pęknięta ścianka i rozpad sypią zawartością zamiast gruzu materiału", async (p, device) => {
-    // Zawartość przedmiotu w bosho-trash: szklana kula z wodą, karton soku. Gruz wybiera materiał bryły
-    // (xpbdMaterialToMpm / fractureMaterials), więc szkło zawsze sypało żwirem. Cząstki z wysypem sypią swoim MPM —
-    // ścianka, gdy wysyp mają co najmniej dwa jej wierzchołki.
+    // Wysyp ma pierwszeństwo przed odłamkami materiału. Konstrukcyjne wnętrze pustego naczynia nie sypie.
     setParams(p, { damping: 1, substeps: 4, worldBounds: [-30, -30, 30, 30] });
-    const glassMesh = (ox: number, spill: S.MpmType | undefined) => {
+    const glassMesh = (ox: number, spill: S.MpmType | undefined, flags = 0) => {
       const g = mkGridMesh([ox, 0], 3, 3, 0.25, { radius: 0.025, mass: 0.05, material: "glass" });
-      for (const q of g.particles) q.flags = withParticleSpill(q.flags, spill);
+      for (const q of g.particles) q.flags = (withParticleSpill(q.flags, spill) | flags) >>> 0;
       for (const c of g.constraints) (c as S.DistanceConstraint).breakThreshold = 0.5;
       const cStart = p.constraintCount;
       spawnMesh(p, g.particles, g.constraints, g.faces);
@@ -4315,16 +4312,18 @@ export const ALL_TESTS: UnitTest[] = [
     };
     const full = glassMesh(0, "water");
     const plain = glassMesh(10, undefined);
+    const support = glassMesh(20, undefined, S.ENGINE.PARTICLE_FLAG_NO_DEBRIS);
     stepN(p, 2);
-    breakConstraints(p, device, [...full, ...plain]);
+    breakConstraints(p, device, [...full, ...plain, ...support]);
     stepN(p, 4);
     await p.readParticlesBack();
     stepN(p, 4);
     const grains = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
     const left = grains.filter((q) => q.pos[0] < 5);
-    const right = grains.filter((q) => q.pos[0] >= 5);
+    const right = grains.filter((q) => q.pos[0] >= 5 && q.pos[0] < 15);
     assert(left.length > 0 && left.every((q) => q.material === "water"), `szkło z wysypem wody: ${left.map((q) => q.material).join(", ") || "nic"}`);
-    assert(right.length > 0 && right.every((q) => q.material === "gravel"), `szkło bez wysypu sypie żwirem: ${right.map((q) => q.material).join(", ") || "nic"}`);
+    assert(right.length > 0 && right.every((q) => q.material === "glass_shard"), `szkło sypie odłamkami: ${right.map((q) => q.material).join(", ") || "nic"}`);
+    assert(grains.every((q) => q.pos[0] < 15), "węzły konstrukcyjne nie tworzą MPM");
 
     // Ścianka sypie wysypem większości wierzchołków (faceGrains dostaje go z markDeadFaces); bez niego — materiał.
     const faceGrains = (e: S.FaceDeath) => (p as unknown as { faceGrains(e: S.FaceDeath): S.MpmParticle[] }).faceGrains(e);
@@ -4335,7 +4334,7 @@ export const ALL_TESTS: UnitTest[] = [
     const oil = view.getUint8(0) + 1;
     const face = (spill: number): S.FaceDeath => ({ ax: 0, ay: 0, bx: 1, by: 0, cx: 0, cy: 1, dx: 0, dy: 0, material: glass, group: 0, restArea: 0.5, spill, temp: 20 });
     assert(faceGrains(face(oil)).every((q) => q.material === "oil"), "ścianka z wysypem oleju");
-    assert(faceGrains(face(0)).every((q) => q.material === "gravel"), "ścianka bez wysypu — żwir ze szkła");
+    assert(faceGrains(face(0)).every((q) => q.material === "glass_shard"), "ścianka bez wysypu — odłamki szkła");
 
     // Rozpad cząstki (degradeXpbdParticles z toMpm) też sypie wysypem.
     const before = p.mpmParticleCount;
