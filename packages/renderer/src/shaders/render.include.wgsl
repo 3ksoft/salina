@@ -21,7 +21,7 @@ const DEBUG_FLAGS_NO_DAMAGE_TINT: u32 = 512u;
 /** Tint pęknięcia: narastający damage przyciemnia i czerwieni ścianę ZANIM pęknie (wyłącza Renderer.damageTint). */
 fn damage_tint(rgb: vec3<f32>, damage: f32) -> vec3<f32> {
 	if ((renderParams.debugFlags & DEBUG_FLAGS_NO_DAMAGE_TINT) != 0u) { return rgb; }
-	return mix(rgb, vec3<f32>(0.45, 0.08, 0.05), clamp(damage, 0.0, 1.0) * 0.65);
+	return mix(rgb, vec3<f32>(0.45, 0.08, 0.05), clamp(damage, 0.0, 1.0) * 0.28);
 }
 const MESH_TRI_BREAK_RATIO: f32 = 3.0;
 const AREA_CONSTRAINT_INVALID_IDX: u32 = 0xFFFFFFFFu;
@@ -841,9 +841,8 @@ fn mesh_triangle(vi: u32, behindFluid: bool) -> MeshTriOut {
 	if (vtxInTri == 0u) { out.bary = vec3<f32>(1.0, 0.0, 0.0); }
 	else if (vtxInTri == 1u) { out.bary = vec3<f32>(0.0, 1.0, 0.0); }
 	else { out.bary = vec3<f32>(0.0, 0.0, 1.0); }
-	// Uszkodzenie albo korozja od kwasu (Particle.salinity) — ten sam odcień rdzy.
-	let worst = max(max(pa.damage, pa.salinity), max(max(pb.damage, pb.salinity), max(pc.damage, pc.salinity)));
-	out.damage = f32(worst) / 255.0;
+	// Uszkodzenie albo korozja od kwasu (Particle.salinity) — interpolowane miękko od wierzchołka.
+	out.damage = f32(max(p.damage, p.salinity)) / 255.0;
 	// Tekstura tylko gdy WSZYSTKIE trzy wierzchołki mają UV — mieszany trójkąt rozmazałby wzór.
 	out.uv = particle_uv(p.flags);
 	if (textured) {

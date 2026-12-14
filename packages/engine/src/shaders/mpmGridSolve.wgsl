@@ -46,6 +46,8 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     let m_gas = bitcast<f32>(atomicLoad(&mpm_grid[idx].gas_mass));
     let m_total = m_fluid + m_grain + m_gas;
 
+    // Komórki nietknięte przez P2G są już wyzerowane (clearBuffer / mpmClearGrid) — pomijamy 9 atomicStore.
+    if (m_total == 0.0) { return; }
     if (m_total <= 1e-6) {
         atomicStore(&mpm_grid[idx].fluid_velX, 0u);
         atomicStore(&mpm_grid[idx].fluid_velY, 0u);

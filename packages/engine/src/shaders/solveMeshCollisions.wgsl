@@ -290,14 +290,15 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     let wB = invMassOfParticle(pB);
     if (wA + wB > 0.0) { solveColliderCorners(pA, pB, idxA, idxB, wA, wB, select(flags.solidSide, 0u, flags.isRope != 0u)); }
 
-    // Ruchoma krawędź ducha zderza się tylko z nieruchomymi cząstkami (niżej: pj.isStatic == 0 → pomijamy),
-    // więc komórki bez nich (xpbd_acc.staticCells z buildGridSnap) nic nie wniosą — nie przeglądamy ich.
-    // Kopie postaci w jednym miejscu inaczej czytają nawzajem wszystkie swoje cząstki.
-    let ghostEdge = !(pA.isStatic != 0u && pB.isStatic != 0u) && isGhost(pA.collisionGroupId);
+    // Ruchoma krawędź ducha zderza się tylko z nieruchomymi cząstkami (xpbd_acc.staticCells), a nieruchoma
+    // krawędź terenu tylko z ruchomymi cząstkami (xpbd_acc.dynamicCells) — pomijamy puste komórki.
+    let edgeStatic = pA.isStatic != 0u && pB.isStatic != 0u;
+    let ghostEdge = !edgeStatic && isGhost(pA.collisionGroupId);
 
     for (var cy = cellMin.y; cy <= cellMax.y; cy++) {
         for (var cx = cellMin.x; cx <= cellMax.x; cx++) {
             let ncell = gridCellKey(vec2<u32>(cx, cy));
+            if (edgeStatic && (atomicLoad(&xpbd_acc.dynamicCells[ncell >> 5u]) & (1u << (ncell & 31u))) == 0u) { continue; }
             if (ghostEdge && (atomicLoad(&xpbd_acc.staticCells[ncell >> 5u]) & (1u << (ncell & 31u))) == 0u) { continue; }
 
             let range = atomicLoad(&spatials.collision_grid[ncell]);
@@ -311,9 +312,9 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                 
                 let pj = unpack_particle(particles_snap[j]);
                 if (pj.mass <= 0.0) { continue; }
+                if (edgeStatic && pj.isStatic != 0u) { continue; }
                 if (pairFiltered(pj.collisionGroupId, pA.collisionGroupId)) { continue; }
                 // Duch zderza się tylko z nieruchomym (teren): ruchomy duch kontra ruchoma druga strona → nic.
-                let edgeStatic = pA.isStatic != 0u && pB.isStatic != 0u;
                 if (pj.isStatic == 0u && !edgeStatic && (isGhost(pj.collisionGroupId) || isGhost(pA.collisionGroupId))) { continue; }
 
                 // W stawie constraint mocujący endpoint i kontakt kolizyjny próbowały jednocześnie

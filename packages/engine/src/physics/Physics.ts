@@ -820,6 +820,14 @@ export class Physics {
   private particleColors = Array.from({ length: ENGINE.MAX_PARTICLES }, () => new Set<number>());
   private colorCounts = new Int32Array(ENGINE.MAX_COLORS);
   private constraintColorOffsets = new Uint32Array(ENGINE.MAX_COLORS);
+  /** Jacobi: zwarty podział constraint_order na [0..jacobiMainCount) zwykłych dynamicznych więzów
+   * i [jacobiMainCount..jacobiMainCount+jacobiAnchorCount) kotwic (bez statycznych krawędzi terenu). */
+  private jacobiMainCount = 0;
+  private jacobiAnchorCount = 0;
+  private constraintOrderJacobi = false;
+  /** Kolejka przebudowy constraint_order: wiele add/removeConstraint w jednym kroku robi jeden upload. */
+  private constraintOrderDirty = false;
+  private constraintOrderScratch = new Uint32Array(ENGINE.MAX_CONSTRAINTS);
   private constraintColorCounts = new Uint32Array(ENGINE.MAX_COLORS);
   public maxColor = 0;
   private colorOverflowWarned = false;
@@ -1267,17 +1275,66 @@ export class Physics {
       idx * S.SIZEOF_Constraint,
       staging,
     );
-    this.uploadConstraintColorOrder();
+    this.constraintOrderDirty = true;
     this.simulationDirty = true;
   }
 
-  /** Buduje zwarty indeks constraintów per graph color. Solver dispatchuje tylko
-   * odpowiedni fragment tej tablicy zamiast skanować cały bufor dla każdego koloru. */
+  /** Czy więz ma choć jedną ruchomą cząstkę — statyczne krawędzie terenu służą tylko do kolizji i solver
+   * więzów nic z nimi nie robi. */
+  private constraintIsDynamic(c: S.Constraint): boolean {
+    const dyn = (idx: number) => {
+      const p = this.particles[idx];
+      return !!p && !p.isStatic && p.mass > 0;
+    };
+    if (c.kind === "distance_constraint") return dyn(c.idxA) || dyn(c.idxB);
+    if (c.kind === "bending_constraint" || c.kind === "area_constraint" || c.kind === "angle_constraint") {
+      return dyn(c.idxA) || dyn(c.idxB) || dyn(c.idxC);
+    }
+    if (c.kind === "anchor_constraint") return dyn(c.idxA);
+    return true;
+  }
+
+  /** Buduje zwarty indeks constraintów per graph color (Gauss-Seidel) albo [dynamiczne, kotwice] (Jacobi).
+   * Pomija więzy czysto statyczne (np. krawędzie terenu) — solver i tak zwraca w nich od razu. */
   private uploadConstraintColorOrder() {
+    const jacobi = this.params.jacobi !== 0;
+    this.constraintOrderJacobi = jacobi;
+    if (jacobi) {
+      const order = this.constraintOrderScratch;
+      let mainCount = 0;
+      let anchorCount = 0;
+      const len = this.constraints.length;
+      for (let i = 0; i < len; i++) {
+        const c = this.constraints[i];
+        if (!c || c.kind === "none") continue;
+        if (!this.constraintIsDynamic(c)) continue;
+        if (c.kind === "anchor_constraint") {
+          anchorCount++;
+        } else {
+          order[mainCount++] = i;
+        }
+      }
+      if (anchorCount > 0) {
+        let cur = mainCount;
+        for (let i = 0; i < len; i++) {
+          const c = this.constraints[i];
+          if (c && c.kind === "anchor_constraint" && this.constraintIsDynamic(c)) order[cur++] = i;
+        }
+      }
+      this.jacobiMainCount = mainCount;
+      this.jacobiAnchorCount = anchorCount;
+      const total = mainCount + anchorCount;
+      if (total > 0) {
+        this.device.queue.writeBuffer(this.buffers.constraintOrderBuffer, 0, order.subarray(0, total));
+      }
+      return;
+    }
+
     const buckets = Array.from({ length: ENGINE.MAX_COLORS }, () => [] as number[]);
     for (let i = 0; i < this.constraints.length; i++) {
       const constraint = this.constraints[i];
       if (!constraint || constraint.kind === "none") continue;
+      if (!this.constraintIsDynamic(constraint)) continue;
       const color = constraint.color;
       if (color >= 0 && color < ENGINE.MAX_COLORS) buckets[color]!.push(i);
     }
@@ -1291,8 +1348,8 @@ export class Physics {
       order.set(bucket, cursor);
       cursor += bucket.length;
     }
-    if (order.length > 0) {
-      this.device.queue.writeBuffer(this.buffers.constraintOrderBuffer, 0, order);
+    if (cursor > 0) {
+      this.device.queue.writeBuffer(this.buffers.constraintOrderBuffer, 0, order.subarray(0, cursor));
     }
   }
 
@@ -1645,7 +1702,7 @@ export class Physics {
             0,
             this.buffers.particlesSnapBuffer,
             0,
-            S.ENGINE.MAX_PARTICLES * S.SIZEOF_Particle,
+            Math.max(1, this.particleCount) * S.SIZEOF_Particle,
           );
 
           enc.clearBuffer(this.buffers.xpbdAccBuffer, forcesBytes, deltasBytes);
@@ -2547,6 +2604,10 @@ export class Physics {
     const wb = this.simulation.params.worldBounds;
     const { res, dx, origin } = this.mpmDomain();
     this.mpmGridRes = res;
+    let maxZoneTear = 0;
+    for (const f of this.simulation.forces) {
+      if (f.kind === "force" && f.enabled && f.affectXpbd && f.tear > maxZoneTear) maxZoneTear = f.tear;
+    }
     const state: S.SimulationState = {
       ...S.SimulationStateDefaults,
       dt: subDt,
@@ -2559,18 +2620,25 @@ export class Physics {
       mpmParticleCount: this.mpmParticleCount,
       collectSpatialStats: this.collectSpatialStats ? 1 : 0,
       tick: this.frameCount >>> 0,
+      maxZoneTear,
     };
 
+    if (this.constraintOrderDirty || Boolean(this.params.jacobi) !== this.constraintOrderJacobi) {
+      this.constraintOrderDirty = false;
+      this.uploadConstraintColorOrder();
+    }
     if (this.params.jacobi) {
       // Jacobi: bez kolorów — bufor stanu k to iteracja k podkroku (phase = k, do ω Czebyszewa),
-      // zakres — wszystkie więzy z constraint_order.
+      // constraint_order podzielony na [dynamiczne bez kotwic, kotwice].
       for (let k = 0; k < this.jacobiIterations; k++) {
         state.phase = k;
         state.constraintOffset = 0;
-        state.constraintCount = this.liveConstraintCount;
+        state.constraintCount = this.jacobiMainCount;
         S.serializeSimulationState(state, this.stateDataView, 0);
         dev.queue.writeBuffer(this.simulationStateBuffers[k]!, 0, this.stateCpuBuffer);
         state.phase = k | JACOBI_ANCHOR_PASS;
+        state.constraintOffset = this.jacobiMainCount;
+        state.constraintCount = this.jacobiAnchorCount;
         S.serializeSimulationState(state, this.stateDataView, 0);
         dev.queue.writeBuffer(this.jacobiAnchorStateBuffers[k]!, 0, this.stateCpuBuffer);
       }
@@ -2666,7 +2734,8 @@ export class Physics {
     // Dzielnik MUSI zgadzać się z @workgroup_size shadera (override: debug Adreno).
     const divisor = this.dispatchDivisorOverrides["solveConstraints"] ?? 64;
     const jacobi = this.params.jacobi !== 0;
-    const total = this.liveConstraintCount;
+    const mainCount = this.jacobiMainCount;
+    const anchorCount = this.jacobiAnchorCount;
     this.runtime.engine.encodeComputePass(
       enc,
       (pass) => {
@@ -2674,10 +2743,15 @@ export class Physics {
           if (jacobi) {
             const k = Math.min(it, this.jacobiIterations - 1);
             const particles = Math.max(1, Math.ceil(this.particleCount / 64));
-            // Wszystkie więzy poza kotwicami, nakładanie z Czebyszewem; potem same kotwice.
-            for (const state of [this.simulationStateBuffers[k]!, this.jacobiAnchorStateBuffers[k]!]) {
-              if (total > 0) pass.run(program, { workgroups: [Math.ceil(total / divisor)] }, { resources: { state_raw: state } });
-              pass.run(apply, { workgroups: [particles] }, { resources: { state_raw: state } });
+            if (mainCount > 0) {
+              const st = this.simulationStateBuffers[k]!;
+              pass.run(program, { workgroups: [Math.ceil(mainCount / divisor)] }, { resources: { state_raw: st } });
+              pass.run(apply, { workgroups: [particles] }, { resources: { state_raw: st } });
+            }
+            if (anchorCount > 0) {
+              const st = this.jacobiAnchorStateBuffers[k]!;
+              pass.run(program, { workgroups: [Math.ceil(anchorCount / divisor)] }, { resources: { state_raw: st } });
+              pass.run(apply, { workgroups: [particles] }, { resources: { state_raw: st } });
             }
             continue;
           }
@@ -3252,7 +3326,7 @@ export class Physics {
     if (activeFaces.length > 0) this.meshTopologyDirty = true;
 
     this.constraintCount += activeConstraints.length;
-    this.uploadConstraintColorOrder();
+    this.constraintOrderDirty = true;
     this.simulation.xpbd_particles = this.particleCount;
     this.simulationDirty = true;
     this.syncXpbdAllocatorCounts();
@@ -3299,7 +3373,7 @@ export class Physics {
 
     this.constraints.push(...activeConstraints);
     this.constraintCount += activeConstraints.length;
-    this.uploadConstraintColorOrder();
+    this.constraintOrderDirty = true;
     this.simulationDirty = true;
     this.syncXpbdAllocatorCounts();
   }
@@ -4708,6 +4782,9 @@ export class Physics {
     this.particleColors.forEach((set) => set.clear());
     this.colorCounts.fill(0);
     this.constraintColorOffsets.fill(0);
+    this.jacobiMainCount = 0;
+    this.jacobiAnchorCount = 0;
+    this.constraintOrderDirty = false;
     this.constraintColorCounts.fill(0);
     this.maxColor = 0;
 
