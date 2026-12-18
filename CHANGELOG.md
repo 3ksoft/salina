@@ -18,6 +18,12 @@ commitem sandblastera było sprawdzone.
 
 Zmiana API (stąd 0.x.0):
 
+- ArkType 3.0.11 (schema-pop `c4386421`, sandblaster `e57985d`). Gry podbijają `arktype` do
+  3.0.11, a `scope`, `type` i `binary` importują z `@schema-pop/schema` zamiast z `arktype`
+  (`import type` może zostać). Druga instalacja ArkType psuje analizę układu (arktype#1827).
+  Enumy `MaterialPhase` i `SolidType` są numerowane w kolejności deklaracji (`rock = 0`), a nie
+  alfabetycznie. Pola struktur ze spreadem `"..."` zmieniły kolejność w buforach. Kod po nazwach
+  i kodeku Saliny działa bez zmian. Binarne zapisy stanu wymagają odtworzenia.
 - Szkło sypie odłamkami `glass_shard`. Doszedł materiał MPM, więc zapisane binarne bufory MPM,
   maski materiałów i tablice indeksowane `MpmType` wymagają odtworzenia z nazw aktualnym kodekiem.
 - `ENGINE.PARTICLE_FLAG_NO_DEBRIS` oznacza cząstki konstrukcyjne bez własnego gruzu. Przy pęknięciu
