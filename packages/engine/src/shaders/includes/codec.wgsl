@@ -1623,6 +1623,7 @@ fn unpack_words_to_simulation_state(raw: array<u32, 24>) -> SimulationState {
 	out.collectSpatialStats = bitcast<u32>(raw[18u]);
 	out.dt = bitcast<f32>(raw[19u]);
 	out.tick = bitcast<u32>(raw[20u]);
+	out.maxZoneTear = bitcast<f32>(raw[21u]);
 	return out;
 }
 
@@ -1654,6 +1655,7 @@ fn pack_simulation_state_to_words(unpacked: SimulationState) -> array<u32, 24> {
 	out[18u] = bitcast<u32>(unpacked.collectSpatialStats);
 	out[19u] = bitcast<u32>(unpacked.dt);
 	out[20u] = bitcast<u32>(unpacked.tick);
+	out[21u] = bitcast<u32>(unpacked.maxZoneTear);
 	return out;
 }
 

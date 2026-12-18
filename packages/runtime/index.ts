@@ -19,6 +19,7 @@ export {
 export { orientPolygon, triangulatePolygon } from "../engine/src/core/Polygon";
 // Obrazek → kontur bryły (maska z alfy/cyjanu, marching squares, uproszczenie) — px obrazka, y w dół.
 export { extractPolygonsFromImageData, type ImagePolygons } from "../sandbox/src/loader/imageMesh";
+export { sampleMpmPolygon, signedPolygonDistance } from "../sandbox/src/loader/mpmPolygon";
 
 // Fizyka: zapis i wczytanie stanu, raport obiektów, kontakty grup, uderzenia dla dźwięku, pole powietrza.
 export {

@@ -920,6 +920,7 @@ struct SimulationState {
 	collectSpatialStats: u32,
 	dt: f32,
 	tick: u32,
+	maxZoneTear: f32,
 };
 
 const SIMULATION_STATE_WORLDBOUNDS_LEN: u32 = 4u;
@@ -1076,19 +1077,19 @@ struct SpatialSortWorkspace {
 	keys: array<atomic<u32>, 65536>,
 	values: array<atomic<u32>, 65536>,
 	mpmCellRanges: array<atomic<u32>, 262144>,
-	mpmActiveCells: array<u32, 65536>,
+	mpmActiveCells: array<u32, 16384>,
 	mpmActiveCellCount: atomic<u32>,
 	p2gTotalWorkgroups: atomic<u32>,
 	p2gSharedWorkgroups: atomic<u32>,
 	p2gFallbackWorkgroups: atomic<u32>,
-	mpmShift: array<u32, 65536>,
+	mpmShift: array<u32, 16384>,
 };
 
 const SPATIAL_SORT_WORKSPACE_KEYS_LEN: u32 = 65536u;
 const SPATIAL_SORT_WORKSPACE_VALUES_LEN: u32 = 65536u;
 const SPATIAL_SORT_WORKSPACE_MPMCELLRANGES_LEN: u32 = 262144u;
-const SPATIAL_SORT_WORKSPACE_MPMACTIVECELLS_LEN: u32 = 65536u;
-const SPATIAL_SORT_WORKSPACE_MPMSHIFT_LEN: u32 = 65536u;
+const SPATIAL_SORT_WORKSPACE_MPMACTIVECELLS_LEN: u32 = 16384u;
+const SPATIAL_SORT_WORKSPACE_MPMSHIFT_LEN: u32 = 16384u;
 
 struct AudioImpact {
 	pos: vec2<f32>,

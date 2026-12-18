@@ -1221,6 +1221,12 @@ export class Physics {
     this.xpbdCpuWrites++;
   }
 
+  /** Zgłasza, że zmieniło się isStatic cząstek — solver więzów przebuduje constraint_order przed kolejnym krokiem. */
+  public markConstraintOrderDirty() {
+    this.constraintOrderDirty = true;
+    this.simulationDirty = true;
+  }
+
   /** Aktualizuje cel kotwicy (anchor constraint) — grab palcem/myszą. Pisze pojedynczy slot. */
   /** Nowy cel kotwicy; `vel` — prędkość celu (wu/s): tłumienie kotwicy (damping) hamuje tylko ruch
    * względem niej. Bez `vel` zostaje poprzednia. */

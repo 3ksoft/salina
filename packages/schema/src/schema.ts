@@ -300,10 +300,9 @@ export const $ = scope({
     // Tylko cząstki MPM tych materiałów: maska bitów 1 << MpmType, 0 = każdy — np. ssanie węża
     // tylko wody (żwiru nie ciągnie) albo pług tylko dla sypkich.
     filterMaterials: "u32 = 0",
-    // Wybuch rwie materiał (0..0.9, tylko z affectXpbd): łamliwe więzy odległości w strefie pękają przy
-    // (1 − tear·fade) swojego progu, bez narastania uszkodzeń. fade = 1 w środku strefy, 0 przy brzegu
-    // (promień: size.x, box/elipsa: większy z size.x, size.y). Z odpychaniem (radial, force.x < 0)
-    // rozrywa bryły przy środku zamiast tylko je pchać.
+    // Rwanie materiału (0..2, tylko z affectXpbd): próg wydłużenia to (1 − tear·fade) normalnego progu.
+    // Gdy tear·fade ≥ 1, łamliwy więz odległości pęka bez wydłużenia. Fade spada liniowo od 1 w środku
+    // do 0 przy brzegu (promień: size.x, box/elipsa: większy z size.x, size.y).
     tear: "f32 = 0",
   },
 
@@ -817,6 +816,7 @@ export const $ = scope({
     // Numer kroku (physics.frameCount) — do losowania reakcji: cząstka, która stoi w miejscu (kupka
     // trocin), losowała z samej pozycji i temperatury co krok to samo i nie płonęła nigdy.
     tick: "u32",
+    maxZoneTear: "f32",
   },
 
   Simulation: {
@@ -1262,4 +1262,5 @@ export const SimulationStateDefaults = {
   collectSpatialStats: 0,
   dt: 0,
   tick: 0,
+  maxZoneTear: 0,
 } satisfies typeof schema.SimulationState.infer;

@@ -36,6 +36,9 @@
         "webgpu": "^0.6.0",
       },
     },
+    "packages/kit": {
+      "name": "@sandblaster/kit",
+    },
     "packages/renderer": {
       "name": "@sandblaster/renderer",
       "dependencies": {
@@ -50,6 +53,9 @@
         "@types/node": "^26.4.0",
         "@webgpu/types": "^0.1.69",
       },
+    },
+    "packages/runtime": {
+      "name": "@sandblaster/runtime",
     },
     "packages/sandbox": {
       "name": "@sandblaster/sandbox",
@@ -516,7 +522,11 @@
 
     "@sandblaster/engine": ["@sandblaster/engine@workspace:packages/engine"],
 
+    "@sandblaster/kit": ["@sandblaster/kit@workspace:packages/kit"],
+
     "@sandblaster/renderer": ["@sandblaster/renderer@workspace:packages/renderer"],
+
+    "@sandblaster/runtime": ["@sandblaster/runtime@workspace:packages/runtime"],
 
     "@sandblaster/sandbox": ["@sandblaster/sandbox@workspace:packages/sandbox"],
 

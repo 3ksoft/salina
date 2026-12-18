@@ -310,12 +310,12 @@ export const SPATIALS_TRANSFERCELLS_LEN = 2048;
 export const SPATIALS_TRANSFERBUDGET_LEN = 256;
 export const SPATIALS_TRANSFERTAKEN_LEN = 256;
 export const SPATIALS_TRANSFERCREDIT_LEN = 256;
-export const SIZEOF_SpatialSortWorkspace = 2097168;
+export const SIZEOF_SpatialSortWorkspace = 1703952;
 export const SPATIAL_SORT_WORKSPACE_KEYS_LEN = 65536;
 export const SPATIAL_SORT_WORKSPACE_VALUES_LEN = 65536;
 export const SPATIAL_SORT_WORKSPACE_MPMCELLRANGES_LEN = 262144;
-export const SPATIAL_SORT_WORKSPACE_MPMACTIVECELLS_LEN = 65536;
-export const SPATIAL_SORT_WORKSPACE_MPMSHIFT_LEN = 65536;
+export const SPATIAL_SORT_WORKSPACE_MPMACTIVECELLS_LEN = 16384;
+export const SPATIAL_SORT_WORKSPACE_MPMSHIFT_LEN = 16384;
 export const SIZEOF_AudioImpact = 24;
 export const AUDIO_IMPACT_POS_LEN = 2;
 export const SIZEOF_RenderParams = 96;
@@ -4959,6 +4959,7 @@ export function deserializeSimulationState(view: DataView, offset: number, outOb
 			collectSpatialStats: view.getUint32(offset + 72, true),
 			dt: view.getFloat32(offset + 76, true),
 			tick: view.getUint32(offset + 80, true),
+			maxZoneTear: view.getFloat32(offset + 84, true),
 		} as any;
 	}
 	const _arr_worldBounds = new Array(4);
@@ -4989,6 +4990,7 @@ export function deserializeSimulationState(view: DataView, offset: number, outOb
 	outObj.collectSpatialStats = view.getUint32(offset + 72, true);
 	outObj.dt = view.getFloat32(offset + 76, true);
 	outObj.tick = view.getUint32(offset + 80, true);
+	outObj.maxZoneTear = view.getFloat32(offset + 84, true);
 	return outObj;
 }
 
@@ -5009,6 +5011,7 @@ export function serializeSimulationState(val: SimulationState, view: DataView, o
 	view.setUint32(offset + 72, val.collectSpatialStats, true);
 	view.setFloat32(offset + 76, val.dt, true);
 	view.setUint32(offset + 80, val.tick, true);
+	view.setFloat32(offset + 84, val.maxZoneTear, true);
 }
 
 export function patchSimulationState(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -5065,6 +5068,9 @@ export function patchSimulationState(path: (string | number)[], pathIdx: number,
 			break;
 		case "tick":
 			view.setUint32(offset + 80, val, true);
+			break;
+		case "maxZoneTear":
+			view.setFloat32(offset + 84, val, true);
 			break;
 		default: break;
 	}
@@ -5926,12 +5932,12 @@ export function deserializeSpatialSortWorkspace(view: DataView, offset: number, 
 		for (let i = 0, _off_mpmCellRanges = offset + 524288; i < 262144; i++, _off_mpmCellRanges += 4) {
 			_arr_mpmCellRanges[i] = view.getUint32(_off_mpmCellRanges, true);
 		}
-		const _arr_mpmActiveCells = new Array(65536);
-		for (let i = 0, _off_mpmActiveCells = offset + 1572864; i < 65536; i++, _off_mpmActiveCells += 4) {
+		const _arr_mpmActiveCells = new Array(16384);
+		for (let i = 0, _off_mpmActiveCells = offset + 1572864; i < 16384; i++, _off_mpmActiveCells += 4) {
 			_arr_mpmActiveCells[i] = view.getUint32(_off_mpmActiveCells, true);
 		}
-		const _arr_mpmShift = new Array(65536);
-		for (let i = 0, _off_mpmShift = offset + 1835024; i < 65536; i++, _off_mpmShift += 4) {
+		const _arr_mpmShift = new Array(16384);
+		for (let i = 0, _off_mpmShift = offset + 1638416; i < 16384; i++, _off_mpmShift += 4) {
 			_arr_mpmShift[i] = view.getUint32(_off_mpmShift, true);
 		}
 		return {
@@ -5939,10 +5945,10 @@ export function deserializeSpatialSortWorkspace(view: DataView, offset: number, 
 			values: _arr_values,
 			mpmCellRanges: _arr_mpmCellRanges,
 			mpmActiveCells: _arr_mpmActiveCells,
-			mpmActiveCellCount: view.getUint32(offset + 1835008, true),
-			p2gTotalWorkgroups: view.getUint32(offset + 1835012, true),
-			p2gSharedWorkgroups: view.getUint32(offset + 1835016, true),
-			p2gFallbackWorkgroups: view.getUint32(offset + 1835020, true),
+			mpmActiveCellCount: view.getUint32(offset + 1638400, true),
+			p2gTotalWorkgroups: view.getUint32(offset + 1638404, true),
+			p2gSharedWorkgroups: view.getUint32(offset + 1638408, true),
+			p2gFallbackWorkgroups: view.getUint32(offset + 1638412, true),
 			mpmShift: _arr_mpmShift,
 		} as any;
 	}
@@ -5958,22 +5964,22 @@ export function deserializeSpatialSortWorkspace(view: DataView, offset: number, 
 	for (let i = 0, _off_mpmCellRanges = offset + 524288; i < 262144; i++, _off_mpmCellRanges += 4) {
 		_arr_mpmCellRanges[i] = view.getUint32(_off_mpmCellRanges, true);
 	}
-	const _arr_mpmActiveCells = new Array(65536);
-	for (let i = 0, _off_mpmActiveCells = offset + 1572864; i < 65536; i++, _off_mpmActiveCells += 4) {
+	const _arr_mpmActiveCells = new Array(16384);
+	for (let i = 0, _off_mpmActiveCells = offset + 1572864; i < 16384; i++, _off_mpmActiveCells += 4) {
 		_arr_mpmActiveCells[i] = view.getUint32(_off_mpmActiveCells, true);
 	}
-	const _arr_mpmShift = new Array(65536);
-	for (let i = 0, _off_mpmShift = offset + 1835024; i < 65536; i++, _off_mpmShift += 4) {
+	const _arr_mpmShift = new Array(16384);
+	for (let i = 0, _off_mpmShift = offset + 1638416; i < 16384; i++, _off_mpmShift += 4) {
 		_arr_mpmShift[i] = view.getUint32(_off_mpmShift, true);
 	}
 	outObj.keys = _arr_keys;
 	outObj.values = _arr_values;
 	outObj.mpmCellRanges = _arr_mpmCellRanges;
 	outObj.mpmActiveCells = _arr_mpmActiveCells;
-	outObj.mpmActiveCellCount = view.getUint32(offset + 1835008, true);
-	outObj.p2gTotalWorkgroups = view.getUint32(offset + 1835012, true);
-	outObj.p2gSharedWorkgroups = view.getUint32(offset + 1835016, true);
-	outObj.p2gFallbackWorkgroups = view.getUint32(offset + 1835020, true);
+	outObj.mpmActiveCellCount = view.getUint32(offset + 1638400, true);
+	outObj.p2gTotalWorkgroups = view.getUint32(offset + 1638404, true);
+	outObj.p2gSharedWorkgroups = view.getUint32(offset + 1638408, true);
+	outObj.p2gFallbackWorkgroups = view.getUint32(offset + 1638412, true);
 	outObj.mpmShift = _arr_mpmShift;
 	return outObj;
 }
@@ -5982,12 +5988,12 @@ export function serializeSpatialSortWorkspace(val: SpatialSortWorkspace, view: D
 	{ for (let i = 0, __o = offset; i < 65536; i++, __o += 4) { const __e = val.keys[i]!; view.setUint32(__o, __e, true); } }
 	{ for (let i = 0, __o = offset + 262144; i < 65536; i++, __o += 4) { const __e = val.values[i]!; view.setUint32(__o, __e, true); } }
 	{ for (let i = 0, __o = offset + 524288; i < 262144; i++, __o += 4) { const __e = val.mpmCellRanges[i]!; view.setUint32(__o, __e, true); } }
-	{ for (let i = 0, __o = offset + 1572864; i < 65536; i++, __o += 4) { const __e = val.mpmActiveCells[i]!; view.setUint32(__o, __e, true); } }
-	view.setUint32(offset + 1835008, val.mpmActiveCellCount, true);
-	view.setUint32(offset + 1835012, val.p2gTotalWorkgroups, true);
-	view.setUint32(offset + 1835016, val.p2gSharedWorkgroups, true);
-	view.setUint32(offset + 1835020, val.p2gFallbackWorkgroups, true);
-	{ for (let i = 0, __o = offset + 1835024; i < 65536; i++, __o += 4) { const __e = val.mpmShift[i]!; view.setUint32(__o, __e, true); } }
+	{ for (let i = 0, __o = offset + 1572864; i < 16384; i++, __o += 4) { const __e = val.mpmActiveCells[i]!; view.setUint32(__o, __e, true); } }
+	view.setUint32(offset + 1638400, val.mpmActiveCellCount, true);
+	view.setUint32(offset + 1638404, val.p2gTotalWorkgroups, true);
+	view.setUint32(offset + 1638408, val.p2gSharedWorkgroups, true);
+	view.setUint32(offset + 1638412, val.p2gFallbackWorkgroups, true);
+	{ for (let i = 0, __o = offset + 1638416; i < 16384; i++, __o += 4) { const __e = val.mpmShift[i]!; view.setUint32(__o, __e, true); } }
 }
 
 export function patchSpatialSortWorkspace(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -6007,22 +6013,22 @@ export function patchSpatialSortWorkspace(path: (string | number)[], pathIdx: nu
 			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 524288; i < 262144; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 524288 + (idx * 4), val, true); }
 			break;
 		case "mpmActiveCells":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 1572864; i < 65536; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 1572864 + (idx * 4), val, true); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 1572864; i < 16384; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 1572864 + (idx * 4), val, true); }
 			break;
 		case "mpmActiveCellCount":
-			view.setUint32(offset + 1835008, val, true);
+			view.setUint32(offset + 1638400, val, true);
 			break;
 		case "p2gTotalWorkgroups":
-			view.setUint32(offset + 1835012, val, true);
+			view.setUint32(offset + 1638404, val, true);
 			break;
 		case "p2gSharedWorkgroups":
-			view.setUint32(offset + 1835016, val, true);
+			view.setUint32(offset + 1638408, val, true);
 			break;
 		case "p2gFallbackWorkgroups":
-			view.setUint32(offset + 1835020, val, true);
+			view.setUint32(offset + 1638412, val, true);
 			break;
 		case "mpmShift":
-			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 1835024; i < 65536; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 1835024 + (idx * 4), val, true); }
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 1638416; i < 16384; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 1638416 + (idx * 4), val, true); }
 			break;
 		default: break;
 	}

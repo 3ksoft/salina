@@ -48,6 +48,10 @@ Poprawka, którą widać w grach:
 
 Nowe (bez zmian dla gier, które ich nie włączą):
 
+- `Force.tear` ma zakres 0–2. Gdy `tear` pomnożone przez lokalny spadek siły wynosi co najmniej 1,
+  łamliwe więzy odległości pękają również bez wydłużenia. Wartości do 0,9 działają jak wcześniej.
+- Zamknięty wielokąt oznaczony jako `fluid` lub `gas` w sandboxie wypełnia swój obrys. Gry mogą użyć
+  `sampleMpmPolygon` z `@salina/runtime`, także na obrysie odczytanym z maski obrazka.
 - `buildSolidMesh` przyjmuje opcjonalne `boundarySpacing`. Krok próbkowania obwodu pełnej siatki
   można ustawić niezależnie od kroku `polyDensity` we wnętrzu. Bez opcji obydwa kroki wciąż są takie same.
 - `Renderer.showBackgroundMeshes` włącza warstwę pod płynem MPM. Do niej trafiają trójkąty,

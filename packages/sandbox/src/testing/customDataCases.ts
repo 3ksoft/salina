@@ -74,6 +74,17 @@ const gamearea = (props: Record<string, unknown> = {}): TestElement =>
 
 export const CUSTOM_DATA_TESTS: UnitTest[] = [
 
+  test("MPM wypełnia wklęsły wielokąt bez cząstek w wycięciu", async (p) => {
+    const shape = rect("water", salina("fluid", { material: "water", spacing: 0.5, jitter: 50, temp: 5 }), {
+      type: "line", x: -30, y: -30, width: 60, height: 60,
+      points: [[0, 0], [60, 0], [60, 20], [20, 20], [20, 60], [0, 60], [0, 0]],
+    });
+    await loadExcalidrawScene({ elements: [gamearea(), shape] }, new World<Entity>(), p);
+    const water = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+    assert(water.length === 80, `wielokąt powinien mieć 80 cząstek, dostał ${water.length}`);
+    assert(water.every(({ pos: [x, y], temp }) => (x! < -1 || y! > 1) && temp === 5), "woda wychodzi poza wklęsły obrys");
+  }),
+
   test("5.7 metal w wodzie nie odpala runaway termicznego (CFL cap + symetryczny clamp)", async (p) => {
     // Regresja z repro.excalidraw: metal (conductivity 50) spawnowany w wodzie odpalał
     // wykładniczą oscylację temperatur (Jacobi per para bez capu CFL) + ratchet energii

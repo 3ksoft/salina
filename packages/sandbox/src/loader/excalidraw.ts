@@ -1,5 +1,6 @@
 import type { World } from "miniplex";
 import { extractImagePolygons, type ImagePolygons } from "./imageMesh";
+import { signedPolygonDistance } from "./mpmPolygon";
 import { buildSolidMesh, type SolidMeshOptions } from "./solidMesh";
 import {
   type Constraint,
@@ -58,6 +59,7 @@ const spawnFluidBox = (
     particleSize?: number;
     jitter: number;
     temp?: number;
+    polygon?: readonly [number, number][];
   },
 ): void => {
   const startX = opts.x - opts.width / 2;
@@ -67,11 +69,14 @@ const spawnFluidBox = (
   const parts: MpmParticle[] = [];
   for (let px = startX + opts.spacing / 2; px < endX; px += opts.spacing) {
     for (let py = startY + opts.spacing / 2; py < endY; py += opts.spacing) {
+      if (opts.polygon && signedPolygonDistance(opts.polygon, px, py) >= 0) continue;
       const jx = jitterOffset(opts.spacing, opts.jitter);
       const jy = jitterOffset(opts.spacing, opts.jitter);
+      const pos: [number, number] = [px + jx, py + jy];
+      const outside = opts.polygon && signedPolygonDistance(opts.polygon, ...pos) >= 0;
       parts.push({
         kind: "mpm_particle",
-        pos: [px + jx, py + jy],
+        pos: outside ? [px, py] : pos,
         vel: [0, 0],
         C0: [0, 0],
         C1: [0, 0],
@@ -1205,6 +1210,7 @@ function handleLine(
         || propNumber(p, "spacing", data.kind === "gas" ? 0.7 : 0.5),
       jitter: propNumber(p, "jitter", 25),
       temp,
+      polygon: pts,
     });
     return;
   }

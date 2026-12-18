@@ -4447,6 +4447,33 @@ export const ALL_TESTS: UnitTest[] = [
     assert(!cs[outside]!.broken, "więz poza strefą trzyma");
   }),
 
+  test("5.81b silne tear rwie nieodkształcone więzy bez nadawania prędkości", async (p) => {
+    setParams(p, { damping: 1, substeps: 1, worldBounds: [-20, -20, 20, 20] });
+    const pair = (y: number, breakThreshold: number) => {
+      const a = mkParticle([-0.5, y], { mass: 1, material: "rubber" });
+      const b = mkParticle([0.5, y], { mass: 1, material: "rubber" });
+      spawnMesh(p, [a, b], [mkDistance(0, 1, 1, { breakThreshold })]);
+      return p.constraintCount - 1;
+    };
+    const center = pair(0, 0.08);
+    const unbreakable = pair(0.8, 0);
+    const edge = pair(2.7, 0.08);
+    const zone = { field: "radial", shape: "circle", size: [3, 0, 0, 0], pos: [0, 0], force: [0, 0] } satisfies Parameters<typeof setForce>[2];
+    setForce(p, 0, { ...zone, tear: 0.9 });
+    stepN(p, 1);
+    const before = (await p.readConstraintsBack()) as S.DistanceConstraint[];
+    assert(!before[center]!.broken, "tear 0.9 wymaga wydłużenia");
+    setForce(p, 0, { ...zone, tear: 1.5 });
+    stepN(p, 1);
+    const after = (await p.readConstraintsBack()) as S.DistanceConstraint[];
+    const particles = await p.readParticlesBack();
+    assert(after[center]!.broken, "tear 1.5 zrywa więz w środku bez wydłużenia");
+    assert(!after[unbreakable]!.broken, "nierozrywalny więz pozostaje cały");
+    assert(!after[edge]!.broken, "nieodkształcony więz przy brzegu strefy pozostaje cały");
+    assert(particles.every(({ pos, prevPos }) => Math.hypot(pos[0] - prevPos[0], pos[1] - prevPos[1]) < 1e-5),
+      "samo rwanie nie nadaje prędkości");
+  }),
+
   test("5.82 kwas żre metal: cząstki metalu przy kwasie rdzewieją i tracą więzy, kwas zobojętnia się; plastik w kwasie stoi", async (p) => {
     // bosho-trash: kwas z baterii nie ruszał blaszanego robota — żarł tylko sypki gruz (5.76).
     const sp = 0.1;

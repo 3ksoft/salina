@@ -7,7 +7,7 @@
 export const ENGINE = {
   MAX_PARTICLES: 8192 * 4,
   MAX_CONSTRAINTS: 8192 * 8,
-  MPM_MAX_PARTICLES: 16384 * 4,
+  MPM_MAX_PARTICLES: 16384,
   // Pojemność siatki MPM (bufory). Faktyczną rozdzielczość wybiera Physics.mpmCellSize:
   // domyślne 0.5 wu = 256² na domenie MPM_DOMAIN (jak dawniej), 0.25 = 512² (drobniejsza woda
   // dla gier w mniejszej skali). Grid solve i czyszczenie idą tylko po używanej części.
