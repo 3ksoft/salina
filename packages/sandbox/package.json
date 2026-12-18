@@ -20,7 +20,7 @@
     "@tailwindcss/vite": "^4.2.0",
     "@vueuse/core": "^14.2.1",
     "@webgpu/types": "^0.1.69",
-    "arktype": "^2.1.29",
+    "arktype": "3.0.11",
     "colord": "^2.9.3",
     "d3-contour": "^4.0.2",
     "d3-delaunay": "^6.0.4",

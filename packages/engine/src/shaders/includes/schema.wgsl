@@ -106,48 +106,48 @@ const ConstraintTag_DistanceConstraint: ConstraintTag = 5u;
 
 alias MaterialPhase = u32;
 const MaterialPhase_fluid: MaterialPhase = 0u;
-const MaterialPhase_gas: MaterialPhase = 1u;
-const MaterialPhase_solid: MaterialPhase = 2u;
+const MaterialPhase_solid: MaterialPhase = 1u;
+const MaterialPhase_gas: MaterialPhase = 2u;
 
 alias SolidType = u32;
-const SolidType_ceramic: SolidType = 0u;
-const SolidType_fabric: SolidType = 1u;
-const SolidType_flesh: SolidType = 2u;
-const SolidType_food: SolidType = 3u;
+const SolidType_rock: SolidType = 0u;
+const SolidType_metal: SolidType = 1u;
+const SolidType_wood: SolidType = 2u;
+const SolidType_plastic: SolidType = 3u;
 const SolidType_glass: SolidType = 4u;
 const SolidType_ice: SolidType = 5u;
-const SolidType_jello: SolidType = 6u;
-const SolidType_metal: SolidType = 7u;
-const SolidType_paper: SolidType = 8u;
-const SolidType_plastic: SolidType = 9u;
-const SolidType_rock: SolidType = 10u;
-const SolidType_rubber: SolidType = 11u;
-const SolidType_salt: SolidType = 12u;
-const SolidType_styrofoam: SolidType = 13u;
-const SolidType_wood: SolidType = 14u;
+const SolidType_rubber: SolidType = 6u;
+const SolidType_styrofoam: SolidType = 7u;
+const SolidType_jello: SolidType = 8u;
+const SolidType_salt: SolidType = 9u;
+const SolidType_ceramic: SolidType = 10u;
+const SolidType_fabric: SolidType = 11u;
+const SolidType_paper: SolidType = 12u;
+const SolidType_flesh: SolidType = 13u;
+const SolidType_food: SolidType = 14u;
 
 alias FluidType = u32;
-const FluidType_acid: FluidType = 0u;
+const FluidType_gravel: FluidType = 6u;
+const FluidType_junk: FluidType = 8u;
+const FluidType_splinter: FluidType = 16u;
+const FluidType_oil: FluidType = 12u;
+const FluidType_lava: FluidType = 9u;
+const FluidType_water: FluidType = 18u;
 const FluidType_brine: FluidType = 1u;
+const FluidType_saltgrain: FluidType = 14u;
+const FluidType_gunpowder: FluidType = 7u;
+const FluidType_scrap: FluidType = 15u;
 const FluidType_crumbs: FluidType = 3u;
+const FluidType_acid: FluidType = 0u;
 const FluidType_foam: FluidType = 4u;
 const FluidType_glass_shard: FluidType = 5u;
-const FluidType_gravel: FluidType = 6u;
-const FluidType_gunpowder: FluidType = 7u;
-const FluidType_junk: FluidType = 8u;
-const FluidType_lava: FluidType = 9u;
-const FluidType_oil: FluidType = 12u;
-const FluidType_saltgrain: FluidType = 14u;
-const FluidType_scrap: FluidType = 15u;
-const FluidType_splinter: FluidType = 16u;
-const FluidType_water: FluidType = 18u;
 
 alias GasType = u32;
-const GasType_co: GasType = 2u;
 const GasType_methane: GasType = 10u;
-const GasType_nitrogen: GasType = 11u;
-const GasType_oxygen: GasType = 13u;
+const GasType_co: GasType = 2u;
 const GasType_steam: GasType = 17u;
+const GasType_oxygen: GasType = 13u;
+const GasType_nitrogen: GasType = 11u;
 
 alias MpmType = u32;
 const MpmType_acid: MpmType = 0u;
@@ -171,44 +171,44 @@ const MpmType_steam: MpmType = 17u;
 const MpmType_water: MpmType = 18u;
 
 struct XpbdMaterial {
-	acidRate: f32,
-	ignitionTemp: f32,
-	breakScale: f32,
-	complianceScale: f32,
-	conductivity: f32,
-	damagePropagation: f32,
-	damageRecoveryRate: f32,
-	friction: f32,
-	plasticityRate: f32,
-	yieldThreshold: f32,
-	burnRate: f32,
 	density: f32,
-	specificHeat: f32,
-	areaBreakScale: f32,
+	complianceScale: f32,
+	breakScale: f32,
 	compressionBreakScale: f32,
-	fracturePropagationRate: f32,
+	areaBreakScale: f32,
 	damageRate: f32,
+	damageRecoveryRate: f32,
+	fracturePropagationRate: f32,
+	friction: f32,
+	conductivity: f32,
+	specificHeat: f32,
+	yieldThreshold: f32,
+	plasticityRate: f32,
+	damagePropagation: f32,
+	ignitionTemp: f32,
+	burnRate: f32,
+	acidRate: f32,
 };
 
 
 struct MpmMaterial {
-	friction: f32,
-	gasExpansion: f32,
-	latentHeat: f32,
-	maxSpeed: f32,
-	plasticFlow: f32,
-	porosity: f32,
-	shearModulus: f32,
-	viscosity: f32,
-	yieldStrength: f32,
-	negativePressureScale: f32,
-	specificHeat: f32,
 	blend: f32,
-	density: f32,
-	conductivity: f32,
 	bulkModulus: f32,
 	gamma: f32,
+	negativePressureScale: f32,
 	pressureMultMax: f32,
+	density: f32,
+	conductivity: f32,
+	specificHeat: f32,
+	viscosity: f32,
+	latentHeat: f32,
+	shearModulus: f32,
+	yieldStrength: f32,
+	plasticFlow: f32,
+	friction: f32,
+	gasExpansion: f32,
+	maxSpeed: f32,
+	porosity: f32,
 	sticky: u32,
 	phase: MaterialPhase,
 };
@@ -306,6 +306,16 @@ alias DistanceConstraintKind = u32;
 const DistanceConstraintKind_distance_constraint: DistanceConstraintKind = 0u;
 
 struct DistanceConstraint {
+	idxA: u32,
+	color: u32,
+	broken: u32,
+	compliance: f32,
+	lambda: f32,
+	idxB: u32,
+	restValue: f32,
+	originalRest: f32,
+	breakThreshold: f32,
+	damage: f32,
 	isBoundary: u32,
 	collidesWithMpm: u32,
 	isRope: u32,
@@ -313,16 +323,6 @@ struct DistanceConstraint {
 	minRatio: f32,
 	maxRatio: f32,
 	damping: f32,
-	color: u32,
-	idxA: u32,
-	idxB: u32,
-	breakThreshold: f32,
-	damage: f32,
-	lambda: f32,
-	originalRest: f32,
-	restValue: f32,
-	compliance: f32,
-	broken: u32,
 	solidSide: u32,
 	kind: DistanceConstraintKind,
 };
@@ -332,17 +332,17 @@ alias BendingConstraintKind = u32;
 const BendingConstraintKind_bending_constraint: BendingConstraintKind = 0u;
 
 struct BendingConstraint {
-	color: u32,
 	idxA: u32,
+	color: u32,
+	broken: u32,
+	compliance: f32,
+	lambda: f32,
 	idxB: u32,
-	idxC: u32,
+	restValue: f32,
+	originalRest: f32,
 	breakThreshold: f32,
 	damage: f32,
-	lambda: f32,
-	originalRest: f32,
-	restValue: f32,
-	compliance: f32,
-	broken: u32,
+	idxC: u32,
 	kind: BendingConstraintKind,
 };
 
@@ -351,17 +351,17 @@ alias AreaConstraintKind = u32;
 const AreaConstraintKind_area_constraint: AreaConstraintKind = 0u;
 
 struct AreaConstraint {
-	color: u32,
 	idxA: u32,
+	color: u32,
+	broken: u32,
+	compliance: f32,
+	lambda: f32,
 	idxB: u32,
-	idxC: u32,
+	restValue: f32,
+	originalRest: f32,
 	breakThreshold: f32,
 	damage: f32,
-	lambda: f32,
-	originalRest: f32,
-	restValue: f32,
-	compliance: f32,
-	broken: u32,
+	idxC: u32,
 	kind: AreaConstraintKind,
 };
 
@@ -372,13 +372,13 @@ const AnchorConstraintKind_anchor_constraint: AnchorConstraintKind = 0u;
 struct AnchorConstraint {
 	pos: vec2<f32>,
 	vel: vec2<f32>,
+	idxA: u32,
+	color: u32,
+	broken: u32,
+	compliance: f32,
+	lambda: f32,
 	maxForce: f32,
 	damping: f32,
-	color: u32,
-	idxA: u32,
-	lambda: f32,
-	compliance: f32,
-	broken: u32,
 	kind: AnchorConstraintKind,
 };
 
@@ -389,6 +389,11 @@ alias AngleConstraintKind = u32;
 const AngleConstraintKind_angle_constraint: AngleConstraintKind = 0u;
 
 struct AngleConstraint {
+	idxA: u32,
+	color: u32,
+	broken: u32,
+	compliance: f32,
+	lambda: f32,
 	idxB: u32,
 	idxC: u32,
 	restValue: f32,
@@ -401,11 +406,6 @@ struct AngleConstraint {
 	worldAxis: u32,
 	motorDamping: f32,
 	motorRate: f32,
-	color: u32,
-	idxA: u32,
-	lambda: f32,
-	compliance: f32,
-	broken: u32,
 	kind: AngleConstraintKind,
 };
 
@@ -422,8 +422,8 @@ struct Absorber {
 	filterMaterials: u32,
 	enabled: u32,
 	tally: u32,
-	kind: AbsorberKind,
 	shape: SdfShape,
+	kind: AbsorberKind,
 };
 
 const ABSORBER_SIZE_LEN: u32 = 4u;
@@ -452,8 +452,8 @@ struct Heater {
 	affectMpm: u32,
 	affectXpbd: u32,
 	enabled: u32,
-	kind: HeaterKind,
 	shape: SdfShape,
+	kind: HeaterKind,
 };
 
 const HEATER_SIZE_LEN: u32 = 4u;
@@ -485,9 +485,9 @@ struct Force {
 	driveMaxAccel: f32,
 	filterMaterials: u32,
 	tear: f32,
+	shape: SdfShape,
 	kind: ForceKind,
 	field: ForceField,
-	shape: SdfShape,
 };
 
 const FORCE_SIZE_LEN: u32 = 4u;
@@ -753,8 +753,8 @@ struct RegionSensor {
 	state: f32,
 	count: u32,
 	triggered: u32,
-	kind: RegionSensorKind,
 	shape: SdfShape,
+	kind: RegionSensorKind,
 };
 
 const REGION_SENSOR_SIZE_LEN: u32 = 4u;

@@ -7,7 +7,7 @@
     "@schema-pop/core": "link:@schema-pop/core",
     "@schema-pop/exporter": "link:@schema-pop/exporter",
     "@schema-pop/schema": "link:@schema-pop/schema",
-    "arktype": "2.2.3",
+    "arktype": "3.0.11",
     "wgpu-matrix": "^3.4.2"
   },
   "devDependencies": {

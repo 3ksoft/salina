@@ -12,7 +12,7 @@
     "@schema-pop/core": "link:@schema-pop/core",
     "@schema-pop/exporter": "link:@schema-pop/exporter",
     "@schema-pop/schema": "link:@schema-pop/schema",
-    "arktype": "^2.1.29",
+    "arktype": "3.0.11",
     "colord": "^2.9.3"
   },
   "devDependencies": {
