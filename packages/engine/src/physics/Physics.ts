@@ -1,16 +1,29 @@
 import * as S from "../util";
-import {
-  ENGINE,
-  DEFAULT_SOLID_MATERIALS,
-  DEFAULT_FLUID_MATERIALS,
-  DEFAULT_GAS_MATERIALS,
-} from "../util";
-
+import { ENGINE } from "../util";
 import { RadixSort } from "../util/RadixSort";
 import radixSortCode from "../shaders/radixSort.wgsl?raw";
 import type { AnyComputeHandle, Sandometer, SandometerOptions, SandometerReport } from "@sandblaster/core";
 import { createPhysicsRuntime, type GpuResources, type PhysicsRuntime } from "../physics.runtime";
 import type { PhysicsProgramName } from "../physics.layout";
+import { AirField, type AirGrid } from "./airField";
+import { collisionGridFor, type CollisionGrid } from "./collisionGrid";
+import { ObjectReportSnapshot } from "./reports";
+import { readBuffer, readRecords, readStaged, readWords, ReadbackRing, type ReadbackSlot } from "./readback";
+import {
+  CONTACTS_BYTES, CONTACTS_OFFSET, GroupMasks, XPBD_ACC_PERSISTENT_OFFSET,
+  type GroupMasksSnapshot, type GroupMpmCoupling, type GroupTraction,
+} from "./groupMasks";
+import { assignSolidSides, counterClockwise, packMeshUvs, withConstraintDefaults, withRestArea } from "./mesh";
+import {
+  createDefaultSimulation, emptyAirPort, emptyCollider, emptyTransfer, focusFrozenOffset,
+  MPM_TYPE_BY_ID, SOLID_TYPE_BY_ID, particleSpill,
+} from "./simulation";
+
+export { AirField, type AirGrid } from "./airField";
+export { collisionGridFor, type CollisionGrid } from "./collisionGrid";
+export { ObjectReportSnapshot, CONTACT_WORDS, CONTACT_FLAGS, decodeGroupContacts, type GroupContacts } from "./reports";
+export { particleSpill, withContactChannel, withParticleSpill } from "./simulation";
+export type { GroupMpmCoupling, GroupTraction } from "./groupMasks";
 
 export interface PhysicsInitOptions {
   enableQueries?: boolean;
@@ -31,40 +44,10 @@ export interface CombustionEvent {
   material: S.MpmType;
 }
 
-/** Nazwa materiału MPM po numerze (MpmBurn.material) — dekoder enumu z kodeka. */
-const MPM_TYPE_BY_ID: S.MpmType[] = Array.from({ length: S.SIMULATION_MATERIALS_LEN }, (_, v) =>
-  S.deserializeMpmType(new DataView(Uint8Array.of(v).buffer), 0),
-);
-/** Nazwa materiału XPBD po numerze (FaceDeath.material). */
-const SOLID_TYPE_BY_ID: S.SolidType[] = Array.from({ length: S.SIMULATION_XPBD_MATERIALS_LEN }, (_, v) =>
-  S.deserializeSolidType(new DataView(Uint8Array.of(v).buffer), 0),
-);
-/** Wysyp cząstki (ENGINE.PARTICLE_SPILL_SHIFT): MPM, którym sypie zamiast gruzu swojego materiału, albo undefined. */
-export function particleSpill(flags: number): S.MpmType | undefined {
-  const v = (flags & S.ENGINE.PARTICLE_SPILL_MASK) >>> S.ENGINE.PARTICLE_SPILL_SHIFT;
-  return v > 0 ? MPM_TYPE_BY_ID[v - 1] : undefined;
-}
-
-/** Flagi cząstki z sondą kontaktu w kanale `channel` (1..127, Physics.reserveContactGroups; 0 — bez sondy):
- * kontakt cząstki liczy się do raportu jej grupy i do raportu kanału (ENGINE.PARTICLE_CONTACT_SHIFT). */
-export function withContactChannel(flags: number, channel: number): number {
-  if (!Number.isInteger(channel) || channel < 0 || channel > 127) throw new Error(`withContactChannel: kanał ${channel} poza 0..127`);
-  return ((flags & ~S.ENGINE.PARTICLE_CONTACT_MASK) | (channel << S.ENGINE.PARTICLE_CONTACT_SHIFT)) >>> 0;
-}
-
-/** Flagi cząstki z wysypem `spill` (undefined — gruz wg materiału, Physics.fractureMaterials). */
-export function withParticleSpill(flags: number, spill: S.MpmType | undefined): number {
-  let v = 0;
-  if (spill) {
-    const view = new DataView(new ArrayBuffer(1));
-    S.serializeMpmType(spill, view, 0);
-    v = view.getUint8(0) + 1;
-  }
-  return ((flags & ~S.ENGINE.PARTICLE_SPILL_MASK) | (v << S.ENGINE.PARTICLE_SPILL_SHIFT)) >>> 0;
-}
-
 /** Pierścień spalań (Spatials.burns) — ostatnie pole Spatials, patrz schema. */
 const BURNS_OFFSET = S.SIZEOF_Spatials - S.SIZEOF_MpmBurns;
+const FACE_ALIVE_OFFSET = S.ENGINE.TOPOLOGY_EDGE_SLOTS *
+  (S.SIZEOF_MeshTopologyEdge + Uint32Array.BYTES_PER_ELEMENT);
 
 export interface P2gWorkgroupStats {
   total: number;
@@ -72,122 +55,16 @@ export interface P2gWorkgroupStats {
   fallback: number;
 }
 
-type AudioReadbackSlot = { buffer: GPUBuffer; pending: boolean };
-
 /** Sensor do Physics.setSensors: liczników po materiale (AbsorbSensor.counts) autor nie podaje. */
 export type SensorSpec = Exclude<S.Sensor, S.AbsorbSensor> | (Omit<S.AbsorbSensor, "counts"> & { counts?: number[] });
 
-const emptyCollider = (): S.Collider => ({
-  shape: "box",
-  size: [0, 0, 0, 0],
-  pos: [0, 0],
-  rotation: 0,
-  enabled: false,
-  oneWay: false,
-  passMpm: false,
-  passMask: 0,
-  passXpbd: false,
-  attachA: 0,
-  attachB: 0,
-  friction: 0.5,
-  surfaceSpeed: 0,
-  onlyGroup: 0,
-});
-
-/** Port pola powietrza bez działania (domyślne pól jak w schemacie). */
-const emptyAirPort = (): S.AirPort => ({ fixed: false, pressure: 0, source: 0, maxPressure: 20, pair: 0 });
-
-const emptyTransfer = (): S.Transfer => ({
-  shape: "box",
-  size: [0, 0, 0, 0],
-  pos: [0, 0],
-  rotation: 0,
-  enabled: false,
-  outlet: [0, 0],
-  outletRadius: 0,
-  outletVel: [0, 0],
-  filterMaterials: 0,
-  rate: 0,
-  maxPacking: 0,
-  tally: 0,
-});
-
-/** Bajt params.focusFrozen w serializacji Simulation. Codec nie wystawia offsetów pól, więc
- * szukamy go sondą: serializujemy domyślną symulację z charakterystyczną wartością w tym polu. */
-function focusFrozenOffset(): number {
-  const probe = 0x5eedf0c5;
-  const sim = createDefaultSimulation();
-  sim.params.focusFrozen = probe;
-  const view = new DataView(new ArrayBuffer(S.SIZEOF_Simulation));
-  S.serializeSimulation(sim, view, 0);
-  for (let o = 0; o + 4 <= view.byteLength; o += 4) if (view.getUint32(o, true) === probe) return o;
-  throw new Error("Physics: params.focusFrozen not found in Simulation layout");
-}
-
-const createDefaultSimulation = (): S.Simulation => {
-  const emptyArray = (length: number): (typeof S.none)[] => Array(length).fill({ kind: "none" });
-
-  const mpmMaterials = { ...DEFAULT_FLUID_MATERIALS, ...DEFAULT_GAS_MATERIALS };
-
-  // Kopie: parametry i materiały zmienia się w biegu (gra, sandbox, testy), a bez kopii zmiana
-  // nadpisywała po cichu domyślne (wspólne obiekty) — kolejny świat startował z cudzymi.
-  return S.Simulation.assert({
-    absorbers: emptyArray(S.SIMULATION_ABSORBERS_LEN),
-    heaters: emptyArray(S.SIMULATION_HEATERS_LEN),
-    forces: emptyArray(S.SIMULATION_FORCES_LEN),
-    colliders: Array.from({ length: S.SIMULATION_COLLIDERS_LEN }, emptyCollider),
-    colliderCount: 0,
-    transfers: Array.from({ length: S.SIMULATION_TRANSFERS_LEN }, emptyTransfer),
-    transferCount: 0,
-    params: { ...S.SimulationParamsDefaults, worldBounds: [...S.SimulationParamsDefaults.worldBounds] },
-    materials: MPM_TYPE_BY_ID.map((name) => ({ ...mpmMaterials[name] })),
-    xpbd_materials: SOLID_TYPE_BY_ID.map((name) => ({ ...DEFAULT_SOLID_MATERIALS[name] })),
-    xpbd_particles: 0,
-  });
-};
-
-/** UV tekstury bryły względem rogu bboxa (patrz ENGINE.PARTICLE_FLAG_UV). Stała skala w
- * świecie — wzór ma tę samą gęstość na każdej bryle i jedzie razem z nią. */
 /** Bit w SimulationState.phase: przebieg kotwic solvera Jacobiego (JACOBI_ANCHOR_PASS w constants.wgsl). */
 const JACOBI_ANCHOR_PASS = 0x40000000;
 /** Koniec liczników diagnostyki w SpatialSortWorkspace (za nimi tylko mpmShift — przesunięcia z mpmDeclump). */
 const SPATIAL_SORT_STATS_END = S.SIZEOF_SpatialSortWorkspace - S.ENGINE.MPM_MAX_PARTICLES * Uint32Array.BYTES_PER_ELEMENT;
-/** Początek trwałych pól XpbdAccumulators (groupContacts, contactReport, groupTraction, collisionGhost,
- * dropThrough, collisionFilter, groupMpmCoupling, inside) — ostatnich w strukturze. */
-const XPBD_ACC_PERSISTENT_OFFSET =
-  S.SIZEOF_XpbdAccumulators -
-  (S.XPBD_ACCUMULATORS_GROUPCONTACTS_LEN +
-    S.XPBD_ACCUMULATORS_CONTACTREPORT_LEN +
-    S.XPBD_ACCUMULATORS_GROUPTRACTION_LEN +
-    S.XPBD_ACCUMULATORS_COLLISIONGHOST_LEN +
-    S.XPBD_ACCUMULATORS_DROPTHROUGH_LEN +
-    S.XPBD_ACCUMULATORS_COLLISIONFILTER_LEN +
-    S.XPBD_ACCUMULATORS_GROUPMPMCOUPLING_LEN +
-    S.XPBD_ACCUMULATORS_INSIDE_LEN) *
-    Uint32Array.BYTES_PER_ELEMENT;
-/** groupContacts otwiera trwałe pola (czyszczony co krok), za nim contactReport, groupTraction,
- * collisionGhost, dropThrough i collisionFilter. */
-const CONTACTS_OFFSET = XPBD_ACC_PERSISTENT_OFFSET;
-const CONTACTS_BYTES = S.XPBD_ACCUMULATORS_GROUPCONTACTS_LEN * Uint32Array.BYTES_PER_ELEMENT;
-const REPORT_OFFSET = CONTACTS_OFFSET + CONTACTS_BYTES;
-const TRACTION_OFFSET = REPORT_OFFSET + S.XPBD_ACCUMULATORS_CONTACTREPORT_LEN * Uint32Array.BYTES_PER_ELEMENT;
-/** Słowa raportu kontaktów na grupę (256 grup) — patrz GroupContacts / decodeGroupContacts. */
-export const CONTACT_WORDS = S.XPBD_ACCUMULATORS_GROUPCONTACTS_LEN / 256;
-/** Skala fixed-point sum normalnych w raporcie kontaktów (CONTACT_NORMAL_SCALE w shaderach). */
-const CONTACT_NORMAL_SCALE = 1024;
-/** Skala fixed-point sum prędkości płynu w raporcie kontaktów (CONTACT_VELOCITY_SCALE w shaderach). */
-const CONTACT_VELOCITY_SCALE = 256;
-/** Skala fixed-point sumy gęstości sypkiego w raporcie kontaktów (CONTACT_DENSITY_SCALE w shaderach). */
-const CONTACT_DENSITY_SCALE = 64;
-/** Flagi raportu kontaktów (słowo 7): z czym grupa się stykała w kroku. */
-export const CONTACT_FLAGS = { static: 1, dynamic: 2, collider: 4, mpmSolid: 8, mpmFluid: 16, mpmGas: 32 } as const;
+/** Dzielnik dispatchy — @workgroup_size shaderów fizyki. */
+const WORKGROUP = 64;
 
-/** Kontakty grupy w jednym kroku: podpora (średnia normalna od powierzchni do ciała z n.y >
- * CONTACT_SUPPORT_NY i liczba takich kontaktów), boki, sufit, podpora z sypkiego MPM, flagi,
- * średnia normalna wszystkich kontaktów (każdy kierunek — ściana, sufit, róg) i płyn MPM wokół
- * ciała: liczba kontaktów, średnia ich normalnych (NIE jednostkowa: |n| ≈ 1, gdy woda dotyka z jednej
- * strony, ≈ 0, gdy otacza ciało — zanurzenie) i średnia prędkość płynu (prąd); to samo bez prędkości
- * dla sypkiego MPM (zasypanie). */
 /**
  * Stan XPBD do zapisu gry (exportXpbd / importXpbd): cząstki, więzy i ścianki pod tymi samymi
  * indeksami (host trzyma indeksy), tabele grup i flagi CPU. Rekordy po nazwach pól, nie bajty —
@@ -199,14 +76,7 @@ export interface XpbdSnapshot {
   particles: Record<string, unknown>[];
   constraints: Record<string, unknown>[];
   faces: Record<string, unknown>[];
-  groups: {
-    filter: number[];
-    ghost: number[];
-    drop: number[];
-    report: number[];
-    traction: number[];
-    coupling: number[];
-  };
+  groups: GroupMasksSnapshot;
   breakable: boolean;
   nextObjectId: number;
   maxParticleRadius: number;
@@ -234,455 +104,36 @@ function restoreRecord<T>(type: { assert(v: unknown): T }, record: unknown, fall
   }
 }
 
-export interface GroupContacts {
-  support: { nx: number; ny: number; count: number };
-  left: number;
-  right: number;
-  ceiling: number;
-  mpmSupport: number;
-  flags: number;
-  all: { nx: number; ny: number; count: number };
-  fluid: { count: number; nx: number; ny: number; vx: number; vy: number };
-  granular: { count: number; nx: number; ny: number; density: number };
-}
-
-/** Średnia normalna z sum fixed-point (zero sum → domyślna pion). */
-const meanNormal = (sx: number, sy: number, count: number) => {
-  const x = (sx | 0) / CONTACT_NORMAL_SCALE;
-  const y = (sy | 0) / CONTACT_NORMAL_SCALE;
-  const l = Math.hypot(x, y);
-  return { nx: l > 1e-6 ? x / l : 0, ny: l > 1e-6 ? y / l : 1, count };
-};
-
-/** Rozkodowuje raport kontaktów grupy ze słów xpbd_acc.groupContacts (np. kopii z lustra). */
-export function decodeGroupContacts(words: Uint32Array, group: number): GroupContacts {
-  const k = group * CONTACT_WORDS;
-  return {
-    support: meanNormal(words[k] ?? 0, words[k + 1] ?? 0, words[k + 2] ?? 0),
-    left: words[k + 3] ?? 0,
-    right: words[k + 4] ?? 0,
-    ceiling: words[k + 5] ?? 0,
-    mpmSupport: words[k + 6] ?? 0,
-    flags: words[k + 7] ?? 0,
-    all: meanNormal(words[k + 8] ?? 0, words[k + 9] ?? 0, words[k + 10] ?? 0),
-    fluid: meanFluid(words, k + 11),
-    granular: meanGranular(words, k + 16),
-  };
-}
-
-// Raport obiektów — te same stałe co OBJECT_REPORT_* w constants.wgsl.
-const OBJECT_REPORT_SCALE = 1024;
-const OBJECT_REPORT_MASS_SCALE = 65536;
-const OBJECT_REPORT_BOX_OFFSET = 10000;
-const OBJECT_REPORT_STRETCH_SCALE = 4096;
-const OBJECT_REPORT_AREA_SCALE = 4096;
-const OBJECT_REPORTS = S.SIZEOF_ObjectReports / S.SIZEOF_ObjectReport;
-
-/** Siatka kolizji XPBD (collision_grid, constraint_grid): komórka (cx, cy) obejmuje
- * origin + [cx, cx + 1)·cellSize × [cy, cy + 1)·cellSize, klucz cx + cy·width. Patrz Physics.collisionGrid. */
-export interface CollisionGrid {
-  readonly origin: readonly [number, number];
-  readonly cellSize: number;
-  readonly width: number;
-  readonly height: number;
-  /** Prostokąt z worldBounds nie zmieścił się w ENGINE.COLLISION_GRID_SIZE i został przycięty. */
-  readonly clamped: boolean;
-}
-
-/** Najmniejszy prostokąt siatki kolizji: kwadrat, który pokrywała stała siatka 64 × 64 po 1.6 wu sprzed 0.3.0. */
-const COLLISION_GRID_MIN_HALF = 51.2;
-
-/**
- * Siatka kolizji dla worldBounds: prostokąt worldBounds rozszerzony do co najmniej [-51.2, 51.2]².
- * Rozszerzenie zamiast samego worldBounds, bo świat mieszczący się w tym kwadracie (domyślne
- * [-25.6, -51.2, 25.6, 51.2] i prawie wszystkie gry) dostaje wtedy dokładnie dawną siatkę: te same
- * komórki, ta sama kolejność kontaktów, ten sam wynik. Ciaśniejsza siatka dla małego świata nic by nie
- * dała (64² komórek czyści się za grosze), a cząstki tuż za worldBounds (teren pod podłogą, kolce za
- * ścianą) straciłyby własne komórki i zbiły się w skrajnych.
- * Za duży prostokąt przycina najpierw dłuższą oś (pas zostaje pasem — krótka oś to zwykle cała
- * wysokość gry), wycentrowaną na środku świata; cząstki poza siatką lądują w skrajnych komórkach.
- */
-export function collisionGridFor(
-  worldBounds: readonly number[],
-  cellSize: number = S.SimulationParamsDefaults.collisionGridCellSize,
-  capacity: number = S.ENGINE.COLLISION_GRID_SIZE,
-): CollisionGrid {
-  const cs = Number.isFinite(cellSize) && cellSize > 0 ? cellSize : S.SimulationParamsDefaults.collisionGridCellSize;
-  const axis = (lo: number | undefined, hi: number | undefined) => {
-    const a = Math.min(lo ?? 0, -COLLISION_GRID_MIN_HALF);
-    const b = Math.max(hi ?? 0, COLLISION_GRID_MIN_HALF);
-    // 1e-6: 102.4 / 1.6 w double to 63.99…9 albo 64.00…1 — ma wyjść równe 64.
-    const cells = Math.ceil((b - a) / cs - 1e-6);
-    const center = Number.isFinite(a + b) ? (a + b) / 2 : 0;
-    return { a, cells: Number.isFinite(cells) ? Math.max(1, cells) : Infinity, center };
-  };
-  const x = axis(worldBounds[0], worldBounds[2]);
-  const y = axis(worldBounds[1], worldBounds[3]);
-  let width = x.cells;
-  let height = y.cells;
-  const clamped = width * height > capacity;
-  if (clamped) {
-    const side = Math.floor(Math.sqrt(capacity));
-    if (Math.min(width, height) > side) {
-      width = side;
-      height = side;
-    } else if (width >= height) {
-      width = Math.floor(capacity / height);
-    } else {
-      height = Math.floor(capacity / width);
-    }
-  }
-  const origin = (ax: { a: number; cells: number; center: number }, cells: number) =>
-    cells === ax.cells ? ax.a : ax.center - (cells * cs) / 2;
-  return { origin: [origin(x, width), origin(y, height)], cellSize: cs, width, height, clamped };
-}
-
-/** Siatka pola powietrza: węzeł (i, j) leży w origin + (i, j)·dx, indeks w buforach to j·res + i. Przebieg
- * idzie po prostokącie [x0, x0 + w) × [y0, y0 + h), który pokrywa worldBounds. */
-export interface AirGrid {
-  readonly res: number;
-  readonly dx: number;
-  readonly origin: readonly [number, number];
-  readonly x0: number;
-  readonly y0: number;
-  readonly w: number;
-  readonly h: number;
-}
-
-/**
- * Odczyt pola powietrza (Physics.readAirField): przewodność k po MPM, ciśnienie φ i stężenia air_gas, wiersze
- * y0..y0 + h − 1 prostokąta przebiegu, każdy pełnej szerokości res. Prędkość liczy się z k i φ tak jak w solverze.
- */
-export class AirField {
-  constructor(
-    readonly grid: AirGrid,
-    /** φ węzłów wierszy y0..y0 + h − 1 (indeks (j − y0)·res + i); puste, gdy odczyt bez przepływu. */
-    readonly phi: Float32Array,
-    /** Przewodność węzłów po MPM (air_k), te same wiersze. */
-    readonly k: Float32Array,
-    /** Stężenia (air_gas), cztery kanały na węzeł, te same wiersze; puste, gdy odczyt bez gazów. */
-    readonly gas: Float32Array = new Float32Array(0),
-    /** Wypór (Physics.air.buoyancy, lift) — prędkość liczy go ze składu i temperatury, gdy odczyt ma gazy. */
-    readonly buoyancy = 0,
-    readonly lift: readonly number[] = [0, 0, 0, 1],
-  ) {}
-
-  /** Kanał ch stężenia w węźle (0 — zużyte powietrze). */
-  gasAt(i: number, j: number, ch = 0): number {
-    return this.inside(i, j) && this.gas.length > 0 ? this.gas[this.index(i, j) * 4 + ch]! : 0;
-  }
-
-  /** „Temperatura wyporu” węzła: dot(lift, air_gas) jak w airSolve. */
-  liftAt(i: number, j: number): number {
-    let sum = 0;
-    for (let ch = 0; ch < 4; ch++) sum += (this.lift[ch] ?? 0) * this.gasAt(i, j, ch);
-    return sum;
-  }
-
-  /** Kanał ch stężenia w punkcie świata: dwuliniowo po otwartych węzłach (k > 0) — ściana nie rozcieńcza odczytu
-   * przy niej. Punkt w ścianie: 0. */
-  sample(x: number, y: number, ch = 0): number {
-    const g = this.grid;
-    const fx = (x - g.origin[0]) / g.dx;
-    const fy = (y - g.origin[1]) / g.dx;
-    const i = Math.floor(fx);
-    const j = Math.floor(fy);
-    const tx = fx - i;
-    const ty = fy - j;
-    let sum = 0;
-    let weight = 0;
-    for (const [di, dj, w] of [[0, 0, (1 - tx) * (1 - ty)], [1, 0, tx * (1 - ty)], [0, 1, (1 - tx) * ty], [1, 1, tx * ty]] as const) {
-      if (this.kAt(i + di, j + dj) <= 0 || w <= 0) continue;
-      sum += w * this.gasAt(i + di, j + dj, ch);
-      weight += w;
-    }
-    return weight > 0 ? sum / weight : 0;
-  }
-
-  /** Czy węzeł leży w prostokącie przebiegu. */
-  inside(i: number, j: number): boolean {
-    const g = this.grid;
-    return i >= g.x0 && i < g.x0 + g.w && j >= g.y0 && j < g.y0 + g.h;
-  }
-
-  private index(i: number, j: number): number {
-    return (j - this.grid.y0) * this.grid.res + i;
-  }
-
-  phiAt(i: number, j: number): number {
-    return this.inside(i, j) && this.phi.length > 0 ? this.phi[this.index(i, j)]! : 0;
-  }
-
-  kAt(i: number, j: number): number {
-    return this.inside(i, j) ? this.k[this.index(i, j)]! : 0;
-  }
-
-  /** Prędkość przez ściankę między węzłem (i, j) a sąsiadem w prawo (axis 0) albo w górę (axis 1), wu/s,
-   * dodatnia w stronę sąsiada: −k_f·(∇φ − b), k_f — średnia harmoniczna, b — wypór z temperatury na ściance (tylko
-   * pionowej i tylko z gazami w odczycie), jak w airSolve. */
-  faceVelocity(i: number, j: number, axis: 0 | 1): number {
-    const ni = axis === 0 ? i + 1 : i;
-    const nj = axis === 1 ? j + 1 : j;
-    const ka = this.kAt(i, j);
-    const kb = this.kAt(ni, nj);
-    if (ka <= 0 || kb <= 0) return 0;
-    const kf = (2 * ka * kb) / (ka + kb);
-    const lift = axis === 1 ? (this.buoyancy * (this.liftAt(i, j) + this.liftAt(ni, nj))) / 2 : 0;
-    return -kf * ((this.phiAt(ni, nj) - this.phiAt(i, j)) / this.grid.dx - lift);
-  }
-
-  /** Prędkość powietrza w węźle: średnia ścianek po obu stronach w każdej osi. */
-  velocity(i: number, j: number): [number, number] {
-    return [
-      (this.faceVelocity(i - 1, j, 0) + this.faceVelocity(i, j, 0)) / 2,
-      (this.faceVelocity(i, j - 1, 1) + this.faceVelocity(i, j, 1)) / 2,
-    ];
-  }
-
-  /** Węzeł najbliższy punktowi świata. */
-  node(x: number, y: number): [number, number] {
-    const g = this.grid;
-    return [Math.round((x - g.origin[0]) / g.dx), Math.round((y - g.origin[1]) / g.dx)];
-  }
-
-  /** Wydatek (wu²/s) przez pionowy odcinek x = const od y0 do y1 (świat), dodatni w prawo — suma
-   * prędkości ścianek × dx. Odcinek w poziomie (y = const, od x0 do x1) z axis 1, dodatni w górę. */
-  flux(axis: 0 | 1, at: number, from: number, to: number): number {
-    const g = this.grid;
-    const line = Math.floor(((axis === 0 ? at - g.origin[0] : at - g.origin[1]) / g.dx));
-    const lo = Math.round((Math.min(from, to) - (axis === 0 ? g.origin[1] : g.origin[0])) / g.dx);
-    const hi = Math.round((Math.max(from, to) - (axis === 0 ? g.origin[1] : g.origin[0])) / g.dx);
-    let sum = 0;
-    for (let s = lo; s <= hi; s++) sum += axis === 0 ? this.faceVelocity(line, s, 0) : this.faceVelocity(s, line, 1);
-    return sum * g.dx;
-  }
-}
-
-/**
- * Raport obiektów z jednego kroku (Physics.objectReports): stan każdej bryły (objectId) z redukcji
- * na GPU — środek masy, prędkość, prostokąt, rozciągnięcie brzegu, pole, odwrócone ścianki — i raport
- * kontaktów grup z tego samego kroku. Tylko ruchome cząstki; obiekt bez nich ma count 0.
- */
-export class ObjectReportSnapshot {
-  private readonly view: DataView;
-  private readonly contactWords: Uint32Array;
-  private readonly decoded: (S.ObjectReport | undefined)[] = [];
-
-  constructor(
-    /** physics.frameCount kroku, z którego jest raport. */
-    readonly frame: number,
-    words: Uint32Array,
-  ) {
-    this.view = new DataView(words.buffer, words.byteOffset, S.SIZEOF_ObjectReports);
-    this.contactWords = words.subarray(S.SIZEOF_ObjectReports / 4);
-  }
-
-  private get(objectId: number): S.ObjectReport | null {
-    if (!(objectId > 0 && objectId < OBJECT_REPORTS)) return null;
-    return (this.decoded[objectId] ??= S.deserializeObjectReport(this.view, objectId * S.SIZEOF_ObjectReport));
-  }
-
-  /** Ruchome cząstki obiektu (0 = nie ma go w świecie albo jest cały statyczny). */
-  count(objectId: number): number {
-    return this.get(objectId)?.count ?? 0;
-  }
-
-  /** Masa ruchomych cząstek. */
-  mass(objectId: number): number {
-    return (this.get(objectId)?.mass ?? 0) / OBJECT_REPORT_MASS_SCALE;
-  }
-
-  /** Środek masy (0, 0 dla pustego obiektu). */
-  centroid(objectId: number): [number, number] {
-    const r = this.get(objectId);
-    return r && r.count > 0 ? [r.center[0]!, r.center[1]!] : [0, 0];
-  }
-
-  /** Prędkość środka masy (wu/s) z ostatniego podkroku. */
-  velocity(objectId: number): [number, number] {
-    const r = this.get(objectId);
-    return r && r.count > 0 ? [r.velocity[0]!, r.velocity[1]!] : [0, 0];
-  }
-
-  /** Położenie kotwicy: ruchomej cząstki obiektu o najniższym indeksie. Jej kąt wokół środka
-   * (względem kąta ze spawnu) to obrót bryły. Null dla pustego obiektu. */
-  anchor(objectId: number): [number, number] | null {
-    const r = this.get(objectId);
-    return r && r.count > 0 ? [r.anchorPos[0]!, r.anchorPos[1]!] : null;
-  }
-
-  /** Prostokąt otaczający z promieniami cząstek: [minX, minY, maxX, maxY] albo null. */
-  bounds(objectId: number): [number, number, number, number] | null {
-    const r = this.get(objectId);
-    if (!r || r.count === 0) return null;
-    const d = (v: number) => v / OBJECT_REPORT_SCALE;
-    return [
-      OBJECT_REPORT_BOX_OFFSET - d(r.low.x),
-      OBJECT_REPORT_BOX_OFFSET - d(r.low.y),
-      d(r.high.x) - OBJECT_REPORT_BOX_OFFSET,
-      d(r.high.y) - OBJECT_REPORT_BOX_OFFSET,
-    ];
-  }
-
-  /** Niezerwane krawędzie brzegowe. */
-  boundaryEdges(objectId: number): number {
-    return this.get(objectId)?.edges ?? 0;
-  }
-
-  /** Największe rozciągnięcie krawędzi brzegowej (długość / originalRest; 0 = brak brzegu). */
-  stretch(objectId: number): number {
-    return (this.get(objectId)?.stretch ?? 0) / OBJECT_REPORT_STRETCH_SCALE;
-  }
-
-  /** Pole bryły z obwodu, ze znakiem strony bryły — ujemne, gdy wywinięta na lewą stronę. */
-  area(objectId: number): number {
-    return ((this.get(objectId)?.area ?? 0) | 0) / (2 * OBJECT_REPORT_AREA_SCALE);
-  }
-
-  /** Żywe ścianki siatki. */
-  faces(objectId: number): number {
-    return this.get(objectId)?.faces ?? 0;
-  }
-
-  /** Ścianki odwrócone o więcej niż ~3° (OBJECT_REPORT_INVERTED) — przekręcona, zmięta albo
-   * przebita bryła. Zdegenerowane przy spawnie (trzy cząstki na prostej) nie liczą się od drgnięcia. */
-  invertedFaces(objectId: number): number {
-    return this.get(objectId)?.inverted ?? 0;
-  }
-
-  /** Raport kontaktów grupy z tego samego kroku (Physics.setGroupContactReport). */
-  contacts(group: number): GroupContacts {
-    return decodeGroupContacts(this.contactWords, group);
-  }
-}
-
-/** Sypkie w raporcie (słowa 16–19): liczba kontaktów, średnia ich normalnych i średnia gęstość
- * (bez kontaktów zera). */
-function meanGranular(words: Uint32Array, k: number): GroupContacts["granular"] {
-  const count = words[k] ?? 0;
-  if (count === 0) return { count: 0, nx: 0, ny: 0, density: 0 };
-  return {
-    count,
-    nx: ((words[k + 1] ?? 0) | 0) / (CONTACT_NORMAL_SCALE * count),
-    ny: ((words[k + 2] ?? 0) | 0) / (CONTACT_NORMAL_SCALE * count),
-    density: (words[k + 3] ?? 0) / (CONTACT_DENSITY_SCALE * count),
-  };
-}
-
-/** Płyn w raporcie (słowa 11–15): liczba kontaktów, średnia normalnych i prędkości (bez kontaktów zera). */
-function meanFluid(words: Uint32Array, k: number): GroupContacts["fluid"] {
-  const count = words[k] ?? 0;
-  if (count === 0) return { count: 0, nx: 0, ny: 0, vx: 0, vy: 0 };
-  const sum = (w: number, scale: number) => ((words[w] ?? 0) | 0) / (scale * count);
-  return {
-    count,
-    nx: sum(k + 1, CONTACT_NORMAL_SCALE),
-    ny: sum(k + 2, CONTACT_NORMAL_SCALE),
-    vx: sum(k + 3, CONTACT_VELOCITY_SCALE),
-    vy: sum(k + 4, CONTACT_VELOCITY_SCALE),
-  };
-}
-/** Słowa napędu na grupę (256 grup): prędkość, μ, minNy, flaga, accel, slopeNy, brake, 1 wolne. */
-const TRACTION_WORDS = S.XPBD_ACCUMULATORS_GROUPTRACTION_LEN / 256;
-
 /** Bity klucza sortowania, gdy kluczami są indeksy z [0, n) albo 0xffffffff (pusty slot): radix
  * sortuje tylko tyle młodszych bitów (po 4 na przebieg), a pusty slot i tak ląduje na końcu. */
 const keyBitsFor = (n: number) => Math.ceil(Math.log2(n + 1));
-const GHOST_OFFSET = TRACTION_OFFSET + S.XPBD_ACCUMULATORS_GROUPTRACTION_LEN * Uint32Array.BYTES_PER_ELEMENT;
-const DROP_OFFSET = GHOST_OFFSET + S.XPBD_ACCUMULATORS_COLLISIONGHOST_LEN * Uint32Array.BYTES_PER_ELEMENT;
-const FILTER_OFFSET = DROP_OFFSET + S.XPBD_ACCUMULATORS_DROPTHROUGH_LEN * Uint32Array.BYTES_PER_ELEMENT;
-const COUPLING_OFFSET = FILTER_OFFSET + S.XPBD_ACCUMULATORS_COLLISIONFILTER_LEN * Uint32Array.BYTES_PER_ELEMENT;
 
-function packMeshUvs(particles: S.Particle[]) {
-  let minX = Infinity;
-  let minY = Infinity;
-  for (const p of particles) {
-    minX = Math.min(minX, p.pos[0]);
-    minY = Math.min(minY, p.pos[1]);
+/** Końce więzu (indeksy cząstek), bez pustych. */
+function constraintEnds(c: S.Constraint): number[] {
+  if (c.kind === "none") return [];
+  if (c.kind === "distance_constraint") return [c.idxA, c.idxB];
+  if (c.kind === "bending_constraint" || c.kind === "area_constraint" || c.kind === "angle_constraint") {
+    return [c.idxA, c.idxB, c.idxC];
   }
-  const quant = (d: number) =>
-    Math.max(0, Math.min(255, Math.round((d / S.ENGINE.PARTICLE_UV_RANGE) * 255)));
-  for (const p of particles) {
-    const u = quant(p.pos[0] - minX);
-    const v = quant(p.pos[1] - minY);
-    p.flags = (p.flags & ~0x1ffff00) | (u << 8) | (v << 16) | S.ENGINE.PARTICLE_FLAG_UV;
-  }
+  return [c.idxA];
 }
 
-/** Ścianka nawinięta przeciwnie do ruchu wskazówek zegara (y w górę) przy podanych położeniach:
- * loadery oddają nawinięcie dowolne, a raport obiektów (reportObjectFaces) uznaje ściankę za
- * odwróconą po znaku jej pola — więc przy spawnie i imporcie każda dostaje to samo nawinięcie. */
-function counterClockwise<F extends { idxA: number; idxB: number; idxC: number }>(
-  face: F,
-  pos: (i: number) => readonly number[] | undefined,
-): F {
-  const a = pos(face.idxA);
-  const b = pos(face.idxB);
-  const c = pos(face.idxC);
-  if (!a || !b || !c) return face;
-  const cross = (b[0]! - a[0]!) * (c[1]! - a[1]!) - (b[1]! - a[1]!) * (c[0]! - a[0]!);
-  if (cross >= 0) return face;
-  const flipped = { ...face, idxB: face.idxC, idxC: face.idxB };
-  // MeshFace.brokenEdges (bity AB, BC, CA): po zamianie B↔C dawne AB to CA, a dawne CA to AB.
-  const mask = (face as { brokenEdges?: number }).brokenEdges;
-  if (mask) Object.assign(flipped, { brokenEdges: (mask & 2) | ((mask & 1) << 2) | ((mask & 4) >> 2) });
-  return flipped;
+/** Rekordy schematu jako jeden blok bajtów (jeden writeBuffer zamiast wielu małych — Adreno je gubił). */
+function packRecords<T>(list: readonly T[], size: number, write: (v: T, view: DataView, at: number) => void): ArrayBuffer {
+  const raw = new ArrayBuffer(list.length * size);
+  const view = new DataView(raw);
+  list.forEach((v, i) => write(v, view, i * size));
+  return raw;
 }
 
-/** MeshFace.restArea z położeń, gdy loader go nie podał (0): pole, z którego Physics.fractureGrains sypie MPM. */
-function withRestArea(face: S.MeshFace, pos: (i: number) => readonly number[] | undefined): S.MeshFace {
-  if (face.restArea > 0) return face;
-  const a = pos(face.idxA);
-  const b = pos(face.idxB);
-  const c = pos(face.idxC);
-  if (!a || !b || !c) return face;
-  const restArea = Math.abs((b[0]! - a[0]!) * (c[1]! - a[1]!) - (b[1]! - a[1]!) * (c[0]! - a[0]!)) / 2;
-  return { ...face, restArea };
-}
-
-/** Strona bryły (solidSide) krawędzi brzegowych z trójkątów meshu: krawędź jednego żywego
- * trójkąta ma bryłę po stronie jego trzeciego wierzchołka. Z geometrii spawnu, więc kierunek
- * A→B i nawinięcie trójkątów są dowolne; strony podanej przez loader nie ruszamy. Więzy mają
- * indeksy już przesunięte o `offset`, cząstki i trójkąty — lokalne. */
-function assignSolidSides(
-  particles: S.Particle[],
-  constraints: S.Constraint[],
-  faces: S.MeshFace[],
-  offset: number,
-) {
-  if (faces.length === 0) return;
-  const key = (a: number, b: number) => (a < b ? a * 65536 + b : b * 65536 + a);
-  // Krawędź → trzeci wierzchołek jej trójkąta; −1 = dwa trójkąty (krawędź wewnętrzna).
-  const third = new Map<number, number>();
-  const add = (a: number, b: number, c: number) => {
-    const k = key(a, b);
-    third.set(k, third.has(k) ? -1 : c);
-  };
-  for (const f of faces) {
-    if (f.alive === false) continue;
-    add(f.idxA, f.idxB, f.idxC);
-    add(f.idxB, f.idxC, f.idxA);
-    add(f.idxC, f.idxA, f.idxB);
-  }
-  for (const c of constraints) {
-    if (c.kind !== "distance_constraint" || !c.isBoundary || c.isRope || c.solidSide) continue;
-    const a = c.idxA - offset;
-    const b = c.idxB - offset;
-    const t = third.get(key(a, b));
-    if (t === undefined || t < 0) continue;
-    const pa = particles[a]!.pos;
-    const pb = particles[b]!.pos;
-    const pc = particles[t]!.pos;
-    const cross = (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pb[1] - pa[1]) * (pc[0] - pa[0]);
-    c.solidSide = cross > 0 ? 1 : 2;
-  }
-}
-
-/** Pola dodane do więzów później niż literały w grach (np. DistanceConstraint.damping) — brakujące dostają
- * domyślną wartość, zanim serializer zapisze je jako NaN. Zmienia obiekt w miejscu i go zwraca. */
-function withConstraintDefaults(c: S.Constraint): S.Constraint {
-  if (c.kind === "distance_constraint") c.damping ??= 0;
-  return c;
+/** Pierścienie odczytów co krok (patrz encodeReadbacks). */
+interface StepRings {
+  audio: ReadbackRing;
+  sensors: ReadbackRing;
+  breaks: ReadbackRing;
+  burns: ReadbackRing;
+  faces: ReadbackRing;
+  objects: ReadbackRing;
 }
 
 export class Physics {
@@ -805,12 +256,9 @@ export class Physics {
   // triggered) wracają co trzecią klatkę i lądują w TYCH SAMYCH obiektach, po czym woła się
   // onSensorsUpdated. Jeden slot callbacku, jak w audio — konsument czyści go przy odmontowaniu.
   public sensors: S.Sensor[] = [];
-  public sensorCount = 0;
   public onSensorsUpdated: ((sensors: S.Sensor[]) => void) | null = null;
   private sensorsCpuBuffer = new ArrayBuffer(S.SIZEOF_Sensor * ENGINE.MAX_SENSORS);
   private sensorsDataView = new DataView(this.sensorsCpuBuffer);
-  private sensorReadbackSlots: AudioReadbackSlot[] = [];
-  private sensorReadbackEpoch = 0;
 
   // Resolver pojedynczego query w locie (lupa/inspekcja). onQueriesProcessed rozwiązuje
   // go wynikiem mpm_result/xpbd_result. Tylko jedno query naraz (chroni isQuerying/activeQueriesCount).
@@ -832,9 +280,13 @@ export class Physics {
   public maxColor = 0;
   private colorOverflowWarned = false;
 
-  public isQuerying = false;
-  public queriesEnabled = true;
-  public audioSignalsEnabled = false;
+  /** Zapytanie (lupa, telemetria) w locie — współdzieli tor odczytu, więc drugie czeka. */
+  public get isQuerying(): boolean {
+    return this.queryInFlight;
+  }
+  private queryInFlight = false;
+  private queriesEnabled = true;
+  private audioSignalsEnabled = false;
   public onAudioImpacts?: (impacts: PhysicsAudioImpact[]) => void;
   /** E₀ normalizacji energii impactów (1−exp(−ΣE/E₀)): suma m·v² dająca ~0.63 głośności.
    * Kalibracja (z bramką prędkości 4.0, 2026-07-21): kamień d≈6 z pół planszy ≈0.4,
@@ -843,8 +295,6 @@ export class Physics {
   /** Podłoga głośności (po normalizacji): ciche sygnały spoczynkowego jitteru odpadają.
    * Kalibracja: szum stosu desek ≤0.03, najcichszy realny impact (styropian) ~0.04. */
   public audioMinEnergy = 0.02;
-  private audioReadbackSlots: AudioReadbackSlot[] = [];
-  private audioReadbackEpoch = 0;
   private audioGroupCooldown = new Map<number, number>();
   /**
    * Zdarzenia zerwania więzów: gdy włączone, krok kopiuje i czyści pierścień constraintBreaks
@@ -854,7 +304,6 @@ export class Physics {
    * przepina kolejkę, a odczyty w locie z poprzedniego układu idą do kosza.
    */
   public constraintBreakEvents = false;
-  private breakReadbackSlots: AudioReadbackSlot[] = [];
   /**
    * Zdarzenia spalania: gdy włączone, krok kopiuje i czyści pierścień Spatials.burns (mpmG2p
    * dopisuje tam każde paliwo, które spłonęło do końca), a zdarzenia trafiają do kolejki
@@ -880,10 +329,6 @@ export class Physics {
    * (np. galareta → olej, plastik → drzazgi). Cząstka z wysypem (ENGINE.PARTICLE_SPILL_SHIFT, withParticleSpill) sypie swoim MPM zamiast tego.
    */
   public fractureMaterials: Partial<Record<S.SolidType, S.MpmType>> = {};
-  /** Kawałki rozciętej siatki dostają osobne grupy kolizji (splitFragmentGroups) — inaczej przenikały się
-   * nawzajem. Sprawdzane przy kolejnych skanach sierot po śmierci ścianek (fragmentChecks), tylko w grupach,
-   * w których ścianki umarły — grupa złożona z kilku części z założenia (np. chunki terenu) zostaje. */
-  public fragmentGroups = true;
   /**
    * Rozdzieranie przecięciem (tearCrossedConstraints, raz na podkrok po kolizjach): więz łamliwej ruchomej bryły
    * przecięty brzegiem innej bryły pęka — ruchoma na nieruchomej zawsze, z dwóch ruchomych miększa
@@ -893,18 +338,17 @@ export class Physics {
   /** Odcięty kawałek statycznej siatki staje się ruchomy (reszta, największy kawałek, zostaje): ze statycznego
    * złoża wycina się bloki, które potem spadają. */
   public releaseStaticFragments = true;
-  /** Ile jeszcze skanów sierot (co 15 klatek) sprawdza podział na kawałki. Po śmierci ścianek kilka: kawałki
+  /** Kawałki rozciętej siatki dostają osobne grupy kolizji (splitFragmentGroups) — inaczej przenikały się
+   * nawzajem. Sprawdzane tylko w grupach, w których ścianki umarły — grupa złożona z kilku części z założenia
+   * (np. chunki terenu) zostaje.
+   * Ile jeszcze skanów sierot (co 15 klatek) sprawdza podział na kawałki. Po śmierci ścianek kilka: kawałki
    * połączone samym wierzchołkiem rozdziela dopiero rozszczepienie (co 16 klatek). Zrzut stoi krok, więc nie
    * robimy go stale. */
   private fragmentChecks = 0;
   /** Grupy kolizji z martwymi ściankami od ostatniego podziału (FaceDeath.group). */
   private fragmentCandidates = new Set<number>();
   public faceDeathOverflow = 0;
-  private faceReadbackSlots: AudioReadbackSlot[] = [];
-  private faceEpoch = 0;
-  private burnReadbackSlots: AudioReadbackSlot[] = [];
   private burnQueue: CombustionEvent[] = [];
-  private burnEpoch = 0;
   /**
    * Raport obiektów: gdy włączony, na końcu kroku redukcja na GPU liczy stan każdej bryły
    * (ObjectReportSnapshot) i kopiuje go na CPU razem z raportem kontaktów — kilkanaście KB zamiast
@@ -929,8 +373,12 @@ export class Physics {
   /** Najnowszy odczytany raport obiektów (null przed pierwszym i po resecie). */
   public objectReport: ObjectReportSnapshot | null = null;
   public onObjectReport: ((report: ObjectReportSnapshot) => void) | null = null;
-  private objectReportSlots: AudioReadbackSlot[] = [];
-  private objectReportEpoch = 0;
+  /** Pierścienie odczytów kroku (od init). */
+  private rings: StepRings | null = null;
+  /** Ustawienia grup kolizji w xpbd_acc (od init). */
+  private groups!: GroupMasks;
+  /** Kanały sond kontaktu zarezerwowane do resetu (reserveContactGroups). */
+  private contactChannels = new Set<number>();
   private breakQueue: number[] = [];
   private xpbdConversionInProgress = false;
   /** Żeton bieżącej konwersji (kompaktowanie, eksport): reset go unieważnia i zdejmuje flagę, a zaległa konwersja
@@ -1023,7 +471,7 @@ export class Physics {
   private queriesCpuBuffer = new ArrayBuffer(S.SIZEOF_Query * 4);
   private queriesDataView = new DataView(this.queriesCpuBuffer);
   private activeQueriesCount = 0;
-  public queriesStagingBuffer!: GPUBuffer;
+  private queriesStagingBuffer!: GPUBuffer;
 
   public constructor() {
     this.params = this.simulation.params;
@@ -1080,54 +528,16 @@ export class Physics {
       size: 4 * S.SIZEOF_Query,
       usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
     });
-    this.audioReadbackSlots = Array.from({ length: 2 }, (_, i) => ({
-      buffer: this.device.createBuffer({
-        label: `audio_signals_staging_${i}`,
-        size: S.SIZEOF_AudioSignals,
-        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-      }),
-      pending: false,
-    }));
-    this.sensorReadbackSlots = Array.from({ length: 2 }, (_, i) => ({
-      buffer: this.device.createBuffer({
-        label: `sensors_staging_${i}`,
-        size: S.SIZEOF_Sensor * ENGINE.MAX_SENSORS,
-        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-      }),
-      pending: false,
-    }));
-    this.breakReadbackSlots = Array.from({ length: 3 }, (_, i) => ({
-      buffer: this.device.createBuffer({
-        label: `constraint_breaks_staging_${i}`,
-        size: S.SIZEOF_ConstraintBreaks,
-        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-      }),
-      pending: false,
-    }));
-    this.burnReadbackSlots = Array.from({ length: 3 }, (_, i) => ({
-      buffer: this.device.createBuffer({
-        label: `mpm_burns_staging_${i}`,
-        size: S.SIZEOF_MpmBurns,
-        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-      }),
-      pending: false,
-    }));
-    this.faceReadbackSlots = Array.from({ length: 3 }, (_, i) => ({
-      buffer: this.device.createBuffer({
-        label: `face_deaths_staging_${i}`,
-        size: S.SIZEOF_FaceDeaths,
-        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-      }),
-      pending: false,
-    }));
-    this.objectReportSlots = Array.from({ length: 3 }, (_, i) => ({
-      buffer: this.device.createBuffer({
-        label: `object_report_staging_${i}`,
-        size: S.SIZEOF_ObjectReports + CONTACTS_BYTES,
-        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-      }),
-      pending: false,
-    }));
+    const dev = this.device;
+    this.rings = {
+      audio: new ReadbackRing(dev, "audio_signals_staging", S.SIZEOF_AudioSignals, 2),
+      sensors: new ReadbackRing(dev, "sensors_staging", S.SIZEOF_Sensor * ENGINE.MAX_SENSORS, 2),
+      breaks: new ReadbackRing(dev, "constraint_breaks_staging", S.SIZEOF_ConstraintBreaks, 3),
+      burns: new ReadbackRing(dev, "mpm_burns_staging", S.SIZEOF_MpmBurns, 3),
+      faces: new ReadbackRing(dev, "face_deaths_staging", S.SIZEOF_FaceDeaths, 3),
+      objects: new ReadbackRing(dev, "object_report_staging", S.SIZEOF_ObjectReports + CONTACTS_BYTES, 3),
+    };
+    this.groups = new GroupMasks(dev, this.buffers.xpbdAccBuffer);
     this.writeInitialAudioSignals();
   }
 
@@ -1148,7 +558,7 @@ export class Physics {
       0,
     );
     this.device.queue.writeBuffer(this.buffers.audioSignalsBuffer, 0, raw);
-    this.audioReadbackEpoch++;
+    this.rings?.audio.invalidate();
     this.audioGroupCooldown.clear();
   }
 
@@ -1193,25 +603,40 @@ export class Physics {
     return color;
   }
 
-  public removeConstraintColor(idx: number) {
+  /** Kolor grafu dla więzu (wpisuje go do c.color). */
+  private assignConstraintColor(c: S.Constraint) {
+    if (c.kind === "none") return;
+    const [a = -1, b = -1, d = -1] = constraintEnds(c);
+    c.color = this.assignColor(a, b, d);
+  }
+
+  /** Kolory wszystkich więzów od nowa, w kolejności indeksów (kompaktowanie, import). */
+  private recolorConstraints(constraints: readonly S.Constraint[]) {
+    this.particleColors.forEach((set) => set.clear());
+    this.colorCounts.fill(0);
+    this.maxColor = 0;
+    for (const c of constraints) this.assignConstraintColor(c);
+  }
+
+  private removeConstraintColor(idx: number) {
     const c = this.constraints[idx];
-    if (c.kind == "none") return;
-    if (!c || c.idxA < 0) return;
+    if (!c || c.kind === "none" || c.idxA < 0) return;
     const color = c.color;
-    this.particleColors[c.idxA]?.delete(color);
-    if (
-      c.kind === "distance_constraint" ||
-      c.kind === "bending_constraint" ||
-      c.kind === "area_constraint" ||
-      c.kind === "angle_constraint"
-    ) {
-      if (c.idxB >= 0) this.particleColors[c.idxB]?.delete(color);
-    }
-    if (c.kind === "bending_constraint" || c.kind === "area_constraint" || c.kind === "angle_constraint") {
-      if (c.idxC >= 0) this.particleColors[c.idxC]?.delete(color);
-    }
+    for (const i of constraintEnds(c)) if (i >= 0) this.particleColors[i]?.delete(color);
     this.colorCounts[color]--;
     while (this.maxColor > 0 && this.colorCounts[this.maxColor] === 0) this.maxColor--;
+  }
+
+  /** Kopia CPU więzu `idx` na GPU. */
+  private writeConstraint(idx: number) {
+    const raw = packRecords([this.constraints[idx]!], S.SIZEOF_Constraint, S.serializeConstraint);
+    this.device.queue.writeBuffer(this.buffers.constraintsBuffer, idx * S.SIZEOF_Constraint, raw);
+  }
+
+  /** Kopia CPU cząstki `idx` na GPU. */
+  private writeParticle(idx: number) {
+    const raw = packRecords([this.particles[idx]!], S.SIZEOF_Particle, S.serializeParticle);
+    this.device.queue.writeBuffer(this.buffers.particlesBuffer, idx * S.SIZEOF_Particle, raw);
   }
 
   /** Host pisze bezpośrednio do buforów cząstek/więzów (np. prędkość początkowa po spawnie,
@@ -1237,13 +662,7 @@ export class Physics {
     this.notifyXpbdWrite();
     c.pos = [pos[0], pos[1]];
     if (vel) c.vel = [vel[0], vel[1]];
-    const staging = new ArrayBuffer(S.SIZEOF_Constraint);
-    S.serializeConstraint(c, new DataView(staging), 0);
-    this.device.queue.writeBuffer(
-      this.buffers.constraintsBuffer,
-      idx * S.SIZEOF_Constraint,
-      staging,
-    );
+    this.writeConstraint(idx);
   }
 
   /** DEBUG/testy: łamie constraint (broken=true, CPU+GPU) — deterministyczne wyzwalanie
@@ -1254,13 +673,7 @@ export class Physics {
     if (!c || c.kind === "none" || !("broken" in c)) return;
     this.notifyXpbdWrite();
     c.broken = true;
-    const staging = new ArrayBuffer(S.SIZEOF_Constraint);
-    S.serializeConstraint(c, new DataView(staging), 0);
-    this.device.queue.writeBuffer(
-      this.buffers.constraintsBuffer,
-      idx * S.SIZEOF_Constraint,
-      staging,
-    );
+    this.writeConstraint(idx);
   }
 
   /** Zwalnia slot constraintu (kind=none): kolor, CPU, GPU i indeks kolorów.
@@ -1272,15 +685,8 @@ export class Physics {
     if (!c || c.kind === "none") return;
     this.notifyXpbdWrite();
     this.removeConstraintColor(idx);
-    const none = { kind: "none" } as S.Constraint;
-    this.constraints[idx] = none;
-    const staging = new ArrayBuffer(S.SIZEOF_Constraint);
-    S.serializeConstraint(none, new DataView(staging), 0);
-    this.device.queue.writeBuffer(
-      this.buffers.constraintsBuffer,
-      idx * S.SIZEOF_Constraint,
-      staging,
-    );
+    this.constraints[idx] = { kind: "none" } as S.Constraint;
+    this.writeConstraint(idx);
     this.constraintOrderDirty = true;
     this.simulationDirty = true;
   }
@@ -1456,6 +862,38 @@ export class Physics {
     const stepSubsteps = Math.max(1, this.params.substeps);
     const stepSubDt = dt / stepSubsteps;
 
+    this.uploadStepInputs(stepSubDt, isPaused);
+    const probe = this.sandometer;
+    const measure = probe !== null && !this.sandometerReading;
+    if (measure) probe.beginFrame();
+    // Z sondą każdy przebieg we własnym passie — inaczej widać tylko zbiorcze bloki dispatchy.
+    const enc = probe ? dev.createCommandEncoder() : this.batchCompute(dev.createCommandEncoder());
+    this.prepareStepBuffers(enc);
+    const vertexSplitScheduled = !isPaused && this.encodeSimulation(enc, stepSubsteps, stepSubDt);
+    const readbacks = this.encodeReadbacks(enc, isPaused);
+
+    if (measure) probe.resolve(enc);
+    dev.queue.submit([enc.finish()]);
+    if (measure) {
+      // read() zapamiętuje passy przed pierwszym await, więc następny beginFrame mu ich nie skasuje.
+      this.sandometerReading = true;
+      void probe.read().then(
+        (report) => {
+          if (this.sandometer !== probe) return;
+          this.sandometerReading = false;
+          this.onSandometerReport?.(report);
+        },
+        (err) => {
+          console.error("[PHYS] sandometer:", err);
+          if (this.sandometer === probe) this.sandometerReading = false;
+        },
+      );
+    }
+    this.consumeReadbacks(readbacks, vertexSplitScheduled, isPaused);
+  }
+
+  private uploadStepInputs(stepSubDt: number, isPaused: boolean) {
+    const dev = this.device;
     if (!isPaused && this.simulation.params.dt !== stepSubDt) {
       this.simulation.params.dt = stepSubDt;
       this.simulationDirty = true;
@@ -1498,13 +936,9 @@ export class Physics {
         this.activeQueriesCount * S.SIZEOF_Query,
       );
     }
+  }
 
-    const probe = this.sandometer;
-    const measure = probe !== null && !this.sandometerReading;
-    if (measure) probe.beginFrame();
-    // Z sondą każdy przebieg we własnym passie — inaczej widać tylko zbiorcze bloki dispatchy.
-    const enc = probe ? dev.createCommandEncoder() : this.batchCompute(dev.createCommandEncoder());
-    let vertexSplitScheduled = false;
+  private prepareStepBuffers(enc: GPUCommandEncoder) {
     if (this.collectSpatialStats) {
       enc.clearBuffer(
         this.buffers.spatialSortBuffer,
@@ -1521,303 +955,317 @@ export class Physics {
       this.faceComponentPhase = 0;
       this.meshTopologyDirty = false;
     }
+  }
 
-    if (!isPaused) {
-      this.frameCount++;
-      const substeps = stepSubsteps;
-      const subDt = stepSubDt;
+  /** Zwraca true, gdy po wysłaniu komend trzeba zsynchronizować alokator XPBD. */
+  private encodeSimulation(enc: GPUCommandEncoder, substeps: number, subDt: number): boolean {
+    this.frameCount++;
+    this.uploadStatesAndParams(subDt);
+    // Raport kontaktów grup zbiera cały krok (wszystkie substepy) — czyścimy go raz, tu.
+    enc.clearBuffer(this.buffers.xpbdAccBuffer, CONTACTS_OFFSET, CONTACTS_BYTES);
+    // Strefy spin (silnik koła) potrzebują środka masy obiektu — przebieg tylko, gdy jakaś działa.
+    const spinZones = this.simulation.forces.some((f) => f.kind === "force" && f.enabled && f.affectXpbd && f.field === "spin");
+    const focus = this.activeFocus;
+    let worldSubsteps = 0;
 
-      this.uploadStatesAndParams(subDt, subDt);
-      // Raport kontaktów grup zbiera cały krok (wszystkie substepy) — czyścimy go raz, tu.
-      enc.clearBuffer(this.buffers.xpbdAccBuffer, CONTACTS_OFFSET, CONTACTS_BYTES);
-      // Strefy spin (silnik koła) potrzebują środka masy obiektu — przebieg tylko, gdy jakaś działa.
-      const spinZones = this.simulation.forces.some((f) => f.kind === "force" && f.enabled && f.affectXpbd && f.field === "spin");
-      const focus = this.activeFocus;
-      let worldSubsteps = 0;
+    for (let s = 0; s < substeps; s++) {
+      // Skupienie (Physics.focus): świat robi podkrok co 1/timeScale podkroków obiektu; w pozostałych
+      // rusza się tylko obiekt, a reszta stoi z masą odwrotną 0 (bez MPM, ciepła i pękania).
+      let world = true;
+      if (focus) {
+        this.focusWorldAcc += focus.timeScale;
+        world = this.focusWorldAcc >= 1 - 1e-6;
+        if (world) this.focusWorldAcc -= 1;
+      }
+      if (world) worldSubsteps++;
+      else enc.copyBufferToBuffer(this.focusFrozenBuffers!.on, 0, this.buffers.simulationBuffer, this.focusFrozenOffset, 4);
 
-      for (let s = 0; s < substeps; s++) {
-        // Skupienie (Physics.focus): świat robi podkrok co 1/timeScale podkroków obiektu; w pozostałych
-        // rusza się tylko obiekt, a reszta stoi z masą odwrotną 0 (bez MPM, ciepła i pękania).
-        let world = true;
-        if (focus) {
-          this.focusWorldAcc += focus.timeScale;
-          world = this.focusWorldAcc >= 1 - 1e-6;
-          if (world) this.focusWorldAcc -= 1;
+      // xpbd_acc.forces MUSI być wyczyszczone PRZED solveMpmXpbdCollisions — inaczej reakcja
+      // MPM→XPBD (zapisywana w solveMpmXpbdCollisions) jest kasowana zanim integrate ją przeczyta,
+      // przez co XPBD wcinał się w MPM bez żadnego oporu. Teraz solveMpmXpbdCollisions i
+      // applyZonesXpbd akumulują do świeżego bufora, a integrate czyta ich sumę (i zeruje).
+      // Czyścimy na samym początku substepu, bo buildConstraintGrid pisze już dynamicCells.
+      // Bez trwałych pól na końcu (groupTraction, collisionGhost, dropThrough, collisionFilter
+      // i groupMpmCoupling z CPU, inside — resolvePenetrations pamięta między substepami, z których brył cząstka
+      // właśnie wychodzi).
+      enc.clearBuffer(this.buffers.xpbdAccBuffer, 0, XPBD_ACC_PERSISTENT_OFFSET);
+      this.encodeConstraintGrid(enc);
+      if (world) this.encodeMpmStep(enc);
+      this.encodeIntegration(enc, spinZones, world);
+      const fracture = world && !this.disableFractureMachinery;
+      this.encodeConstraints(enc, fracture);
+      this.encodeCollisions(enc);
+      // Po kolizjach: więz łamliwej bryły przecięty cudzym brzegiem pęka (tearOnCrossing).
+      if (fracture && this.tearOnCrossing && this.hasBreakableMeshConstraints) this.runCompute(enc, "tearCrossedConstraints");
+      if (!world) enc.copyBufferToBuffer(this.focusFrozenBuffers!.off, 0, this.buffers.simulationBuffer, this.focusFrozenOffset, 4);
+      // Kod gry na GPU (kontroler postaci): koniec podkroku, po kolizjach — xpbd_acc.substepContacts
+      // ma kontakty właśnie tego podkroku, a zmiany prędkości (prevPos) i napędu stopy działają od
+      // następnego integrate.
+      if (this.onSubstep) this.onSubstep(enc, { substep: s, substeps, world, dt: subDt });
+    }
+
+    // Pole powietrza raz na krok: przewodność z siatki MPM ostatniego podkroku, potem SOR.
+    if (this.air.enabled && worldSubsteps > 0) this.encodeAirPass(enc, worldSubsteps * subDt);
+    return this.encodeFracture(enc);
+  }
+
+  private encodeConstraintGrid(enc: GPUCommandEncoder) {
+    // MPM↔XPBD collision skanuje spatial constraint_grid. Odbudowujemy ją co
+    // substep, bo constrainty XPBD mogły przesunąć się w poprzednim przebiegu.
+    this.runCompute(enc, "clearConstraintGrid");
+    this.runCompute(enc, "buildConstraintGrid");
+    this.constraintRadixSort.encodeSortBindings(
+      enc,
+      {
+        buffer: this.buffers.spatialSortBuffer,
+        offset: 0,
+        size: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
+      },
+      {
+        buffer: this.buffers.spatialSortBuffer,
+        offset: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
+        size: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
+      },
+      this.constraintCount,
+      keyBitsFor(this.collisionGridCells),
+    );
+    this.runCompute(enc, "finalizeConstraintGrid");
+  }
+
+  private encodeMpmStep(enc: GPUCommandEncoder) {
+    const needsMpmGrid = this.mpmParticleCount > 0 || this.air.enabled || this.simulation.transferCount > 0 || this.collectSpatialStats;
+    if (needsMpmGrid) {
+      this.runCompute(enc, "buildMpmSortKeys");
+      this.mpmRadixSort.encodeSortBindings(
+        enc,
+        {
+          buffer: this.buffers.spatialSortBuffer,
+          offset: 0,
+          size: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
+        },
+        {
+          buffer: this.buffers.spatialSortBuffer,
+          offset: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
+          size: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
+        },
+        this.mpmParticleCount,
+        keyBitsFor(this.mpmGridRes * this.mpmGridRes),
+      );
+      enc.clearBuffer(
+        this.buffers.spatialSortBuffer,
+        S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT * 2,
+        (S.ENGINE.MPM_GRID_SIZE + S.ENGINE.MPM_MAX_PARTICLES + 1) *
+          Uint32Array.BYTES_PER_ELEMENT,
+      );
+      this.runCompute(enc, "finalizeMpmSortRanges");
+      // Lista niepustych komórek służy tylko diagnostyce (readMpmActiveCells) — żaden przebieg
+      // jej nie czyta, a jedna grupa robocza skanująca całą siatkę kosztowała ~0.5 ms na substep.
+      if (this.collectSpatialStats) this.runCompute(enc, "compactMpmActiveCells");
+      // Tylko używana część gridu (rozdzielczość z mpmCellSize, bufor ma pojemność 512²). Z polem powietrza
+      // shader, który zostawia trwałe pola węzła (air_*: prędkość i zużycie powietrza z airGas, liczniki
+      // spalania dla airPrepare) — memset by je kasował.
+      if (this.air.enabled) {
+        this.runCompute(enc, "mpmClearGrid");
+      } else {
+        enc.clearBuffer(
+          this.buffers.mpmGridBuffer,
+          0,
+          S.SIZEOF_MpmGridNode * this.mpmGridRes * this.mpmGridRes,
+        );
+      }
+
+      this.runCompute(enc, "mpmP2g");
+      this.runCompute(enc, "mpmGridSolve");
+      this.runCompute(enc, "mpmG2p");
+      if (this.simulation.params.mpmDeclumpSpacing > 0) this.runCompute(enc, "mpmDeclump");
+      this.runCompute(enc, "solveMpmXpbdCollisions");
+      // Pompy: budżet, zatkany wylot (siatka po P2G tego podkroku) i mapa komórek wlotów.
+      if (this.simulation.transferCount > 0) this.runCompute(enc, "prepareTransfers");
+      this.runCompute(enc, "applyZonesMpm");
+      this.mpmGridDirty = true;
+    } else if (this.mpmGridDirty) {
+      // Po zakończeniu pracy wyzeruj siatkę raz, w tym trwałe pola wyłączonego powietrza.
+      enc.clearBuffer(this.buffers.mpmGridBuffer);
+      this.mpmGridDirty = false;
+    }
+  }
+
+  private encodeIntegration(enc: GPUCommandEncoder, spinZones: boolean, world: boolean) {
+    // Środek masy i prędkość brył pod polem spin (applyZonesXpbd czyta je w tym substepie).
+    if (spinZones) this.runCompute(enc, "accumulateGroupMotion");
+    // applyZonesXpbd MUSI być PRZED integrate — akumuluje siły do xpbd_acc, które integrate
+    // czyta (i zeruje przez atomicExchange). Wcześniej było po integrate → siła zawsze
+    // czyszczona zanim integrate ją zobaczył (grawitacja/force zones nie działały).
+    this.runCompute(enc, "applyZonesXpbd");
+    // Wszystkie żywe więzy XPBD rozprowadzają ciepło do tego samego akumulatora co kontakt
+    // MPM↔XPBD. integrate stosuje sumę zmian temperatury jednocześnie, bez race condition.
+    if (world) this.runCompute(enc, "solveXpbdHeatConduction");
+    this.runCompute(enc, "integrate");
+  }
+
+  private clearConstraintDeltas(enc: GPUCommandEncoder) {
+    const forcesBytes = S.SIZEOF_AtomicVec2i * S.ENGINE.MAX_PARTICLES;
+    const deltasBytes = S.SIZEOF_AtomicVec2i * S.ENGINE.MAX_PARTICLES;
+    enc.clearBuffer(this.buffers.xpbdAccBuffer, forcesBytes, deltasBytes);
+  }
+
+  private encodeConstraints(enc: GPUCommandEncoder, fracture: boolean) {
+    // Stopień wierzchołka (ile żywych więzów dotyka cząstki) → xpbd_acc.deltas, ZANIM solve
+    // zacznie. Pozwala solveConstraints wyciąć danglery (degree<=1). deltas jest wolne w fazie
+    // constraintów; kolizyjna pętla poniżej i tak czyści je u siebie przed swoim użyciem.
+    this.clearConstraintDeltas(enc);
+    // countConstraintRefs MUSI zostać (reset λ per substep) — reszta to fracture.
+    if (fracture) this.runCompute(enc, "clearStructuralDegree");
+    this.runCompute(enc, "countConstraintRefs");
+    if (fracture) {
+      this.runCompute(enc, "snapshotStructuralDegree");
+      this.runCompute(enc, "peelDanglingMeshConstraints");
+    }
+
+    if (this.debugFlushBetweenColorDispatches > 0 && !this.params.jacobi) {
+      this.encodeSolverWithDebugFlush(enc);
+    } else {
+      // Jeden pass dla wszystkich iteracji i kolorów. Kolejny dispatch widzi zapisy
+      // poprzedniego, a osobny pass na każdy kolor kosztuje setki barier na krok.
+      this.encodeSolverPass(enc);
+    }
+    if (this.hasBreakableMeshConstraints && fracture) {
+      this.runCompute(enc, "markDeadFaces");
+      this.runCompute(enc, "updateMeshBoundaries");
+    }
+  }
+
+  private encodeSolverWithDebugFlush(enc: GPUCommandEncoder) {
+    if (this.flushScratchBuffer === null) {
+      this.flushScratchBuffer = this.device.createBuffer({
+        label: "debug_flush_scratch",
+        // Tryb 2 kopiuje aktywne zakresy OBU buforów — scratch na większy z nich.
+        size: Math.max(S.ENGINE.MAX_CONSTRAINTS, S.ENGINE.MAX_PARTICLES) * S.SIZEOF_Constraint,
+        usage: GPUBufferUsage.COPY_DST,
+      });
+    }
+    for (let it = 0; it < this.params.constraintIterations; it++) {
+      for (let color = 0; color <= this.maxColor; color++) {
+        const count = this.constraintColorCounts[color]!;
+        if (count === 0) continue;
+        this.runComputeWithState(
+          enc,
+          "solveConstraints",
+          this.simulationStateBuffers[color],
+          Math.ceil(count / WORKGROUP),
+        );
+        if (this.debugFlushBetweenColorDispatches === 1) {
+          enc.copyBufferToBuffer(this.buffers.particlesBuffer, 0, this.flushScratchBuffer, 0, 4);
+        } else if (this.debugFlushBetweenColorDispatches === 2) {
+          enc.copyBufferToBuffer(
+            this.buffers.particlesBuffer, 0, this.flushScratchBuffer, 0,
+            Math.max(4, this.particleCount * S.SIZEOF_Particle),
+          );
+          enc.copyBufferToBuffer(
+            this.buffers.constraintsBuffer, 0, this.flushScratchBuffer, 0,
+            Math.max(4, this.constraintCount * S.SIZEOF_Constraint),
+          );
         }
-        if (world) worldSubsteps++;
-        else enc.copyBufferToBuffer(this.focusFrozenBuffers!.on, 0, this.buffers.simulationBuffer, this.focusFrozenOffset, 4);
-        // xpbd_acc.forces MUSI być wyczyszczone PRZED solveMpmXpbdCollisions — inaczej reakcja
-        // MPM→XPBD (zapisywana w solveMpmXpbdCollisions) jest kasowana zanim integrate ją przeczyta,
-        // przez co XPBD wcinał się w MPM bez żadnego oporu. Teraz solveMpmXpbdCollisions i
-        // applyZonesXpbd akumulują do świeżego bufora, a integrate czyta ich sumę (i zeruje).
-        // Czyścimy na samym początku substepu, bo buildConstraintGrid pisze już dynamicCells.
-        // Bez trwałych pól na końcu (groupTraction, collisionGhost, dropThrough, collisionFilter
-        // i groupMpmCoupling z CPU, inside — resolvePenetrations pamięta między substepami, z których brył cząstka
-        // właśnie wychodzi).
-        enc.clearBuffer(this.buffers.xpbdAccBuffer, 0, XPBD_ACC_PERSISTENT_OFFSET);
-        // MPM↔XPBD collision skanuje spatial constraint_grid. Odbudowujemy ją co
-        // substep, bo constrainty XPBD mogły przesunąć się w poprzednim przebiegu.
-        this.runCompute(enc, "clearConstraintGrid");
-        this.runCompute(enc, "buildConstraintGrid");
-        this.constraintRadixSort.encodeSortBindings(
+      }
+    }
+  }
+
+  private encodeCollisions(enc: GPUCommandEncoder) {
+    for (let it = 0; it < this.params.collisionIterations; it++) {
+      enc.copyBufferToBuffer(
+        this.buffers.particlesBuffer,
+        0,
+        this.buffers.particlesSnapBuffer,
+        0,
+        Math.max(1, this.particleCount) * S.SIZEOF_Particle,
+      );
+
+      this.clearConstraintDeltas(enc);
+      // Tylko siatka cząstek — siatka krawędzi z początku substepu (constraint_grid) zostaje
+      // dla resolvePenetrations.
+      this.runCompute(enc, "clearGrid");
+
+      this.runCompute(enc, "buildGridSnap");
+      if (this.xpbdGridStrategy === "radix") {
+        this.radixSort.encodeSortBindings(
           enc,
           {
             buffer: this.buffers.spatialSortBuffer,
             offset: 0,
-            size: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
+            size: S.ENGINE.MAX_PARTICLES * Uint32Array.BYTES_PER_ELEMENT,
           },
           {
             buffer: this.buffers.spatialSortBuffer,
             offset: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
-            size: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
+            size: S.ENGINE.MAX_PARTICLES * Uint32Array.BYTES_PER_ELEMENT,
           },
-          this.constraintCount,
+          this.particleCount,
           keyBitsFor(this.collisionGridCells),
         );
-        this.runCompute(enc, "finalizeConstraintGrid");
-        const needsMpmGrid = this.mpmParticleCount > 0 || this.air.enabled || this.simulation.transferCount > 0 || this.collectSpatialStats;
-        if (world && needsMpmGrid) {
-          this.runCompute(enc, "buildMpmSortKeys");
-          this.mpmRadixSort.encodeSortBindings(
-            enc,
-            {
-              buffer: this.buffers.spatialSortBuffer,
-              offset: 0,
-              size: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
-            },
-            {
-              buffer: this.buffers.spatialSortBuffer,
-              offset: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
-              size: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
-            },
-            this.mpmParticleCount,
-            keyBitsFor(this.mpmGridRes * this.mpmGridRes),
-          );
-          enc.clearBuffer(
-            this.buffers.spatialSortBuffer,
-            S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT * 2,
-            (S.ENGINE.MPM_GRID_SIZE + S.ENGINE.MPM_MAX_PARTICLES + 1) *
-              Uint32Array.BYTES_PER_ELEMENT,
-          );
-          this.runCompute(enc, "finalizeMpmSortRanges");
-          // Lista niepustych komórek służy tylko diagnostyce (readMpmActiveCells) — żaden przebieg
-          // jej nie czyta, a jedna grupa robocza skanująca całą siatkę kosztowała ~0.5 ms na substep.
-          if (this.collectSpatialStats) this.runCompute(enc, "compactMpmActiveCells");
-          // Tylko używana część gridu (rozdzielczość z mpmCellSize, bufor ma pojemność 512²). Z polem powietrza
-          // shader, który zostawia trwałe pola węzła (air_*: prędkość i zużycie powietrza z airGas, liczniki
-          // spalania dla airPrepare) — memset by je kasował.
-          if (this.air.enabled) {
-            this.runCompute(enc, "mpmClearGrid");
-          } else {
-            enc.clearBuffer(
-              this.buffers.mpmGridBuffer,
-              0,
-              S.SIZEOF_MpmGridNode * this.mpmGridRes * this.mpmGridRes,
-            );
-          }
-
-
-          this.runCompute(enc, "mpmP2g");
-          this.runCompute(enc, "mpmGridSolve");
-          this.runCompute(enc, "mpmG2p");
-          if (this.simulation.params.mpmDeclumpSpacing > 0) this.runCompute(enc, "mpmDeclump");
-          this.runCompute(enc, "solveMpmXpbdCollisions");
-          // Pompy: budżet, zatkany wylot (siatka po P2G tego podkroku) i mapa komórek wlotów.
-          if (this.simulation.transferCount > 0) this.runCompute(enc, "prepareTransfers");
-          this.runCompute(enc, "applyZonesMpm");
-          this.mpmGridDirty = true;
-        } else if (world && this.mpmGridDirty) {
-          // Po zakończeniu pracy wyzeruj siatkę raz, w tym trwałe pola wyłączonego powietrza.
-          enc.clearBuffer(this.buffers.mpmGridBuffer);
-          this.mpmGridDirty = false;
-        }
-
-        // Środek masy i prędkość brył pod polem spin (applyZonesXpbd czyta je w tym substepie).
-        if (spinZones) this.runCompute(enc, "accumulateGroupMotion");
-        // applyZonesXpbd MUSI być PRZED integrate — akumuluje siły do xpbd_acc, które integrate
-        // czyta (i zeruje przez atomicExchange). Wcześniej było po integrate → siła zawsze
-        // czyszczona zanim integrate ją zobaczył (grawitacja/force zones nie działały).
-        this.runCompute(enc, "applyZonesXpbd");
-        // Wszystkie żywe więzy XPBD rozprowadzają ciepło do tego samego akumulatora co kontakt
-        // MPM↔XPBD. integrate stosuje sumę zmian temperatury jednocześnie, bez race condition.
-        if (world) this.runCompute(enc, "solveXpbdHeatConduction");
-        this.runCompute(enc, "integrate");
-
-        // Stopień wierzchołka (ile żywych więzów dotyka cząstki) → xpbd_acc.deltas, ZANIM solve
-        // zacznie. Pozwala solveConstraints wyciąć danglery (degree<=1). deltas jest wolne w fazie
-        // constraintów; kolizyjna pętla poniżej i tak czyści je u siebie przed swoim użyciem.
-        const forcesBytes = S.SIZEOF_AtomicVec2i * S.ENGINE.MAX_PARTICLES;
-        const deltasBytes = S.SIZEOF_AtomicVec2i * S.ENGINE.MAX_PARTICLES;
-        enc.clearBuffer(this.buffers.xpbdAccBuffer, forcesBytes, deltasBytes);
-        // countConstraintRefs MUSI zostać (reset λ per substep) — reszta to fracture.
-        const fracture = world && !this.disableFractureMachinery;
-        if (fracture) this.runCompute(enc, "clearStructuralDegree");
-        this.runCompute(enc, "countConstraintRefs");
-        if (fracture) {
-          this.runCompute(enc, "snapshotStructuralDegree");
-          this.runCompute(enc, "peelDanglingMeshConstraints");
-        }
-
-        if (this.debugFlushBetweenColorDispatches > 0 && this.flushScratchBuffer === null) {
-          this.flushScratchBuffer = this.device.createBuffer({
-            label: "debug_flush_scratch",
-            // Tryb 2 kopiuje aktywne zakresy OBU buforów — scratch na większy z nich.
-            size: Math.max(S.ENGINE.MAX_CONSTRAINTS, S.ENGINE.MAX_PARTICLES) * S.SIZEOF_Constraint,
-            usage: GPUBufferUsage.COPY_DST,
-          });
-        }
-        if (this.debugFlushBetweenColorDispatches === 0 || this.params.jacobi) {
-          // Wszystkie iteracje × kolory w JEDNYM passie: dispatch to osobny zakres synchronizacji,
-          // więc kolejny kolor widzi zapisy poprzedniego jak przy osobnych passach, a pass na
-          // dispatch (kolory × iteracje × substepy ≈ 700 na krok przy ~20 kolorach) kosztował
-          // milisekundy kodowania na CPU i bariery na GPU.
-          this.encodeSolverPass(enc);
-        }
-        for (let it = 0; it < this.params.constraintIterations && this.debugFlushBetweenColorDispatches > 0 && !this.params.jacobi; it++) {
-          for (let color = 0; color <= this.maxColor; color++) {
-            const count = this.constraintColorCounts[color]!;
-            if (count === 0) continue;
-            this.runComputeWithState(
-              enc,
-              "solveConstraints",
-              this.simulationStateBuffers[color],
-              // Dzielnik MUSI zgadzać się z @workgroup_size shadera (override: debug Adreno).
-              Math.ceil(count / (this.dispatchDivisorOverrides["solveConstraints"] ?? 64)),
-            );
-            if (this.debugFlushBetweenColorDispatches === 1) {
-              enc.copyBufferToBuffer(this.buffers.particlesBuffer, 0, this.flushScratchBuffer!, 0, 4);
-            } else if (this.debugFlushBetweenColorDispatches === 2) {
-              enc.copyBufferToBuffer(
-                this.buffers.particlesBuffer, 0, this.flushScratchBuffer!, 0,
-                Math.max(4, this.particleCount * S.SIZEOF_Particle),
-              );
-              enc.copyBufferToBuffer(
-                this.buffers.constraintsBuffer, 0, this.flushScratchBuffer!, 0,
-                Math.max(4, this.constraintCount * S.SIZEOF_Constraint),
-              );
-            }
-          }
-        }
-        if (this.hasBreakableMeshConstraints && fracture) {
-          this.runCompute(enc, "markDeadFaces");
-          this.runCompute(enc, "updateMeshBoundaries");
-        }
-        for (let it = 0; it < this.params.collisionIterations; it++) {
-          enc.copyBufferToBuffer(
-            this.buffers.particlesBuffer,
-            0,
-            this.buffers.particlesSnapBuffer,
-            0,
-            Math.max(1, this.particleCount) * S.SIZEOF_Particle,
-          );
-
-          enc.clearBuffer(this.buffers.xpbdAccBuffer, forcesBytes, deltasBytes);
-          // Tylko siatka cząstek — siatka krawędzi z początku substepu (constraint_grid) zostaje
-          // dla resolvePenetrations.
-          this.runCompute(enc, "clearGrid");
-
-          this.runCompute(enc, "buildGridSnap");
-          if (this.xpbdGridStrategy === "radix") {
-            this.radixSort.encodeSortBindings(
-              enc,
-              {
-                buffer: this.buffers.spatialSortBuffer,
-                offset: 0,
-                size: S.ENGINE.MAX_PARTICLES * Uint32Array.BYTES_PER_ELEMENT,
-              },
-              {
-                buffer: this.buffers.spatialSortBuffer,
-                offset: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
-                size: S.ENGINE.MAX_PARTICLES * Uint32Array.BYTES_PER_ELEMENT,
-              },
-              this.particleCount,
-              keyBitsFor(this.collisionGridCells),
-            );
-            this.runCompute(enc, "finalizeGridSnapRadix");
-          } else {
-            this.runCompute(enc, "scanGridSnap");
-            this.runCompute(enc, "scatterGridSnap");
-          }
-          // Raz na substep: skan krawędzi per cząstka jest drogi, a maska wyjścia z brył i limit
-          // prędkości wyjścia i tak działają na cały substep (kolejne iteracje czytają maskę).
-          if (it === 0) {
-            this.runCompute(enc, "accumulateGroupCentroids");
-            this.runCompute(enc, "resolvePenetrations");
-          }
-          this.runCompute(enc, "solveMeshCollisions");
-          this.runCompute(enc, "applyMeshDeltas");
-          if (this.simulation.colliderCount > 0) this.runCompute(enc, "solveColliders");
-        }
-        // Po kolizjach: więz łamliwej bryły przecięty cudzym brzegiem pęka (tearOnCrossing).
-        if (fracture && this.tearOnCrossing && this.hasBreakableMeshConstraints) this.runCompute(enc, "tearCrossedConstraints");
-        if (!world) enc.copyBufferToBuffer(this.focusFrozenBuffers!.off, 0, this.buffers.simulationBuffer, this.focusFrozenOffset, 4);
-        // Kod gry na GPU (kontroler postaci): koniec podkroku, po kolizjach — xpbd_acc.substepContacts
-        // ma kontakty właśnie tego podkroku, a zmiany prędkości (prevPos) i napędu stopy działają od
-        // następnego integrate.
-        if (this.onSubstep) this.onSubstep(enc, { substep: s, substeps, world, dt: subDt });
+        this.runCompute(enc, "finalizeGridSnapRadix");
+      } else {
+        this.runCompute(enc, "scanGridSnap");
+        this.runCompute(enc, "scatterGridSnap");
       }
-
-      // Pole powietrza raz na krok: przewodność z siatki MPM ostatniego podkroku, potem SOR.
-      if (this.air.enabled && worldSubsteps > 0) this.encodeAirPass(enc, worldSubsteps * subDt);
-
-      // Union-find komponentów ścian rozkładamy na klatki. Reset co 16 klatek
-      // pozwala komponentom się rozdzielić po kolejnym pęknięciu; pomiędzy resetami
-      // jedna para union/compress stopniowo doprowadza etykiety do stanu ustalonego.
-      if (this.hasBreakableMeshConstraints && this.meshFaceCount > 0 && !this.disableFractureMachinery) {
-        if (this.faceComponentPhase === 0) {
-          this.runCompute(enc, "initFaceComponents");
-        }
-        this.runCompute(enc, "unionFaceComponents");
-        this.runCompute(enc, "compressFaceComponents");
-        if (this.faceComponentPhase === 15) {
-          // Pęknięcia z końca kroku (np. cięcie gry w onSubstep po ostatnim markDeadFaces) do pamięci ścianek
-          // (MeshFace.brokenEdges), zanim rozszczepienie odepnie więzy wspólnych krawędzi od jednej ze stron.
-          if (!this.disableFractureMachinery) this.runCompute(enc, "markDeadFaces");
-          this.runCompute(enc, "initVertexSplit");
-          this.runCompute(enc, "findPrimaryFaceComponents");
-          this.runCompute(enc, "claimVertexSplits");
-          this.runCompute(enc, "planVertexSplit");
-          this.runCompute(enc, "rewriteSplitConstraints");
-          this.runCompute(enc, "applyVertexSplit");
-          this.meshTopologyDirty = true;
-          vertexSplitScheduled = true;
-          this.splitSeq++;
-        }
-        this.faceComponentPhase = (this.faceComponentPhase + 1) % 16;
+      // Raz na substep: skan krawędzi per cząstka jest drogi, a maska wyjścia z brył i limit
+      // prędkości wyjścia i tak działają na cały substep (kolejne iteracje czytają maskę).
+      if (it === 0) {
+        this.runCompute(enc, "accumulateGroupCentroids");
+        this.runCompute(enc, "resolvePenetrations");
       }
+      this.runCompute(enc, "solveMeshCollisions");
+      this.runCompute(enc, "applyMeshDeltas");
+      if (this.simulation.colliderCount > 0) this.runCompute(enc, "solveColliders");
     }
+  }
 
-    // Raport obiektów z finalnych pozycji kroku; kontakty kopiujemy razem (zbierały cały krok).
-    let objectReadback: AudioReadbackSlot | undefined;
-    if (this.objectReports && !isPaused) {
-      objectReadback = this.objectReportSlots.find((slot) => !slot.pending);
-      if (objectReadback) {
-        objectReadback.pending = true;
-        enc.clearBuffer(this.buffers.objectReportBuffer);
-        this.encodeObjectReport(enc);
-        enc.copyBufferToBuffer(this.buffers.objectReportBuffer, 0, objectReadback.buffer, 0, S.SIZEOF_ObjectReports);
-        enc.copyBufferToBuffer(this.buffers.xpbdAccBuffer, CONTACTS_OFFSET, objectReadback.buffer, S.SIZEOF_ObjectReports, CONTACTS_BYTES);
+  private encodeFracture(enc: GPUCommandEncoder): boolean {
+    let vertexSplitScheduled = false;
+    // Union-find komponentów ścian rozkładamy na klatki. Reset co 16 klatek
+    // pozwala komponentom się rozdzielić po kolejnym pęknięciu; pomiędzy resetami
+    // jedna para union/compress stopniowo doprowadza etykiety do stanu ustalonego.
+    if (this.hasBreakableMeshConstraints && this.meshFaceCount > 0 && !this.disableFractureMachinery) {
+      if (this.faceComponentPhase === 0) {
+        this.runCompute(enc, "initFaceComponents");
       }
+      this.runCompute(enc, "unionFaceComponents");
+      this.runCompute(enc, "compressFaceComponents");
+      if (this.faceComponentPhase === 15) {
+        // Pęknięcia z końca kroku (np. cięcie gry w onSubstep po ostatnim markDeadFaces) do pamięci ścianek
+        // (MeshFace.brokenEdges), zanim rozszczepienie odepnie więzy wspólnych krawędzi od jednej ze stron.
+        if (!this.disableFractureMachinery) this.runCompute(enc, "markDeadFaces");
+        this.runCompute(enc, "initVertexSplit");
+        this.runCompute(enc, "findPrimaryFaceComponents");
+        this.runCompute(enc, "claimVertexSplits");
+        this.runCompute(enc, "planVertexSplit");
+        this.runCompute(enc, "rewriteSplitConstraints");
+        this.runCompute(enc, "applyVertexSplit");
+        this.meshTopologyDirty = true;
+        vertexSplitScheduled = true;
+        this.splitSeq++;
+      }
+      this.faceComponentPhase = (this.faceComponentPhase + 1) % 16;
+    }
+    return vertexSplitScheduled;
+  }
+
+  private encodeReadbacks(enc: GPUCommandEncoder, isPaused: boolean) {
+    const rings = this.rings!;
+    const b = this.buffers;
+    // Raport obiektów z finalnych pozycji kroku; kontakty kopiujemy razem (zbierały cały krok).
+    const objects = this.objectReports && !isPaused ? rings.objects.acquire() : undefined;
+    if (objects) {
+      enc.clearBuffer(b.objectReportBuffer);
+      this.encodeObjectReport(enc);
+      enc.copyBufferToBuffer(b.objectReportBuffer, 0, objects.buffer, 0, S.SIZEOF_ObjectReports);
+      enc.copyBufferToBuffer(b.xpbdAccBuffer, CONTACTS_OFFSET, objects.buffer, S.SIZEOF_ObjectReports, CONTACTS_BYTES);
     }
 
     // Sensory liczą się po całym kroku (finalne pozycje); odczyt co trzecią klatkę, jak audio.
-    let sensorReadback: AudioReadbackSlot | undefined;
-    if (!isPaused && this.sensorCount > 0) {
-      this.runCompute(enc, "processSensors");
-      if (this.frameCount % 3 === 0) {
-        sensorReadback = this.sensorReadbackSlots.find((slot) => !slot.pending);
-        if (sensorReadback) {
-          sensorReadback.pending = true;
-          enc.copyBufferToBuffer(
-            this.buffers.sensorsBuffer,
-            0,
-            sensorReadback.buffer,
-            0,
-            this.sensorCount * S.SIZEOF_Sensor,
-          );
-        }
-      }
-    }
+    const sensorCount = this.sensors.length;
+    if (!isPaused && sensorCount > 0) this.runCompute(enc, "processSensors");
+    const sensors = !isPaused && sensorCount > 0 && this.frameCount % 3 === 0 ? rings.sensors.acquire() : undefined;
+    if (sensors) enc.copyBufferToBuffer(b.sensorsBuffer, 0, sensors.buffer, 0, sensorCount * S.SIZEOF_Sensor);
 
     if (this.queriesEnabled && this.activeQueriesCount > 0) {
       this.runCompute(enc, "processQueriesMpm");
@@ -1829,87 +1277,74 @@ export class Physics {
         0,
         4 * S.SIZEOF_Query,
       );
-      this.isQuerying = true;
+      this.queryInFlight = true;
     }
 
-    let audioReadback: AudioReadbackSlot | undefined;
-    if (this.audioSignalsEnabled && !isPaused && this.frameCount % 3 === 0) {
-      audioReadback = this.audioReadbackSlots.find((slot) => !slot.pending);
-      if (audioReadback) {
-        audioReadback.pending = true;
-        enc.copyBufferToBuffer(
-          this.buffers.audioSignalsBuffer,
-          0,
-          audioReadback.buffer,
-          0,
-          S.SIZEOF_AudioSignals,
-        );
-        // AudioSignals jest auto-sortowane: cursor jest ostatnim u32. Copy jest przed clear,
-        // więc staging dostaje pełny batch, a kolejne klatki rezerwują sloty od zera.
-        enc.clearBuffer(this.buffers.audioSignalsBuffer, S.SIZEOF_AudioSignals - 4, 4);
-      }
+    const audio = this.audioSignalsEnabled && !isPaused && this.frameCount % 3 === 0 ? rings.audio.acquire() : undefined;
+    if (audio) {
+      enc.copyBufferToBuffer(b.audioSignalsBuffer, 0, audio.buffer, 0, S.SIZEOF_AudioSignals);
+      // AudioSignals jest auto-sortowane: cursor jest ostatnim u32. Copy jest przed clear,
+      // więc staging dostaje pełny batch, a kolejne klatki rezerwują sloty od zera.
+      enc.clearBuffer(b.audioSignalsBuffer, S.SIZEOF_AudioSignals - 4, 4);
     }
 
     // Zerwane więzy z tego kroku: kopia przed wyczyszczeniem (kolejna klatka liczy od zera). Bez
     // wolnego slotu pierścień zbiera dalej i trafi do następnej kopii.
-    let breakReadback: AudioReadbackSlot | undefined;
-    if (this.constraintBreakEvents && !isPaused) {
-      breakReadback = this.breakReadbackSlots.find((slot) => !slot.pending);
-      if (breakReadback) {
-        breakReadback.pending = true;
-        enc.copyBufferToBuffer(this.buffers.constraintBreaksBuffer, 0, breakReadback.buffer, 0, S.SIZEOF_ConstraintBreaks);
-        enc.clearBuffer(this.buffers.constraintBreaksBuffer, 0, S.SIZEOF_ConstraintBreaks);
-      }
+    const breaks = this.constraintBreakEvents && !isPaused ? rings.breaks.acquire() : undefined;
+    if (breaks) {
+      enc.copyBufferToBuffer(b.constraintBreaksBuffer, 0, breaks.buffer, 0, S.SIZEOF_ConstraintBreaks);
+      enc.clearBuffer(b.constraintBreaksBuffer, 0, S.SIZEOF_ConstraintBreaks);
     }
 
     // Spalania z tego kroku — jak zerwane więzy. Ten sam pierścień niesie odparowaną solankę: kiedy z cząstki
     // solanki zostaje więcej niż jedno ziarno (mpmBrineGrains), czytamy go też bez combustionEvents.
-    let burnReadback: AudioReadbackSlot | undefined;
-    if ((this.combustionEvents || this.simulation.params.mpmBrineGrains > 1) && !isPaused) {
-      burnReadback = this.burnReadbackSlots.find((slot) => !slot.pending);
-      if (burnReadback) {
-        burnReadback.pending = true;
-        enc.copyBufferToBuffer(this.buffers.spatialsBuffer, BURNS_OFFSET, burnReadback.buffer, 0, S.SIZEOF_MpmBurns);
-        enc.clearBuffer(this.buffers.spatialsBuffer, BURNS_OFFSET, S.SIZEOF_MpmBurns);
-      }
+    const readBurns = (this.combustionEvents || this.simulation.params.mpmBrineGrains > 1) && !isPaused;
+    const burns = readBurns ? rings.burns.acquire() : undefined;
+    if (burns) {
+      enc.copyBufferToBuffer(b.spatialsBuffer, BURNS_OFFSET, burns.buffer, 0, S.SIZEOF_MpmBurns);
+      enc.clearBuffer(b.spatialsBuffer, BURNS_OFFSET, S.SIZEOF_MpmBurns);
     }
 
     // Martwe ścianki z tego kroku — jak zerwane więzy. Bez wolnego slotu pierścień zbiera dalej.
-    let faceReadback: AudioReadbackSlot | undefined;
+    let faces: ReadbackSlot | undefined;
     if (this.hasBreakableMeshConstraints && !this.disableFractureMachinery && !isPaused) {
-      faceReadback = this.fractureGrains ? this.faceReadbackSlots.find((slot) => !slot.pending) : undefined;
-      if (faceReadback) {
-        faceReadback.pending = true;
-        enc.copyBufferToBuffer(this.buffers.faceDeathsBuffer, 0, faceReadback.buffer, 0, S.SIZEOF_FaceDeaths);
-      }
+      faces = this.fractureGrains ? rings.faces.acquire() : undefined;
+      if (faces) enc.copyBufferToBuffer(b.faceDeathsBuffer, 0, faces.buffer, 0, S.SIZEOF_FaceDeaths);
       // Bez fractureGrains pierścień tylko czyścimy — po włączeniu nie wysypie starych ścianek.
-      if (faceReadback || !this.fractureGrains) enc.clearBuffer(this.buffers.faceDeathsBuffer, 0, S.SIZEOF_FaceDeaths);
+      if (faces || !this.fractureGrains) enc.clearBuffer(b.faceDeathsBuffer, 0, S.SIZEOF_FaceDeaths);
     }
+    return { faces, audio, breaks, burns, objects, sensors, sensorCount };
+  }
 
-    if (measure) probe.resolve(enc);
-    dev.queue.submit([enc.finish()]);
-    if (measure) {
-      // read() zapamiętuje passy przed pierwszym await, więc następny beginFrame mu ich nie skasuje.
-      this.sandometerReading = true;
-      void probe.read().then(
-        (report) => {
-          if (this.sandometer !== probe) return;
-          this.sandometerReading = false;
-          this.onSandometerReport?.(report);
-        },
-        (err) => {
-          console.error("[PHYS] sandometer:", err);
-          if (this.sandometer === probe) this.sandometerReading = false;
-        },
-      );
+  /** Po submit: odczyty z pierścieni (asynchronicznie), sync alokatora, skan sierot i zapytania. */
+  private consumeReadbacks(
+    readbacks: ReturnType<Physics["encodeReadbacks"]>,
+    vertexSplitScheduled: boolean,
+    isPaused: boolean,
+  ) {
+    const rings = this.rings!;
+    const { faces, audio, breaks, burns, objects, sensors, sensorCount } = readbacks;
+    if (faces) void rings.faces.take(faces).then((raw) => raw && this.ingestFaceDeaths(raw));
+    if (audio) void rings.audio.take(audio).then((raw) => raw && this.ingestAudioImpacts(raw));
+    if (breaks) void rings.breaks.take(breaks).then((raw) => raw && this.breakQueue.push(...this.ingestBreaks(raw)));
+    if (burns) {
+      void rings.burns.take(burns).then((raw) => {
+        if (!raw) return;
+        const events = this.ingestBurns(raw);
+        if (this.combustionEvents) this.burnQueue.push(...events);
+      });
     }
-    if (faceReadback) void this.readFaceDeaths(faceReadback, this.faceEpoch);
-    if (audioReadback) void this.readAudioImpacts(audioReadback, this.audioReadbackEpoch);
-    if (breakReadback) void this.readBreaks(breakReadback, this.xpbdLayoutEpoch);
-    if (burnReadback) void this.readBurns(burnReadback, this.burnEpoch);
-    if (objectReadback) void this.takeObjectReport(objectReadback, this.frameCount, this.objectReportEpoch);
-    if (sensorReadback) {
-      void this.readSensors(sensorReadback, this.sensorReadbackEpoch, this.sensorCount);
+    if (objects) {
+      const frame = this.frameCount;
+      void rings.objects.take(objects).then((raw) => {
+        // Starszy krok niż już podany (mapAsync kończą się w kolejności, ale strzeżemy się i tak).
+        if (!raw || (this.objectReport && frame <= this.objectReport.frame)) return;
+        this.objectReport = new ObjectReportSnapshot(frame, new Uint32Array(raw));
+        this.onObjectReport?.(this.objectReport);
+      });
+    }
+    if (sensors) {
+      void rings.sensors.take(sensors, sensorCount * S.SIZEOF_Sensor).then((raw) => raw && this.ingestSensors(raw, sensorCount));
     }
     if (vertexSplitScheduled) this.syncGpuAllocatedParticleCount();
     if (!isPaused && this.meshFaceCount > 0 && this.frameCount % 15 === 0) {
@@ -1937,38 +1372,6 @@ export class Physics {
     return out;
   }
 
-  private async readBreaks(slot: AudioReadbackSlot, epoch: number) {
-    try {
-      await slot.buffer.mapAsync(GPUMapMode.READ);
-      const copy = slot.buffer.getMappedRange().slice(0);
-      slot.buffer.unmap();
-      // Kompaktowanie albo reset w międzyczasie: indeksy opisują nieistniejący układ.
-      if (epoch !== this.xpbdLayoutEpoch) return;
-      this.breakQueue.push(...this.ingestBreaks(copy));
-    } catch {
-      // Urządzenie zniknęło albo bufor zniszczony przy resecie — nic do zrobienia.
-    } finally {
-      slot.pending = false;
-    }
-  }
-
-  private async takeObjectReport(slot: AudioReadbackSlot, frame: number, epoch: number) {
-    try {
-      await slot.buffer.mapAsync(GPUMapMode.READ);
-      const words = new Uint32Array(slot.buffer.getMappedRange().slice(0));
-      slot.buffer.unmap();
-      // Reset w międzyczasie albo starszy krok niż już podany (mapAsync kończą się w kolejności,
-      // ale strzeżemy się i tak).
-      if (epoch !== this.objectReportEpoch || (this.objectReport && frame <= this.objectReport.frame)) return;
-      this.objectReport = new ObjectReportSnapshot(frame, words);
-      this.onObjectReport?.(this.objectReport);
-    } catch {
-      // Urządzenie zniknęło albo bufor zniszczony — nic do zrobienia.
-    } finally {
-      slot.pending = false;
-    }
-  }
-
   /** Przebiegi raportu obiektów (bufor musi być wyczyszczony): kotwice, sumy, środek, brzeg, ścianki. */
   private encodeObjectReport(enc: GPUCommandEncoder) {
     this.runCompute(enc, "reportObjectAnchors");
@@ -1980,18 +1383,16 @@ export class Physics {
 
   /** Testy i narzędzia: raport obiektów z bieżącego stanu, od razu (bez czekania na krok). */
   public async readObjectReport(): Promise<ObjectReportSnapshot> {
-    const size = S.SIZEOF_ObjectReports + CONTACTS_BYTES;
-    const staging = this.device.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = this.batchCompute(this.device.createCommandEncoder());
-    enc.clearBuffer(this.buffers.objectReportBuffer);
-    this.encodeObjectReport(enc);
-    enc.copyBufferToBuffer(this.buffers.objectReportBuffer, 0, staging, 0, S.SIZEOF_ObjectReports);
-    enc.copyBufferToBuffer(this.buffers.xpbdAccBuffer, CONTACTS_OFFSET, staging, S.SIZEOF_ObjectReports, CONTACTS_BYTES);
-    this.device.queue.submit([enc.finish()]);
-    await staging.mapAsync(GPUMapMode.READ);
-    const words = new Uint32Array(staging.getMappedRange().slice(0));
-    staging.unmap();
-    staging.destroy();
+    const b = this.buffers;
+    const words = await readStaged(this.device, S.SIZEOF_ObjectReports + CONTACTS_BYTES, "object_report_readback",
+      (raw, staging) => {
+        const enc = this.batchCompute(raw);
+        enc.clearBuffer(b.objectReportBuffer);
+        this.encodeObjectReport(enc);
+        enc.copyBufferToBuffer(b.objectReportBuffer, 0, staging, 0, S.SIZEOF_ObjectReports);
+        enc.copyBufferToBuffer(b.xpbdAccBuffer, CONTACTS_OFFSET, staging, S.SIZEOF_ObjectReports, CONTACTS_BYTES);
+      },
+      (raw) => new Uint32Array(raw.slice(0)));
     return new ObjectReportSnapshot(this.frameCount, words);
   }
 
@@ -2004,17 +1405,13 @@ export class Physics {
   }
 
   /** Testy i narzędzia: od razu kopiuje, czyści i zwraca pierścień zerwań (bez kolejki klatek). */
-  public async readConstraintBreaks(): Promise<number[]> {
-    const staging = this.device.createBuffer({ size: S.SIZEOF_ConstraintBreaks, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(this.buffers.constraintBreaksBuffer, 0, staging, 0, S.SIZEOF_ConstraintBreaks);
-    enc.clearBuffer(this.buffers.constraintBreaksBuffer, 0, S.SIZEOF_ConstraintBreaks);
-    this.device.queue.submit([enc.finish()]);
-    await staging.mapAsync(GPUMapMode.READ);
-    const out = this.ingestBreaks(staging.getMappedRange().slice(0));
-    staging.unmap();
-    staging.destroy();
-    return out;
+  public readConstraintBreaks(): Promise<number[]> {
+    const source = this.buffers.constraintBreaksBuffer;
+    const size = S.SIZEOF_ConstraintBreaks;
+    return readStaged(this.device, size, "constraint_breaks_readback", (enc, staging) => {
+      enc.copyBufferToBuffer(source, 0, staging, 0, size);
+      enc.clearBuffer(source, 0, size);
+    }, (raw) => this.ingestBreaks(raw.slice(0)));
   }
 
   /** Zdarzenia z kopii pierścienia spalań; nadmiar ponad pojemność dolicza do combustionOverflow. Odparowana solanka
@@ -2054,47 +1451,20 @@ export class Physics {
     if (out.length > 0 && this.mpmParticleCount + out.length <= S.ENGINE.MPM_MAX_PARTICLES) this.spawnMpm(out);
   }
 
-  private async readBurns(slot: AudioReadbackSlot, epoch: number) {
-    try {
-      await slot.buffer.mapAsync(GPUMapMode.READ);
-      const copy = slot.buffer.getMappedRange().slice(0);
-      slot.buffer.unmap();
-      // Reset w międzyczasie: zdarzenia ze starego świata.
-      if (epoch !== this.burnEpoch) return;
-      const burns = this.ingestBurns(copy);
-      if (this.combustionEvents) this.burnQueue.push(...burns);
-    } catch {
-      // Urządzenie zniknęło albo bufor zniszczony przy resecie — nic do zrobienia.
-    } finally {
-      slot.pending = false;
-    }
-  }
-
   /** Ziarna MPM na trójkątach martwych ścianek z kopii pierścienia (fractureGrains). */
-  private async readFaceDeaths(slot: AudioReadbackSlot, epoch: number) {
-    try {
-      await slot.buffer.mapAsync(GPUMapMode.READ);
-      const copy = slot.buffer.getMappedRange().slice(0);
-      slot.buffer.unmap();
-      // Reset w międzyczasie: trójkąty ze starego świata.
-      if (epoch !== this.faceEpoch) return;
-      const snap = S.deserializeFaceDeaths(new DataView(copy), 0);
-      const total = snap.cursor >>> 0;
-      const count = Math.min(total, snap.events.length);
-      this.faceDeathOverflow += total - count;
-      if (total > 0) this.fragmentChecks = 3;
-      const grains: S.MpmParticle[] = [];
-      for (let k = 0; k < count; k++) {
-        const e = snap.events[k]!;
-        if (e.group > 0) this.fragmentCandidates.add(e.group);
-        grains.push(...this.faceGrains(e));
-      }
-      if (grains.length > 0 && this.mpmParticleCount + grains.length <= S.ENGINE.MPM_MAX_PARTICLES) this.spawnMpm(grains);
-    } catch {
-      // Urządzenie zniknęło albo bufor zniszczony przy resecie — nic do zrobienia.
-    } finally {
-      slot.pending = false;
+  private ingestFaceDeaths(raw: ArrayBuffer) {
+    const snap = S.deserializeFaceDeaths(new DataView(raw), 0);
+    const total = snap.cursor >>> 0;
+    const count = Math.min(total, snap.events.length);
+    this.faceDeathOverflow += total - count;
+    if (total > 0) this.fragmentChecks = 3;
+    const grains: S.MpmParticle[] = [];
+    for (let k = 0; k < count; k++) {
+      const e = snap.events[k]!;
+      if (e.group > 0) this.fragmentCandidates.add(e.group);
+      grains.push(...this.faceGrains(e));
     }
+    if (grains.length > 0 && this.mpmParticleCount + grains.length <= S.ENGINE.MPM_MAX_PARTICLES) this.spawnMpm(grains);
   }
 
   /** Ziarna na trójkącie martwej ścianki: pole przy spawnie (restArea) × fractureGrainFill / odstęp² (zaokrąglone
@@ -2179,167 +1549,95 @@ export class Physics {
   }
 
   /** Testy i narzędzia: od razu kopiuje, czyści i zwraca pierścień spalań (bez kolejki klatek). */
-  public async readCombustionEvents(): Promise<CombustionEvent[]> {
-    const staging = this.device.createBuffer({ size: S.SIZEOF_MpmBurns, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(this.buffers.spatialsBuffer, BURNS_OFFSET, staging, 0, S.SIZEOF_MpmBurns);
-    enc.clearBuffer(this.buffers.spatialsBuffer, BURNS_OFFSET, S.SIZEOF_MpmBurns);
-    this.device.queue.submit([enc.finish()]);
-    await staging.mapAsync(GPUMapMode.READ);
-    const out = this.ingestBurns(staging.getMappedRange().slice(0));
-    staging.unmap();
-    staging.destroy();
-    return out;
+  public readCombustionEvents(): Promise<CombustionEvent[]> {
+    const source = this.buffers.spatialsBuffer;
+    const size = S.SIZEOF_MpmBurns;
+    return readStaged(this.device, size, "mpm_burns_readback", (enc, staging) => {
+      enc.copyBufferToBuffer(source, BURNS_OFFSET, staging, 0, size);
+      enc.clearBuffer(source, BURNS_OFFSET, size);
+    }, (raw) => this.ingestBurns(raw.slice(0)));
   }
 
-  private async readAudioImpacts(slot: AudioReadbackSlot, epoch: number) {
-    try {
-      await slot.buffer.mapAsync(GPUMapMode.READ);
-      const copy = slot.buffer.getMappedRange().slice(0);
-      slot.buffer.unmap();
-      if (epoch !== this.audioReadbackEpoch) return;
-      const snapshot = S.deserializeAudioSignals(new DataView(copy), 0);
-      const count = Math.min(snapshot.cursor >>> 0, 32);
-      if (count === 0) return;
+  private ingestAudioImpacts(raw: ArrayBuffer) {
+    const snapshot = S.deserializeAudioSignals(new DataView(raw), 0);
+    const count = Math.min(snapshot.cursor >>> 0, 32);
+    if (count === 0) return;
 
-      // GPU emituje SUROWĄ energię kinetyczną kontaktu (m·v² per cząstka). Sumujemy wkłady
-      // per materiał:grupa — suma skaluje się z masą obiektu i szerokością strefy kontaktu
-      // (głaz głośniej niż kamyk, styropian ledwo słyszalny) — i normalizujemy percepcyjnie
-      // 1−exp(−E/E₀): miękkie nasycenie zamiast twardego clampu. E₀ = audioEnergyReference.
-      const merged = new Map<string, { sum: number; best: number; impact: PhysicsAudioImpact }>();
-      for (let i = 0; i < count; i++) {
-        const impact = snapshot.impacts[i];
-        if (!impact || impact.energy <= 0) continue;
-        const key = `${impact.material}:${impact.groupId}`;
-        const entry = merged.get(key);
-        if (!entry) {
-          merged.set(key, {
-            sum: impact.energy,
-            best: impact.energy,
-            impact: {
-              pos: [impact.pos[0], impact.pos[1]],
-              energy: 0,
-              material: impact.material,
-              groupId: impact.groupId,
-            },
-          });
-        } else {
-          entry.sum += impact.energy;
-          if (impact.energy > entry.best) {
-            entry.best = impact.energy;
-            entry.impact.pos = [impact.pos[0], impact.pos[1]];
-          }
+    // GPU emituje SUROWĄ energię kinetyczną kontaktu (m·v² per cząstka). Sumujemy wkłady
+    // per materiał:grupa — suma skaluje się z masą obiektu i szerokością strefy kontaktu
+    // (głaz głośniej niż kamyk, styropian ledwo słyszalny) — i normalizujemy percepcyjnie
+    // 1−exp(−E/E₀): miękkie nasycenie zamiast twardego clampu. E₀ = audioEnergyReference.
+    const merged = new Map<string, { sum: number; best: number; impact: PhysicsAudioImpact }>();
+    for (let i = 0; i < count; i++) {
+      const impact = snapshot.impacts[i];
+      if (!impact || impact.energy <= 0) continue;
+      const key = `${impact.material}:${impact.groupId}`;
+      const entry = merged.get(key);
+      if (!entry) {
+        merged.set(key, {
+          sum: impact.energy,
+          best: impact.energy,
+          impact: {
+            pos: [impact.pos[0], impact.pos[1]],
+            energy: 0,
+            material: impact.material,
+            groupId: impact.groupId,
+          },
+        });
+      } else {
+        entry.sum += impact.energy;
+        if (impact.energy > entry.best) {
+          entry.best = impact.energy;
+          entry.impact.pos = [impact.pos[0], impact.pos[1]];
         }
       }
-      const reference = Math.max(this.audioEnergyReference, 1e-3);
-      const impacts = [...merged.values()]
-        .map(({ sum, impact }) => {
-          impact.energy = 1 - Math.exp(-sum / reference);
-          return impact;
-        })
-        .sort((a, b) => b.energy - a.energy)
-        .filter((impact) => {
-          if (impact.energy < this.audioMinEnergy) return false;
-          const until = this.audioGroupCooldown.get(impact.groupId) ?? 0;
-          if (this.frameCount < until && impact.energy < 0.85) return false;
-          // Ciche impacty rzadziej — resztkowe piki osiadania nie mogą pykać co 0.15 s.
-          this.audioGroupCooldown.set(impact.groupId, this.frameCount + (impact.energy < 0.15 ? 36 : 9));
-          return true;
-        })
-        .slice(0, 4);
-      if (impacts.length > 0) this.onAudioImpacts?.(impacts);
-    } catch (error) {
-      console.warn("[PHYS] audio impact readback failed", error);
-      if (slot.buffer.mapState === "mapped") slot.buffer.unmap();
-    } finally {
-      slot.pending = false;
     }
+    const reference = Math.max(this.audioEnergyReference, 1e-3);
+    const impacts = [...merged.values()]
+      .map(({ sum, impact }) => {
+        impact.energy = 1 - Math.exp(-sum / reference);
+        return impact;
+      })
+      .sort((a, b) => b.energy - a.energy)
+      .filter((impact) => {
+        if (impact.energy < this.audioMinEnergy) return false;
+        const until = this.audioGroupCooldown.get(impact.groupId) ?? 0;
+        if (this.frameCount < until && impact.energy < 0.85) return false;
+        // Ciche impacty rzadziej — resztkowe piki osiadania nie mogą pykać co 0.15 s.
+        this.audioGroupCooldown.set(impact.groupId, this.frameCount + (impact.energy < 0.15 ? 36 : 9));
+        return true;
+      })
+      .slice(0, 4);
+    if (impacts.length > 0) this.onAudioImpacts?.(impacts);
+  }
+
+  /** Słowa diagnostyki sortowania (tylko z collectSpatialStats): `count` słów kończących się `endWords` słów
+   * przed SPATIAL_SORT_STATS_END. */
+  private readSpatialStats(endWords: number, count: number, label: string): Promise<Uint32Array> {
+    const offset = SPATIAL_SORT_STATS_END - (endWords + count) * Uint32Array.BYTES_PER_ELEMENT;
+    return readWords(this.device, this.buffers.spatialSortBuffer, offset, count, label);
   }
 
   /** Opcjonalna diagnostyka ostatniego step(). Nie włącza liczników automatycznie,
    * żeby normalna symulacja nie płaciła za dodatkowe atomiki. */
   public async readP2gWorkgroupStats(): Promise<P2gWorkgroupStats> {
     if (!this.ready || !this.collectSpatialStats) return { total: 0, shared: 0, fallback: 0 };
-    const byteLength = 3 * Uint32Array.BYTES_PER_ELEMENT;
-    const staging = this.device.createBuffer({
-      label: "p2g_workgroup_stats_readback",
-      size: byteLength,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
-    try {
-      const encoder = this.device.createCommandEncoder({ label: "p2g_workgroup_stats_copy" });
-      encoder.copyBufferToBuffer(
-        this.buffers.spatialSortBuffer,
-        SPATIAL_SORT_STATS_END - byteLength,
-        staging,
-        0,
-        byteLength,
-      );
-      this.device.queue.submit([encoder.finish()]);
-      await staging.mapAsync(GPUMapMode.READ);
-      const values = new Uint32Array(staging.getMappedRange());
-      return { total: values[0]!, shared: values[1]!, fallback: values[2]! };
-    } finally {
-      if (staging.mapState === "mapped") staging.unmap();
-      staging.destroy();
-    }
+    const v = await this.readSpatialStats(0, 3, "p2g_workgroup_stats_readback");
+    return { total: v[0]!, shared: v[1]!, fallback: v[2]! };
   }
 
   /** Liczba niepustych komórek bazowych po ostatnim sortowaniu MPM (tylko z collectSpatialStats). */
   public async readMpmActiveCellCount(): Promise<number> {
     if (!this.ready || !this.collectSpatialStats) return 0;
-    const staging = this.device.createBuffer({
-      label: "mpm_active_cell_count_readback",
-      size: Uint32Array.BYTES_PER_ELEMENT,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
-    try {
-      const encoder = this.device.createCommandEncoder({ label: "mpm_active_cell_count_copy" });
-      encoder.copyBufferToBuffer(
-        this.buffers.spatialSortBuffer,
-        SPATIAL_SORT_STATS_END - 4 * Uint32Array.BYTES_PER_ELEMENT,
-        staging,
-        0,
-        Uint32Array.BYTES_PER_ELEMENT,
-      );
-      this.device.queue.submit([encoder.finish()]);
-      await staging.mapAsync(GPUMapMode.READ);
-      return new Uint32Array(staging.getMappedRange())[0]!;
-    } finally {
-      if (staging.mapState === "mapped") staging.unmap();
-      staging.destroy();
-    }
+    return (await this.readSpatialStats(3, 1, "mpm_active_cell_count_readback"))[0]!;
   }
 
   /** DEBUG/benchmark: uporządkowana lista niepustych komórek bazowych MPM (tylko z collectSpatialStats). */
   public async readMpmActiveCells(): Promise<number[]> {
     if (!this.ready || !this.collectSpatialStats) return [];
-    const words = S.ENGINE.MPM_MAX_PARTICLES + 1;
-    const byteLength = words * Uint32Array.BYTES_PER_ELEMENT;
-    const trailingStatsBytes = 3 * Uint32Array.BYTES_PER_ELEMENT;
-    const staging = this.device.createBuffer({
-      label: "mpm_active_cells_readback",
-      size: byteLength,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
-    try {
-      const encoder = this.device.createCommandEncoder({ label: "mpm_active_cells_copy" });
-      encoder.copyBufferToBuffer(
-        this.buffers.spatialSortBuffer,
-        SPATIAL_SORT_STATS_END - trailingStatsBytes - byteLength,
-        staging,
-        0,
-        byteLength,
-      );
-      this.device.queue.submit([encoder.finish()]);
-      await staging.mapAsync(GPUMapMode.READ);
-      const values = new Uint32Array(staging.getMappedRange());
-      const count = Math.min(values[S.ENGINE.MPM_MAX_PARTICLES]!, S.ENGINE.MPM_MAX_PARTICLES);
-      return Array.from(values.subarray(0, count));
-    } finally {
-      if (staging.mapState === "mapped") staging.unmap();
-      staging.destroy();
-    }
+    const max = S.ENGINE.MPM_MAX_PARTICLES;
+    const values = await this.readSpatialStats(3, max + 1, "mpm_active_cells_readback");
+    return Array.from(values.subarray(0, Math.min(values[max]!, max)));
   }
 
   /**
@@ -2406,10 +1704,6 @@ export class Physics {
     this.device.queue.writeBuffer(this.buffers.airPortsBuffer, id * S.SIZEOF_AirPort, raw);
   }
 
-  public getAirPort(id: number): S.AirPort {
-    return { ...this.airPorts[id]! };
-  }
-
   /** Węzły, porty, źródła, ciśnienie i stężenia pola powietrza do zera (bez portów cały świat to ściana). */
   public clearAir() {
     for (let id = 1; id < ENGINE.AIR_PORTS; id++) this.airPorts[id] = emptyAirPort();
@@ -2448,16 +1742,12 @@ export class Physics {
     const scalar = nodes * 4;
     const offset = grid.y0 * grid.res;
     const size = scalar * (1 + (flow ? 1 : 0)) + (gas ? scalar * 4 : 0);
-    const staging = this.device.createBuffer({ label: "air_field_staging", size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(this.buffers.airKBuffer, offset * 4, staging, 0, scalar);
-    if (flow) enc.copyBufferToBuffer(this.buffers.airPhiBuffer, offset * 4, staging, scalar, scalar);
-    if (gas) enc.copyBufferToBuffer(this.buffers.airGasBuffer, offset * 16, staging, scalar * (flow ? 2 : 1), scalar * 4);
-    this.device.queue.submit([enc.finish()]);
-    await staging.mapAsync(GPUMapMode.READ);
-    const raw = staging.getMappedRange().slice(0);
-    staging.unmap();
-    staging.destroy();
+    const b = this.buffers;
+    const raw = await readStaged(this.device, size, "air_field_staging", (enc, staging) => {
+      enc.copyBufferToBuffer(b.airKBuffer, offset * 4, staging, 0, scalar);
+      if (flow) enc.copyBufferToBuffer(b.airPhiBuffer, offset * 4, staging, scalar, scalar);
+      if (gas) enc.copyBufferToBuffer(b.airGasBuffer, offset * 16, staging, scalar * (flow ? 2 : 1), scalar * 4);
+    }, (mapped) => mapped.slice(0));
     return new AirField(
       grid,
       flow ? new Float32Array(raw, scalar, nodes) : new Float32Array(0),
@@ -2479,12 +1769,9 @@ export class Physics {
 
   /** Stężenia z exportAirGas (ta sama siatka: mpmCellSize i worldBounds). */
   public importAirGas(data: Float32Array) {
-    const { res, x0, y0, w, h } = this.airGrid;
+    const { x0, y0, w, h } = this.airGrid;
     if (data.length !== w * h * 4) throw new Error(`importAirGas: ${data.length} liczb na prostokąt ${w}×${h}×4.`);
-    const copy = new Float32Array(data);
-    for (let j = 0; j < h; j++) {
-      this.device.queue.writeBuffer(this.buffers.airGasBuffer, ((y0 + j) * res + x0) * 16, copy, j * w * 4, w * 4);
-    }
+    this.patchAirGas(x0, y0, w, h, data);
   }
 
   /** Stężenia w prostokącie [x0, x0 + w) × [y0, y0 + h) węzłów siatki (airGrid), cztery kanały na węzeł, wiersz po
@@ -2499,7 +1786,6 @@ export class Physics {
     }
   }
 
-  /** Przebieg pola powietrza: airPrepare, iterations × (kolor 0, kolor 1) airSolve, airGas i kopia stężeń z powrotem. */
   /** Skupienie w bieżącym kroku (syncFocus); null — zwykły krok. */
   private activeFocus: { objectId: number; timeScale: number } | null = null;
 
@@ -2529,6 +1815,7 @@ export class Physics {
     }
   }
 
+  /** Przebieg pola powietrza: airPrepare, iterations × (kolor 0, kolor 1) airSolve, airGas i kopia stężeń z powrotem. */
   private encodeAirPass(enc: GPUCommandEncoder, dt: number) {
     const prepare = this.runtime.programs.airPrepare;
     const solve = this.runtime.programs.airSolve;
@@ -2601,7 +1888,7 @@ export class Physics {
     enc.copyBufferToBuffer(this.buffers.airGasTmpBuffer, rows, this.buffers.airGasBuffer, rows, grid.h * grid.res * 16);
   }
 
-  private uploadStatesAndParams(subDt: number, dt: number) {
+  private uploadStatesAndParams(subDt: number) {
     const dev = this.device;
 
     // WAŻNE: integrate.wgsl clampuje pozycje do state.worldBounds — musi być zsynchronizowane
@@ -2684,12 +1971,12 @@ export class Physics {
       }
 
       staging.unmap();
-      this.isQuerying = false;
+      this.queryInFlight = false;
       this.onQueriesProcessed(results);
     } catch (err) {
       console.error("Błąd odczytu staging buffer:", err);
-      staging.unmap();
-      this.isQuerying = false;
+      if (staging.mapState === "mapped") staging.unmap();
+      this.queryInFlight = false;
     }
   }
 
@@ -2717,7 +2004,7 @@ export class Physics {
     radius: number,
     queryType: "mpm" | "xpbd",
   ): Promise<S.Query | null> {
-    if (!this.queriesEnabled || !this.ready || this.isQuerying || this.activeQueriesCount > 0) {
+    if (!this.queriesEnabled || !this.ready || this.queryInFlight || this.activeQueriesCount > 0) {
       return Promise.resolve(null);
     }
     S.serializeQuery(
@@ -2737,8 +2024,7 @@ export class Physics {
     const program = this.runtime.programs.solveConstraints;
     const apply = this.runtime.programs.applyJacobi;
     if (!program || !apply) return;
-    // Dzielnik MUSI zgadzać się z @workgroup_size shadera (override: debug Adreno).
-    const divisor = this.dispatchDivisorOverrides["solveConstraints"] ?? 64;
+    const divisor = WORKGROUP;
     const jacobi = this.params.jacobi !== 0;
     const mainCount = this.jacobiMainCount;
     const anchorCount = this.jacobiAnchorCount;
@@ -2776,7 +2062,7 @@ export class Physics {
     );
   }
 
-  private runCompute(enc: GPUCommandEncoder, entry: string) {
+  private runCompute(enc: GPUCommandEncoder, entry: PhysicsProgramName) {
     this.runComputeWithState(enc, entry);
   }
 
@@ -2824,11 +2110,11 @@ export class Physics {
 
   private runComputeWithState(
     enc: GPUCommandEncoder,
-    entry: string,
+    entry: PhysicsProgramName,
     stateBuffer?: GPUBuffer,
     workgroupsOverride?: number,
   ) {
-    const program = this.runtime.programs[entry as PhysicsProgramName];
+    const program = this.runtime.programs[entry];
     if (!program) return;
 
     const workgroups = Math.max(
@@ -2856,31 +2142,22 @@ export class Physics {
     );
   }
 
-  /** Eksperymentalne nadpisania workgroup size per endpoint (debug Adreno: mniejszy
-   * workgroup = mniejszy budżet rejestrów per SIMD). Host musi też podmienić
-   * @workgroup_size w kodzie shadera PRZED init. */
-  public dispatchDivisorOverrides: Record<string, number> = {};
-
-  /** DEBUG Adreno: wymusza flush pamięci między dispatchami kolorów solvera przez
-   * mikro-copy na particlesBuffer (transfer poza passem = bariera). Hipoteza: driver
-   * gubi koherencję storage między dispatchami gdy working set przekracza mały cache
-   * (~150 constraintów ≈ 8.4 KB) → kolejne kolory/iteracje czytają STARE pozycje →
-   * under-convergence (desktop strain 0.08 vs Adreno 1.13 na identycznej scenie). */
-  /** 0=off, 1=mikro-copy 4B particles (nie zadziałał na Adreno), 2=PEŁNE kopie aktywnych
-   * zakresów particles+constraints po każdym dispatchu koloru — λ akumuluje się w buforze
-   * CONSTRAINTÓW (per iteracja), więc stale-λ też musi dostać barierę transferową. */
   /** DEBUG: wyłącza CAŁĄ maszynerię topologii/fracture (buildMeshTopology+attach z CAS,
    * structural degree, peelDangling per substep, markDeadFaces/union/vertex-split).
    * Solver więzów i kolizje działają normalnie. Bisekcja Adreno — CAS/atomiki topologii
    * to osobny podejrzany, działający nawet przy breakThreshold=0. */
   public disableFractureMachinery = false;
 
+  /** DEBUG Adreno: wymusza flush pamięci między dispatchami kolorów solvera Gaussa-Seidla przez kopię
+   * poza passem (bariera). Hipoteza: driver gubi koherencję storage między dispatchami, gdy working set
+   * przekracza mały cache → kolejne kolory czytają STARE pozycje (strain 0.08 na desktopie, 1.13 na Adreno).
+   * 0 — wyłączone, 1 — mikro-kopia 4 B cząstek (na Adreno nie pomogła), 2 — pełne kopie aktywnych zakresów
+   * cząstek i więzów po każdym kolorze (λ akumuluje się w buforze więzów). */
   public debugFlushBetweenColorDispatches = 0;
   private flushScratchBuffer: GPUBuffer | null = null;
 
-  private dispatchWorkgroupsFor(entry: string): number {
-    const wg = this.dispatchDivisorOverrides[entry] ?? 64;
-    const groups = (items: number) => Math.max(1, Math.ceil(items / wg));
+  private dispatchWorkgroupsFor(entry: PhysicsProgramName): number {
+    const groups = (items: number) => Math.max(1, Math.ceil(items / WORKGROUP));
 
     switch (entry) {
       case "countConstraintRefs":
@@ -2967,7 +2244,7 @@ export class Physics {
         return groups(this.collisionGridCells);
 
       case "processSensors":
-        return Math.max(1, this.sensorCount);
+        return Math.max(1, this.sensors.length);
 
       case "processQueriesMpm":
       case "processQueriesXpbd":
@@ -3017,7 +2294,7 @@ export class Physics {
   }
 
   public queryTelemetry() {
-    if (!this.queriesEnabled || this.isQuerying) return;
+    if (!this.queriesEnabled || this.queryInFlight) return;
 
     new Uint8Array(this.queriesCpuBuffer).fill(0);
     S.serializeQuery(
@@ -3057,8 +2334,7 @@ export class Physics {
       if (copy.kind === "absorb_sensor") copy.counts = new Array(ENGINE.MPM_MATERIALS).fill(0);
       return copy;
     });
-    this.sensorCount = this.sensors.length;
-    this.sensorReadbackEpoch++;
+    this.rings?.sensors.invalidate();
     if (!this.ready) return;
     new Uint8Array(this.sensorsCpuBuffer).fill(0);
     for (let i = 0; i < this.sensors.length; i++) {
@@ -3066,21 +2342,6 @@ export class Physics {
     }
     // Cały bufor, nie tylko aktywne sloty: reszta ma być tagiem none.
     this.device.queue.writeBuffer(this.buffers.sensorsBuffer, 0, this.sensorsCpuBuffer);
-  }
-
-  /**
-   * Zmienia jeden sensor (np. przestawia go za ruchomym obiektem) bez ruszania reszty zestawu
-   * i bez kasowania odczytów w drodze — processSensors i tak liczy stan od zera co krok.
-   * Odczyt (state/count/triggered) zostaje z ostatniego readbacku do następnego.
-   */
-  public updateSensor(index: number, patch: Partial<S.RegionSensor> | Partial<S.BreakSensor> | Partial<S.AbsorbSensor>) {
-    const own = this.sensors[index];
-    if (!own || own.kind === "none") return;
-    Object.assign(own, patch, { kind: own.kind });
-    if (!this.ready) return;
-    const staging = new ArrayBuffer(S.SIZEOF_Sensor);
-    S.serializeSensor(own, new DataView(staging), 0);
-    this.device.queue.writeBuffer(this.buffers.sensorsBuffer, index * S.SIZEOF_Sensor, staging);
   }
 
   /**
@@ -3116,40 +2377,31 @@ export class Physics {
 
   public resetSensors() {
     this.sensors = [];
-    this.sensorCount = 0;
-    this.sensorReadbackEpoch++;
+    this.rings?.sensors.invalidate();
     if (!this.ready) return;
     const enc = this.device.createCommandEncoder();
     enc.clearBuffer(this.buffers.sensorsBuffer);
     this.device.queue.submit([enc.finish()]);
   }
 
-  private async readSensors(slot: AudioReadbackSlot, epoch: number, count: number) {
-    try {
-      await slot.buffer.mapAsync(GPUMapMode.READ);
-      const copy = slot.buffer.getMappedRange(0, count * S.SIZEOF_Sensor).slice(0);
-      slot.buffer.unmap();
-      slot.pending = false;
-      // Zestaw wymieniony w locie: odczyt jest o poprzednich sensorach.
-      if (epoch !== this.sensorReadbackEpoch || count !== this.sensorCount) return;
-      const view = new DataView(copy);
-      for (let i = 0; i < count; i++) {
-        const fresh = S.deserializeSensor(view, i * S.SIZEOF_Sensor);
-        const own = this.sensors[i];
-        if (!own || own.kind === "none" || fresh.kind === "none" || fresh.kind !== own.kind) continue;
-        own.count = fresh.count;
-        if (own.kind === "absorb_sensor" || fresh.kind === "absorb_sensor") {
-          if (own.kind === "absorb_sensor" && fresh.kind === "absorb_sensor") own.counts = fresh.counts;
-          continue;
-        }
-        own.state = fresh.state;
-        own.triggered = fresh.triggered;
+  /** Odczyt sensorów do TYCH SAMYCH obiektów w this.sensors, potem onSensorsUpdated. */
+  private ingestSensors(raw: ArrayBuffer, count: number) {
+    // Zestaw wymieniony w locie (unieważnia też pierścień): odczyt jest o poprzednich sensorach.
+    if (count !== this.sensors.length) return;
+    const view = new DataView(raw);
+    for (let i = 0; i < count; i++) {
+      const fresh = S.deserializeSensor(view, i * S.SIZEOF_Sensor);
+      const own = this.sensors[i];
+      if (!own || own.kind === "none" || fresh.kind === "none" || fresh.kind !== own.kind) continue;
+      own.count = fresh.count;
+      if (own.kind === "absorb_sensor" || fresh.kind === "absorb_sensor") {
+        if (own.kind === "absorb_sensor" && fresh.kind === "absorb_sensor") own.counts = fresh.counts;
+        continue;
       }
-      this.onSensorsUpdated?.(this.sensors);
-    } catch (err) {
-      slot.pending = false;
-      console.error("Błąd odczytu sensorów:", err);
+      own.state = fresh.state;
+      own.triggered = fresh.triggered;
     }
+    this.onSensorsUpdated?.(this.sensors);
   }
 
   /**
@@ -3236,7 +2488,7 @@ export class Physics {
     if (useProvided) this.nextObjectId = objectId === 255 ? 1 : objectId + 1;
     // Id z puli może pamiętać poprzednią bryłę — nowa zaczyna z domyślnym stanem grupy. Id od loadera
     // zostaje (dokłada się nim do istniejącej bryły, np. chunki terenu).
-    else this.resetGroup(objectId);
+    else this.groups.reset(objectId);
     for (const p of activeParticles) {
       p.objectId = objectId;
       p.collisionGroupId = objectId;
@@ -3248,15 +2500,10 @@ export class Physics {
     if (belongsToMesh && !loaderUvs) packMeshUvs(activeParticles);
 
     this.notifyXpbdWrite();
-    const pStaging = new ArrayBuffer(activeParticles.length * S.SIZEOF_Particle);
-    const pView = new DataView(pStaging);
-    for (let i = 0; i < activeParticles.length; i++) {
-      S.serializeParticle(activeParticles[i], pView, i * S.SIZEOF_Particle);
-    }
     this.device.queue.writeBuffer(
       this.buffers.particlesBuffer,
       this.particleCount * S.SIZEOF_Particle,
-      pStaging,
+      packRecords(activeParticles, S.SIZEOF_Particle, S.serializeParticle),
     );
 
     this.particles.push(...activeParticles);
@@ -3281,30 +2528,11 @@ export class Physics {
     // robił setki małych writeBuffer w jednej klatce: na Adreno powodował zacięcie przy
     // spawnie i "rozklejone" meshe (sloty gubione/przestawiane przez driver mimo poprawnych
     // liczników alloca) — desktop/iPhone maskowały problem.
-    for (const c of activeConstraints) {
-      if (c.kind === "none") continue;
-      if (c.kind === "distance_constraint") {
-        c.color = this.assignColor(c.idxA, c.idxB, -1);
-      } else if (
-        c.kind === "bending_constraint" ||
-        c.kind === "area_constraint" ||
-        c.kind === "angle_constraint"
-      ) {
-        c.color = this.assignColor(c.idxA, c.idxB, c.idxC);
-      } else if (c.kind === "anchor_constraint") {
-        c.color = this.assignColor(c.idxA, -1, -1);
-      }
-    }
-
-    const cStaging = new ArrayBuffer(activeConstraints.length * S.SIZEOF_Constraint);
-    const cView = new DataView(cStaging);
-    for (let i = 0; i < activeConstraints.length; i++) {
-      S.serializeConstraint(activeConstraints[i], cView, i * S.SIZEOF_Constraint);
-    }
+    for (const c of activeConstraints) this.assignConstraintColor(c);
     this.device.queue.writeBuffer(
       this.buffers.constraintsBuffer,
       this.constraintCount * S.SIZEOF_Constraint,
-      cStaging,
+      packRecords(activeConstraints, S.SIZEOF_Constraint, S.serializeConstraint),
     );
 
     this.constraints.push(...activeConstraints);
@@ -3318,13 +2546,10 @@ export class Physics {
     }
 
     if (activeFaces.length > 0) {
-      const faceStaging = new ArrayBuffer(activeFaces.length * S.SIZEOF_MeshFace);
-      const faceView = new DataView(faceStaging);
-      activeFaces.forEach((face, i) => S.serializeMeshFace(face, faceView, i * S.SIZEOF_MeshFace));
       this.device.queue.writeBuffer(
         this.buffers.meshFacesBuffer,
         this.meshFaceCount * S.SIZEOF_MeshFace,
-        faceStaging,
+        packRecords(activeFaces, S.SIZEOF_MeshFace, S.serializeMeshFace),
       );
     }
     this.meshFaces.push(...activeFaces);
@@ -3351,30 +2576,11 @@ export class Physics {
     }
 
     this.notifyXpbdWrite();
-    const cStaging = new ArrayBuffer(activeConstraints.length * S.SIZEOF_Constraint);
-    const cView = new DataView(cStaging);
-
-    for (let i = 0; i < activeConstraints.length; i++) {
-      const c = activeConstraints[i]!;
-      let color = 0;
-      if (c.kind === "distance_constraint") {
-        c.color = this.assignColor(c.idxA, c.idxB, -1);
-      } else if (
-        c.kind === "bending_constraint" ||
-        c.kind === "area_constraint" ||
-        c.kind === "angle_constraint"
-      ) {
-        c.color = this.assignColor(c.idxA, c.idxB, c.idxC);
-      } else if (c.kind === "anchor_constraint") {
-        c.color = this.assignColor(c.idxA, -1, -1);
-      }
-      S.serializeConstraint(c, cView, i * S.SIZEOF_Constraint);
-    }
-
+    for (const c of activeConstraints) this.assignConstraintColor(c);
     this.device.queue.writeBuffer(
       this.buffers.constraintsBuffer,
       this.constraintCount * S.SIZEOF_Constraint,
-      cStaging,
+      packRecords(activeConstraints, S.SIZEOF_Constraint, S.serializeConstraint),
     );
 
     this.constraints.push(...activeConstraints);
@@ -3384,31 +2590,18 @@ export class Physics {
     this.syncXpbdAllocatorCounts();
   }
 
-  /** Pary grup kolizji, które się nie zderzają (bit min·256+max), kopia bufora collision_filter. */
-  private collisionFilter = new Uint32Array(2048);
-
   /**
    * Włącza/wyłącza kolizje (kontakt punkt–odcinek i rozplątywanie) między dwiema grupami kolizji,
    * bez dotykania cząstek — np. przedmiot niesiony przez postać nie zderza się z nią. Grupa
    * domyślnie = objectId bryły.
    */
   public setGroupsCollide(groupA: number, groupB: number, collide: boolean) {
-    if (!this.ready || groupA === groupB) return;
-    if (![groupA, groupB].every((g) => Number.isInteger(g) && g > 0 && g <= 255)) {
-      console.warn(`setGroupsCollide: groups must be in 1..255, got ${groupA}, ${groupB}`);
-      return;
-    }
-    const key = Math.min(groupA, groupB) * 256 + Math.max(groupA, groupB);
-    const word = key >> 5;
-    const bit = 1 << (key & 31);
-    const before = this.collisionFilter[word]!;
-    this.collisionFilter[word] = collide ? before & ~bit : before | bit;
-    if (this.collisionFilter[word] === before) return;
-    this.device.queue.writeBuffer(this.buffers.xpbdAccBuffer, FILTER_OFFSET + word * 4, this.collisionFilter, word, 1);
+    if (this.ready) this.groups.setCollide(groupA, groupB, collide);
   }
 
-  /** Grupy-duchy (bit g), kopia xpbd_acc.collisionGhost. */
-  private collisionGhost = new Uint32Array(8);
+  public groupsCollide(groupA: number, groupB: number): boolean {
+    return !this.ready || this.groups.collides(groupA, groupB);
+  }
 
   /**
    * Grupa-duch koliduje tylko z nieruchomymi cząstkami/krawędziami (teren) — przechodzi przez
@@ -3416,17 +2609,8 @@ export class Physics {
    * też pomija takie pary. Niezależne od setGroupsCollide.
    */
   public setGroupGhost(group: number, ghost: boolean) {
-    if (!this.ready || !Number.isInteger(group) || group <= 0 || group > 255) return;
-    const word = group >> 5;
-    const bit = 1 << (group & 31);
-    const before = this.collisionGhost[word]!;
-    this.collisionGhost[word] = ghost ? before | bit : before & ~bit;
-    if (this.collisionGhost[word] === before) return;
-    this.device.queue.writeBuffer(this.buffers.xpbdAccBuffer, GHOST_OFFSET + word * 4, this.collisionGhost, word, 1);
+    if (this.ready) this.groups.setGhost(group, ghost);
   }
-
-  /** Grupy przelatujące przez półki (bit g), kopia xpbd_acc.dropThrough. */
-  private dropThrough = new Uint32Array(8);
 
   /**
    * Grupa przelatuje przez półki (Collider.oneWay) w obie strony — np. postać schodzi z półki
@@ -3434,19 +2618,8 @@ export class Physics {
    * włączyć to na chwilę, aż bryła zacznie spadać. Zwykłe kolidery i krawędzie bez zmian.
    */
   public setGroupDropThrough(group: number, drop: boolean) {
-    if (!this.ready || !Number.isInteger(group) || group <= 0 || group > 255) return;
-    const word = group >> 5;
-    const bit = 1 << (group & 31);
-    const before = this.dropThrough[word]!;
-    this.dropThrough[word] = drop ? before | bit : before & ~bit;
-    if (this.dropThrough[word] === before) return;
-    this.device.queue.writeBuffer(this.buffers.xpbdAccBuffer, DROP_OFFSET + word * 4, this.dropThrough, word, 1);
+    if (this.ready) this.groups.setDropThrough(group, drop);
   }
-
-  /** Grupy z raportem kontaktów (bit g), kopia xpbd_acc.contactReport. */
-  private contactReport = new Uint32Array(8);
-  /** Kanały sond kontaktu zarezerwowane do resetu (reserveContactGroups). */
-  private contactChannels = new Set<number>();
 
   /**
    * Rezerwuje `count` kanałów sond kontaktu (grupy 1..127, których nie ma żadna cząstka jako objectId ani grupa
@@ -3478,40 +2651,18 @@ export class Physics {
   /**
    * Raport kontaktów grupy: shadery kontaktu (krawędzie, kolidery, MPM) zbierają przez cały krok,
    * gdzie i czym grupa jest podparta, czy dotyka ścian z boku albo sufitu (decodeGroupContacts).
-   * Gra czyta to razem z pozycjami (kopia `contactReportRange` z xpbdAccBuffer) zamiast zgadywać
+   * Gra czyta to z raportem obiektów (ObjectReportSnapshot.contacts) albo readContactReport, zamiast zgadywać
    * kontakt sondami geometrii. Tylko dla włączonych grup — atomiki dla każdej bryły byłyby drogie.
    */
   public setGroupContactReport(group: number, on: boolean) {
-    if (!this.ready || !Number.isInteger(group) || group <= 0 || group > 255) return;
-    const word = group >> 5;
-    const bit = 1 << (group & 31);
-    const before = this.contactReport[word]!;
-    this.contactReport[word] = on ? before | bit : before & ~bit;
-    if (this.contactReport[word] === before) return;
-    this.device.queue.writeBuffer(this.buffers.xpbdAccBuffer, REPORT_OFFSET + word * 4, this.contactReport, word, 1);
-  }
-
-  /** Bajty raportu kontaktów w xpbdAccBuffer (do skopiowania np. razem z lustrem cząstek). */
-  public get contactReportRange(): { offset: number; size: number } {
-    return { offset: CONTACTS_OFFSET, size: CONTACTS_BYTES };
+    if (this.ready) this.groups.setContactReport(group, on);
   }
 
   /** Odczyt raportu kontaktów ostatniego kroku (wszystkie grupy; decodeGroupContacts) — do testów
    * i gier bez własnego lustra. */
-  public async readContactReport(): Promise<Uint32Array> {
-    const staging = this.device.createBuffer({ size: CONTACTS_BYTES, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(this.buffers.xpbdAccBuffer, CONTACTS_OFFSET, staging, 0, CONTACTS_BYTES);
-    this.device.queue.submit([enc.finish()]);
-    await staging.mapAsync(GPUMapMode.READ);
-    const out = new Uint32Array(staging.getMappedRange().slice(0));
-    staging.unmap();
-    staging.destroy();
-    return out;
+  public readContactReport(): Promise<Uint32Array> {
+    return readWords(this.device, this.buffers.xpbdAccBuffer, CONTACTS_OFFSET, CONTACTS_BYTES / 4, "contact_report_readback");
   }
-
-  /** Napęd w kontakcie per grupa (po TRACTION_WORDS × f32), kopia xpbd_acc.groupTraction. */
-  private groupTraction = new Float32Array(S.XPBD_ACCUMULATORS_GROUPTRACTION_LEN);
 
   /**
    * Napęd w kontakcie („tarcie stopy"): cząstka grupy dotykająca podłoża (normalna.y ≥ minNy) —
@@ -3531,24 +2682,9 @@ export class Physics {
    * najwyżej tyle — zbiegając po zboczu stromszym niż brake/g, postać przyspiesza, zamiast iść
    * spacerem. Puszczona gałka (speed 0) i bieg w przeciwną stronę dalej hamują pełnym accel.
    */
-  public setGroupTraction(
-    group: number,
-    traction: { speed: number; grip: number; minNy?: number; accel?: number; slopeNy?: number; brake?: number } | null,
-  ) {
-    if (!this.ready || !Number.isInteger(group) || group <= 0 || group > 255) return;
-    const t = this.groupTraction;
-    const k = group * TRACTION_WORDS;
-    const minNy = traction?.minNy ?? 0.5;
-    const next = traction
-      ? [traction.speed, traction.grip, minNy, 1, traction.accel ?? 0, traction.slopeNy ?? minNy, traction.brake ?? 0, 0]
-      : [0, 0, 0, 0, 0, 0, 0, 0];
-    if (next.every((v, j) => t[k + j] === Math.fround(v))) return;
-    t.set(next, k);
-    this.device.queue.writeBuffer(this.buffers.xpbdAccBuffer, TRACTION_OFFSET + k * 4, t, k, TRACTION_WORDS);
+  public setGroupTraction(group: number, traction: GroupTraction | null) {
+    if (this.ready) this.groups.setTraction(group, traction);
   }
-
-  /** Odsprzężenie grup od MPM (po 2 × f32: od płynu, od sypkiego), kopia xpbd_acc.groupMpmCoupling. */
-  private groupMpmCoupling = new Float32Array(S.XPBD_ACCUMULATORS_GROUPMPMCOUPLING_LEN);
 
   /**
    * Ile reakcji MPM wraca do bryły grupy, osobno od płynu (z gazem) i od sypkiego: 1 = pełna
@@ -3558,48 +2694,8 @@ export class Physics {
    * wcale — słup wody dociska je do dna. Postać gry może z płynem nie wymieniać sił (pływanie liczy
    * sama), a na sypkim dalej stać. null przywraca pełną reakcję.
    */
-  public setGroupMpmCoupling(group: number, coupling: { fluid?: number; granular?: number } | null) {
-    if (!this.ready || !Number.isInteger(group) || group <= 0 || group > 255) return;
-    const c = this.groupMpmCoupling;
-    const k = group * 2;
-    const fluid = 1 - Math.min(1, Math.max(0, coupling?.fluid ?? 1));
-    const granular = 1 - Math.min(1, Math.max(0, coupling?.granular ?? 1));
-    if (c[k] === Math.fround(fluid) && c[k + 1] === Math.fround(granular)) return;
-    c[k] = fluid;
-    c[k + 1] = granular;
-    this.device.queue.writeBuffer(this.buffers.xpbdAccBuffer, COUPLING_OFFSET + k * 4, c, k, 2);
-  }
-
-  /**
-   * Domyślny stan grupy: bez ducha, przelatywania przez półki, raportu kontaktów, napędu
-   * i odsprzężenia od MPM, zderza się ze wszystkimi grupami. Maski grup są trwałe i zwolnienie bryły
-   * ich nie zdejmuje — bryła z tym samym objectId z puli dziedziczyła je po poprzedniej (puszka po
-   * dłoni-duchu przelatywała przez inne bryły).
-   */
-  private resetGroup(group: number) {
-    this.setGroupGhost(group, false);
-    this.setGroupDropThrough(group, false);
-    this.setGroupContactReport(group, false);
-    this.setGroupTraction(group, null);
-    this.setGroupMpmCoupling(group, null);
-    let lo = Infinity;
-    let hi = -1;
-    for (let other = 1; other <= 255; other++) {
-      if (other === group) continue;
-      const key = Math.min(group, other) * 256 + Math.max(group, other);
-      const word = key >> 5;
-      const bit = 1 << (key & 31);
-      if ((this.collisionFilter[word]! & bit) === 0) continue;
-      this.collisionFilter[word] = this.collisionFilter[word]! & ~bit;
-      lo = Math.min(lo, word);
-      hi = Math.max(hi, word);
-    }
-    if (hi >= 0) this.device.queue.writeBuffer(this.buffers.xpbdAccBuffer, FILTER_OFFSET + lo * 4, this.collisionFilter, lo, hi - lo + 1);
-  }
-
-  public groupsCollide(groupA: number, groupB: number): boolean {
-    const key = Math.min(groupA, groupB) * 256 + Math.max(groupA, groupB);
-    return (this.collisionFilter[key >> 5]! & (1 << (key & 31))) === 0;
+  public setGroupMpmCoupling(group: number, coupling: GroupMpmCoupling | null) {
+    if (this.ready) this.groups.setMpmCoupling(group, coupling);
   }
 
   public setParticleCollisionGroupId(index: number, collisionGroupId: number) {
@@ -3610,50 +2706,18 @@ export class Physics {
     }
     const particle = this.particles[index];
     if (!particle) return;
-
     this.notifyXpbdWrite();
     particle.collisionGroupId = collisionGroupId;
-    const staging = new ArrayBuffer(S.SIZEOF_Particle);
-    S.serializeParticle(particle, new DataView(staging), 0);
-    this.device.queue.writeBuffer(this.buffers.particlesBuffer, index * S.SIZEOF_Particle, staging);
+    this.writeParticle(index);
   }
 
   public setParticleRopeEndpointAttached(index: number, attached: boolean) {
     if (!this.ready) return;
     const particle = this.particles[index];
     if (!particle) return;
-
     this.notifyXpbdWrite();
     particle.topoIndex = [particle.topoIndex[0], attached ? 1 : 0];
-    const staging = new ArrayBuffer(S.SIZEOF_Particle);
-    S.serializeParticle(particle, new DataView(staging), 0);
-    this.device.queue.writeBuffer(this.buffers.particlesBuffer, index * S.SIZEOF_Particle, staging);
-  }
-
-  public mergeParticleCollisionGroups(fromGroupId: number, toGroupId: number) {
-    if (!this.ready || fromGroupId === toGroupId) return;
-    if (
-      !Number.isInteger(fromGroupId) ||
-      fromGroupId < 0 ||
-      fromGroupId > 255 ||
-      !Number.isInteger(toGroupId) ||
-      toGroupId < 0 ||
-      toGroupId > 255
-    ) {
-      console.warn(`Cannot merge collision groups: ids must be in u8 range 0..255.`);
-      return;
-    }
-
-    for (let i = 0; i < this.particles.length; i++) {
-      const particle = this.particles[i];
-      if (!particle || particle.collisionGroupId !== fromGroupId) continue;
-
-      this.notifyXpbdWrite();
-      particle.collisionGroupId = toGroupId;
-      const staging = new ArrayBuffer(S.SIZEOF_Particle);
-      S.serializeParticle(particle, new DataView(staging), 0);
-      this.device.queue.writeBuffer(this.buffers.particlesBuffer, i * S.SIZEOF_Particle, staging);
-    }
+    this.writeParticle(index);
   }
 
   public spawnMpm(items: S.MpmParticle[]) {
@@ -3798,8 +2862,8 @@ export class Physics {
             degraded.push(i);
           }
         }
-        // Ścianki umarły albo wierzchołki się rozszczepiły — siatka mogła się rozpaść na kawałki (fragmentGroups).
-        const regroup = this.fragmentGroups && this.fragmentChecks > 0;
+        // Ścianki umarły albo wierzchołki się rozszczepiły — siatka mogła się rozpaść na kawałki.
+        const regroup = this.fragmentChecks > 0;
         if ((degraded.length > 0 || regroup) && !this.xpbdConversionInProgress && scanStillCurrent()) {
           const indices = new Set(degraded);
           if (regroup) this.fragmentChecks--;
@@ -4016,44 +3080,8 @@ export class Physics {
       // Sam podział bez zmian i bez usuniętych cząstek — nie ma czego przepisywać.
       if (converted.length === 0 && fragments.length === 0) return false;
 
-      this.particleColors.forEach((set) => set.clear());
-      this.colorCounts.fill(0);
-      this.maxColor = 0;
-      for (const c of constraints) {
-        if (c.kind === "distance_constraint") c.color = this.assignColor(c.idxA, c.idxB);
-        else if (
-          c.kind === "area_constraint" ||
-          c.kind === "bending_constraint" ||
-          c.kind === "angle_constraint"
-        )
-          c.color = this.assignColor(c.idxA, c.idxB, c.idxC);
-        else if (c.kind === "anchor_constraint") c.color = this.assignColor(c.idxA, -1, -1);
-      }
-
-      const enc = this.device.createCommandEncoder();
-      enc.clearBuffer(this.buffers.particlesBuffer);
-      enc.clearBuffer(this.buffers.constraintsBuffer);
-      enc.clearBuffer(this.buffers.meshFacesBuffer);
-      this.device.queue.submit([enc.finish()]);
-
-      if (particles.length > 0) {
-        const raw = new ArrayBuffer(particles.length * S.SIZEOF_Particle);
-        const view = new DataView(raw);
-        particles.forEach((p, i) => S.serializeParticle(p, view, i * S.SIZEOF_Particle));
-        this.device.queue.writeBuffer(this.buffers.particlesBuffer, 0, raw);
-      }
-      if (constraints.length > 0) {
-        const raw = new ArrayBuffer(constraints.length * S.SIZEOF_Constraint);
-        const view = new DataView(raw);
-        constraints.forEach((c, i) => S.serializeConstraint(c, view, i * S.SIZEOF_Constraint));
-        this.device.queue.writeBuffer(this.buffers.constraintsBuffer, 0, raw);
-      }
-      if (meshFaces.length > 0) {
-        const raw = new ArrayBuffer(meshFaces.length * S.SIZEOF_MeshFace);
-        const view = new DataView(raw);
-        meshFaces.forEach((face, i) => S.serializeMeshFace(face, view, i * S.SIZEOF_MeshFace));
-        this.device.queue.writeBuffer(this.buffers.meshFacesBuffer, 0, raw);
-      }
+      this.recolorConstraints(constraints);
+      this.replaceXpbdBuffers(particles, constraints, meshFaces);
 
       this.particles = particles;
       this.particleCount = particles.length;
@@ -4073,13 +3101,13 @@ export class Physics {
       this.simulationDirty = true;
       this.syncXpbdAllocatorCounts();
       if (spawned.length > 0) this.spawnMpm(spawned);
-      // Indeksy sprzed kompaktowania nic już nie znaczą: odczyty alokatora w locie idą do kosza,
-      // a host dostaje mapę stary → nowy, żeby przepiąć trzymane indeksy.
-      this.xpbdLayoutEpoch++;
+      // Indeksy sprzed kompaktowania nic już nie znaczą: odczyty alokatora i zerwań w locie idą do
+      // kosza, a host dostaje mapę stary → nowy, żeby przepiąć trzymane indeksy.
+      this.newXpbdLayout();
       // Zdarzenia zerwań: kolejka na nowe indeksy, pierścień na GPU (stare indeksy) od zera.
       this.breakQueue = this.breakQueue.map((i) => constraintRemap[i] ?? -1).filter((i) => i >= 0);
       this.device.queue.writeBuffer(this.buffers.constraintBreaksBuffer, 0, new Uint8Array(S.SIZEOF_ConstraintBreaks));
-      for (const [from, to] of fragments) this.copyGroup(from, to);
+      for (const [from, to] of fragments) this.groups.copy(from, to);
       try {
         this.onXpbdCompacted?.(remap, constraintRemap);
       } catch (error) {
@@ -4096,7 +3124,7 @@ export class Physics {
    * w grupie siatka pomija kontakt z sobą (topoIndex), a „wewnątrz grupy" (resolvePenetrations) liczy się po
    * numerze grupy. Największy kawałek zostaje przy swojej grupie, reszta dostaje wolne numery (ani objectId,
    * ani grupy żadnej żywej cząstki); objectId bez zmian (kolor, raport obiektu). Zmienia `particles` w miejscu
-   * i zwraca pary [stara, nowa] grupa — ustawienia grupy przechodzą potem na nową (copyGroup). Cząstki bez
+   * i zwraca pary [stara, nowa] grupa — ustawienia grupy przechodzą potem na nową (GroupMasks.copy). Cząstki bez
    * ścianek (sieroty, piasty) zostają w swojej grupie. Tylko grupy z fragmentCandidates; odcięty kawałek
    * statycznej siatki puszcza (releaseStaticFragments).
    */
@@ -4150,111 +3178,36 @@ export class Physics {
     return out;
   }
 
-  /** Grupa `to` dostaje ustawienia grupy `from`: duch, półki, raport kontaktów, napęd, sprzężenie z MPM i to,
-   * z kim się nie zderza (ze sobą nawzajem się zderzają — to kawałki jednej bryły). */
-  private copyGroup(from: number, to: number) {
-    const has = (bits: Uint32Array) => (bits[from >> 5]! & (1 << (from & 31))) !== 0;
-    this.setGroupGhost(to, has(this.collisionGhost));
-    this.setGroupDropThrough(to, has(this.dropThrough));
-    this.setGroupContactReport(to, has(this.contactReport));
-    this.groupTraction.copyWithin(to * TRACTION_WORDS, from * TRACTION_WORDS, (from + 1) * TRACTION_WORDS);
-    this.device.queue.writeBuffer(this.buffers.xpbdAccBuffer, TRACTION_OFFSET + to * TRACTION_WORDS * 4, this.groupTraction, to * TRACTION_WORDS, TRACTION_WORDS);
-    this.groupMpmCoupling.copyWithin(to * 2, from * 2, from * 2 + 2);
-    this.device.queue.writeBuffer(this.buffers.xpbdAccBuffer, COUPLING_OFFSET + to * 8, this.groupMpmCoupling, to * 2, 2);
-    for (let other = 1; other <= 255; other++) {
-      if (other !== to && other !== from) this.setGroupsCollide(to, other, this.groupsCollide(from, other));
-    }
-    this.setGroupsCollide(to, from, true);
+  /** Nowy układ indeksów XPBD (reset, kompaktowanie, import): odczyty alokatora i zerwań w locie opisują
+   * poprzedni i idą do kosza. */
+  private newXpbdLayout() {
+    this.xpbdLayoutEpoch++;
+    this.rings?.breaks.invalidate();
   }
 
-  /** DEBUG: odczyt GPU simulation.forces[0] + params.dt/worldBounds (weryfikacja serializacji). */
-  public async debugSimForce0(): Promise<any> {
-    const staging = this.device.createBuffer({
-      size: S.SIZEOF_Simulation,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
+  /** Bufory cząstek, więzów i ścianek W MIEJSCU (renderer trzyma na nich bind-groupy): wyczyszczone
+   * i zapisane od indeksu 0 podanymi listami. */
+  private replaceXpbdBuffers(particles: readonly S.Particle[], constraints: readonly S.Constraint[], faces: readonly S.MeshFace[]) {
+    const b = this.buffers;
     const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(this.buffers.simulationBuffer, 0, staging, 0, S.SIZEOF_Simulation);
+    enc.clearBuffer(b.particlesBuffer);
+    enc.clearBuffer(b.constraintsBuffer);
+    enc.clearBuffer(b.meshFacesBuffer);
     this.device.queue.submit([enc.finish()]);
-    await staging.mapAsync(GPUMapMode.READ);
-    const sim = S.deserializeSimulation(new DataView(staging.getMappedRange().slice(0)), 0);
-    staging.unmap();
-    staging.destroy();
-    // Porównanie: co jest w CPU-buforze uploadu (this.simulationCpuBuffer) — źródle writeBuffer.
-    const cpuBuf = S.deserializeSimulation(new DataView(this.simulationCpuBuffer.slice(0)), 0);
-    return {
-      force0: sim.forces[0],
-      dt: sim.params.dt,
-      worldBounds: sim.params.worldBounds,
-      cpuBufForce0kind: (cpuBuf.forces[0] as any)?.kind,
-      cpuBufDt: cpuBuf.params.dt,
-      gpuBufBytes: S.SIZEOF_Simulation,
-    };
-  }
-
-  /** DEBUG: surowe słowa u32 particle[i] wprost z particlesBuffer (bez codec). */
-  public async debugRawParticle(i: number): Promise<number[]> {
-    const staging = this.device.createBuffer({
-      size: S.SIZEOF_Particle,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(
-      this.buffers.particlesBuffer,
-      i * S.SIZEOF_Particle,
-      staging,
-      0,
-      S.SIZEOF_Particle,
-    );
-    this.device.queue.submit([enc.finish()]);
-    await staging.mapAsync(GPUMapMode.READ);
-    const words = Array.from(new Uint32Array(staging.getMappedRange().slice(0)));
-    const f = new Float32Array(new Uint32Array(words).buffer);
-    staging.unmap();
-    staging.destroy();
-    return [f[0]!, f[1]!, f[6]!, ...words]; // pos.x, pos.y, mass jako f32, potem 12 słów u32
+    const q = this.device.queue;
+    if (particles.length > 0) q.writeBuffer(b.particlesBuffer, 0, packRecords(particles, S.SIZEOF_Particle, S.serializeParticle));
+    if (constraints.length > 0) q.writeBuffer(b.constraintsBuffer, 0, packRecords(constraints, S.SIZEOF_Constraint, S.serializeConstraint));
+    if (faces.length > 0) q.writeBuffer(b.meshFacesBuffer, 0, packRecords(faces, S.SIZEOF_MeshFace, S.serializeMeshFace));
   }
 
   public async readParticlesBack(count = this.particleCount): Promise<S.Particle[]> {
-    if (count === 0) return [];
-    const staging = this.device.createBuffer({
-      label: "particles_staging_readback",
-      size: count * S.SIZEOF_Particle,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
-
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(this.buffers.particlesBuffer, 0, staging, 0, count * S.SIZEOF_Particle);
-    this.device.queue.submit([enc.finish()]);
-
-    await staging.mapAsync(GPUMapMode.READ);
-    const view = new DataView(staging.getMappedRange());
-    const list: S.Particle[] = [];
-    for (let i = 0; i < count; i++) {
-      list.push(S.deserializeParticle(view, i * S.SIZEOF_Particle));
-    }
-    staging.unmap();
-    staging.destroy();
-    return list;
+    return readRecords(this.device, this.buffers.particlesBuffer, count, S.SIZEOF_Particle,
+      "particles_staging_readback", S.deserializeParticle);
   }
 
-  /** DEBUG/diagnostyka: snapshot stopnia structural distance; bity 31=line/rope, 30=anchor. */
-  public async readStructuralDegreesBack(count = this.particleCount): Promise<Uint32Array> {
-    if (count === 0) return new Uint32Array();
-    const bytes = count * Uint32Array.BYTES_PER_ELEMENT;
-    const staging = this.device.createBuffer({
-      label: "structural_degree_staging",
-      size: bytes,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(this.buffers.structuralDegreeSnapshotBuffer, 0, staging, 0, bytes);
-    this.device.queue.submit([enc.finish()]);
-    await staging.mapAsync(GPUMapMode.READ);
-    const result = new Uint32Array(staging.getMappedRange().slice(0));
-    staging.unmap();
-    staging.destroy();
-    return result;
+  /** Snapshot stopnia structural distance (skan sierot); bity 31=line/rope, 30=anchor. */
+  private async readStructuralDegreesBack(count = this.particleCount): Promise<Uint32Array> {
+    return readWords(this.device, this.buffers.structuralDegreeSnapshotBuffer, 0, count, "structural_degree_staging");
   }
 
   /** Flagi „żywa" ścian z topologii (markDeadFaces). Bez maszynerii pękania topologia się nie
@@ -4262,62 +3215,12 @@ export class Physics {
   private async readMeshFaceAliveBack(count = this.meshFaceCount): Promise<Uint32Array> {
     if (count === 0) return new Uint32Array();
     if (this.disableFractureMachinery) return new Uint32Array(count).fill(1);
-    const bytes = count * Uint32Array.BYTES_PER_ELEMENT;
-    const faceAliveOffset =
-      S.ENGINE.TOPOLOGY_EDGE_SLOTS * S.SIZEOF_MeshTopologyEdge +
-      S.ENGINE.TOPOLOGY_EDGE_SLOTS * Uint32Array.BYTES_PER_ELEMENT;
-    const staging = this.device.createBuffer({
-      label: "mesh_face_alive_staging",
-      size: bytes,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(this.buffers.meshTopologyBuffer, faceAliveOffset, staging, 0, bytes);
-    this.device.queue.submit([enc.finish()]);
-    await staging.mapAsync(GPUMapMode.READ);
-    const result = new Uint32Array(staging.getMappedRange().slice(0));
-    staging.unmap();
-    staging.destroy();
-    return result;
-  }
-
-  /** DEBUG/diagnostyka: aktualna etykieta komponentu spójności każdej ściany. */
-  public async readMeshFaceComponentsBack(count = this.meshFaceCount): Promise<Uint32Array> {
-    if (count === 0) return new Uint32Array();
-    const bytes = count * Uint32Array.BYTES_PER_ELEMENT;
-    const faceComponentOffset =
-      S.ENGINE.TOPOLOGY_EDGE_SLOTS * S.SIZEOF_MeshTopologyEdge +
-      S.ENGINE.TOPOLOGY_EDGE_SLOTS * Uint32Array.BYTES_PER_ELEMENT +
-      S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT;
-    const staging = this.device.createBuffer({
-      label: "mesh_face_components_staging",
-      size: bytes,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(this.buffers.meshTopologyBuffer, faceComponentOffset, staging, 0, bytes);
-    this.device.queue.submit([enc.finish()]);
-    await staging.mapAsync(GPUMapMode.READ);
-    const result = new Uint32Array(staging.getMappedRange().slice(0));
-    staging.unmap();
-    staging.destroy();
-    return result;
+    return readWords(this.device, this.buffers.meshTopologyBuffer, FACE_ALIVE_OFFSET, count, "mesh_face_alive_staging");
   }
 
   public async readXpbdAllocatorBack(): Promise<S.XpbdAllocator> {
-    const staging = this.device.createBuffer({
-      label: "xpbd_allocator_staging",
-      size: S.SIZEOF_XpbdAllocator,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(this.buffers.xpbdAllocBuffer, 0, staging, 0, S.SIZEOF_XpbdAllocator);
-    this.device.queue.submit([enc.finish()]);
-    await staging.mapAsync(GPUMapMode.READ);
-    const result = S.deserializeXpbdAllocator(new DataView(staging.getMappedRange()), 0);
-    staging.unmap();
-    staging.destroy();
-    return result;
+    return readBuffer(this.device, this.buffers.xpbdAllocBuffer, 0, S.SIZEOF_XpbdAllocator,
+      "xpbd_allocator_staging", raw => S.deserializeXpbdAllocator(new DataView(raw), 0));
   }
 
   /** Odczyt licznika po rozszczepieniu. Rozszczepienie zaplanowane w trakcie odczytu (nie widzi go) — kolejny
@@ -4366,23 +3269,8 @@ export class Physics {
   }
 
   public async readMeshFacesBack(count = this.meshFaceCount): Promise<S.MeshFace[]> {
-    if (count === 0) return [];
-    const bytes = count * S.SIZEOF_MeshFace;
-    const staging = this.device.createBuffer({
-      label: "mesh_faces_staging",
-      size: bytes,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(this.buffers.meshFacesBuffer, 0, staging, 0, bytes);
-    this.device.queue.submit([enc.finish()]);
-    await staging.mapAsync(GPUMapMode.READ);
-    const view = new DataView(staging.getMappedRange());
-    const result: S.MeshFace[] = [];
-    for (let i = 0; i < count; i++) result.push(S.deserializeMeshFace(view, i * S.SIZEOF_MeshFace));
-    staging.unmap();
-    staging.destroy();
-    return result;
+    return readRecords(this.device, this.buffers.meshFacesBuffer, count, S.SIZEOF_MeshFace,
+      "mesh_faces_staging", S.deserializeMeshFace);
   }
 
   /** Lustrzane odbicie bryły XPBD (wszystkie cząstki z `objectId`) względem pionowej osi x = `axisX` — np. obrót
@@ -4483,32 +3371,8 @@ export class Physics {
   }
 
   public async readConstraintsBack(count = this.constraintCount): Promise<S.Constraint[]> {
-    if (count === 0) return [];
-    const staging = this.device.createBuffer({
-      label: "constraints_staging_readback",
-      size: count * S.SIZEOF_Constraint,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
-
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(
-      this.buffers.constraintsBuffer,
-      0,
-      staging,
-      0,
-      count * S.SIZEOF_Constraint,
-    );
-    this.device.queue.submit([enc.finish()]);
-
-    await staging.mapAsync(GPUMapMode.READ);
-    const view = new DataView(staging.getMappedRange());
-    const list: S.Constraint[] = [];
-    for (let i = 0; i < count; i++) {
-      list.push(S.deserializeConstraint(view, i * S.SIZEOF_Constraint));
-    }
-    staging.unmap();
-    staging.destroy();
-    return list;
+    return readRecords(this.device, this.buffers.constraintsBuffer, count, S.SIZEOF_Constraint,
+      "constraints_staging_readback", S.deserializeConstraint);
   }
 
   public async readMpmParticlesBack(): Promise<S.MpmParticle[]> {
@@ -4517,38 +3381,22 @@ export class Physics {
     const count = this.mpmParticleCount;
     if (count === 0) return [];
     const serial = this.mpmSpawnSerial;
-    const staging = this.device.createBuffer({
-      label: "mpm_staging_readback",
-      size: count * S.SIZEOF_MpmParticle,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
-
-    const enc = this.device.createCommandEncoder();
-    enc.copyBufferToBuffer(
-      this.buffers.mpmParticlesBuffer,
-      0,
-      staging,
-      0,
-      count * S.SIZEOF_MpmParticle,
-    );
-    this.device.queue.submit([enc.finish()]);
-
-    await staging.mapAsync(GPUMapMode.READ);
-    const view = new DataView(staging.getMappedRange());
-    const list: S.MpmParticle[] = [];
-    const free: number[] = [];
-    for (let i = 0; i < count; i++) {
-      const q = S.deserializeMpmParticle(view, i * S.SIZEOF_MpmParticle);
-      list.push(q);
-      if (q.mass <= 0 && this.mpmSlotSerial[i]! <= serial) free.push(i);
-    }
-    staging.unmap();
-    staging.destroy();
-    if (serial >= this.mpmFreeSerial) {
-      this.mpmFreeSlots = free;
-      this.mpmFreeSerial = serial;
-    }
-    return list;
+    return readBuffer(this.device, this.buffers.mpmParticlesBuffer, 0, count * S.SIZEOF_MpmParticle,
+      "mpm_staging_readback", raw => {
+        const view = new DataView(raw);
+        const list: S.MpmParticle[] = [];
+        const free: number[] = [];
+        for (let i = 0; i < count; i++) {
+          const q = S.deserializeMpmParticle(view, i * S.SIZEOF_MpmParticle);
+          list.push(q);
+          if (q.mass <= 0 && this.mpmSlotSerial[i]! <= serial) free.push(i);
+        }
+        if (serial >= this.mpmFreeSerial) {
+          this.mpmFreeSlots = free;
+          this.mpmFreeSerial = serial;
+        }
+        return list;
+      });
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -4576,14 +3424,7 @@ export class Physics {
         constraints: constraints as unknown as Record<string, unknown>[],
         // Ścianka martwa w topologii (markDeadFaces) też martwa w zapisie.
         faces: faces.map((f, i) => ({ ...f, alive: f.alive && (faceAlive[i] ?? 1) !== 0 })),
-        groups: {
-          filter: Array.from(this.collisionFilter),
-          ghost: Array.from(this.collisionGhost),
-          drop: Array.from(this.dropThrough),
-          report: Array.from(this.contactReport),
-          traction: Array.from(this.groupTraction),
-          coupling: Array.from(this.groupMpmCoupling),
-        },
+        groups: this.groups.snapshot(),
         breakable: this.hasBreakableMeshConstraints,
         nextObjectId: this.nextObjectId,
         maxParticleRadius: this.simulation.params.maxParticleRadius,
@@ -4622,61 +3463,22 @@ export class Physics {
     }
 
     // Raport obiektów w locie opisuje świat sprzed wczytania.
-    this.objectReportEpoch++;
+    this.rings?.objects.invalidate();
     this.objectReport = null;
 
     // Kolory więzów od nowa, w kolejności indeksów (jak kompaktowanie).
-    this.particleColors.forEach((set) => set.clear());
-    this.colorCounts.fill(0);
-    this.maxColor = 0;
-    for (const c of constraints) {
-      if (c.kind === "distance_constraint") c.color = this.assignColor(c.idxA, c.idxB);
-      else if (c.kind === "area_constraint" || c.kind === "bending_constraint" || c.kind === "angle_constraint")
-        c.color = this.assignColor(c.idxA, c.idxB, c.idxC);
-      else if (c.kind === "anchor_constraint") c.color = this.assignColor(c.idxA, -1, -1);
-    }
+    this.recolorConstraints(constraints);
 
-    // Bufory W MIEJSCU (renderer trzyma na nich bind-groupy). xpbdAcc w całości — trwałe maski
-    // wgrywamy niżej, a pamięć `inside` (indeksowana cząstkami) nie może przejść ze starego świata.
+    // Pochodne bufory od zera. xpbdAcc w całości — trwałe maski wgrywa groups.restore, a pamięć
+    // `inside` (indeksowana cząstkami) nie może przejść ze starego świata.
+    const b = this.buffers;
     const enc = this.device.createCommandEncoder();
-    enc.clearBuffer(this.buffers.particlesBuffer);
-    enc.clearBuffer(this.buffers.constraintsBuffer);
-    enc.clearBuffer(this.buffers.meshFacesBuffer);
-    enc.clearBuffer(this.buffers.meshTopologyBuffer);
-    enc.clearBuffer(this.buffers.structuralDegreeBuffer);
-    enc.clearBuffer(this.buffers.structuralDegreeSnapshotBuffer);
-    enc.clearBuffer(this.buffers.particlesSnapBuffer);
-    enc.clearBuffer(this.buffers.xpbdAccBuffer);
+    for (const buf of [b.meshTopologyBuffer, b.structuralDegreeBuffer, b.structuralDegreeSnapshotBuffer, b.particlesSnapBuffer, b.xpbdAccBuffer]) {
+      enc.clearBuffer(buf);
+    }
     this.device.queue.submit([enc.finish()]);
-    const upload = <T>(buffer: GPUBuffer, list: T[], size: number, write: (v: T, view: DataView, at: number) => void) => {
-      if (list.length === 0) return;
-      const raw = new ArrayBuffer(list.length * size);
-      const view = new DataView(raw);
-      list.forEach((v, i) => write(v, view, i * size));
-      this.device.queue.writeBuffer(buffer, 0, raw);
-    };
-    upload(this.buffers.particlesBuffer, particles, S.SIZEOF_Particle, S.serializeParticle);
-    upload(this.buffers.constraintsBuffer, constraints, S.SIZEOF_Constraint, S.serializeConstraint);
-    upload(this.buffers.meshFacesBuffer, faces, S.SIZEOF_MeshFace, S.serializeMeshFace);
-
-    const g = snap.groups;
-    const fill = (dst: Uint32Array | Float32Array, src: number[] | undefined) => {
-      dst.fill(0);
-      if (src) dst.set(src.slice(0, dst.length));
-    };
-    fill(this.collisionFilter, g?.filter);
-    fill(this.collisionGhost, g?.ghost);
-    fill(this.dropThrough, g?.drop);
-    fill(this.contactReport, g?.report);
-    fill(this.groupTraction, g?.traction);
-    fill(this.groupMpmCoupling, g?.coupling);
-    const acc = this.buffers.xpbdAccBuffer;
-    this.device.queue.writeBuffer(acc, REPORT_OFFSET, this.contactReport);
-    this.device.queue.writeBuffer(acc, TRACTION_OFFSET, this.groupTraction);
-    this.device.queue.writeBuffer(acc, GHOST_OFFSET, this.collisionGhost);
-    this.device.queue.writeBuffer(acc, DROP_OFFSET, this.dropThrough);
-    this.device.queue.writeBuffer(acc, FILTER_OFFSET, this.collisionFilter);
-    this.device.queue.writeBuffer(acc, COUPLING_OFFSET, this.groupMpmCoupling);
+    this.replaceXpbdBuffers(particles, constraints, faces);
+    this.groups.restore(snap.groups);
 
     this.particles = particles;
     this.particleCount = n;
@@ -4697,7 +3499,7 @@ export class Physics {
     this.simulationDirty = true;
     this.syncXpbdAllocatorCounts();
     // Odczyty w locie (alokator, zerwania, sieroty) opisują stary świat.
-    this.xpbdLayoutEpoch++;
+    this.newXpbdLayout();
     this.xpbdCpuWrites++;
     this.orphanScanEpoch++;
     this.breakQueue = [];
@@ -4727,20 +3529,20 @@ export class Physics {
 
   public reset() {
     const none = { kind: "none" } as S.none;
-    // Odczyty alokatora w locie opisują świat sprzed resetu — nie mogą przywrócić jego liczników.
-    this.xpbdLayoutEpoch++;
+    // Odczyty alokatora i zerwań w locie opisują świat sprzed resetu — nie mogą przywrócić jego liczników.
+    this.newXpbdLayout();
     // Kompaktowanie starego świata w locie odrzuci swój zrzut (epoka), ale nie może wstrzymywać kroków nowego.
     this.xpbdConversionToken++;
     this.xpbdConversionInProgress = false;
     this.breakQueue = [];
     this.device.queue.writeBuffer(this.buffers.constraintBreaksBuffer, 0, new Uint8Array(S.SIZEOF_ConstraintBreaks));
-    this.burnEpoch++;
+    this.rings?.burns.invalidate();
     this.burnQueue = [];
-    this.faceEpoch++;
+    this.rings?.faces.invalidate();
     this.fragmentChecks = 0;
     this.fragmentCandidates = new Set();
     this.device.queue.writeBuffer(this.buffers.faceDeathsBuffer, 0, new Uint8Array(S.SIZEOF_FaceDeaths));
-    this.objectReportEpoch++;
+    this.rings?.objects.invalidate();
     this.objectReport = null;
     this.lastTelemetry = null;
     // Obiekt skupienia znika razem ze światem.
@@ -4765,8 +3567,7 @@ export class Physics {
     this.meshFaces = [];
     this.nextObjectId = 1;
     this.sensors = [];
-    this.sensorCount = 0;
-    this.sensorReadbackEpoch++;
+    this.rings?.sensors.invalidate();
     this.writeInitialAudioSignals();
     this.simulation.absorbers.fill(none);
     this.simulation.heaters.fill(none);
@@ -4777,13 +3578,8 @@ export class Physics {
     this.simulation.transferCount = 0;
     this.simulation.params.maxParticleRadius = S.SimulationParamsDefaults.maxParticleRadius;
     // reset() czyści cały xpbdAccBuffer — maski na GPU też są już puste.
-    this.collisionFilter.fill(0);
-    this.collisionGhost.fill(0);
-    this.dropThrough.fill(0);
-    this.contactReport.fill(0);
+    this.groups.clearCpu();
     this.contactChannels.clear();
-    this.groupTraction.fill(0);
-    this.groupMpmCoupling.fill(0);
     this.simulation.xpbd_particles = 0;
     this.particleColors.forEach((set) => set.clear());
     this.colorCounts.fill(0);
