@@ -41,8 +41,17 @@ Zmiana API (stąd 0.x.0):
   (`physics.air.enabled`, `iterations`…), metody przeniesione: `setAirCells` → `air.setCells`,
   `setAirPort` → `air.setPort`, `setAirSources` → `air.setSources`, `readAirField` → `air.read`,
   `exportAirGas`/`importAirGas`/`patchAirGas` → `air.exportGas`/`importGas`/`patchGas`,
-  `clearAir` → `air.clear`, `airGrid` → `air.grid`. `Physics.DEFAULT_AIR` → `AIR_DEFAULTS`
-  (eksport `@salina/runtime`), powrót do domyślnych: `air.resetConfig()`. theminer zmigrowany.
+  `clearAir` → `air.clear`, `airGrid` → `air.grid`. `Physics.DEFAULT_AIR` znika — wartości domyślne
+  daje `util.api.AirConfig.assert({})`, powrót do nich: `air.resetConfig()`. theminer zmigrowany.
+- Typy API fizyki opisane w ArkType (`schema/src/api.ts`, scope `$api`, w grach `util.api`): zdarzenia,
+  odczyty, zapisy stanu (`XpbdSnapshot`, `MpmSnapshot`), `GroupContacts`, siatki, `AirConfig` i
+  `PhysicsConfig`. Nazwy typów w `@salina/runtime` bez zmian. `util.api.X.assert({})` daje obiekt
+  z wartościami domyślnymi (np. pusty `MpmSnapshot`).
+- Konfiguracja CPU Physics (`mpmCellSize`, `degradeGrainSpacing`, `fractureGrains`, `objectReports`,
+  `combustionEvents`…) zostaje polami instancji, ale definicje i wartości domyślne są w
+  `PhysicsConfig`. Nowe `physics.resetConfig()` przywraca je razem z konfiguracją powietrza.
+  Znikają `Physics.DEFAULT_MPM_CELL_SIZE` i `DEFAULT_DEGRADE_GRAIN_SPACING` (zamiast nich
+  `util.api.PhysicsConfig.assert({})`).
 - Gauss-Seidel po kolorach grafu usunięty — solver więzów to zawsze Jacobi. Ze schematu znikają
   `SimulationParams.jacobi` i `Constraint.color` (unia Constraint ma 4 B więcej zapasu, układ
   buforów więzów i parametrów się zmienił — binarne zapisy wymagają odtworzenia). Gry: usuń

@@ -137,7 +137,72 @@ export const $api = scope({
     h: "u32",
   },
 
-  // Konfiguracja pola powietrza (Physics.air); wartości domyślne to AIR_DEFAULTS.
+  // Konfiguracja Physics po stronie CPU — pola instancji (physics.mpmCellSize…), wartości domyślne stąd
+  // (Physics.resetConfig). Parametry kroku liczone na GPU są w SimulationParams (schema.ts).
+  PhysicsConfig: {
+    // Bok komórki siatki MPM (wu). Woda trzyma kształt z dokładnością do ~komórki: rozpływa się na odległość
+    // jednej od ścian, a kropla mniejsza niż dwie komórki leci jak galareta. 0.25 jak w mniam (skala 0.5; przy
+    // 0.5 woda trzymała się ~komórkę od ścian, a staw szerokości 3 wu stał jak poduszka). Rozdzielczość =
+    // MPM_DOMAIN / mpmCellSize, najwyżej ENGINE.MPM_GRID_RES (wtedy domena maleje). Wolno zmieniać w biegu —
+    // grid i klucze sortowania liczą się od nowa w każdym substepie. Cząstek na komórkę powinno być ~4–12
+    // (woda w mniam: co 0.07 przy 0.25 — ~12).
+    mpmCellSize: "f32 = 0.25",
+    // Odstęp ziaren MPM (wu) z rozpadu XPBD (degradeXpbd*, skan sierot). 0 — 1 cząstka XPBD → 1 MPM z jej masą
+    // i promieniem (drobna cząstka siatki daje ziarno rzadsze niż komórka: MPM zachowuje się wtedy jak gaz).
+    // Inaczej cząstka rozpada się na kratkę k×k ziaren co ten odstęp, wypełniającą jej pole (masa / gęstość
+    // XPBD); ziarno ma masę gęstość MPM × odstęp² i promień (kontakt z bryłami) 1.4 × odstęp. 0.085 — trociny
+    // w mniam (promień 0.12) przy komórce 0.25.
+    degradeGrainSpacing: "f32 = 0.085",
+    // Pękająca siatka sypie MPM tam, gdzie umarła jej ścianka (markDeadFaces → pierścień FaceDeaths): ziarna
+    // losowo w trójkącie z chwili śmierci, tyle, ile mieściło jego pole przy spawnie (MeshFace.restArea /
+    // degradeGrainSpacing²), z jego prędkością. Skan sierot usuwa wtedy osierocone wierzchołki bez MPM — ich
+    // masa już się wysypała ze ścianek. false — dawniej: sierota → MPM w jej miejscu. Nadmiar ponad pojemność
+    // pierścienia w kroku przepada (Physics.faceDeathOverflow).
+    fractureGrains: "boolean = true",
+    // Jaka część pola martwej ścianki wysypuje się ziarnami (theminer: przy 1 sypało się trochę za dużo).
+    fractureGrainFill: "f32 = 0.92",
+    // Materiał ziaren z bryły (pęknięte ścianki i degradeXpbd* z toMpm) wg jej materiału — nadpisuje domyślne:
+    // lód → woda, skała, szkło i ceramika → żwir, drewno i papier → drzazgi, sól → sól, reszta (też tkanina) →
+    // złom (np. galareta → olej, plastik → drzazgi). Cząstka z wysypem (ENGINE.PARTICLE_SPILL_SHIFT,
+    // withParticleSpill) sypie swoim MPM zamiast tego.
+    fractureMaterials: ["Partial<Record<SolidType, MpmType>>", "=", () => ({})],
+    // Rozdzieranie przecięciem (tearCrossedConstraints, raz na podkrok po kolizjach): więz łamliwej ruchomej
+    // bryły przecięty brzegiem innej bryły pęka — ruchoma na nieruchomej zawsze, z dwóch ruchomych miększa
+    // (complianceScale). Bryła, która weszła w drugą albo nadziała się na teren, przerywa ją zamiast w niej tkwić.
+    tearOnCrossing: "boolean = true",
+    // Odcięty kawałek statycznej siatki staje się ruchomy (reszta, największy kawałek, zostaje): ze statycznego
+    // złoża wycina się bloki, które potem spadają.
+    releaseStaticFragments: "boolean = true",
+    // E₀ normalizacji energii impactów (1−exp(−ΣE/E₀)): suma m·v² dająca ~0.63 głośności. Kalibracja (z bramką
+    // prędkości 4.0, 2026-07-21): kamień d≈6 z pół planszy ≈0.4, metal saturuje ~1.0, styropian ~0.06.
+    audioEnergyReference: "f32 = 8000",
+    // Podłoga głośności (po normalizacji): ciche sygnały spoczynkowego jitteru odpadają. Kalibracja: szum stosu
+    // desek ≤0.03, najcichszy realny impact (styropian) ~0.04.
+    audioMinEnergy: "f32 = 0.02",
+    // Zdarzenia zerwania więzów: krok kopiuje i czyści pierścień constraintBreaks (solveConstraints dopisuje tam
+    // indeks każdego materiałowo zerwanego więzu), a indeksy trafiają do kolejki (takeConstraintBreaks)
+    // z opóźnieniem readbacku 1–3 klatek. Kopia CPU zerwanego więzu dostaje broken = true — późniejszy zapis
+    // z CPU go nie „wskrzesi". Kompaktowanie przepina kolejkę, a odczyty w locie z poprzedniego układu idą do kosza.
+    constraintBreakEvents: "boolean = false",
+    // Zdarzenia spalania: krok kopiuje i czyści pierścień Spatials.burns (mpmG2p dopisuje tam każde paliwo, które
+    // spłonęło do końca), a zdarzenia trafiają do kolejki (takeCombustionEvents) z opóźnieniem readbacku 1–3
+    // klatek. Pierścień mieści 256 zdarzeń na krok; nadmiar przepada (Physics.combustionOverflow).
+    combustionEvents: "boolean = false",
+    // Raport obiektów: na końcu kroku redukcja na GPU liczy stan każdej bryły (ObjectReportSnapshot) i kopiuje go
+    // na CPU razem z raportem kontaktów — kilkanaście KB zamiast pozycji wszystkich cząstek. Opóźnienie readbacku
+    // 1–3 kroków; bez wolnego slotu krok go pomija.
+    objectReports: "boolean = false",
+    // Diagnostyka sortowania przestrzennego (readSpatialStats, readMpmActiveCells) — kosztuje przebiegi na krok.
+    collectSpatialStats: "boolean = false",
+    // Diagnostyczny przełącznik A/B siatki XPBD. Counting jest właściwą ścieżką dla małej domeny.
+    xpbdGridStrategy: "'counting' | 'radix' = 'counting'",
+    // DEBUG: wyłącza całą maszynerię topologii/fracture (buildMeshTopology + attach z CAS, structural degree,
+    // peelDangling per substep, markDeadFaces/union/vertex-split). Solver więzów i kolizje działają normalnie.
+    // Bisekcja Adreno — CAS/atomiki topologii to osobny podejrzany, działający nawet przy breakThreshold=0.
+    disableFractureMachinery: "boolean = false",
+  },
+
+  // Konfiguracja pola powietrza (Physics.air); wartości domyślne z api.AirConfig.assert({}).
   AirConfig: {
     enabled: "boolean = false",
     // Iteracje red-black SOR na krok (każda to dwa dispatche). Solver startuje od poprzedniego kroku, więc
@@ -200,3 +265,4 @@ export type GroupContacts = typeof api.GroupContacts.infer;
 export type CollisionGrid = Readonly<typeof api.CollisionGrid.infer>;
 export type AirGrid = Readonly<typeof api.AirGrid.infer>;
 export type AirConfig = typeof api.AirConfig.infer;
+export type PhysicsConfig = typeof api.PhysicsConfig.infer;

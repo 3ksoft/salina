@@ -98,10 +98,11 @@ interface StepRings {
   objects: ReadbackRing;
 }
 
+/** Pola konfiguracji CPU (mpmCellSize, fractureGrains, objectReports…) — opisy i wartości domyślne przy
+ * PhysicsConfig w schema/api.ts; ustawia je konstruktor i resetConfig. */
+export interface Physics extends S.PhysicsConfig {}
+
 export class Physics {
-  /** Domyślne mpmCellSize i degradeGrainSpacing (opisy przy polach). */
-  static readonly DEFAULT_MPM_CELL_SIZE = 0.25;
-  static readonly DEFAULT_DEGRADE_GRAIN_SPACING = 0.085;
   private device!: GPUDevice;
 
   // Struktura symulacji opisywana przez schemę
@@ -196,56 +197,9 @@ export class Physics {
   private queriesEnabled = true;
   private audioSignalsEnabled = false;
   public onAudioImpacts?: (impacts: PhysicsAudioImpact[]) => void;
-  /** E₀ normalizacji energii impactów (1−exp(−ΣE/E₀)): suma m·v² dająca ~0.63 głośności.
-   * Kalibracja (z bramką prędkości 4.0, 2026-07-21): kamień d≈6 z pół planszy ≈0.4,
-   * metal saturuje ~1.0, styropian ~0.06. Host może nadpisać (toy: tuning.ts). */
-  public audioEnergyReference = 8000;
-  /** Podłoga głośności (po normalizacji): ciche sygnały spoczynkowego jitteru odpadają.
-   * Kalibracja: szum stosu desek ≤0.03, najcichszy realny impact (styropian) ~0.04. */
-  public audioMinEnergy = 0.02;
   private audioGroupCooldown = new Map<number, number>();
-  /**
-   * Zdarzenia zerwania więzów: gdy włączone, krok kopiuje i czyści pierścień constraintBreaks
-   * (solveConstraints dopisuje tam indeks każdego materiałowo zerwanego więzu), a indeksy trafiają
-   * do kolejki (takeConstraintBreaks) z opóźnieniem readbacku 1–3 klatek. Kopia CPU zerwanego
-   * więzu dostaje broken = true — późniejszy zapis z CPU go nie „wskrzesi". Kompaktowanie
-   * przepina kolejkę, a odczyty w locie z poprzedniego układu idą do kosza.
-   */
-  public constraintBreakEvents = false;
-  /**
-   * Zdarzenia spalania: gdy włączone, krok kopiuje i czyści pierścień Spatials.burns (mpmG2p
-   * dopisuje tam każde paliwo, które spłonęło do końca), a zdarzenia trafiają do kolejki
-   * (takeCombustionEvents) z opóźnieniem readbacku 1–3 klatek. Pierścień mieści 256 zdarzeń na
-   * krok; nadmiar przepada, a `combustionOverflow` liczy, ile ich było ponad pojemność.
-   */
-  public combustionEvents = false;
+  /** Zdarzenia spalania ponad pojemność pierścienia (combustionEvents). */
   public combustionOverflow = 0;
-  /**
-   * Pękająca siatka sypie MPM tam, gdzie umarła jej ścianka (markDeadFaces → pierścień FaceDeaths):
-   * ziarna losowo w trójkącie z chwili śmierci, tyle, ile mieściło jego pole przy spawnie (MeshFace.restArea / degradeGrainSpacing²),
-   * z jego prędkością. Skan sierot usuwa wtedy osierocone wierzchołki bez MPM — ich masa już się
-   * wysypała ze ścianek. Wcześniej sieroty (promień cząstki, bez kolizji z własną bryłą) wpadały
-   * w bryłę i dopiero tam zamieniały się w ziarna. false — dawniej: sierota → MPM w jej miejscu.
-   * Nadmiar ponad pojemność pierścienia w kroku przepada (faceDeathOverflow).
-   */
-  public fractureGrains = true;
-  /** Jaka część pola martwej ścianki wysypuje się ziarnami (theminer: przy 1 sypało się trochę za dużo). */
-  public fractureGrainFill = 0.92;
-  /**
-   * Materiał ziaren z bryły (pęknięte ścianki i degradeXpbd* z toMpm) wg jej materiału — nadpisuje domyślne: lód →
-   * woda, skała, szkło i ceramika → żwir, drewno i papier → drzazgi, sól → sól, reszta (też tkanina) → złom
-   * (np. galareta → olej, plastik → drzazgi). Cząstka z wysypem (ENGINE.PARTICLE_SPILL_SHIFT, withParticleSpill) sypie swoim MPM zamiast tego.
-   */
-  public fractureMaterials: Partial<Record<S.SolidType, S.MpmType>> = {};
-  /**
-   * Rozdzieranie przecięciem (tearCrossedConstraints, raz na podkrok po kolizjach): więz łamliwej ruchomej bryły
-   * przecięty brzegiem innej bryły pęka — ruchoma na nieruchomej zawsze, z dwóch ruchomych miększa
-   * (complianceScale). Bryła, która weszła w drugą albo nadziała się na teren, przerywa ją zamiast w niej tkwić.
-   */
-  public tearOnCrossing = true;
-  /** Odcięty kawałek statycznej siatki staje się ruchomy (reszta, największy kawałek, zostaje): ze statycznego
-   * złoża wycina się bloki, które potem spadają. */
-  public releaseStaticFragments = true;
   /** Kawałki rozciętej siatki dostają osobne grupy kolizji (splitFragmentGroups) — inaczej przenikały się
    * nawzajem. Sprawdzane tylko w grupach, w których ścianki umarły — grupa złożona z kilku części z założenia
    * (np. chunki terenu) zostaje.
@@ -257,12 +211,6 @@ export class Physics {
   private fragmentCandidates = new Set<number>();
   public faceDeathOverflow = 0;
   private burnQueue: CombustionEvent[] = [];
-  /**
-   * Raport obiektów: gdy włączony, na końcu kroku redukcja na GPU liczy stan każdej bryły
-   * (ObjectReportSnapshot) i kopiuje go na CPU razem z raportem kontaktów — kilkanaście KB zamiast
-   * pozycji wszystkich cząstek. Opóźnienie readbacku 1–3 kroków; bez wolnego slotu krok go pomija.
-   */
-  public objectReports = false;
   /**
    * Skupienie czasu: obiekt `objectId` żyje w pełnym czasie kroku, reszta świata w `timeScale`
    * (0..1]. Wszystkie podkroki mają ten sam dt, więc podatności więzów i limity kolizji obiektu się
@@ -328,23 +276,6 @@ export class Physics {
   public radixSort!: RadixSort;
   private constraintRadixSort!: RadixSort;
   private mpmRadixSort!: RadixSort;
-  public collectSpatialStats = false;
-  /** Diagnostyczny przełącznik A/B. Counting jest właściwą ścieżką dla małej domeny gridu XPBD. */
-  public xpbdGridStrategy: "counting" | "radix" = "counting";
-  /** Bok komórki siatki MPM (wu). Woda trzyma kształt z dokładnością do ~komórki: rozpływa się
-   * na odległość jednej od ścian, a kropla mniejsza niż dwie komórki leci jak galareta. 0.25 jak
-   * w mniam (skala 0.5; przy 0.5 woda trzymała się ~komórkę od ścian, a staw szerokości 3 wu stał
-   * jak poduszka). Rozdzielczość = MPM_DOMAIN / mpmCellSize,
-   * najwyżej ENGINE.MPM_GRID_RES (wtedy domena maleje). Wolno zmieniać w biegu — grid i klucze
-   * sortowania liczą się od nowa w każdym substepie. Cząstek na komórkę powinno być ~4–12 (woda
-   * w mniam: co 0.07 przy 0.25 — ~12). */
-  public mpmCellSize = Physics.DEFAULT_MPM_CELL_SIZE;
-  /** Odstęp ziaren MPM (wu) z rozpadu XPBD (degradeXpbd*, skan sierot). 0 — 1 cząstka XPBD → 1 MPM z jej masą
-   * i promieniem (drobna cząstka siatki daje ziarno rzadsze niż komórka: MPM zachowuje się wtedy jak gaz).
-   * Inaczej cząstka rozpada się na kratkę k×k ziaren co ten odstęp, wypełniającą jej pole (masa / gęstość
-   * XPBD); ziarno ma masę gęstość MPM × odstęp² i promień (kontakt z bryłami) 1.4 × odstęp. 0.085 — trociny
-   * w mniam (promień 0.12) przy komórce 0.25. */
-  public degradeGrainSpacing = Physics.DEFAULT_DEGRADE_GRAIN_SPACING;
   /** Rozdzielczość siatki MPM z ostatniego uploadu stanu (dispatch i czyszczenie gridu). */
   private mpmGridRes = 256;
   /** Używane komórki siatki kolizji (width × height z syncCollisionGrid): tyle czyści clear, skanuje
@@ -381,6 +312,13 @@ export class Physics {
 
   public constructor() {
     this.params = this.simulation.params;
+    Object.assign(this, S.api.PhysicsConfig.assert({}));
+  }
+
+  /** Konfiguracja CPU (PhysicsConfig) i pola powietrza z powrotem domyślna. Stanu świata nie rusza. */
+  public resetConfig() {
+    Object.assign(this, S.api.PhysicsConfig.assert({}));
+    this.air.resetConfig();
   }
 
   async init(
@@ -1674,12 +1612,6 @@ export class Physics {
       { label: `pass_${entry}` },
     );
   }
-
-  /** DEBUG: wyłącza CAŁĄ maszynerię topologii/fracture (buildMeshTopology+attach z CAS,
-   * structural degree, peelDangling per substep, markDeadFaces/union/vertex-split).
-   * Solver więzów i kolizje działają normalnie. Bisekcja Adreno — CAS/atomiki topologii
-   * to osobny podejrzany, działający nawet przy breakThreshold=0. */
-  public disableFractureMachinery = false;
 
   private dispatchWorkgroupsFor(entry: PhysicsProgramName): number {
     const groups = (items: number) => Math.max(1, Math.ceil(items / WORKGROUP));
