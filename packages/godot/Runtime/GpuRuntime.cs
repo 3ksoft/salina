@@ -141,7 +141,45 @@ public sealed class GpuRuntime : IDisposable
         Device.FreeRid(id);
     }
 
+    /// <summary>
+    /// <see cref="RenderingDevice.BufferGetDataAsync"/> through the runtime: <paramref name="receive"/> gets the bytes a
+    /// few frames later on the render thread. Dispose waits for reads in flight, because Godot finishes a read into a
+    /// freed buffer by touching freed memory; after Dispose the callbacks are dropped.
+    /// </summary>
+    public Error ReadAsync(Rid buffer, uint offset, uint size, Action<byte[]> receive)
+    {
+        ObjectDisposedException.ThrowIf(_disposed || _disposing, this);
+        var error = Device.BufferGetDataAsync(buffer, Callable.From((byte[] bytes) =>
+        {
+            _readsInFlight--;
+            if (_disposing)
+            {
+                if (_readsInFlight == 0) FreeAll();
+                return;
+            }
+            receive(bytes);
+        }), offset, size);
+        if (error == Error.Ok) _readsInFlight++;
+        return error;
+    }
+
+    private int _readsInFlight;
+    private bool _disposing;
+
+    /// <summary>
+    /// Frees every owned resource. Reads in flight (<see cref="ReadAsync"/>) are finished first by one blocking read,
+    /// which makes Godot deliver them (and they are dropped): left in flight, Godot delivers them while shutting
+    /// down, after .NET, and crashes.
+    /// </summary>
     public void Dispose()
+    {
+        if (_disposed || _disposing) return;
+        _disposing = true;
+        if (_readsInFlight > 0 && _buffers.Count > 0) Device.BufferGetData(_buffers.Values.First(), 0, 4);
+        if (_readsInFlight == 0) FreeAll();
+    }
+
+    private void FreeAll()
     {
         if (_disposed) return;
         _disposed = true;

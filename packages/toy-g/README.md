@@ -9,7 +9,11 @@ Węzły są w `addons/salina/`:
 - `SalinaCollider2D` to StaticBody2D, którego prostokąty i okręgi `CollisionShape2D` stają się koliderami świata.
 - `SalinaMaterial` to zasób (`.tres`) ze strojeniem jednego typu materiału. Świat bierze je z listy `Materials`, a resztę typów zostawia z domyślnymi wartościami Saliny. Przycisk „Load defaults of Type” wczytuje domyślne wartości wybranego typu.
 
-Ścianki sięgają do środków cząstek, więc bryła na ekranie jest o promień cząstki mniejsza od tej, która się zderza.
+Ścianki sięgają do środków cząstek, więc bryła na ekranie jest o promień cząstki mniejsza od tej, która się zderza. Martwe ścianki znikają, więc roztrzaskane szkło znika w całości, dopóki nie ma ziaren MPM.
+
+Sygnał `ConstraintsBroken` świata podaje indeksy więzów pękniętych w kroku, kilka klatek później. Zakres więzów bryły jest w `SalinaSolid2D.Spawned`.
+
+W `materials/bosho/` są presety wszystkich 15 materiałów brył z bosho-trash. Generuje je `bun packages/toy-g/materials/bosho.ts`, a w skrypcie jest opisane, skąd pochodzą wartości. Próg pękania przedmiotu z bosho siedzi w `BreakScale`, więc bryła z domyślnym progiem 0.1 pęka przy wydłużeniu z gry, np. szkło przy 6%. `PolygonDemo` używa ich wszystkich.
 
 Domyślna scena `Main.tscn` uruchamia linę XPBD. Strzałki lewo i prawo popychają koniec liny, a Spacja przywraca pozycję początkową.
 
@@ -52,6 +56,7 @@ Host fizyki jest w `packages/godot/Salina.Godot.csproj`, a `ToyG.csproj` dołąc
 - `GpuManifest` czyta `physics.json`. Zna bufory, programy i pominięte programy razem z powodem.
 - `GpuRuntime` tworzy bufory manifestu przy pierwszym użyciu w pojemności z artefaktu i kompiluje programy. Uniform sety trzyma w cache według programu, grupy i obiektu `Bindings`. `Bindings` podstawia własny bufor pod nazwę wiązania, np. osobny `state_raw` dla każdej iteracji Jacobiego. Twórz go raz i używaj ponownie.
 - `CommandRecorder` nagrywa krok w kolejności wywołań. Kolejne dispatche trafiają do jednej compute listy z barierą po każdym. Godot zabrania `buffer_clear`, `buffer_copy` i `buffer_update` przy otwartej liście, więc te operacje najpierw ją zamykają. Tak samo działa `batchCompute` w `Physics.ts`.
+- `GpuRuntime.ReadAsync` to jedyna droga odczytów asynchronicznych. Runtime liczy odczyty w locie, a `Dispose` najpierw kończy je jednym blokującym odczytem (Godot dostarcza wtedy zaległe) i dopiero potem zwalnia zasoby. Odczyt pozostawiony w locie Godot kończy przy zamykaniu, już po .NET, i proces dostaje segfault. Odczyt do zwolnionego bufora też sięga do zwolnionej pamięci.
 - `ReadbackRing` odpowiada pierścieniowi z `readback.ts`. Krok kopiuje dane do wolnego slotu staging, może zaraz potem wyczyścić źródło, a `BufferGetDataAsync` oddaje kopię po kilku klatkach. `Invalidate` unieważnia odczyty w locie.
 - `RadixSort` to port `RadixSort.ts`. Godot wiąże tylko całe bufory, więc sort kopiuje wycinki wejścia do własnych buforów, a wynik kopiuje z powrotem.
 

@@ -646,12 +646,12 @@ public sealed class XpbdWorld : IDisposable
             receive([]);
             return;
         }
-        CommandRecorder.Check(_runtime.Device.BufferGetDataAsync(_runtime.Buffer("particles"), Callable.From((byte[] bytes) =>
+        CommandRecorder.Check(_runtime.ReadAsync(_runtime.Buffer("particles"), 0, (uint)(count * ParticleCodec.Stride), bytes =>
         {
             var particles = new Particle[count];
             for (var i = 0; i < count; i++) particles[i] = ParticleCodec.Read(bytes.AsSpan(i * ParticleCodec.Stride));
             receive(particles);
-        }), 0, (uint)(count * ParticleCodec.Stride)), "queue particle readback");
+        }), "queue particle readback");
     }
 
     /// <summary>One frame of <paramref name="dt"/> seconds in params.substeps substeps. Physics.step without pause.</summary>
@@ -776,7 +776,7 @@ public sealed class XpbdWorld : IDisposable
         }
         if (_allocatorReadbackPending) return;
         _allocatorReadbackPending = true;
-        var error = _runtime.Device.BufferGetDataAsync(_runtime.Buffer("xpbd_alloc"), Callable.From((byte[] raw) =>
+        var error = _runtime.ReadAsync(_runtime.Buffer("xpbd_alloc"), 0, XpbdAllocatorCodec.Size, raw =>
         {
             _allocatorReadbackPending = false;
             if (_disposed) return;
@@ -784,7 +784,7 @@ public sealed class XpbdWorld : IDisposable
             _splitSeqKnown = Math.Max(_splitSeqKnown, seq);
             // A split scheduled while this was in flight is not in it: read again.
             if (_splitSeqKnown < _splitSeq) SyncSplitAllocator();
-        }), 0, XpbdAllocatorCodec.Size);
+        });
         if (error != Error.Ok)
         {
             _allocatorReadbackPending = false;

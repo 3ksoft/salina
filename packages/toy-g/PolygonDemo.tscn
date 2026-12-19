@@ -1,9 +1,24 @@
-[gd_scene load_steps=7 format=3]
+[gd_scene load_steps=22 format=3]
 
 [ext_resource type="Script" path="res://addons/salina/SalinaWorld2D.cs" id="1"]
 [ext_resource type="Script" path="res://addons/salina/SalinaSolid2D.cs" id="2"]
 [ext_resource type="Script" path="res://PolygonDemo.cs" id="3"]
 [ext_resource type="Script" path="res://addons/salina/SalinaCollider2D.cs" id="4"]
+[ext_resource type="Resource" path="res://materials/bosho/rock.tres" id="10"]
+[ext_resource type="Resource" path="res://materials/bosho/metal.tres" id="11"]
+[ext_resource type="Resource" path="res://materials/bosho/wood.tres" id="12"]
+[ext_resource type="Resource" path="res://materials/bosho/plastic.tres" id="13"]
+[ext_resource type="Resource" path="res://materials/bosho/glass.tres" id="14"]
+[ext_resource type="Resource" path="res://materials/bosho/ice.tres" id="15"]
+[ext_resource type="Resource" path="res://materials/bosho/rubber.tres" id="16"]
+[ext_resource type="Resource" path="res://materials/bosho/styrofoam.tres" id="17"]
+[ext_resource type="Resource" path="res://materials/bosho/jello.tres" id="18"]
+[ext_resource type="Resource" path="res://materials/bosho/salt.tres" id="19"]
+[ext_resource type="Resource" path="res://materials/bosho/ceramic.tres" id="20"]
+[ext_resource type="Resource" path="res://materials/bosho/fabric.tres" id="21"]
+[ext_resource type="Resource" path="res://materials/bosho/paper.tres" id="22"]
+[ext_resource type="Resource" path="res://materials/bosho/flesh.tres" id="23"]
+[ext_resource type="Resource" path="res://materials/bosho/food.tres" id="24"]
 
 [sub_resource type="RectangleShape2D" id="Platform"]
 size = Vector2(420, 32)
@@ -13,6 +28,7 @@ radius = 65.0
 
 [node name="World" type="Node2D"]
 script = ExtResource("1")
+Materials = Array[Resource]([ExtResource("10"), ExtResource("11"), ExtResource("12"), ExtResource("13"), ExtResource("14"), ExtResource("15"), ExtResource("16"), ExtResource("17"), ExtResource("18"), ExtResource("19"), ExtResource("20"), ExtResource("21"), ExtResource("22"), ExtResource("23"), ExtResource("24")])
 
 [node name="Obstacles" type="StaticBody2D" parent="."]
 script = ExtResource("4")

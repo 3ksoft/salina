@@ -314,7 +314,7 @@ public partial class ParityTest : Node
         {
             if (expected.Length == 0) return;
             _pending++;
-            var error = world.Runtime.Device.BufferGetDataAsync(world.Runtime.Buffer(buffer), Callable.From((byte[] actual) =>
+            var error = world.Runtime.ReadAsync(world.Runtime.Buffer(buffer), 0, (uint)expected.Length, actual =>
             {
                 for (var i = 0; i < expected.Length; i++)
                 {
@@ -324,7 +324,7 @@ public partial class ParityTest : Node
                     break;
                 }
                 if (--_pending == 0) Finish();
-            }), 0, (uint)expected.Length);
+            });
             if (error != Error.Ok) throw new InvalidOperationException($"read {buffer}: {error}");
         }
         Gpu("particles", particles, ParticleCodec.Stride);

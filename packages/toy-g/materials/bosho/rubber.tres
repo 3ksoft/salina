@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="SalinaMaterial" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://addons/salina/SalinaMaterial.cs" id="1"]
+
+[resource]
+resource_name = "rubber (bosho-trash)"
+script = ExtResource("1")
+Type = 6
+Density = 1.1
+ComplianceScale = 120
+Friction = 0.9
+BreakScale = 25
+CompressionBreakScale = 1.5
+AreaBreakScale = 2.5
+DamageRate = 1.5
+DamageRecoveryRate = 3
+FracturePropagationRate = 0.5
+DamagePropagation = 0
+YieldThreshold = 0.95
+PlasticityRate = 0
+Conductivity = 0.15
+SpecificHeat = 1.9
+IgnitionTemp = 400
+BurnRate = 0.5
+AcidRate = 0

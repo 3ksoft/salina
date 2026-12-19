@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="SalinaMaterial" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://addons/salina/SalinaMaterial.cs" id="1"]
+
+[resource]
+resource_name = "salt (bosho-trash)"
+script = ExtResource("1")
+Type = 9
+Density = 3
+ComplianceScale = 1.4
+Friction = 0.7
+BreakScale = 5
+CompressionBreakScale = 4
+AreaBreakScale = 1.3
+DamageRate = 25
+DamageRecoveryRate = 0
+FracturePropagationRate = 18
+DamagePropagation = 0.8
+YieldThreshold = 0.95
+PlasticityRate = 0
+Conductivity = 6
+SpecificHeat = 0.88
+IgnitionTemp = 0
+BurnRate = 1
+AcidRate = 0

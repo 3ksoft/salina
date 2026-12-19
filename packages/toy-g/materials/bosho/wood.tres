@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="SalinaMaterial" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://addons/salina/SalinaMaterial.cs" id="1"]
+
+[resource]
+resource_name = "wood (bosho-trash)"
+script = ExtResource("1")
+Type = 2
+Density = 0.8
+ComplianceScale = 6
+Friction = 0.6
+BreakScale = 16
+CompressionBreakScale = 2
+AreaBreakScale = 1.6
+DamageRate = 7
+DamageRecoveryRate = 0.4
+FracturePropagationRate = 5
+DamagePropagation = 0.4
+YieldThreshold = 0.025
+PlasticityRate = 0.4
+Conductivity = 0.15
+SpecificHeat = 1.7
+IgnitionTemp = 300
+BurnRate = 0.6
+AcidRate = 0

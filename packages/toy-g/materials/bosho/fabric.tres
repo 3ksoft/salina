@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="SalinaMaterial" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://addons/salina/SalinaMaterial.cs" id="1"]
+
+[resource]
+resource_name = "fabric (bosho-trash)"
+script = ExtResource("1")
+Type = 11
+Density = 0.5
+ComplianceScale = 150
+Friction = 0.8
+BreakScale = 12
+CompressionBreakScale = 10
+AreaBreakScale = 10
+DamageRate = 2
+DamageRecoveryRate = 1
+FracturePropagationRate = 1.5
+DamagePropagation = 0.15
+YieldThreshold = 0.3
+PlasticityRate = 0.2
+Conductivity = 0.05
+SpecificHeat = 1.4
+IgnitionTemp = 260
+BurnRate = 1.5
+AcidRate = 0

@@ -29,6 +29,7 @@ public sealed class XpbdHost : IDisposable
         Enqueue(() =>
         {
             _world = create();
+            _world.ConstraintsBroken = ids => _results.Enqueue(() => ConstraintsBroken?.Invoke(ids));
             _positions = RecordTexture.Positions(_world.Runtime, Positions);
             _faces = RecordTexture.Faces(_world.Runtime, Faces);
             Publish();
@@ -39,6 +40,8 @@ public sealed class XpbdHost : IDisposable
     public Texture2Drd Positions { get; } = new();
     /// <summary>Mesh faces (RGBA32F), see <see cref="RecordTexture.Faces"/>.</summary>
     public Texture2Drd Faces { get; } = new();
+    /// <summary>Constraints broken in a step (indices), a few frames later, in <see cref="Poll"/>.</summary>
+    public event Action<int[]>? ConstraintsBroken;
     /// <summary>Counts after the last published step, as the render thread last saw them.</summary>
     public int ParticleCount => Volatile.Read(ref _particleCount);
     public int FaceCount => Volatile.Read(ref _faceCount);

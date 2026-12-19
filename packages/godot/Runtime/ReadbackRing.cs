@@ -58,11 +58,11 @@ public sealed class ReadbackRing
     public void Take(CommandRecorder recorder, Slot slot, Action<byte[]?> receive, uint? size = null)
     {
         recorder.Flush();
-        var error = _runtime.Device.BufferGetDataAsync(slot.Buffer, Callable.From((byte[] bytes) =>
+        var error = _runtime.ReadAsync(slot.Buffer, 0, size ?? Size, bytes =>
         {
             slot.Pending = false;
             receive(slot.Epoch == _epoch ? bytes : null);
-        }), 0, size ?? Size);
+        });
         if (error == Error.Ok) return;
         slot.Pending = false;
         throw new InvalidOperationException($"Could not request readback: {error}.");

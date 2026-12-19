@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="SalinaMaterial" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://addons/salina/SalinaMaterial.cs" id="1"]
+
+[resource]
+resource_name = "food (bosho-trash)"
+script = ExtResource("1")
+Type = 14
+Density = 0.65
+ComplianceScale = 85
+Friction = 0.65
+BreakScale = 1.2
+CompressionBreakScale = 1.5
+AreaBreakScale = 1.6
+DamageRate = 24
+DamageRecoveryRate = 0.15
+FracturePropagationRate = 4
+DamagePropagation = 0.2
+YieldThreshold = 0.3
+PlasticityRate = 0.55
+Conductivity = 0.2
+SpecificHeat = 2.6
+IgnitionTemp = 0
+BurnRate = 1
+AcidRate = 0

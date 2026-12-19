@@ -26,6 +26,9 @@ public partial class SalinaWorld2D : Node2D
     [Export] public SalinaMaterial[] Materials { get; set; } = [];
     [Export] public bool Paused { get; set; }
 
+    /// <summary>Constraints broke in a step (their indices in the world), a few frames after it.</summary>
+    [Signal] public delegate void ConstraintsBrokenEventHandler(int[] constraints);
+
     private static readonly Shader FacesShader = GD.Load<Shader>("res://addons/salina/faces.gdshader");
     private readonly List<SalinaSolid2D> _solids = new();
     private readonly Image _colorImage = Image.CreateEmpty(256, 1, false, Image.Format.Rgba8);
@@ -61,6 +64,7 @@ public partial class SalinaWorld2D : Node2D
         Collect(this, colliders, toWorld);
         var simulation = CreateSimulation(colliders);
         _host = new XpbdHost(() => new XpbdWorld(simulation) { Fracture = Fracture });
+        _host.ConstraintsBroken += ids => EmitSignal(SignalName.ConstraintsBroken, ids);
         EnsureRenderer();
         _pendingSpawns = 0;
         foreach (var solid in _solids)

@@ -147,6 +147,11 @@ public partial class PolygonDemo : Node2D
 			await TestPendingReset();
 			var solid = _world.GetNode<SalinaSolid2D>("Solid");
 			var pebble = _world.GetNode<SalinaSolid2D>("Pebble");
+			var pane = _world.GetNode<SalinaSolid2D>("Pane");
+			if (_world.Materials.Length != 15 || _world.Materials.Any(m => m == null))
+				throw new InvalidOperationException($"Expected the 15 bosho-trash materials, got {_world.Materials.Length}.");
+			var broken = new System.Collections.Generic.HashSet<int>();
+			_world.ConstraintsBroken += ids => broken.UnionWith(ids);
 			for (var frame = 0; !_world.Started; frame++)
 			{
 				if (frame == 120) throw new TimeoutException("Spawn timed out.");
@@ -168,21 +173,31 @@ public partial class PolygonDemo : Node2D
 			// Free drop onto the platform (top at y = 380): the lowest particle rests one radius above it.
 			var radius = solid.Radius * _world.PixelsPerUnit;
 			var ballCenter = _world.GetNode<CollisionShape2D>("Obstacles/Ball").GlobalPosition;
+			// 5 s: the solid lands, bounces and rocks on (Salina's default damping is almost none). It never sinks into
+			// the platform and lies on it at the end.
 			var closest = float.PositiveInfinity;
-			for (var frame = 0; frame < 12; frame++)
+			var deepest = float.NegativeInfinity;
+			Vector2[] landed = [];
+			for (var frame = 0; frame < 30; frame++)
 			{
 				await _world.StepAndRead(10);
 				closest = Math.Min(closest, Points(pebble).Min(p => p.DistanceTo(ballCenter)));
+				landed = Points(solid);
+				deepest = Math.Max(deepest, landed.Max(p => p.Y));
 			}
-			var landed = Points(solid);
 			var bottom = landed.Max(p => p.Y);
-			if (!landed.All(p => p.IsFinite()) || !(Math.Abs(bottom - (380 - radius)) < 2))
-				throw new InvalidOperationException($"Platform missed: lowest particle at {bottom}, expected {380 - radius}");
+			if (!landed.All(p => p.IsFinite()) || !(Math.Abs(bottom - (380 - radius)) < 2) || deepest > 380 - radius + 2)
+				throw new InvalidOperationException($"Platform missed: lowest particle at {bottom} (deepest {deepest}), expected {380 - radius}");
 			// The pebble never sinks into the ball (radius 65).
 			var pebbleRadius = pebble.Radius * _world.PixelsPerUnit;
 			if (!(closest > 65 + pebbleRadius - 2))
 				throw new InvalidOperationException($"Pebble inside the ball: {closest} from its center");
 			await ExpectColor(Interior(landed, spacing), solid.Color, "Solid after landing");
+			// Bosho-trash glass breaks at 6 % strain and shatters on the floor; bosho rock holds up to 50 %.
+			int BrokenIn(SalinaSolid2D body) => body.Spawned is { } s
+				? broken.Count(i => i >= s.ConstraintOffset && i < s.ConstraintOffset + s.ConstraintCount) : 0;
+			if (BrokenIn(pane) == 0) throw new InvalidOperationException("The glass pane survived the fall.");
+			if (BrokenIn(solid) != 0) throw new InvalidOperationException($"The rock broke: {BrokenIn(solid)} constraints.");
 
 			// Pin the particle nearest to the solid's first outline point and drag it 30 px right.
 			var index = _world.ParticleAt(landed[0], 1);
@@ -194,7 +209,8 @@ public partial class PolygonDemo : Node2D
 			if (!(held.DistanceTo(target) < 0.5f)) throw new InvalidOperationException($"Pin failed: {held}, expected {target}");
 			_world.Pin(index, null);
 			await _world.StepAndRead(60);
-			GD.Print($"Salina world smoke test passed. Lowest particle {bottom:F2} px, pebble {closest:F1} px from the ball, pin {held}.");
+			GD.Print($"Salina world smoke test passed. Lowest particle {bottom:F2} px, pebble {closest:F1} px from the ball, " +
+				$"pin {held}, glass pane {BrokenIn(pane)} broken constraints.");
 			GetTree().Quit();
 		}
 		catch (Exception error)

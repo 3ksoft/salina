@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="SalinaMaterial" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://addons/salina/SalinaMaterial.cs" id="1"]
+
+[resource]
+resource_name = "jello (bosho-trash)"
+script = ExtResource("1")
+Type = 8
+Density = 1
+ComplianceScale = 250
+Friction = 0.5
+BreakScale = 1
+CompressionBreakScale = 2
+AreaBreakScale = 1.5
+DamageRate = 4
+DamageRecoveryRate = 2
+FracturePropagationRate = 1
+DamagePropagation = 0
+YieldThreshold = 0.95
+PlasticityRate = 0
+Conductivity = 0.5
+SpecificHeat = 4
+IgnitionTemp = 0
+BurnRate = 1
+AcidRate = 0
