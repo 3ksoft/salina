@@ -5,7 +5,7 @@ import radixSortCode from "../shaders/radixSort.wgsl?raw";
 import type { AnyComputeHandle, Sandometer, SandometerOptions, SandometerReport } from "@sandblaster/core";
 import { createPhysicsRuntime, type GpuResources, type PhysicsRuntime } from "../physics.runtime";
 import type { PhysicsProgramName } from "../physics.layout";
-import { AirField, type AirGrid } from "./airField";
+import { Air } from "./air";
 import { collisionGridFor, type CollisionGrid } from "./collisionGrid";
 import { ObjectReportSnapshot } from "./reports";
 import { readBuffer, readRecords, readStaged, readWords, ReadbackRing, type ReadbackSlot } from "./readback";
@@ -15,11 +15,12 @@ import {
 } from "./groupMasks";
 import { assignSolidSides, counterClockwise, packMeshUvs, withConstraintDefaults, withRestArea } from "./mesh";
 import {
-  createDefaultSimulation, emptyAirPort, emptyCollider, emptyTransfer,
+  createDefaultSimulation, emptyCollider, emptyTransfer,
   MPM_TYPE_BY_ID, SOLID_TYPE_BY_ID, particleSpill,
 } from "./simulation";
 
 export { AirField, type AirGrid } from "./airField";
+export { Air, AIR_DEFAULTS, type AirConfig } from "./air";
 export { collisionGridFor, type CollisionGrid } from "./collisionGrid";
 export { ObjectReportSnapshot, CONTACT_WORDS, CONTACT_FLAGS, decodeGroupContacts, type GroupContacts } from "./reports";
 export { particleSpill, withContactChannel, withParticleSpill } from "./simulation";
@@ -142,52 +143,6 @@ export class Physics {
   /** Domyślne mpmCellSize i degradeGrainSpacing (opisy przy polach). */
   static readonly DEFAULT_MPM_CELL_SIZE = 0.25;
   static readonly DEFAULT_DEGRADE_GRAIN_SPACING = 0.085;
-  /** Domyślne pola powietrza (Physics.air). */
-  static readonly DEFAULT_AIR = {
-    enabled: false,
-    /** Iteracje red-black SOR na krok (każda to dwa dispatche). Solver startuje od poprzedniego kroku,
-     * więc ustalony przepływ trzyma się przy kilkunastu; po zmianie (przekop, drzwi) dochodzi w kilka klatek. */
-    iterations: 24,
-    /** Nadrelaksacja SOR, 1..2. Najszybsza dla drogi N węzłów to 2 / (1 + sin(π/N)): 1.97 to ~200–400
-     * węzłów (chodniki 50–100 wu przy komórce 0.25); w małej scenie zbiega niewiele wolniej. */
-    omega: 1.97,
-    /** Ile przewodności zabiera ciecz, względem węzła pełnego wody (upakowanie 1): k × (1 − to × upakowanie).
-     * Powyżej 1 węzeł zamyka się, zanim się zapełni — woda w poprzek chodnika jest korkiem. */
-    fluidBlocking: 1.25,
-    /** Ile przewodności zabiera szkielet ziaren (grain_solid węzła, ~0.6 przy ubitym żwirze): k × (1 − to × grain_solid). */
-    grainBlocking: 1.5,
-    /** Stężenia (air_gas), na kanał: dyfuzja (wu²/s) i dryf w pionie (wu/s, > 0 opada). Kanał 0 — zużyte
-     * powietrze, cięższe od świeżego: zbiera się przy spągu i w dołkach; kanał 1 — metan, lżejszy: zbiera się pod
-     * stropem. */
-    diffusion: [0.02, 0.02, 0.02, 0.02] as [number, number, number, number],
-    drift: [0.04, -0.06, 0, 0] as [number, number, number, number],
-    /** Wypór ciepłego powietrza (wu/s na °C ponad otoczenie, kanał 3): ognisko na dnie szybu robi z niego wylot. */
-    buoyancy: 0.005,
-    /** Skład powietrza w wyporze (°C ciepła równoważnego na jednostkę kanału): zużyte powietrze (CO₂ zamiast tlenu)
-     * cięższe, metan prawie o połowę lżejszy, CO tylko trochę; kanał temperatury 1. Proporcje fizyczne — przepływ
-     * potencjalny nie ma bezwładności, więc warstwa metanu rozpływa się w nim wolno; gry mogą je zawyżyć. */
-    lift: [-32, 132, 9, 1] as [number, number, number, number],
-    /** Ogień (cząstki MPM ponad progiem reakcji) grzeje powietrze w węźle w tempie fireHeat (1/s), najwyżej do
-     * heatCap °C ponad otoczenie. */
-    fireHeat: 2,
-    heatCap: 400,
-    /** Stygnięcie do otoczenia (1/s): za każdą ściankę ze skałą i wszędzie. */
-    wallCooling: 0.05,
-    airCooling: 0.01,
-    /** Sprzężenie z MPM. Ogień bierze tlen z pola: powietrze z otoczenia (mpmAmbientAir) i tempo oleju i trocin maleją
-     * liniowo do zera przy zużytym powietrzu chokeAt w węźle paliwa (ognisko w ślepym chodniku dusi się, w ciągu
-     * płonie). */
-    chokeAt: 0.25,
-    /** Gaz MPM (dym, para, metan) dochodzi do prędkości powietrza z oporem gasDrag (1/s) — leci z przeciągiem. */
-    gasDrag: 2,
-    /** Spalone paliwo MPM i rozwiany dym (mpmSmokeFade) do pola: stężenie na kanał na jednostkę masy na pole węzła
-     * (dx²). Spalanie zużywa tlen (kanał 0), dym to już spaliny. */
-    burnGas: [1, 0, 0, 0] as [number, number, number, number],
-    /** To samo dla ognia, który się dusi (zużyte powietrze chokeAt w węźle), pomiędzy liniowo — niedotleniony daje
-     * więcej CO (kanał 2) zamiast spalin. */
-    burnStarved: [1, 0, 0, 0] as [number, number, number, number],
-    smokeGas: [0, 0, 0, 0] as [number, number, number, number],
-  };
   private device!: GPUDevice;
 
   // Struktura symulacji opisywana przez schemę
@@ -438,19 +393,19 @@ export class Physics {
   private collisionGridCells = S.SimulationParamsDefaults.collisionGridWidth * S.SimulationParamsDefaults.collisionGridHeight;
   private collisionGridWarned = false;
 
-  /**
-   * Pole powietrza (wentylacja), przepływ potencjalny na węzłach siatki MPM — patrz S.AirPort. Gra
-   * opisuje węzły przez setAirCells (przewodność, port) i porty przez setAirPort; prędkość czyta
-   * readAirField. Liczy się raz na krok po podkrokach, gdy enabled. Domyślne: Physics.DEFAULT_AIR.
-   */
-  public air = structuredClone(Physics.DEFAULT_AIR);
-  /** Porty pola powietrza na CPU (indeks = bajt portu w węźle; 0 nieużywany). */
-  private airPorts: S.AirPort[] = Array.from({ length: ENGINE.AIR_PORTS }, () => emptyAirPort());
-  /** Źródła gazów (setAirSources) — idą z AirPass co krok. */
-  private airSources: S.AirSource[] = [];
-  /** AirPass koloru 1 (kolor 0 to bufor air_pass z artefaktu). */
-  private airPassOdd: GPUBuffer | null = null;
-  private airPassCpu = new ArrayBuffer(S.SIZEOF_AirPass);
+  /** Pole powietrza (wentylacja): konfiguracja (enabled, iterations… — AIR_DEFAULTS), węzły, porty, źródła
+   * i odczyt. Liczy się raz na krok po podkrokach, gdy enabled. */
+  public readonly air = new Air({
+    gpu: () => ({ device: this.device, buffers: this.buffers, runtime: this.runtime }),
+    mpmDomain: () => this.mpmDomain(),
+    worldBounds: () => this.simulation.params.worldBounds,
+    waterDensity: () => this.mpmDensity("water"),
+    ambientTemp: () => this.simulation.params.mpmAmbientTemp,
+    clearMpmGrid: (enc) => {
+      enc.clearBuffer(this.buffers.mpmGridBuffer);
+      this.mpmGridDirty = false;
+    },
+  });
 
   // === REAKTYWNE BUFORY ROBOCZE CPU ( scratchpady ) ===
   private simulationCpuBuffer = new ArrayBuffer(S.SIZEOF_Simulation);
@@ -896,7 +851,7 @@ export class Physics {
     }
 
     // Pole powietrza raz na krok: przewodność z siatki MPM ostatniego podkroku, potem SOR.
-    if (this.air.enabled && worldSubsteps > 0) this.encodeAirPass(enc, worldSubsteps * subDt);
+    if (this.air.enabled && worldSubsteps > 0) this.air.encode(enc, worldSubsteps * subDt);
     return this.encodeFracture(enc);
   }
 
@@ -1510,134 +1465,6 @@ export class Physics {
     return { res, dx, origin: [domainAxis(wb[0], wb[2]), domainAxis(wb[1], wb[3])] };
   }
 
-  /** Siatka pola powietrza: siatka MPM i prostokąt węzłów pokrywający worldBounds (szerokość parzysta,
-   * bo red-black dzieli wiersz na pary). Zależy od mpmCellSize i worldBounds. */
-  public get airGrid(): AirGrid {
-    const { res, dx, origin } = this.mpmDomain();
-    const wb = this.simulation.params.worldBounds;
-    const clampNode = (v: number) => Math.min(res - 1, Math.max(0, v));
-    const x0 = clampNode(Math.floor((wb[0] - origin[0]) / dx));
-    const y0 = clampNode(Math.floor((wb[1] - origin[1]) / dx));
-    const x1 = clampNode(Math.ceil((wb[2] - origin[0]) / dx));
-    const y1 = clampNode(Math.ceil((wb[3] - origin[1]) / dx));
-    let w = x1 - x0 + 1;
-    if (w % 2 === 1) w = x0 + w < res ? w + 1 : w - 1;
-    return { res, dx, origin, x0, y0, w, h: y1 - y0 + 1 };
-  }
-
-  /**
-   * Węzły pola powietrza w prostokącie [x0, x0 + w) × [y0, y0 + h) siatki (airGrid), wiersz po wierszu
-   * od dołu: bity 0–7 przewodność (0 — ściana, 255 — wolne powietrze), 8–15 port (0 — bez portu).
-   * Zostaje do następnego wywołania na tych węzłach; gra pisze cały świat na starcie, potem przekopane
-   * kawałki.
-   */
-  public setAirCells(x0: number, y0: number, w: number, h: number, cells: Uint32Array<ArrayBuffer>) {
-    const { res } = this.mpmDomain();
-    if (x0 < 0 || y0 < 0 || x0 + w > res || y0 + h > res) {
-      throw new Error(`setAirCells: prostokąt ${x0},${y0} ${w}×${h} poza siatką ${res}².`);
-    }
-    if (cells.length < w * h) throw new Error(`setAirCells: ${cells.length} węzłów na prostokąt ${w}×${h}.`);
-    const bytes = Uint32Array.BYTES_PER_ELEMENT;
-    if (x0 === 0 && w === res) {
-      this.device.queue.writeBuffer(this.buffers.airCellsBuffer, y0 * res * bytes, cells, 0, w * h);
-      return;
-    }
-    for (let j = 0; j < h; j++) {
-      this.device.queue.writeBuffer(this.buffers.airCellsBuffer, ((y0 + j) * res + x0) * bytes, cells, j * w, w);
-    }
-  }
-
-  /** Port pola powietrza o numerze id (1..ENGINE.AIR_PORTS − 1) — bajt portu w setAirCells. */
-  public setAirPort(id: number, port: Partial<S.AirPort>) {
-    if (!(id >= 1 && id < ENGINE.AIR_PORTS)) throw new Error(`setAirPort: port ${id} poza 1..${ENGINE.AIR_PORTS - 1}.`);
-    this.airPorts[id] = { ...emptyAirPort(), ...port };
-    const raw = new ArrayBuffer(S.SIZEOF_AirPort);
-    S.serializeAirPort(this.airPorts[id], new DataView(raw), 0);
-    this.device.queue.writeBuffer(this.buffers.airPortsBuffer, id * S.SIZEOF_AirPort, raw);
-  }
-
-  /** Węzły, porty, źródła, ciśnienie i stężenia pola powietrza do zera (bez portów cały świat to ściana). */
-  public clearAir() {
-    for (let id = 1; id < ENGINE.AIR_PORTS; id++) this.airPorts[id] = emptyAirPort();
-    this.airSources = [];
-    const enc = this.device.createCommandEncoder();
-    enc.clearBuffer(this.buffers.airCellsBuffer);
-    enc.clearBuffer(this.buffers.airKBuffer);
-    enc.clearBuffer(this.buffers.airPhiBuffer);
-    enc.clearBuffer(this.buffers.airPortsBuffer);
-    enc.clearBuffer(this.buffers.airGasBuffer);
-    enc.clearBuffer(this.buffers.airGasTmpBuffer);
-    // Pole powietrza w węzłach MPM (air_*) i pozostałe pola siatki.
-    enc.clearBuffer(this.buffers.mpmGridBuffer);
-    this.device.queue.submit([enc.finish()]);
-    this.mpmGridDirty = false;
-  }
-
-  /** Źródła gazów pola powietrza (oddech, kaganek) — zastępuje cały zestaw, do ENGINE.AIR_SOURCES. Gra woła co
-   * klatkę z bieżącymi pozycjami. */
-  public setAirSources(list: readonly S.AirSource[]) {
-    if (list.length > ENGINE.AIR_SOURCES) {
-      throw new Error(`setAirSources: ${list.length} źródeł ponad ENGINE.AIR_SOURCES=${ENGINE.AIR_SOURCES}.`);
-    }
-    this.airSources = list.map((s) => ({ pos: [s.pos[0], s.pos[1]], radius: s.radius, rate: [...s.rate] as S.AirSource["rate"] }));
-  }
-
-  /**
-   * Odczyt pola powietrza z ostatniego kroku (wiersze prostokątu airGrid): przewodność zawsze, φ (prędkość)
-   * i stężenia na życzenie — φ to 4 B, stężenia 16 B na węzeł.
-   */
-  public async readAirField(o: { flow?: boolean; gas?: boolean } = {}): Promise<AirField> {
-    const flow = o.flow ?? true;
-    const gas = o.gas ?? true;
-    const grid = this.airGrid;
-    const nodes = grid.res * grid.h;
-    const scalar = nodes * 4;
-    const offset = grid.y0 * grid.res;
-    const size = scalar * (1 + (flow ? 1 : 0)) + (gas ? scalar * 4 : 0);
-    const b = this.buffers;
-    const raw = await readStaged(this.device, size, "air_field_staging", (enc, staging) => {
-      enc.copyBufferToBuffer(b.airKBuffer, offset * 4, staging, 0, scalar);
-      if (flow) enc.copyBufferToBuffer(b.airPhiBuffer, offset * 4, staging, scalar, scalar);
-      if (gas) enc.copyBufferToBuffer(b.airGasBuffer, offset * 16, staging, scalar * (flow ? 2 : 1), scalar * 4);
-    }, (mapped) => mapped.slice(0));
-    return new AirField(
-      grid,
-      flow ? new Float32Array(raw, scalar, nodes) : new Float32Array(0),
-      new Float32Array(raw, 0, nodes),
-      gas ? new Float32Array(raw, scalar * (flow ? 2 : 1), nodes * 4) : new Float32Array(0),
-      this.air.buoyancy,
-      this.air.lift,
-    );
-  }
-
-  /** Stężenia pola powietrza do zapisu gry: cztery kanały na węzeł prostokąta airGrid (wiersz po wierszu, w × h). */
-  public async exportAirGas(): Promise<Float32Array> {
-    const f = await this.readAirField({ flow: false, gas: true });
-    const { res, x0, w, h } = f.grid;
-    const out = new Float32Array(w * h * 4);
-    for (let j = 0; j < h; j++) out.set(f.gas.subarray((j * res + x0) * 4, (j * res + x0 + w) * 4), j * w * 4);
-    return out;
-  }
-
-  /** Stężenia z exportAirGas (ta sama siatka: mpmCellSize i worldBounds). */
-  public importAirGas(data: Float32Array) {
-    const { x0, y0, w, h } = this.airGrid;
-    if (data.length !== w * h * 4) throw new Error(`importAirGas: ${data.length} liczb na prostokąt ${w}×${h}×4.`);
-    this.patchAirGas(x0, y0, w, h, data);
-  }
-
-  /** Stężenia w prostokącie [x0, x0 + w) × [y0, y0 + h) węzłów siatki (airGrid), cztery kanały na węzeł, wiersz po
-   * wierszu od dołu — np. wybuch zeruje metan tam, gdzie się spalił. Reszta pola bez zmian. */
-  public patchAirGas(x0: number, y0: number, w: number, h: number, data: Float32Array) {
-    const { res } = this.airGrid;
-    if (x0 < 0 || y0 < 0 || x0 + w > res || y0 + h > res) throw new Error(`patchAirGas: prostokąt ${x0},${y0} ${w}×${h} poza siatką ${res}².`);
-    if (data.length < w * h * 4) throw new Error(`patchAirGas: ${data.length} liczb na prostokąt ${w}×${h}×4.`);
-    const copy = new Float32Array(data);
-    for (let j = 0; j < h; j++) {
-      this.device.queue.writeBuffer(this.buffers.airGasBuffer, ((y0 + j) * res + x0) * 16, copy, j * w * 4, w * 4);
-    }
-  }
-
   /** Skupienie w bieżącym kroku (syncFocus); null — zwykły krok. */
   private activeFocus: { objectId: number; timeScale: number } | null = null;
 
@@ -1665,79 +1492,6 @@ export class Physics {
       };
       this.focusFrozenBuffers = { on: make("focus_frozen_on", 1), off: make("focus_frozen_off", 0) };
     }
-  }
-
-  /** Przebieg pola powietrza: airPrepare, iterations × (kolor 0, kolor 1) airSolve, airGas i kopia stężeń z powrotem. */
-  private encodeAirPass(enc: GPUCommandEncoder, dt: number) {
-    const prepare = this.runtime.programs.airPrepare;
-    const solve = this.runtime.programs.airSolve;
-    const gas = this.runtime.programs.airGas;
-    if (!prepare || !solve || !gas) return;
-    const grid = this.airGrid;
-    if (grid.w < 2 || grid.h < 1) return;
-    const a = this.air;
-    const fluidBlocking = a.fluidBlocking / (grid.dx * grid.dx * this.mpmDensity("water"));
-    this.airPassOdd ??= this.device.createBuffer({
-      label: "air_pass_odd",
-      size: S.SIZEOF_AirPass,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-    });
-    const odd = this.airPassOdd;
-    const sources = Array.from({ length: ENGINE.AIR_SOURCES }, (_, i) => this.airSources[i] ?? { pos: [0, 0], radius: 0, rate: [0, 0, 0, 0] });
-    const view = new DataView(this.airPassCpu);
-    for (const parity of [0, 1]) {
-      S.serializeAirPass(
-        {
-          parity,
-          res: grid.res,
-          x0: grid.x0,
-          y0: grid.y0,
-          w: grid.w,
-          h: grid.h,
-          omega: a.omega,
-          fluidBlocking,
-          grainBlocking: a.grainBlocking,
-          dt,
-          dx: grid.dx,
-          origin: [grid.origin[0], grid.origin[1]],
-          diffusion: [...a.diffusion],
-          drift: [...a.drift],
-          buoyancy: a.buoyancy,
-          lift: [...a.lift],
-          ambient: this.simulation.params.mpmAmbientTemp,
-          fireHeat: a.fireHeat,
-          heatCap: a.heatCap,
-          wallCooling: a.wallCooling,
-          airCooling: a.airCooling,
-          burnGas: [...a.burnGas],
-          burnStarved: [...a.burnStarved],
-          chokeAt: a.chokeAt,
-          smokeGas: [...a.smokeGas],
-          sourceCount: this.airSources.length,
-          sources: sources as S.AirPass["sources"],
-        },
-        view,
-        0,
-      );
-      this.device.queue.writeBuffer(parity === 0 ? this.buffers.airPassBuffer : odd, 0, this.airPassCpu);
-    }
-    const even = this.buffers.airPassBuffer;
-    const nodes = grid.w * grid.h;
-    this.runtime.engine.encodeComputePass(
-      enc,
-      (pass) => {
-        pass.run(prepare, { workgroups: [Math.ceil(nodes / 64)] }, { resources: { air_pass: even } });
-        const half = Math.ceil(nodes / 2 / 64);
-        for (let it = 0; it < a.iterations; it++) {
-          pass.run(solve, { workgroups: [half] }, { resources: { air_pass: even } });
-          pass.run(solve, { workgroups: [half] }, { resources: { air_pass: odd } });
-        }
-        pass.run(gas, { workgroups: [Math.ceil(nodes / 64)] }, { resources: { air_pass: even } });
-      },
-      { label: "pass_air" },
-    );
-    const rows = grid.y0 * grid.res * 16;
-    enc.copyBufferToBuffer(this.buffers.airGasTmpBuffer, rows, this.buffers.airGasBuffer, rows, grid.h * grid.res * 16);
   }
 
   private uploadStatesAndParams(subDt: number) {
@@ -3409,7 +3163,7 @@ export class Physics {
     enc.clearBuffer(this.buffers.mpmGridBuffer);
     enc.clearBuffer(this.buffers.spatialsBuffer);
     this.device.queue.submit([enc.finish()]);
-    this.clearAir();
+    this.air.clear();
     this.syncXpbdAllocatorCounts();
     this.simulationDirty = true;
   }

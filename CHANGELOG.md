@@ -37,6 +37,12 @@ Zmiana API (stąd 0.x.0):
   `1 << MpmType`, 0 = każdy, jak w Force i Transfer. Gry: `filterGas: mpmIndex(m)` →
   `filterMaterials: 1 << mpmIndex(m)`, a `0xFFFFFFFF` → 0 (domyślne). Uwaga: dawne 0 znaczyło „tylko
   MpmType 0”, nowe 0 to każdy materiał. Test 10.17.
+- Pole powietrza wydzielone z Physics do `physics.air` (klasa `Air`). Konfiguracja bez zmian
+  (`physics.air.enabled`, `iterations`…), metody przeniesione: `setAirCells` → `air.setCells`,
+  `setAirPort` → `air.setPort`, `setAirSources` → `air.setSources`, `readAirField` → `air.read`,
+  `exportAirGas`/`importAirGas`/`patchAirGas` → `air.exportGas`/`importGas`/`patchGas`,
+  `clearAir` → `air.clear`, `airGrid` → `air.grid`. `Physics.DEFAULT_AIR` → `AIR_DEFAULTS`
+  (eksport `@salina/runtime`), powrót do domyślnych: `air.resetConfig()`. theminer zmigrowany.
 - Gauss-Seidel po kolorach grafu usunięty — solver więzów to zawsze Jacobi. Ze schematu znikają
   `SimulationParams.jacobi` i `Constraint.color` (unia Constraint ma 4 B więcej zapasu, układ
   buforów więzów i parametrów się zmienił — binarne zapisy wymagają odtworzenia). Gry: usuń

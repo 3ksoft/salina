@@ -450,7 +450,7 @@ export const $ = scope({
 
   // --- Powietrze (wentylacja) ---
   // Przepływ potencjalny na węzłach siatki MPM: v = −k·∇φ, ∇·v = s. Węzeł ma przewodność k (0 =
-  // ściana) i bajt portu z Physics.setAirCells; port to stałe ciśnienie (niebo, łapacz wiatru) albo
+  // ściana) i bajt portu z Physics.air.setCells; port to stałe ciśnienie (niebo, łapacz wiatru) albo
   // źródło (miech). φ w wu²/s, więc v = −k·∇φ wychodzi w wu/s. Liczą airPrepare + airSolve raz na krok.
   AirPort: {
     // Węzły portu trzymają φ = pressure (warunek Dirichleta). Inaczej port jest źródłem `source`.
@@ -471,7 +471,7 @@ export const $ = scope({
   AirPorts: {
     ports: `AirPort[] == ${ENGINE.AIR_PORTS}`,
   },
-  // Źródło gazów pola powietrza (Physics.setAirSources): w kole radius wokół pos przybywa rate·dt
+  // Źródło gazów pola powietrza (Physics.air.setSources): w kole radius wokół pos przybywa rate·dt
   // objętości (wu²) na kanał air_gas — oddech, kaganek. Kanały x–z nasycają się do 1.
   AirSource: {
     pos: ["vec2f", "=", () => [0, 0]],

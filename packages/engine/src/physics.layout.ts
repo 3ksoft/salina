@@ -42,7 +42,7 @@ export const PHYSICS_BUFFERS = {
     representation: "packed",
   },
   mpm_grid: { group: 2, type: "MpmGridNode", count: ENGINE.MPM_GRID_SIZE },
-  // Pole powietrza na węzłach siatki MPM (ten sam indeks). air_cells pisze gra (Physics.setAirCells):
+  // Pole powietrza na węzłach siatki MPM (ten sam indeks). air_cells pisze gra (Physics.air.setCells):
   // bity 0–7 przewodność (0..255 → 0..1), 8–15 port. air_k to przewodność po MPM (airPrepare),
   // air_phi to ciśnienie — trwałe między krokami, solver startuje od poprzedniego.
   air_cells: { group: 2, type: "u32", count: ENGINE.MPM_GRID_SIZE },

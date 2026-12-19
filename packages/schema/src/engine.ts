@@ -53,9 +53,9 @@ export const ENGINE = {
   // Liczniki tally (Absorber.tally, Transfer.tally, AbsorbSensor.tally = 1..ABSORB_TALLIES),
   // każdy z osobną liczbą na materiał MPM (Spatials.absorbed).
   ABSORB_TALLIES: 64,
-  // Porty pola powietrza (Physics.setAirPorts): bajt portu w węźle, 0 = bez portu, więc 1..255.
+  // Porty pola powietrza (Physics.air.setPort): bajt portu w węźle, 0 = bez portu, więc 1..255.
   AIR_PORTS: 256,
-  // Źródła gazów pola powietrza (Physics.setAirSources rzuca powyżej): oddech postaci, kaganki.
+  // Źródła gazów pola powietrza (Physics.air.setSources rzuca powyżej): oddech postaci, kaganki.
   AIR_SOURCES: 64,
 };
 

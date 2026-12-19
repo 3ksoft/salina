@@ -97,7 +97,7 @@ export function resetState(p: Physics): void {
   // nie może ich zostawić następnym.
   p.mpmCellSize = Physics.DEFAULT_MPM_CELL_SIZE;
   p.degradeGrainSpacing = Physics.DEFAULT_DEGRADE_GRAIN_SPACING;
-  Object.assign(p.air, structuredClone(Physics.DEFAULT_AIR));
+  p.air.resetConfig();
   p.resetMaterials();
   // Przełączniki pękania na instancji Physics (reset ich nie rusza) — test, który je zmienia, nie może ich zostawić.
   p.fractureGrains = true;

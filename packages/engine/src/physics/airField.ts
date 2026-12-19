@@ -11,7 +11,7 @@ export interface AirGrid {
 }
 
 /**
- * Odczyt pola powietrza (Physics.readAirField): przewodność k po MPM, ciśnienie φ i stężenia air_gas, wiersze
+ * Odczyt pola powietrza (Physics.air.read): przewodność k po MPM, ciśnienie φ i stężenia air_gas, wiersze
  * y0..y0 + h − 1 prostokąta przebiegu, każdy pełnej szerokości res. Prędkość liczy się z k i φ tak jak w solverze.
  */
 export class AirField {

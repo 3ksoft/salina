@@ -114,18 +114,18 @@ const mpmIdx = (material: S.MpmType): number => {
 const mpmBit = (material: S.MpmType): number => 1 << mpmIdx(material);
 const mpmMaterials = Object.keys({ ...S.DEFAULT_GAS_MATERIALS, ...S.DEFAULT_FLUID_MATERIALS }) as S.MpmType[];
 
-// Pole powietrza: węzły prostokąta airGrid z funkcji położenia (świat) → słowo węzła (setAirCells).
+// Pole powietrza: węzły prostokąta air.grid z funkcji położenia (świat) → słowo węzła (air.setCells).
 const AIR_OPEN = 255;
 const airPort = (id: number): number => AIR_OPEN | (id << 8);
 const inBox = (x: number, y: number, x0: number, x1: number, y0: number, y1: number): boolean =>
   x >= x0 - 1e-6 && x <= x1 + 1e-6 && y >= y0 - 1e-6 && y <= y1 + 1e-6;
 const setAirScene = (p: Physics, cell: (x: number, y: number) => number): void => {
-  const g = p.airGrid;
+  const g = p.air.grid;
   const cells = new Uint32Array(g.w * g.h);
   for (let j = 0; j < g.h; j++) {
     for (let i = 0; i < g.w; i++) cells[j * g.w + i] = cell(g.origin[0] + (g.x0 + i) * g.dx, g.origin[1] + (g.y0 + j) * g.dx);
   }
-  p.setAirCells(g.x0, g.y0, g.w, g.h, cells);
+  p.air.setCells(g.x0, g.y0, g.w, g.h, cells);
 };
 // Pętla: szyb A (x −6..−5) z łapaczem na górze (port 1), chodnik y −6..−5 do szybu B (x 5..6) z niebem
 // na górze (port 2), ślepy chodnik w dół z połowy (x −1..0, y −9..−6). Szerokość wszędzie 5 węzłów.
@@ -141,8 +141,8 @@ const airLoopSetup = (p: Physics): void => {
   setParams(p, { worldBounds: [-10, -10, 10, 10] });
   p.air.enabled = true;
   p.air.iterations = 300;
-  p.setAirPort(1, { fixed: true, pressure: AIR_CATCHER });
-  p.setAirPort(2, { fixed: true, pressure: 0 });
+  p.air.setPort(1, { fixed: true, pressure: AIR_CATCHER });
+  p.air.setPort(2, { fixed: true, pressure: 0 });
 };
 
 // Statyczna łamana-podłoże jak teren gry: prosta pod kątem `deg` przez (0,0), od −half do +half,
@@ -6031,7 +6031,7 @@ export const ALL_TESTS: UnitTest[] = [
     airLoopSetup(p);
     setAirScene(p, airLoop);
     stepN(p, 8);
-    const air = await p.readAirField();
+    const air = await p.air.read();
     const down = -air.flux(1, 0, -6, -5);
     const along = air.flux(0, 2, -6, -5);
     const up = air.flux(1, 0, 5, 6);
@@ -6044,7 +6044,7 @@ export const ALL_TESTS: UnitTest[] = [
     assertApprox(along, expected, 0.25 * expected, `wydatek z oporu ciągu (oczekiwane ~${expected.toFixed(3)})`);
     assert(Math.abs(blind) < 0.01 * along, `ślepy chodnik prawie stoi: ${blind.toExponential(2)} przy ${along.toFixed(4)}`);
     stepN(p, 2);
-    const again = (await p.readAirField()).flux(0, 2, -6, -5);
+    const again = (await p.air.read()).flux(0, 2, -6, -5);
     assertApprox(again, along, 0.005 * along, "ustalony: dwa kroki później to samo");
   }),
 
@@ -6052,7 +6052,7 @@ export const ALL_TESTS: UnitTest[] = [
     airLoopSetup(p);
     setAirScene(p, (x, y) => (inBox(x, y, 0, 0.25, -6, -5) ? 0 : airLoop(x, y)));
     stepN(p, 8);
-    const air = await p.readAirField();
+    const air = await p.air.read();
     const along = air.flux(0, -3, -6, -5);
     assert(Math.abs(along) < 1e-5, `za drzwiami nic nie płynie: ${along.toExponential(2)}`);
     const [ia, ja] = air.node(-5.5, 0);
@@ -6065,11 +6065,11 @@ export const ALL_TESTS: UnitTest[] = [
     setParams(p, { worldBounds: [-10, -10, 10, 10] });
     p.air.enabled = true;
     p.air.iterations = 300;
-    p.setAirPort(2, { fixed: true, pressure: 0 });
+    p.air.setPort(2, { fixed: true, pressure: 0 });
     const perNode = 0.01;
     // Miech w chodniku prawie idealny (opór ciągu daje mu ~1 ciśnienia), w komorze z charakterystyką.
-    p.setAirPort(3, { source: perNode, maxPressure: 1e6 });
-    p.setAirPort(4, { source: 0.1, maxPressure: 6 });
+    p.air.setPort(3, { source: perNode, maxPressure: 1e6 });
+    p.air.setPort(4, { source: 0.1, maxPressure: 6 });
     let bellowsNodes = 0;
     setAirScene(p, (x, y) => {
       if (inBox(x, y, -1, 0, 5.5, 6)) return airPort(2);
@@ -6079,7 +6079,7 @@ export const ALL_TESTS: UnitTest[] = [
     });
     assert(bellowsNodes === 15, `miech na 3 × 5 węzłach, jest ${bellowsNodes}`);
     stepN(p, 8);
-    const air = await p.readAirField();
+    const air = await p.air.read();
     const total = perNode * bellowsNodes;
     assertApprox(air.flux(0, 2, -6, -5), -total, 0.02 * total, "chodnikiem w stronę szybu idzie cały wydatek miecha");
     assertApprox(air.flux(1, 0, -1, 0), total, 0.02 * total, "szybem w górę też");
@@ -6094,7 +6094,7 @@ export const ALL_TESTS: UnitTest[] = [
     airLoopSetup(p);
     setAirScene(p, airLoop);
     stepN(p, 8);
-    const open = (await p.readAirField()).flux(0, 2, -6, -5);
+    const open = (await p.air.read()).flux(0, 2, -6, -5);
     const sp = 0.0625;
     const water = p.simulation.materials[mpmIdx("water")]!.density;
     const block: S.MpmParticle[] = [];
@@ -6103,7 +6103,7 @@ export const ALL_TESTS: UnitTest[] = [
     }
     p.spawnMpm(block);
     stepN(p, 3);
-    const air = await p.readAirField();
+    const air = await p.air.read();
     const [i, j] = air.node(1.5, -5.5);
     assert(air.kAt(i, j) < 0.1, `węzeł w wodzie prawie zamknięty: k = ${air.kAt(i, j).toFixed(3)}`);
     const blocked = air.flux(0, -3, -6, -5);
@@ -6117,9 +6117,9 @@ export const ALL_TESTS: UnitTest[] = [
     p.air.iterations = 1;
     setAirScene(p, (x, y) => (inBox(x, y, -1.5, 1.5, -1, 1) ? AIR_OPEN : 0));
     const rate = 0.05;
-    p.setAirSources([{ pos: [0, 0], radius: 0.5, rate: [rate, 0, 0, 0] }]);
+    p.air.setSources([{ pos: [0, 0], radius: 0.5, rate: [rate, 0, 0, 0] }]);
     stepN(p, 120);
-    let air = await p.readAirField({ flow: false });
+    let air = await p.air.read({ flow: false });
     const total = (f: typeof air) => {
       let sum = 0;
       for (let x = -1.5; x <= 1.5 + 1e-6; x += f.grid.dx) for (let y = -1; y <= 1 + 1e-6; y += f.grid.dx) sum += f.gasAt(...f.node(x, y)) * f.grid.dx ** 2;
@@ -6127,9 +6127,9 @@ export const ALL_TESTS: UnitTest[] = [
     };
     const made = rate * 120 * 0.016;
     assertApprox(total(air), made, 0.15 * made, "w komorze tyle gazu, ile wyszło ze źródła (minus nasycenie przy nim)");
-    p.setAirSources([]);
+    p.air.setSources([]);
     stepN(p, 1500);
-    air = await p.readAirField({ flow: false });
+    air = await p.air.read({ flow: false });
     assertApprox(total(air), made, 0.05 * made, "bez źródła gaz nie znika ani nie przybywa");
     const row = (y: number) => {
       let sum = 0;
@@ -6142,22 +6142,22 @@ export const ALL_TESTS: UnitTest[] = [
 
   test("12.6 powietrze: przepływ wynosi zużyte powietrze szybem na niebo; bez źródła chodnik się przewietrza", async (p) => {
     airLoopSetup(p);
-    p.setAirPort(1, { fixed: true, pressure: 40 });
+    p.air.setPort(1, { fixed: true, pressure: 40 });
     setAirScene(p, airLoop);
     stepN(p, 8);
     p.air.iterations = 24;
-    p.setAirSources([{ pos: [-3, -5.5], radius: 0.5, rate: [0.2, 0, 0, 0] }]);
+    p.air.setSources([{ pos: [-3, -5.5], radius: 0.5, rate: [0.2, 0, 0, 0] }]);
     stepN(p, 1000);
-    let air = await p.readAirField();
+    let air = await p.air.read();
     const down = air.sample(2, -5.5);
     const up = air.sample(-5.5, -5.5);
     assert(down > 0.01, `za źródłem (z prądem) zużyte powietrze: ${down.toFixed(4)}`);
     assert(up < 0.01 * down, `przed źródłem (pod prąd) czysto: ${up.toExponential(2)} przy ${down.toFixed(4)}`);
     assert(air.sample(5.5, 2) > 0.2 * down, `szybem B idzie na górę: ${air.sample(5.5, 2).toFixed(4)}`);
     assert(air.sample(5.5, 7) === 0, "niebo nad szybem B świeże");
-    p.setAirSources([]);
+    p.air.setSources([]);
     stepN(p, 1500);
-    air = await p.readAirField();
+    air = await p.air.read();
     assert(air.sample(2, -5.5) < 0.05 * down, `chodnik przewietrzony: ${air.sample(2, -5.5).toExponential(2)} (było ${down.toFixed(4)})`);
   }),
 
@@ -6166,14 +6166,14 @@ export const ALL_TESTS: UnitTest[] = [
     p.air.enabled = true;
     p.air.iterations = 1;
     setAirScene(p, (x, y) => (inBox(x, y, -3, 3, -1, 1) ? AIR_OPEN : 0));
-    p.setAirSources([{ pos: [-2, 0], radius: 0.5, rate: [0.1, 0.05, 0, 0] }]);
+    p.air.setSources([{ pos: [-2, 0], radius: 0.5, rate: [0.1, 0.05, 0, 0] }]);
     stepN(p, 60);
-    const saved = await p.exportAirGas();
+    const saved = await p.air.exportGas();
     assert(saved.some((v) => v > 0), "coś jest do zapisania");
-    p.setAirSources([{ pos: [2, 0], radius: 0.5, rate: [0.3, 0, 0, 0] }]);
+    p.air.setSources([{ pos: [2, 0], radius: 0.5, rate: [0.3, 0, 0, 0] }]);
     stepN(p, 60);
-    p.importAirGas(saved);
-    const back = await p.exportAirGas();
+    p.air.importGas(saved);
+    const back = await p.air.exportGas();
     assert(back.every((v, i) => v === saved[i]), "po wczytaniu to samo co w zapisie");
   }),
 
@@ -6181,16 +6181,16 @@ export const ALL_TESTS: UnitTest[] = [
     setParams(p, { worldBounds: [-10, -10, 10, 10] });
     p.air.enabled = true;
     p.air.iterations = 300;
-    p.setAirPort(2, { fixed: true, pressure: 0 });
+    p.air.setPort(2, { fixed: true, pressure: 0 });
     // Pętla jak w 12.1, ale oba szyby otwarte na niebo — bez łapacza nic jej nie pędzi.
     setAirScene(p, (x, y) => (inBox(x, y, -6, -5, 5.5, 6) ? airPort(2) : airLoop(x, y)));
     stepN(p, 8);
-    let air = await p.readAirField();
+    let air = await p.air.read();
     assert(Math.abs(air.flux(0, 2, -6, -5)) < 1e-4, `zimna pętla stoi: ${air.flux(0, 2, -6, -5).toExponential(2)}`);
     p.air.iterations = 40;
-    p.setAirSources([{ pos: [5.5, -5.5], radius: 0.6, rate: [0, 0, 0, 200] }]);
+    p.air.setSources([{ pos: [5.5, -5.5], radius: 0.6, rate: [0, 0, 0, 200] }]);
     stepN(p, 600);
-    air = await p.readAirField();
+    air = await p.air.read();
     const [i, j] = air.node(5.5, -2);
     assert(air.gasAt(i, j, 3) > 5, `szyb B nad ogniskiem ciepły: ${air.gasAt(i, j, 3).toFixed(1)}°`);
     const up = air.flux(1, 0, 5, 6);
@@ -6208,7 +6208,7 @@ export const ALL_TESTS: UnitTest[] = [
     setAirScene(p, (x, y) => (inBox(x, y, -3, 3, -1, 1) ? AIR_OPEN : 0));
     p.spawnMpm([mkMpmParticle([0, 0], { material: "gravel", mass: 0.01, radius: 0.05, temp: 600 })]);
     stepN(p, 10);
-    const air = await p.readAirField();
+    const air = await p.air.read();
     assert(air.sample(0, 0, 3) > 50, `przy gorącej cząstce ciepło: ${air.sample(0, 0, 3).toFixed(1)}°`);
     assert(air.sample(-2.5, 0, 3) < 1, `z daleka zimno: ${air.sample(-2.5, 0, 3).toFixed(2)}°`);
   }),
@@ -6218,11 +6218,11 @@ export const ALL_TESTS: UnitTest[] = [
     p.air.enabled = true;
     p.air.iterations = 1;
     setAirScene(p, (x, y) => (inBox(x, y, -1.5, 1.5, -1, 1) ? AIR_OPEN : 0));
-    p.setAirSources([{ pos: [0, 0], radius: 0.5, rate: [0, 0.05, 0, 0] }]);
+    p.air.setSources([{ pos: [0, 0], radius: 0.5, rate: [0, 0.05, 0, 0] }]);
     stepN(p, 120);
-    p.setAirSources([]);
+    p.air.setSources([]);
     stepN(p, 1500);
-    let air = await p.readAirField({ flow: false });
+    let air = await p.air.read({ flow: false });
     const row = (f: typeof air, y: number) => {
       let sum = 0;
       for (let x = -1.5; x <= 1.5 + 1e-6; x += f.grid.dx) sum += f.gasAt(...f.node(x, y), 1);
@@ -6237,8 +6237,8 @@ export const ALL_TESTS: UnitTest[] = [
     const patch = new Float32Array(w * h * 4);
     for (let k = 0; k < w * h; k++) patch[k * 4] = 0.5;
     const below = row(air, -1);
-    p.patchAirGas(i0, j0, w, h, patch);
-    air = await p.readAirField({ flow: false });
+    p.air.patchGas(i0, j0, w, h, patch);
+    air = await p.air.read({ flow: false });
     assert(row(air, 1) === 0 && air.gasAt(...air.node(0, 1), 0) === 0.5, "w prostokącie to, co wpisane");
     assert(row(air, -1) === below, "pod prostokątem bez zmian");
   }),
@@ -6248,14 +6248,14 @@ export const ALL_TESTS: UnitTest[] = [
     p.air.enabled = true;
     p.air.iterations = 40;
     const far = async (lift: [number, number, number, number]) => {
-      p.clearAir();
+      p.air.clear();
       p.air.lift = lift;
       setAirScene(p, (x, y) => (inBox(x, y, -3, 3, -0.5, 0.75) ? AIR_OPEN : 0));
-      p.setAirSources([{ pos: [2.5, 0.5], radius: 0.4, rate: [0, 0.05, 0, 0] }]);
+      p.air.setSources([{ pos: [2.5, 0.5], radius: 0.4, rate: [0, 0.05, 0, 0] }]);
       stepN(p, 300);
-      p.setAirSources([]);
+      p.air.setSources([]);
       stepN(p, 3450);
-      const air = await p.readAirField({ flow: false });
+      const air = await p.air.read({ flow: false });
       return { roof: air.sample(-2, 0.75, 1), floor: air.sample(-2, -0.5, 1) };
     };
     const plain = await far([0, 0, 0, 1]);
@@ -6280,10 +6280,10 @@ export const ALL_TESTS: UnitTest[] = [
       p.air.enabled = true;
       p.air.iterations = 8;
       setAirScene(p, (x, y) => (inBox(x, y, -3, 3, -1, 2) ? AIR_OPEN : 0));
-      const g = p.airGrid;
+      const g = p.air.grid;
       const gas = new Float32Array(g.w * g.h * 4);
       for (let k = 0; k < g.w * g.h; k++) gas[k * 4] = stale;
-      p.patchAirGas(g.x0, g.y0, g.w, g.h, gas);
+      p.air.patchGas(g.x0, g.y0, g.w, g.h, gas);
       const sp = 0.1;
       const parts: S.MpmParticle[] = [];
       for (let x = -1; x <= 1 + 1e-6; x += sp) {
@@ -6300,7 +6300,7 @@ export const ALL_TESTS: UnitTest[] = [
     let n = scene(0);
     stepN(p, 60);
     const fresh = await burnt(n);
-    const air = await p.readAirField({ flow: false });
+    const air = await p.air.read({ flow: false });
     let used = 0;
     for (let x = -3; x <= 3 + 1e-6; x += air.grid.dx) for (let y = -1; y <= 2 + 1e-6; y += air.grid.dx) used += air.sample(x, y);
     n = scene(0.5 * p.air.chokeAt);
@@ -6320,7 +6320,7 @@ export const ALL_TESTS: UnitTest[] = [
     const drift = async (drag: number, gasDamping: number) => {
       p.reset();
       airLoopSetup(p);
-      p.setAirPort(1, { fixed: true, pressure: 40 });
+      p.air.setPort(1, { fixed: true, pressure: 40 });
       p.air.gasDrag = drag;
       p.simulation.params.mpmSmokeFade = 0;
       p.simulation.params.mpmGasDamping = gasDamping;
@@ -6343,10 +6343,10 @@ export const ALL_TESTS: UnitTest[] = [
     const air = await (async () => {
       p.reset();
       airLoopSetup(p);
-      p.setAirPort(1, { fixed: true, pressure: 40 });
+      p.air.setPort(1, { fixed: true, pressure: 40 });
       setAirScene(p, airLoop);
       stepN(p, 8);
-      return p.readAirField();
+      return p.air.read();
     })();
     const v = air.velocity(...air.node(-3, -5.5))[0];
     // Bez oporu i bez tłumienia nic gazu do wiatru nie ciągnie.
@@ -6377,7 +6377,7 @@ export const ALL_TESTS: UnitTest[] = [
       p.spawnMpm(parts);
       stepN(p, 60);
       const left = (await p.readMpmParticlesBack()).slice(0, parts.length).filter((q) => q.mass > 0).length;
-      const air = await p.readAirField({ flow: false });
+      const air = await p.air.read({ flow: false });
       let sum = 0;
       for (let x = -3; x <= 3 + 1e-6; x += air.grid.dx) for (let y = -1; y <= 1 + 1e-6; y += air.grid.dx) sum += air.sample(x, y);
       return { n: parts.length, left, sum };
@@ -6406,10 +6406,10 @@ export const ALL_TESTS: UnitTest[] = [
       p.air.burnGas = [0.1, 0, 0, 0];
       p.air.burnStarved = [0, 0, 1, 0];
       setAirScene(p, (x, y) => (inBox(x, y, -3, 3, -1, 2) ? AIR_OPEN : 0));
-      const g = p.airGrid;
+      const g = p.air.grid;
       const gas = new Float32Array(g.w * g.h * 4);
       for (let k = 0; k < g.w * g.h; k++) gas[k * 4] = stale;
-      p.patchAirGas(g.x0, g.y0, g.w, g.h, gas);
+      p.air.patchGas(g.x0, g.y0, g.w, g.h, gas);
       const sp = 0.1;
       const parts: S.MpmParticle[] = [];
       for (let x = -1; x <= 1 + 1e-6; x += sp) {
@@ -6418,7 +6418,7 @@ export const ALL_TESTS: UnitTest[] = [
       p.spawnMpm(parts);
       stepN(p, 60);
       const burnt = (await p.readMpmParticlesBack()).slice(0, parts.length).filter((q) => q.material !== "oil").length;
-      const air = await p.readAirField({ flow: false });
+      const air = await p.air.read({ flow: false });
       let co = 0;
       for (let x = -3; x <= 3 + 1e-6; x += air.grid.dx) for (let y = -1; y <= 2 + 1e-6; y += air.grid.dx) co += air.sample(x, y, 2);
       return { burnt, co: co / Math.max(burnt, 1) };
@@ -6436,7 +6436,7 @@ export const ALL_TESTS: UnitTest[] = [
       setParams(p, { worldBounds: [-10, -10, 10, 10] });
       p.air.enabled = true;
       p.air.iterations = 40;
-      const g = p.airGrid;
+      const g = p.air.grid;
       const node = (x: number, y: number) => Math.round((y - g.origin[1]) / g.dx) * g.res + Math.round((x - g.origin[0]) / g.dx);
       // Port 4 (stałe ciśnienie tła) w kominku nad środkiem komory — cała komora stoi na tym ciśnieniu.
       setAirScene(p, (x, y) => {
@@ -6446,15 +6446,15 @@ export const ALL_TESTS: UnitTest[] = [
         if (x <= -2.5 + 1e-6) return airPort(3);
         return AIR_OPEN;
       });
-      p.setAirPort(4, { fixed: true, pressure: background });
+      p.air.setPort(4, { fixed: true, pressure: background });
       const ports = (x0: number, x1: number) => {
         let n = 0;
         for (let x = x0; x <= x1 + 1e-6; x += g.dx) for (let y = -0.5; y <= 0.5 + 1e-6; y += g.dx) n++;
         return n;
       };
       const q = 0.3;
-      p.setAirPort(2, { source: q / ports(2.5, 3), maxPressure: 4, pair: node(-2.75, 0) });
-      p.setAirPort(3, { source: -q / ports(-3, -2.5), maxPressure: 4, pair: node(2.75, 0) });
+      p.air.setPort(2, { source: q / ports(2.5, 3), maxPressure: 4, pair: node(-2.75, 0) });
+      p.air.setPort(3, { source: -q / ports(-3, -2.5), maxPressure: 4, pair: node(2.75, 0) });
       const gas = new Float32Array(g.w * g.h * 4);
       for (let j = 0; j < g.h; j++) {
         for (let i = 0; i < g.w; i++) {
@@ -6464,9 +6464,9 @@ export const ALL_TESTS: UnitTest[] = [
           else gas[k] = 0.5;
         }
       }
-      p.patchAirGas(g.x0, g.y0, g.w, g.h, gas);
+      p.air.patchGas(g.x0, g.y0, g.w, g.h, gas);
       stepN(p, 600);
-      return p.readAirField();
+      return p.air.read();
     };
     for (const background of [0, 10]) {
       const air = await run(background);
