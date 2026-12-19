@@ -76,8 +76,6 @@ const skipped: Record<string, string> = {
   mpmG2p: "storage pointer helpers",
   prepareTransfers: "storage pointer helpers",
   solveMpmXpbdCollisions: "storage pointer helpers",
-  // Naga rejects allocateParticleCopy: a function ending in an endless loop without a trailing return.
-  claimVertexSplits: "no return after the loop in allocateParticleCopy",
 };
 const radixSource = resolve(import.meta.dir, "../engine/src/shaders/radixSort.wgsl");
 const radixEntryPoints = ["radixHistogram", "radixScanGlobal", "radixScatter"];

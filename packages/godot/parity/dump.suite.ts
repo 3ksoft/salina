@@ -48,6 +48,8 @@ async function dump(name: string, p: Physics, device: GPUDevice, extra: Record<s
     faceCount: p.meshFaceCount,
     mpmCellSize: p.mpmCellSize,
     xpbdGridStrategy: p.xpbdGridStrategy,
+    fracture: !p.disableFractureMachinery,
+    tearOnCrossing: p.tearOnCrossing,
     ...extra,
   };
   await writeFile(path.join(dir, "meta.json"), JSON.stringify(meta, null, 2) + "\n");
@@ -281,13 +283,56 @@ async function builtBodies(s: Script, p: Physics) {
   return {};
 }
 
+/** Triangulated grid (two triangles per cell) through the builder, f32 corner coordinates. */
+function gridBody(x0: number, y0: number, nx: number, ny: number, step: number, opts: SolidMeshOptions) {
+  const f = Math.fround;
+  const points = [];
+  for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) points.push({ x: f(x0 + i * step), y: f(y0 + j * step) });
+  const indices: number[] = [];
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const a = j * (nx + 1) + i;
+    indices.push(a, a + 1, a + nx + 2, a, a + nx + 2, a + nx + 1);
+  }
+  return buildTriangleMesh(points, indices, opts)!;
+}
+
+/**
+ * Fracture: a glass slab on two rock supports, a metal block dropped on its middle and a glass pane falling on
+ * the floor. Edges break, faces die, vertices split every 16 frames; the allocator readback lands before the next
+ * step on both sides. Particles of r 0.075 on a 0.15 grid: smaller ones slip through the cell diagonals and
+ * tearOnCrossing cuts the slab apart before strain does.
+ */
+async function fractures(s: Script) {
+  const f = Math.fround;
+  const base = { radius: f(0.075), polyDensity: f(0.15), objectId: 0, isStatic: false, breakThreshold: f(0.1), temp: f(20) };
+  for (const x of [-2.1, 1.7]) {
+    const support = gridBody(x, 0.25, 2, 4, f(0.2), { ...base, material: "rock", isStatic: true, breakThreshold: 0 });
+    await s.spawn(support.particles, support.constraints, support.faces);
+  }
+  // 0.02 above the supports' particles (radii 0.075 + 0.075), so nothing breaks from overlap at spawn. Glass at
+  // threshold 0.1 shatters (damage spreads to neighbours): about 170 broken constraints, 37 dead faces, 1 split.
+  const slab = gridBody(-2.4, 1.22, 32, 2, f(0.15), { ...base, material: "glass" });
+  await s.spawn(slab.particles, slab.constraints, slab.faces);
+  const block = gridBody(-0.3, 1.9, 4, 4, f(0.15), { ...base, material: "metal", breakThreshold: 0 });
+  await s.spawn(block.particles, block.constraints, block.faces);
+  const pane = gridBody(3, 2.2, 6, 1, f(0.15), { ...base, material: "glass" });
+  await s.spawn(pane.particles, pane.constraints, pane.faces);
+  return {};
+}
+
 /** A scenario of world changes from an empty world (Script), for C# to repeat; see spawns and builtBodies. */
 async function scripted(name: string, p: Physics, device: GPUDevice,
-  setup: (s: Script, p: Physics) => Promise<Record<number, () => Promise<void>>>) {
+  setup: (s: Script, p: Physics) => Promise<Record<number, () => Promise<void>>>, fracture = false,
+  checkpoints = CHECKPOINTS) {
   const dir = path.join(OUT, name);
   await rm(dir, { recursive: true, force: true });
   await mkdir(dir, { recursive: true });
-  p.disableFractureMachinery = true;
+  p.disableFractureMachinery = !fracture;
+  if (fracture) {
+    // No MPM on the C# side: no grains from dead faces, and no orphan scan (it compacts the layout asynchronously).
+    p.fractureGrains = false;
+    (p as unknown as { scanAndConvertOrphanParticles: () => void }).scanAndConvertOrphanParticles = () => {};
+  }
   setGlobalForce(p, [0, -9.81]);
   p.setColliders([{ ...emptyCollider(), shape: "box", size: [10, 0.5, 0, 0], pos: [0, 0], enabled: true, friction: 0.6 }]);
   p.simulation.params.collisionIterations = 2;
@@ -304,19 +349,47 @@ async function scripted(name: string, p: Physics, device: GPUDevice,
   await writeFile(path.join(dir, "constraints.bin"), await read(p, device, b.constraintsBuffer, p.constraintCount * S.SIZEOF_Constraint, "constraints"));
   await writeFile(path.join(dir, "faces.bin"), await read(p, device, b.meshFacesBuffer, p.meshFaceCount * S.SIZEOF_MeshFace, "faces"));
   await writeFile(path.join(dir, "spawned_acc.bin"), await read(p, device, b.xpbdAccBuffer, S.SIZEOF_XpbdAccumulators, "xpbd_acc"));
-  for (const checkpoint of CHECKPOINTS) {
+  for (const checkpoint of checkpoints) {
     for (; s.steps < checkpoint; s.steps++) {
       await after[s.steps]?.();
       p.step(DT, false);
+      // After a vertex split the allocator readback must land before the next step (C#: SynchronousSplitReadback),
+      // so both sides dispatch the split particles from the same frame.
+      if (fracture && !p.xpbdSpawnSafe) {
+        await device.queue.onSubmittedWorkDone();
+        for (let tries = 0; !p.xpbdSpawnSafe; tries++) {
+          if (tries > 100) throw new Error("allocator readback after vertex split did not come back");
+          await new Promise((r) => setTimeout(r, 1));
+        }
+      }
     }
     await device.queue.onSubmittedWorkDone();
     await writeFile(path.join(dir, `after_${checkpoint}.bin`),
       await read(p, device, b.particlesBuffer, p.particleCount * S.SIZEOF_Particle, `after ${checkpoint}`));
+    // Fracture rewrites constraints (breaks, peeling, splits): C# compares them byte for byte at each checkpoint.
+    if (fracture) await writeFile(path.join(dir, `after_${checkpoint}_constraints.bin`),
+      await read(p, device, b.constraintsBuffer, p.constraintCount * S.SIZEOF_Constraint, `constraints after ${checkpoint}`));
   }
+  // The world after the run, for comparing fracture where slot order is not deterministic (vertex-split allocation
+  // races through atomics): counts, broken constraints and dead faces read back from the GPU.
+  const constraints = await read(p, device, b.constraintsBuffer, p.constraintCount * S.SIZEOF_Constraint, "final constraints");
+  const faces = await read(p, device, b.meshFacesBuffer, p.meshFaceCount * S.SIZEOF_MeshFace, "final faces");
+  await writeFile(path.join(dir, "final_constraints.bin"), constraints);
+  await writeFile(path.join(dir, "final_faces.bin"), faces);
+  const cv = new DataView(constraints.buffer, constraints.byteOffset, constraints.byteLength);
+  const fv = new DataView(faces.buffer, faces.byteOffset, faces.byteLength);
+  let broken = 0, deadFaces = 0;
+  for (let i = 0; i < p.constraintCount; i++) {
+    const c = S.deserializeConstraint(cv, i * S.SIZEOF_Constraint) as { kind: string; broken?: boolean };
+    if (c.kind !== "none" && c.broken) broken++;
+  }
+  for (let i = 0; i < p.meshFaceCount; i++) if (!S.deserializeMeshFace(fv, i * S.SIZEOF_MeshFace).alive) deadFaces++;
   const meta = {
-    dt: DT, checkpoints: CHECKPOINTS, script: true, ops: s.ops,
+    dt: DT, checkpoints, script: true, ops: s.ops,
     particleCount: 0, constraintCount: 0, faceCount: 0,
     mpmCellSize: p.mpmCellSize, xpbdGridStrategy: p.xpbdGridStrategy,
+    fracture, tearOnCrossing: p.tearOnCrossing,
+    final: { particleCount: p.particleCount, constraintCount: p.constraintCount, faceCount: p.meshFaceCount, broken, deadFaces },
   };
   await writeFile(path.join(dir, "meta.json"), JSON.stringify(meta, null, 2) + "\n");
 }
@@ -377,6 +450,10 @@ const tests: UnitTest[] = [
   }),
   test("godot parity: built bodies and attached ropes", async (p, device) => {
     await scripted("built", p, device, builtBodies);
+  }),
+  test("godot parity: fracture and vertex splits", async (p, device) => {
+    // Around the vertex splits (every 16 frames: the allocator readback lands between steps 16 and 17).
+    await scripted("fracture", p, device, fractures, true, [1, 10, 15, 16, 17, 20, 30, 31, 32, 33, 40, 47, 48, 49, 60]);
   }),
   test("godot parity: joints, zones, focus", async (p, device) => {
     const focus = joints(p);

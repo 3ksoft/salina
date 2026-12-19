@@ -16,8 +16,11 @@ using Salina.Gpu;
 public partial class ParityTest : Node
 {
     private sealed record Meta(float Dt, int[] Checkpoints, int ParticleCount, int ConstraintCount, int FaceCount,
-        float MpmCellSize, string XpbdGridStrategy, FocusMeta? Focus, bool Script, JsonElement[]? Ops);
+        float MpmCellSize, string XpbdGridStrategy, FocusMeta? Focus, bool Script, JsonElement[]? Ops,
+        bool? Fracture, bool? TearOnCrossing, FinalMeta? Final);
     private sealed record FocusMeta(int ObjectId, float TimeScale);
+    /// <summary>The world after the last step: counts, broken constraints, dead faces.</summary>
+    private sealed record FinalMeta(int ParticleCount, int ConstraintCount, int FaceCount, int Broken, int DeadFaces);
 
     /// <summary>Largest allowed position difference (wu) at a checkpoint, by step count.</summary>
     private static float Tolerance(int step) => step <= 1 ? 1e-4f : step <= 10 ? 1e-3f : 2e-2f;
@@ -32,6 +35,9 @@ public partial class ParityTest : Node
     // Render thread.
     private void Run()
     {
+        // Held until every scenario is queued: a blocking BufferGetData also runs pending readback callbacks, which
+        // would otherwise bring _pending to zero and finish mid-run.
+        _pending++;
         try
         {
             MeshParity.Run(ProjectSettings.GlobalizePath("res://generated/mesh-parity"), _report, _failures);
@@ -46,7 +52,7 @@ public partial class ParityTest : Node
         {
             _failures.Add(error.ToString());
         }
-        if (_pending == 0) Finish();
+        if (--_pending == 0) Finish();
     }
 
     private void RunScenario(string dir)
@@ -75,7 +81,14 @@ public partial class ParityTest : Node
             MpmCellSize = meta.MpmCellSize,
             GridStrategy = meta.XpbdGridStrategy == "radix" ? XpbdGridStrategy.Radix : XpbdGridStrategy.Counting,
             Focus = meta.Focus is { } focus ? (focus.ObjectId, focus.TimeScale) : null,
+            Fracture = meta.Fracture ?? false,
+            TearOnCrossing = meta.TearOnCrossing ?? true,
+            // TS waits for the allocator readback after a vertex split before the next step (dump.suite.ts).
+            SynchronousSplitReadback = meta.Fracture == true,
         };
+        // Break events (TS runs without them: they only copy and clear the list, no effect on the simulation).
+        HashSet<int>? reported = meta.Fracture == true ? new() : null;
+        if (reported != null) world.ConstraintsBroken = ids => reported.UnionWith(ids);
         var ops = meta.Ops ?? [];
         var nextOp = 0;
         void RunOps(int at)
@@ -97,7 +110,12 @@ public partial class ParityTest : Node
             world.LoadAccumulators(File.ReadAllBytes(Path.Combine(dir, "acc.bin")));
         }
         var done = 0;
-        var remaining = meta.Checkpoints.Length;
+        var remaining = meta.Checkpoints.Length + (meta.Final is null ? 0 : 1);
+        void Release()
+        {
+            if (--remaining == 0) world.Dispose();
+            if (--_pending == 0) Finish();
+        }
         foreach (var checkpoint in meta.Checkpoints)
         {
             for (; done < checkpoint; done++)
@@ -108,14 +126,133 @@ public partial class ParityTest : Node
             var expected = Decode(File.ReadAllBytes(Path.Combine(dir, $"after_{checkpoint}.bin")), ParticleCodec.Stride,
                 b => ParticleCodec.Read(b));
             var step = checkpoint;
+            var constraintsPath = Path.Combine(dir, $"after_{checkpoint}_constraints.bin");
+            if (File.Exists(constraintsPath)) CompareConstraints(name, step, world, File.ReadAllBytes(constraintsPath));
             _pending++;
             world.ReadParticles(actual =>
             {
                 Compare(name, step, expected, actual);
-                if (--remaining == 0) world.Dispose();
-                if (--_pending == 0) Finish();
+                Release();
             });
         }
+        if (meta.Final is { } final) CompareFinal(name, world, final, reported, Release);
+    }
+
+    /// <summary>GPU constraints after a checkpoint step against the TS dump, byte for byte (blocking read).</summary>
+    private void CompareConstraints(string name, int step, XpbdWorld world, byte[] expected)
+    {
+        if (world.ConstraintCount * ConstraintCodec.Stride != expected.Length)
+        {
+            _failures.Add($"{name} step {step}: {world.ConstraintCount} constraints, TS {expected.Length / ConstraintCodec.Stride}");
+            return;
+        }
+        var actual = Decode(world.Runtime.Device.BufferGetData(world.Runtime.Buffer("constraints"), 0, (uint)expected.Length),
+            ConstraintCodec.Stride, b => ConstraintCodec.Read(b));
+        var wanted = Decode(expected, ConstraintCodec.Stride, b => ConstraintCodec.Read(b));
+        // Lambda and damage may differ: Tint (Dawn) and naga + glslang contract float expressions differently, and
+        // damage grows from (strain / threshold − 1), which turns a last-bit difference of a strain near the threshold
+        // into percents. Damage also races within a dispatch (a break writes Particle.damage that neighbours read for
+        // their threshold), so it can differ between two runs of the same side. Positions stay bit-exact (fixed-point
+        // atomics). Everything else (broken, rest values, indices after splits) must be exact.
+        var lambda = 0f;
+        var damage = 0f;
+        for (var i = 0; i < wanted.Length; i++)
+        {
+            lambda = Math.Max(lambda, Math.Abs(Lambda(actual[i]) - Lambda(wanted[i])));
+            damage = Math.Max(damage, Math.Abs(Damage(actual[i]) - Damage(wanted[i])));
+            if (WithoutAccumulators(actual[i]) == WithoutAccumulators(wanted[i])) continue;
+            _failures.Add($"{name} step {step}: constraint {i} differs; TS {Describe(wanted[i])}, C# {Describe(actual[i])}");
+            return;
+        }
+        var line = $"{name} step {step}: constraints match, max Δlambda {lambda:E2}, max Δdamage {damage:E2}";
+        _report.Add(line);
+        if (damage > MaxDamageDifference) _failures.Add($"{line} > {MaxDamageDifference}");
+    }
+
+    private const float MaxDamageDifference = 0.05f;
+
+    private static float Damage(in Constraint c) => c.Tag switch
+    {
+        ConstraintTag.DistanceConstraint => c.DistanceConstraint.Damage,
+        ConstraintTag.BendingConstraint => c.BendingConstraint.Damage,
+        ConstraintTag.AreaConstraint => c.AreaConstraint.Damage,
+        _ => 0,
+    };
+
+    private static float Lambda(in Constraint c) => c.Tag switch
+    {
+        ConstraintTag.DistanceConstraint => c.DistanceConstraint.Lambda,
+        ConstraintTag.BendingConstraint => c.BendingConstraint.Lambda,
+        ConstraintTag.AreaConstraint => c.AreaConstraint.Lambda,
+        ConstraintTag.AngleConstraint => c.AngleConstraint.Lambda + c.AngleConstraint.MotorLambda,
+        ConstraintTag.AnchorConstraint => c.AnchorConstraint.Lambda,
+        _ => 0,
+    };
+
+    private static Constraint WithoutAccumulators(Constraint c)
+    {
+        c.DistanceConstraint.Lambda = 0;
+        c.DistanceConstraint.Damage = 0;
+        c.BendingConstraint.Lambda = 0;
+        c.BendingConstraint.Damage = 0;
+        c.AreaConstraint.Lambda = 0;
+        c.AreaConstraint.Damage = 0;
+        c.AngleConstraint.Lambda = 0;
+        c.AngleConstraint.MotorLambda = 0;
+        c.AnchorConstraint.Lambda = 0;
+        return c;
+    }
+
+    /// <summary>Only the active variant of the union.</summary>
+    private static string Describe(in Constraint c) => c.Tag switch
+    {
+        ConstraintTag.DistanceConstraint => c.DistanceConstraint.ToString(),
+        ConstraintTag.BendingConstraint => c.BendingConstraint.ToString(),
+        ConstraintTag.AreaConstraint => c.AreaConstraint.ToString(),
+        ConstraintTag.AngleConstraint => c.AngleConstraint.ToString(),
+        ConstraintTag.AnchorConstraint => c.AnchorConstraint.ToString(),
+        _ => c.Tag.ToString(),
+    };
+
+    /// <summary>
+    /// Counts after the run, then broken constraints and dead faces read from the GPU: fracture allocates split
+    /// particles through atomics, so slots may differ where positions alone would not show it.
+    /// </summary>
+    private void CompareFinal(string name, XpbdWorld world, FinalMeta final, HashSet<int>? reported, Action release)
+    {
+        var counts = (world.ParticleCount, world.ConstraintCount, world.FaceCount);
+        _report.Add($"{name} final: {counts.ParticleCount} particles, {counts.ConstraintCount} constraints, {counts.FaceCount} faces");
+        if (counts != (final.ParticleCount, final.ConstraintCount, final.FaceCount))
+            _failures.Add($"{name} final: counts {counts}, TS ({final.ParticleCount}, {final.ConstraintCount}, {final.FaceCount})");
+        _pending++;
+        var device = world.Runtime.Device;
+        var constraintBytes = device.BufferGetData(world.Runtime.Buffer("constraints"), 0,
+            (uint)(world.ConstraintCount * ConstraintCodec.Stride));
+        var faceBytes = device.BufferGetData(world.Runtime.Buffer("mesh_faces"), 0, (uint)(world.FaceCount * MeshFaceCodec.Stride));
+        var isBroken = Decode(constraintBytes, ConstraintCodec.Stride, b => ConstraintCodec.Read(b)).Select(c => c.Tag switch
+        {
+            ConstraintTag.DistanceConstraint => c.DistanceConstraint.Broken,
+            ConstraintTag.BendingConstraint => c.BendingConstraint.Broken,
+            ConstraintTag.AreaConstraint => c.AreaConstraint.Broken,
+            ConstraintTag.AngleConstraint => c.AngleConstraint.Broken,
+            ConstraintTag.AnchorConstraint => c.AnchorConstraint.Broken,
+            _ => false,
+        }).ToArray();
+        var broken = isBroken.Count(b => b);
+        if (reported != null)
+        {
+            // Slots still in flight may come after this; the ones that came must name broken constraints. Breaks
+            // from peeling dangling edges are not reported.
+            _report.Add($"{name} final: {reported.Count} constraints reported broken by events");
+            if (reported.Count == 0) _failures.Add($"{name} final: no break events");
+            if (reported.FirstOrDefault(i => (uint)i >= (uint)isBroken.Length || !isBroken[i], -1) is var wrong and >= 0)
+                _failures.Add($"{name} final: constraint {wrong} reported broken but is not");
+        }
+        var dead = Decode(faceBytes, MeshFaceCodec.Stride, b => MeshFaceCodec.Read(b)).Count(f => !f.Alive);
+        _report.Add($"{name} final: {broken} broken constraints (TS {final.Broken}), {dead} dead faces (TS {final.DeadFaces})");
+        if (broken != final.Broken || dead != final.DeadFaces)
+            _failures.Add($"{name} final: {broken} broken, {dead} dead faces; TS {final.Broken}, {final.DeadFaces}");
+        release();
     }
 
     /// <summary>One recorded world change (dump.suite.ts, Script).</summary>
@@ -214,6 +351,14 @@ public partial class ParityTest : Node
             sum += d;
             if (d > worst || worstIndex < 0) (worst, worstIndex) = (d, i);
             temp = Math.Max(temp, Math.Abs(actual[i].Temp - expected[i].Temp));
+        }
+        // Everything but the integrated state must match exactly: mass, flags, topology, damage (fracture writes them).
+        static Particle Fixed(Particle p) => p with { Pos = default, PrevPos = default, Temp = default };
+        for (var i = 0; i < expected.Length; i++)
+        {
+            if (Fixed(actual[i]) == Fixed(expected[i])) continue;
+            _failures.Add($"{name} step {step}: particle {i} differs; TS {Fixed(expected[i])}, C# {Fixed(actual[i])}");
+            break;
         }
         var line = $"{name} step {step}: max Δpos {worst:E2} (particle {worstIndex}), mean {sum / expected.Length:E2}, max Δtemp {temp:E2}";
         if (!(temp <= 1e-2f)) _failures.Add($"{line}: temperature differs");

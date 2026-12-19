@@ -25,8 +25,8 @@ public readonly record struct SubstepInfo(int Substep, int Substeps, bool World,
 /// <summary>
 /// XPBD world on the GPU: the step loop of engine/src/physics/Physics.ts for solids, ropes and joints, in
 /// the same pass order. Covers zones (forces, heaters), colliders, solid–solid collisions, heat conduction,
-/// anchors and focus. Not yet: MPM and air, fracture (the step runs as with disableFractureMachinery),
-/// readbacks of events and reports. Render thread only.
+/// anchors, focus, fracture with vertex splits and broken-constraint events. Not yet: MPM and air (so no grains
+/// from dead faces), the orphan scan and compaction, object reports, sensors and audio. Render thread only.
 /// </summary>
 public sealed class XpbdWorld : IDisposable
 {
@@ -71,6 +71,16 @@ public sealed class XpbdWorld : IDisposable
     private readonly HashSet<int> _contactChannels = [];
     private int _nextObjectId = 1;
     private readonly Dictionary<int, Vector2> _forces = [];
+    private bool _meshTopologyDirty = true;
+    private bool _hasBreakableMeshConstraints;
+    private int _faceComponentPhase;
+    /// <summary>Vertex splits scheduled and known to the CPU (the allocator readback after them came back).</summary>
+    private int _splitSeq;
+    private int _splitSeqKnown;
+    private bool _allocatorReadbackPending;
+    /// <summary>Bumped when the CPU rewrites the layout (Load): allocator readbacks from before are stale.</summary>
+    private int _layoutEpoch;
+    private ReadbackRing? _breakRing;
     private bool _constraintOrderDirty = true;
     private int _mainConstraintCount;
     private int _anchorConstraintCount;
@@ -122,6 +132,10 @@ public sealed class XpbdWorld : IDisposable
         "applyZonesXpbd", "solveXpbdHeatConduction", "integrate", "countConstraintRefs", "solveConstraints",
         "applyJacobi", "clearGrid", "buildGridSnap", "scanGridSnap", "scatterGridSnap", "finalizeGridSnapRadix",
         "accumulateGroupCentroids", "resolvePenetrations", "solveMeshCollisions", "applyMeshDeltas", "solveColliders",
+        "buildMeshTopology", "attachMeshTopologyConstraints", "updateMeshBoundaries", "clearStructuralDegree",
+        "snapshotStructuralDegree", "peelDanglingMeshConstraints", "markDeadFaces", "tearCrossedConstraints",
+        "initFaceComponents", "unionFaceComponents", "compressFaceComponents", "initVertexSplit",
+        "findPrimaryFaceComponents", "claimVertexSplits", "planVertexSplit", "rewriteSplitConstraints", "applyVertexSplit",
     ];
 
     public GpuRuntime Runtime => _runtime;
@@ -148,6 +162,30 @@ public sealed class XpbdWorld : IDisposable
     public Action<CommandRecorder, SubstepInfo>? OnSubstep { get; set; }
 
     /// <summary>
+    /// Fracture: dangling constraints peeled, faces die when their edges break, bodies split along dead faces (vertex
+    /// splits every 16 frames). Off is Physics.disableFractureMachinery. Dead faces do not turn into MPM grains yet.
+    /// </summary>
+    public bool Fracture { get; set; } = true;
+
+    /// <summary>A breakable mesh constraint crossed by another body's boundary breaks (Physics.tearOnCrossing).</summary>
+    public bool TearOnCrossing { get; set; } = true;
+
+    /// <summary>
+    /// Read back the allocator at once (stalling) after a vertex split, so the next step already counts the split
+    /// particles. For tests that compare with a run that does the same; games leave it off.
+    /// </summary>
+    public bool SynchronousSplitReadback { get; set; }
+
+    /// <summary>The CPU knows every particle the GPU split off: a spawn will not overwrite them.</summary>
+    public bool SpawnSafe => _splitSeqKnown >= _splitSeq;
+
+    /// <summary>
+    /// Constraints broken in a step, by index, a few frames later on the render thread
+    /// (Physics.constraintBreakEvents). Null: no events (the GPU list is not read).
+    /// </summary>
+    public Action<int[]>? ConstraintsBroken { get; set; }
+
+    /// <summary>
     /// Replaces all XPBD state: particles, constraints and mesh faces, as uploaded by spawning (local indices
     /// already offset, boundary sides and rest areas filled in). Mesh faces are optional.
     /// </summary>
@@ -170,7 +208,21 @@ public sealed class XpbdWorld : IDisposable
         _simulation.XpbdParticles = (uint)ParticleCount;
         _simulationDirty = true;
         _constraintOrderDirty = true;
+        _meshTopologyDirty = true;
+        _hasBreakableMeshConstraints = faces.Length > 0 && HasBreakableMeshConstraint(constraints);
+        _layoutEpoch++;
+        _splitSeqKnown = _splitSeq;
+        _breakRing?.Invalidate();
         _recorder.Flush();
+    }
+
+    /// <summary>A non-rope distance constraint that can break: the body takes part in fracture.</summary>
+    private static bool HasBreakableMeshConstraint(ReadOnlySpan<Constraint> constraints)
+    {
+        foreach (ref readonly var c in constraints)
+            if (c.Tag == ConstraintTag.DistanceConstraint && !c.DistanceConstraint.IsRope && c.DistanceConstraint.BreakThreshold > 0)
+                return true;
+        return false;
     }
 
     /// <summary>Raw xpbd_acc (group masks and the other persistent fields), for restoring a snapshot.</summary>
@@ -289,6 +341,8 @@ public sealed class XpbdWorld : IDisposable
         _recorder.Update("constraints", (uint)(ConstraintCount * ConstraintCodec.Stride),
             Encode<Constraint>(constraintSpan, ConstraintCodec.Stride, ConstraintCodec.Write));
         _constraints.AddRange(activeConstraints);
+        if (activeFaces.Length > 0 && HasBreakableMeshConstraint(constraintSpan)) _hasBreakableMeshConstraints = true;
+        if (activeFaces.Length > 0) _meshTopologyDirty = true;
         var faceOffset = FaceCount;
         if (activeFaces.Length > 0)
             _recorder.Update("mesh_faces", (uint)(FaceCount * MeshFaceCodec.Stride),
@@ -608,8 +662,149 @@ public sealed class XpbdWorld : IDisposable
         var substeps = (int)Math.Max(1u, p.Substeps);
         var subDt = dt / substeps;
         UploadStepInputs(subDt);
-        EncodeSimulation(substeps, subDt);
+        PrepareStepBuffers();
+        var split = EncodeSimulation(substeps, subDt);
+        var breaks = EncodeReadbacks();
         _recorder.Flush();
+        if (breaks is { } slot)
+            _breakRing!.Take(_recorder, slot, raw =>
+            {
+                if (raw != null) ConstraintsBroken?.Invoke(DecodeBreaks(raw));
+            });
+        if (split) SyncSplitAllocator();
+    }
+
+    /// <summary>Mesh topology (edges, face neighbours, boundaries) rebuilt after spawns and vertex splits.</summary>
+    private void PrepareStepBuffers()
+    {
+        if (!_meshTopologyDirty || !Fracture) return;
+        _recorder.Clear("mesh_topology");
+        Run("buildMeshTopology");
+        Run("attachMeshTopologyConstraints");
+        Run("updateMeshBoundaries");
+        _faceComponentPhase = 0;
+        _meshTopologyDirty = false;
+    }
+
+    /// <summary>
+    /// Face components by union-find spread over frames; every 16th frame the vertices shared by different components
+    /// split, so the body falls apart along dead faces. True when a split was recorded.
+    /// </summary>
+    private bool EncodeFracture()
+    {
+        if (!_hasBreakableMeshConstraints || FaceCount == 0 || !Fracture) return false;
+        var split = false;
+        if (_faceComponentPhase == 0) Run("initFaceComponents");
+        Run("unionFaceComponents");
+        Run("compressFaceComponents");
+        if (_faceComponentPhase == 15)
+        {
+            // Breaks from the end of the step (a cut in OnSubstep after the last markDeadFaces) into the face memory
+            // (MeshFace.brokenEdges), before the split detaches shared-edge constraints from one side.
+            Run("markDeadFaces");
+            Run("initVertexSplit");
+            Run("findPrimaryFaceComponents");
+            Run("claimVertexSplits");
+            Run("planVertexSplit");
+            Run("rewriteSplitConstraints");
+            Run("applyVertexSplit");
+            _meshTopologyDirty = true;
+            split = true;
+            _splitSeq++;
+        }
+        _faceComponentPhase = (_faceComponentPhase + 1) % 16;
+        return split;
+    }
+
+    /// <summary>Broken-constraint list of the step into a ring slot (then cleared); dead faces cleared (no grains yet).</summary>
+    private ReadbackRing.Slot? EncodeReadbacks()
+    {
+        ReadbackRing.Slot? slot = null;
+        if (ConstraintsBroken != null)
+        {
+            _breakRing ??= new ReadbackRing(_runtime, "constraint breaks", ConstraintBreaksCodec.Size, 4);
+            slot = _breakRing.Acquire();
+            if (slot != null)
+            {
+                _recorder.Copy(_runtime.Buffer("constraintBreaks"), 0, slot.Buffer, 0, ConstraintBreaksCodec.Size);
+                _recorder.Clear("constraintBreaks", 0, ConstraintBreaksCodec.Size);
+            }
+        }
+        if (_hasBreakableMeshConstraints && Fracture) _recorder.Clear("faceDeaths");
+        return slot;
+    }
+
+    private int[] DecodeBreaks(byte[] raw)
+    {
+        var count = Math.Min(BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(ConstraintBreaksCodec.Offsets.Cursor)),
+            (uint)ConstraintBreaksCodec.Lengths.Ids);
+        var ids = new int[count];
+        for (var k = 0; k < ids.Length; k++)
+        {
+            ids[k] = (int)BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(ConstraintBreaksCodec.Offsets.Ids + k * sizeof(uint)));
+            if ((uint)ids[k] < (uint)_constraints.Count) _constraints[ids[k]] = WithBroken(_constraints[ids[k]]);
+        }
+        return ids;
+    }
+
+    private static Constraint WithBroken(Constraint c)
+    {
+        switch (c.Tag)
+        {
+            case ConstraintTag.DistanceConstraint: c.DistanceConstraint.Broken = true; break;
+            case ConstraintTag.BendingConstraint: c.BendingConstraint.Broken = true; break;
+            case ConstraintTag.AreaConstraint: c.AreaConstraint.Broken = true; break;
+            case ConstraintTag.AngleConstraint: c.AngleConstraint.Broken = true; break;
+            case ConstraintTag.AnchorConstraint: c.AnchorConstraint.Broken = true; break;
+        }
+        return c;
+    }
+
+    /// <summary>
+    /// After a vertex split the GPU allocated particles (and may have rewritten constraints): the CPU counts follow the
+    /// allocator. Counts only grow within a layout epoch, so a readback older than a spawn is not truer: take the max.
+    /// </summary>
+    private void SyncSplitAllocator()
+    {
+        var epoch = _layoutEpoch;
+        var seq = _splitSeq;
+        if (SynchronousSplitReadback)
+        {
+            ApplyAllocator(_runtime.Device.BufferGetData(_runtime.Buffer("xpbd_alloc"), 0, XpbdAllocatorCodec.Size), epoch);
+            _splitSeqKnown = Math.Max(_splitSeqKnown, seq);
+            return;
+        }
+        if (_allocatorReadbackPending) return;
+        _allocatorReadbackPending = true;
+        var error = _runtime.Device.BufferGetDataAsync(_runtime.Buffer("xpbd_alloc"), Callable.From((byte[] raw) =>
+        {
+            _allocatorReadbackPending = false;
+            if (_disposed) return;
+            ApplyAllocator(raw, epoch);
+            _splitSeqKnown = Math.Max(_splitSeqKnown, seq);
+            // A split scheduled while this was in flight is not in it: read again.
+            if (_splitSeqKnown < _splitSeq) SyncSplitAllocator();
+        }), 0, XpbdAllocatorCodec.Size);
+        if (error != Error.Ok)
+        {
+            _allocatorReadbackPending = false;
+            throw new InvalidOperationException($"Could not request the allocator readback: {error}.");
+        }
+    }
+
+    private void ApplyAllocator(byte[] raw, int epoch)
+    {
+        if (epoch != _layoutEpoch) return;
+        var alloc = XpbdAllocatorCodec.Read(raw);
+        ParticleCount = (int)Math.Min(Math.Max((uint)ParticleCount, alloc.ParticleCount), ENGINE.MAX_PARTICLES);
+        ConstraintCount = (int)Math.Min(Math.Max((uint)ConstraintCount, alloc.ConstraintCount), ENGINE.MAX_CONSTRAINTS);
+        FaceCount = (int)Math.Min(Math.Max((uint)FaceCount, alloc.FaceCount), ENGINE.MAX_CONSTRAINTS);
+        // The CPU lists stay indexed like the GPU: split-off particles are unknown here (mass 0: not dynamic, as a
+        // missing entry in Physics.ts), so a later spawn appends at the GPU offset.
+        while (_particles.Count < ParticleCount) _particles.Add(default);
+        while (_constraints.Count < ConstraintCount) _constraints.Add(Constraint.FromNone());
+        _simulation.XpbdParticles = (uint)ParticleCount;
+        _simulationDirty = true;
     }
 
     private void UploadStepInputs(float subDt)
@@ -657,7 +852,8 @@ public sealed class XpbdWorld : IDisposable
         _simulationDirty = true;
     }
 
-    private void EncodeSimulation(int substeps, float subDt)
+    /// <summary>The substeps, then fracture; true when a vertex split was recorded.</summary>
+    private bool EncodeSimulation(int substeps, float subDt)
     {
         _frameCount++;
         UploadStatesAndParams(subDt);
@@ -687,11 +883,15 @@ public sealed class XpbdWorld : IDisposable
             if (s == 0) UploadForces();
             EncodeConstraintGrid();
             EncodeIntegration(spinZones, world);
-            EncodeConstraints();
+            var fracture = world && Fracture;
+            EncodeConstraints(fracture);
             EncodeCollisions();
+            // After collisions: a breakable body's constraint crossed by another boundary breaks.
+            if (fracture && TearOnCrossing && _hasBreakableMeshConstraints) Run("tearCrossedConstraints");
             if (!world) _recorder.Copy(_focusOff, 0, simulationBuffer, FocusFrozenOffset, 4);
             OnSubstep?.Invoke(_recorder, new SubstepInfo(s, substeps, world, subDt));
         }
+        return EncodeFracture();
     }
 
     private void EncodeConstraintGrid()
@@ -720,11 +920,18 @@ public sealed class XpbdWorld : IDisposable
         _recorder.Clear(_runtime.Buffer("xpbd_acc"), XpbdAccumulatorsCodec.Offsets.Deltas,
             XpbdAccumulatorsCodec.Lengths.Deltas * AtomicVec2iCodec.Stride);
 
-    private void EncodeConstraints()
+    private void EncodeConstraints(bool fracture)
     {
         // Vertex degree into xpbd_acc.deltas before solving; countConstraintRefs also resets λ every substep.
         ClearConstraintDeltas();
+        if (fracture) Run("clearStructuralDegree");
         Run("countConstraintRefs");
+        if (fracture)
+        {
+            // Structural degree snapshot (orphan scan) and dangling constraints (degree ≤ 1) cut off.
+            Run("snapshotStructuralDegree");
+            Run("peelDanglingMeshConstraints");
+        }
         var solve = _runtime.Program("solveConstraints");
         var apply = _runtime.Program("applyJacobi");
         var particles = apply.WorkgroupsFor(ParticleCount);
@@ -743,6 +950,12 @@ public sealed class XpbdWorld : IDisposable
                 _recorder.Dispatch(solve, solve.WorkgroupsFor(_anchorConstraintCount), _anchorStates[k]);
                 _recorder.Dispatch(apply, particles, _anchorStates[k]);
             }
+        }
+        if (_hasBreakableMeshConstraints && fracture)
+        {
+            // A face dies when its edges broke; the boundary moves onto the edges it exposed.
+            Run("markDeadFaces");
+            Run("updateMeshBoundaries");
         }
     }
 
@@ -873,7 +1086,7 @@ public sealed class XpbdWorld : IDisposable
     /// <summary>Whether the constraint has at least one movable particle.</summary>
     private bool IsDynamic(in Constraint c)
     {
-        bool Movable(uint index) => index < ParticleCount && _particles[(int)index] is { IsStatic: false, Mass: > 0 };
+        bool Movable(uint index) => index < _particles.Count && _particles[(int)index] is { IsStatic: false, Mass: > 0 };
         return c.Tag switch
         {
             ConstraintTag.DistanceConstraint => Movable(c.DistanceConstraint.IdxA) || Movable(c.DistanceConstraint.IdxB),
@@ -903,6 +1116,15 @@ public sealed class XpbdWorld : IDisposable
             "clearMeshDeltas" or "applyMeshDeltas" or "applyJacobi" or "resolvePenetrations" or
             "accumulateGroupCentroids" or "accumulateGroupMotion" or "solveColliders" =>
             program.WorkgroupsFor(ParticleCount),
+        "buildMeshTopology" or "markDeadFaces" or "initFaceComponents" or "compressFaceComponents" or
+            "findPrimaryFaceComponents" or "claimVertexSplits" or "planVertexSplit" or "applyVertexSplit" =>
+            program.WorkgroupsFor(FaceCount),
+        "attachMeshTopologyConstraints" or "rewriteSplitConstraints" or "peelDanglingMeshConstraints" or
+            "tearCrossedConstraints" => program.WorkgroupsFor(ConstraintCount),
+        "updateMeshBoundaries" or "unionFaceComponents" =>
+            program.WorkgroupsFor(Math.Min(ENGINE.TOPOLOGY_EDGE_SLOTS, FaceCount * 3)),
+        "initVertexSplit" => program.WorkgroupsFor(ENGINE.TOPOLOGY_EDGE_SLOTS),
+        "clearStructuralDegree" or "snapshotStructuralDegree" => program.WorkgroupsFor(ParticleCount),
         // Only the used part of the collision grid (nobody reads the rest of the capacity).
         "clearGrid" or "clearConstraintGrid" => program.WorkgroupsFor(_collisionGridCells),
         "scanGridSnap" => 1,

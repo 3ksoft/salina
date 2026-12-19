@@ -20,6 +20,9 @@ fn allocateParticleCopy(sourceIdx: u32) -> u32 {
             return count;
         }
     }
+    // Nieosiągalne (pętla wychodzi tylko przez return), ale naga (WGSL → GLSL dla hosta w Godocie) wymaga
+    // wartości zwrotnej na końcu funkcji.
+    return sourceIdx;
 }
 
 // Faza claim: zwycięzca CAS-a wpisuje klucz, alokuje kopię particla i publikuje
