@@ -22,9 +22,9 @@ public partial class RopeDemo : Node2D
         try
         {
             ResetParticles();
-            var links = new DistanceLink[_particles.Length - 1];
+            var links = new Constraint[_particles.Length - 1];
             for (var i = 0; i < links.Length; i++)
-                links[i] = new DistanceLink(i, i + 1, Spacing, 1e-7f);
+                links[i] = XpbdMesh.Distance(i, i + 1, Spacing, 1e-7f, isRope: true);
             _simulation = new XpbdSimulation(_particles, links, new SimBounds(0, 0, 16, 9),
                 new SimVector(0, 9.81f), StepSeconds, Substeps, iterations: 16);
             if (Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--smoke-test"))
@@ -48,13 +48,10 @@ public partial class RopeDemo : Node2D
         var direction = Input.GetAxis("ui_left", "ui_right");
         if (direction != 0)
         {
-            var end = _particles[^1];
-            end.PrevPos.X -= direction * 24f * StepSeconds * (StepSeconds / Substeps);
-            _simulation.SetParticle(_particles.Length - 1, end);
+            _simulation.Push(_particles.Length - 1, direction * 24f * Substeps * _particles[^1].Mass);
         }
         _simulation.Step();
-        _simulation.ReadParticles(_particles);
-        QueueRedraw();
+        if (_simulation.TryReadParticles(_particles)) QueueRedraw();
     }
 
     public override void _Draw()
@@ -92,11 +89,30 @@ public partial class RopeDemo : Node2D
         }
     }
 
-    private void SmokeTest()
+    private async void SmokeTest()
     {
-        var initialEnd = _particles[^1].Pos;
-        for (var i = 0; i < 60; i++) _simulation!.Step();
-        _simulation!.ReadParticles(_particles);
+        SetPhysicsProcess(false);
+        try
+        {
+            var initialEnd = _particles[^1].Pos;
+            var step = _simulation!.Step(60);
+            for (var frame = 0; !_simulation.TryReadParticles(_particles, step); frame++)
+            {
+                if (frame == 120) throw new TimeoutException("Rope readback timed out.");
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            }
+            CheckRope(initialEnd);
+            GetTree().Quit();
+        }
+        catch (Exception error)
+        {
+            GD.PushError(error.ToString());
+            GetTree().Quit(1);
+        }
+    }
+
+    private void CheckRope(SimVector initialEnd)
+    {
         if (_particles[0].Pos != Anchor || !(_particles[^1].Pos.Y > initialEnd.Y + 1f))
             throw new InvalidOperationException("GPU readback did not show a fixed anchor and a falling rope.");
         for (var i = 1; i < _particles.Length; i++)
@@ -106,7 +122,5 @@ public partial class RopeDemo : Node2D
                 throw new InvalidOperationException($"Link {i - 1} has length {length}, expected {Spacing}.");
         }
         GD.Print($"Salina GPU smoke test passed. Tail: {initialEnd} -> {_particles[^1].Pos}");
-        SetPhysicsProcess(false);
-        GetTree().Quit();
     }
 }

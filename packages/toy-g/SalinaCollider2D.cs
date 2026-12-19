@@ -1,0 +1,61 @@
+using System.Collections.Generic;
+using Godot;
+using Salina.Gpu;
+
+[GlobalClass]
+public partial class SalinaCollider2D : StaticBody2D
+{
+    [Export(PropertyHint.Range, "0,2,0.01,or_greater")]
+    public float Friction { get; set; } = 0.6f;
+    [Export] public Color Color { get; set; } = new("58718f");
+
+    internal void Collect(List<Collider> colliders, float pixelsPerUnit)
+    {
+        _shapes.Clear();
+        foreach (var child in GetChildren())
+        {
+            if (child is not CollisionShape2D { Disabled: false } shape) continue;
+            var t = Transform * shape.Transform;
+            var scale = new Vector2(t.X.Length(), t.Y.Length());
+            if (scale.X == 0 || scale.Y == 0 || Mathf.Abs(t.X.Normalized().Dot(t.Y.Normalized())) > 0.0001f)
+            {
+                GD.PushWarning($"{shape.GetPath()}: Salina requires nonzero scale and perpendicular axes.");
+                continue;
+            }
+            var collider = new Collider
+            {
+                Enabled = true, Friction = Friction, Rotation = t.X.Angle(),
+                Pos = new(t.Origin.X / pixelsPerUnit, t.Origin.Y / pixelsPerUnit),
+            };
+            switch (shape.Shape)
+            {
+                case RectangleShape2D box:
+                    var half = box.Size * scale / (2 * pixelsPerUnit);
+                    collider.Shape = SdfShape.Box;
+                    collider.Size = new(half.X, half.Y, 0, 0);
+                    break;
+                case CircleShape2D circle when Mathf.IsEqualApprox(scale.X, scale.Y):
+                    collider.Shape = SdfShape.Circle;
+                    collider.Size = new(circle.Radius * scale.X / pixelsPerUnit, 0, 0, 0);
+                    break;
+                default:
+                    GD.PushWarning($"{shape.GetPath()}: use a rectangle or a uniformly scaled circle.");
+                    continue;
+            }
+            colliders.Add(collider);
+            _shapes.Add(shape);
+        }
+        QueueRedraw();
+    }
+
+    private readonly List<CollisionShape2D> _shapes = new();
+
+    public override void _Draw()
+    {
+        foreach (var shape in _shapes)
+        {
+            DrawSetTransformMatrix(shape.Transform);
+            shape.Shape.Draw(GetCanvasItem(), Color);
+        }
+    }
+}

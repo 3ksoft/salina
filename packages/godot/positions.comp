@@ -1,0 +1,12 @@
+#version 450
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) readonly buffer Particles { float data[]; };
+layout(set = 0, binding = 1, rg32f) uniform writeonly image2D positions;
+layout(push_constant) uniform Layout { uint count; uint stride; uint offsetWords; uint width; };
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= count) return;
+    uint p = i * stride + offsetWords;
+    imageStore(positions, ivec2(i % width, i / width), vec4(data[p], data[p + 1], 0, 0));
+}

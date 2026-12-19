@@ -1,22 +1,30 @@
+; Engine configuration file.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
+
 config_version=5
 
 [application]
+
 config/name="Salina | Toy G"
 run/main_scene="res://Main.tscn"
 config/features=PackedStringArray("4.7", "C#", "Mobile")
 
 [display]
+
 window/size/viewport_width=960
 window/size/viewport_height=540
 window/stretch/mode="canvas_items"
 
 [dotnet]
+
 project/assembly_name="ToyG"
 
-[physics]
-common/physics_ticks_per_second=60
-
 [rendering]
+
 renderer/rendering_method="mobile"
-rendering_device/driver.linuxbsd="vulkan"
 environment/defaults/default_clear_color=Color(0.055, 0.075, 0.11, 1)

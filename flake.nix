@@ -29,6 +29,7 @@
           bun
           dotnet-sdk_8
           godot-mono
+          glslang
           gcc
           vulkan-loader
           vulkan-tools

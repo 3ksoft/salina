@@ -2,6 +2,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { physicsArtifact } from "../engine/src/physics.artifact.generated";
+import { ENGINE } from "../schema/src/engine";
+import { SimulationParamsDefaults } from "../schema/src/schema";
 
 type Binding = { name: string; resourceId: number; group: number; binding: number };
 type Program = {
@@ -18,7 +20,7 @@ type Buffer = {
 };
 
 const artifact = JSON.parse(physicsArtifact) as { programs: Program[]; buffers: Buffer[] };
-const programNames = ["applyZonesXpbd", "integrate", "countConstraintRefs", "solveConstraints"];
+const programNames = ["applyZonesXpbd", "integrate", "countConstraintRefs", "solveConstraints", "applyJacobi", "solveColliders"];
 const output = resolve(import.meta.dir, "../toy-g/generated");
 const scratch = await mkdtemp(join(tmpdir(), "salina-godot-"));
 const buffersById = new Map(artifact.buffers.map((buffer) => [buffer.resourceId, buffer]));
@@ -83,9 +85,14 @@ try {
     return { name: buffer.label, stride: type.paddedSize, count: buffer.count };
   });
   await mkdir(output, { recursive: true });
+  run(["glslangValidator", "-V", "--target-env", "vulkan1.1", join(import.meta.dir, "positions.comp"),
+    "-o", join(output, "positions.spv")]);
   for (const { name } of programs) await writeFile(join(output, `${name}.spv`), await readFile(join(scratch, `${name}.spv`)));
-  await writeFile(join(output, "physics.json"), JSON.stringify({ buffers, programs }, null, 2) + "\n");
-  console.log(`Generated ${programs.length} Salina compute pipelines in ${output}`);
+  const { jacobiRelaxation, chebyshevRho, chebyshevDelay, contactFriction, collisionIterations } = SimulationParamsDefaults;
+  const solver = { jacobiRelaxation, chebyshevRho, chebyshevDelay, contactFriction, collisionIterations,
+    maxIterations: ENGINE.MAX_SOLVER_ITERATIONS };
+  await writeFile(join(output, "physics.json"), JSON.stringify({ buffers, programs, solver }, null, 2) + "\n");
+  console.log(`Generated ${programs.length + 1} Salina compute pipelines in ${output}`);
 } finally {
   await rm(scratch, { recursive: true, force: true });
 }
