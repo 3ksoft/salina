@@ -11,23 +11,8 @@ const CONTACT_DENSITY_SCALE = 64;
 /** Flagi raportu kontaktów (słowo 7): z czym grupa się stykała w kroku. */
 export const CONTACT_FLAGS = { static: 1, dynamic: 2, collider: 4, mpmSolid: 8, mpmFluid: 16, mpmGas: 32 } as const;
 
-/** Kontakty grupy w jednym kroku: podpora (średnia normalna od powierzchni do ciała z n.y >
- * CONTACT_SUPPORT_NY i liczba takich kontaktów), boki, sufit, podpora z sypkiego MPM, flagi,
- * średnia normalna wszystkich kontaktów (każdy kierunek — ściana, sufit, róg) i płyn MPM wokół
- * ciała: liczba kontaktów, średnia ich normalnych (NIE jednostkowa: |n| ≈ 1, gdy woda dotyka z jednej
- * strony, ≈ 0, gdy otacza ciało — zanurzenie) i średnia prędkość płynu (prąd); to samo bez prędkości
- * dla sypkiego MPM (zasypanie). */
-export interface GroupContacts {
-  support: { nx: number; ny: number; count: number };
-  left: number;
-  right: number;
-  ceiling: number;
-  mpmSupport: number;
-  flags: number;
-  all: { nx: number; ny: number; count: number };
-  fluid: { count: number; nx: number; ny: number; vx: number; vy: number };
-  granular: { count: number; nx: number; ny: number; density: number };
-}
+/** Kontakty grupy w jednym kroku — opis pól przy GroupContacts w schema/api.ts. */
+export type GroupContacts = S.GroupContacts;
 
 /** Średnia normalna z sum fixed-point (zero sum → domyślna pion). */
 const meanNormal = (sx: number, sy: number, count: number) => {

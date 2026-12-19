@@ -1,15 +1,7 @@
 import * as S from "../util";
 
-/** Siatka kolizji XPBD (collision_grid, constraint_grid): komórka (cx, cy) obejmuje
- * origin + [cx, cx + 1)·cellSize × [cy, cy + 1)·cellSize, klucz cx + cy·width. Patrz Physics.collisionGrid. */
-export interface CollisionGrid {
-  readonly origin: readonly [number, number];
-  readonly cellSize: number;
-  readonly width: number;
-  readonly height: number;
-  /** Prostokąt z worldBounds nie zmieścił się w ENGINE.COLLISION_GRID_SIZE i został przycięty. */
-  readonly clamped: boolean;
-}
+/** Siatka kolizji XPBD — opis pól przy CollisionGrid w schema/api.ts. */
+export type CollisionGrid = S.CollisionGrid;
 
 /** Najmniejszy prostokąt siatki kolizji: kwadrat, który pokrywała stała siatka 64 × 64 po 1.6 wu sprzed 0.3.0. */
 const COLLISION_GRID_MIN_HALF = 51.2;

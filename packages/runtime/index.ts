@@ -23,7 +23,6 @@ export { sampleMpmPolygon, signedPolygonDistance } from "../sandbox/src/loader/m
 
 // Fizyka: zapis i wczytanie stanu, raport obiektów, kontakty grup, uderzenia dla dźwięku, pole powietrza.
 export {
-  AIR_DEFAULTS,
   AirField,
   CONTACT_FLAGS,
   decodeGroupContacts,

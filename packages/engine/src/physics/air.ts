@@ -4,56 +4,8 @@ import type { GpuResources, PhysicsRuntime } from "../physics.runtime";
 import { AirField, type AirGrid } from "./airField";
 import { readStaged } from "./readback";
 
-type Vec4 = [number, number, number, number];
-
-/** Domyślna konfiguracja pola powietrza (Physics.air). */
-export const AIR_DEFAULTS = {
-  enabled: false,
-  /** Iteracje red-black SOR na krok (każda to dwa dispatche). Solver startuje od poprzedniego kroku,
-   * więc ustalony przepływ trzyma się przy kilkunastu; po zmianie (przekop, drzwi) dochodzi w kilka klatek. */
-  iterations: 24,
-  /** Nadrelaksacja SOR, 1..2. Najszybsza dla drogi N węzłów to 2 / (1 + sin(π/N)): 1.97 to ~200–400
-   * węzłów (chodniki 50–100 wu przy komórce 0.25); w małej scenie zbiega niewiele wolniej. */
-  omega: 1.97,
-  /** Ile przewodności zabiera ciecz, względem węzła pełnego wody (upakowanie 1): k × (1 − to × upakowanie).
-   * Powyżej 1 węzeł zamyka się, zanim się zapełni — woda w poprzek chodnika jest korkiem. */
-  fluidBlocking: 1.25,
-  /** Ile przewodności zabiera szkielet ziaren (grain_solid węzła, ~0.6 przy ubitym żwirze): k × (1 − to × grain_solid). */
-  grainBlocking: 1.5,
-  /** Stężenia (air_gas), na kanał: dyfuzja (wu²/s) i dryf w pionie (wu/s, > 0 opada). Kanał 0 — zużyte
-   * powietrze, cięższe od świeżego: zbiera się przy spągu i w dołkach; kanał 1 — metan, lżejszy: zbiera się pod
-   * stropem. */
-  diffusion: [0.02, 0.02, 0.02, 0.02] as Vec4,
-  drift: [0.04, -0.06, 0, 0] as Vec4,
-  /** Wypór ciepłego powietrza (wu/s na °C ponad otoczenie, kanał 3): ognisko na dnie szybu robi z niego wylot. */
-  buoyancy: 0.005,
-  /** Skład powietrza w wyporze (°C ciepła równoważnego na jednostkę kanału): zużyte powietrze (CO₂ zamiast tlenu)
-   * cięższe, metan prawie o połowę lżejszy, CO tylko trochę; kanał temperatury 1. Proporcje fizyczne — przepływ
-   * potencjalny nie ma bezwładności, więc warstwa metanu rozpływa się w nim wolno; gry mogą je zawyżyć. */
-  lift: [-32, 132, 9, 1] as Vec4,
-  /** Ogień (cząstki MPM ponad progiem reakcji) grzeje powietrze w węźle w tempie fireHeat (1/s), najwyżej do
-   * heatCap °C ponad otoczenie. */
-  fireHeat: 2,
-  heatCap: 400,
-  /** Stygnięcie do otoczenia (1/s): za każdą ściankę ze skałą i wszędzie. */
-  wallCooling: 0.05,
-  airCooling: 0.01,
-  /** Sprzężenie z MPM. Ogień bierze tlen z pola: powietrze z otoczenia (mpmAmbientAir) i tempo oleju i trocin maleją
-   * liniowo do zera przy zużytym powietrzu chokeAt w węźle paliwa (ognisko w ślepym chodniku dusi się, w ciągu
-   * płonie). */
-  chokeAt: 0.25,
-  /** Gaz MPM (dym, para, metan) dochodzi do prędkości powietrza z oporem gasDrag (1/s) — leci z przeciągiem. */
-  gasDrag: 2,
-  /** Spalone paliwo MPM i rozwiany dym (mpmSmokeFade) do pola: stężenie na kanał na jednostkę masy na pole węzła
-   * (dx²). Spalanie zużywa tlen (kanał 0), dym to już spaliny. */
-  burnGas: [1, 0, 0, 0] as Vec4,
-  /** To samo dla ognia, który się dusi (zużyte powietrze chokeAt w węźle), pomiędzy liniowo — niedotleniony daje
-   * więcej CO (kanał 2) zamiast spalin. */
-  burnStarved: [1, 0, 0, 0] as Vec4,
-  smokeGas: [0, 0, 0, 0] as Vec4,
-};
-
-export type AirConfig = typeof AIR_DEFAULTS;
+/** Konfiguracja pola powietrza — opis pól i wartości domyślne przy AirConfig w schema/api.ts. */
+export type AirConfig = S.AirConfig;
 
 /** Port pola powietrza bez działania (domyślne pól jak w schemacie). */
 export const emptyAirPort = (): S.AirPort => ({ fixed: false, pressure: 0, source: 0, maxPressure: 20, pair: 0 });
@@ -76,7 +28,7 @@ export interface Air extends AirConfig {}
 /**
  * Pole powietrza (wentylacja): przepływ potencjalny na węzłach siatki MPM — patrz S.AirPort. Gra opisuje
  * węzły przez setCells (przewodność, port) i porty przez setPort; prędkość i stężenia czyta read. Liczy się
- * raz na krok po podkrokach, gdy enabled. Pola konfiguracji (enabled, iterations…) — AIR_DEFAULTS.
+ * raz na krok po podkrokach, gdy enabled. Pola konfiguracji (enabled, iterations…) — S.AirConfig.
  */
 export class Air {
   /** Porty na CPU (indeks = bajt portu w węźle; 0 nieużywany). */
@@ -88,12 +40,12 @@ export class Air {
   private passCpu = new ArrayBuffer(S.SIZEOF_AirPass);
 
   constructor(private readonly host: AirHost) {
-    Object.assign(this, structuredClone(AIR_DEFAULTS));
+    this.resetConfig();
   }
 
-  /** Konfiguracja z powrotem domyślna (AIR_DEFAULTS); węzłów, portów i stężeń nie rusza. */
+  /** Konfiguracja z powrotem domyślna (wartości domyślne S.api.AirConfig); węzłów, portów i stężeń nie rusza. */
   resetConfig() {
-    Object.assign(this, structuredClone(AIR_DEFAULTS));
+    Object.assign(this, S.api.AirConfig.assert({}));
   }
 
   /** Siatka pola: siatka MPM i prostokąt węzłów pokrywający worldBounds (szerokość parzysta, bo red-black dzieli

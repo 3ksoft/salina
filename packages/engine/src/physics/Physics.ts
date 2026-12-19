@@ -11,7 +11,7 @@ import { ObjectReportSnapshot } from "./reports";
 import { readBuffer, readRecords, readStaged, readWords, ReadbackRing, type ReadbackSlot } from "./readback";
 import {
   CONTACTS_BYTES, CONTACTS_OFFSET, GroupMasks, XPBD_ACC_PERSISTENT_OFFSET,
-  type GroupMasksSnapshot, type GroupMpmCoupling, type GroupTraction,
+  type GroupMpmCoupling, type GroupTraction,
 } from "./groupMasks";
 import { assignSolidSides, counterClockwise, packMeshUvs, withConstraintDefaults, withRestArea } from "./mesh";
 import {
@@ -20,30 +20,19 @@ import {
 } from "./simulation";
 
 export { AirField, type AirGrid } from "./airField";
-export { Air, AIR_DEFAULTS, type AirConfig } from "./air";
+export { Air, type AirConfig } from "./air";
 export { collisionGridFor, type CollisionGrid } from "./collisionGrid";
 export { ObjectReportSnapshot, CONTACT_WORDS, CONTACT_FLAGS, decodeGroupContacts, type GroupContacts } from "./reports";
 export { particleSpill, withContactChannel, withParticleSpill } from "./simulation";
 export type { GroupMpmCoupling, GroupTraction } from "./groupMasks";
 
-export interface PhysicsInitOptions {
-  enableQueries?: boolean;
-  enableAudioSignals?: boolean;
-}
-
-export interface PhysicsAudioImpact {
-  pos: [number, number];
-  energy: number;
-  material: number;
-  groupId: number;
-}
-
-/** Paliwo MPM, które spłonęło do końca (Physics.combustionEvents): pozycja, masa, materiał paliwa. */
-export interface CombustionEvent {
-  pos: [number, number];
-  mass: number;
-  material: S.MpmType;
-}
+// Typy API opisane w ArkType (schema/api.ts) — tu tylko pod dawnymi nazwami.
+export type PhysicsInitOptions = S.PhysicsInitOptions;
+export type PhysicsAudioImpact = S.PhysicsAudioImpact;
+export type CombustionEvent = S.CombustionEvent;
+export type P2gWorkgroupStats = S.P2gWorkgroupStats;
+export type XpbdSnapshot = S.XpbdSnapshot;
+export type MpmSnapshot = S.MpmSnapshot;
 
 /** Pierścień spalań (Spatials.burns) — ostatnie pole Spatials, patrz schema. */
 const BURNS_OFFSET = S.LAYOUT.Spatials.burns.offset;
@@ -54,12 +43,6 @@ const P2G_STATS = S.layoutSpan(S.LAYOUT.SpatialSortWorkspace.p2gTotalWorkgroups,
 /** Bajt params.focusFrozen w buforze Simulation. */
 const FOCUS_FROZEN_OFFSET = S.LAYOUT.Simulation.params.offset + S.LAYOUT.SimulationParams.focusFrozen.offset;
 
-export interface P2gWorkgroupStats {
-  total: number;
-  shared: number;
-  fallback: number;
-}
-
 /** Sensor do Physics.setSensors: liczników po materiale (AbsorbSensor.counts) autor nie podaje. */
 export type SensorSpec = Exclude<S.Sensor, S.AbsorbSensor> | (Omit<S.AbsorbSensor, "counts"> & { counts?: number[] });
 
@@ -67,30 +50,6 @@ export type SensorSpec = Exclude<S.Sensor, S.AbsorbSensor> | (Omit<S.AbsorbSenso
 const JACOBI_ANCHOR_PASS = 0x40000000;
 /** Dzielnik dispatchy — @workgroup_size shaderów fizyki. */
 const WORKGROUP = 64;
-
-/**
- * Stan XPBD do zapisu gry (exportXpbd / importXpbd): cząstki, więzy i ścianki pod tymi samymi
- * indeksami (host trzyma indeksy), tabele grup i flagi CPU. Rekordy po nazwach pól, nie bajty —
- * import uzupełnia brakujące pola domyślnymi ze schematu, a rekord nie do odczytania (np. usunięty
- * rodzaj więzu) zamienia w pusty slot, więc zapis przeżywa zmiany układu buforów.
- */
-export interface XpbdSnapshot {
-  version: 1;
-  particles: Record<string, unknown>[];
-  constraints: Record<string, unknown>[];
-  faces: Record<string, unknown>[];
-  groups: GroupMasksSnapshot;
-  breakable: boolean;
-  nextObjectId: number;
-  maxParticleRadius: number;
-}
-
-/** Żywe cząstki MPM do zapisu (exportMpm / importMpm) — indeksy MPM nikt nie trzyma, wczytanie je
- * upakowuje od zera. */
-export interface MpmSnapshot {
-  version: 1;
-  particles: Record<string, unknown>[];
-}
 
 /** Pola bez wartości domyślnej w schemacie — zapas, gdy w starym zapisie ich brak. */
 const PARTICLE_FALLBACK = { kind: "particle", friction: 0.5, radius: 0.05, material: "rock", objectId: 0, collisionGroupId: 0 };

@@ -1,14 +1,7 @@
-/** Siatka pola powietrza: węzeł (i, j) leży w origin + (i, j)·dx, indeks w buforach to j·res + i. Przebieg
- * idzie po prostokącie [x0, x0 + w) × [y0, y0 + h), który pokrywa worldBounds. */
-export interface AirGrid {
-  readonly res: number;
-  readonly dx: number;
-  readonly origin: readonly [number, number];
-  readonly x0: number;
-  readonly y0: number;
-  readonly w: number;
-  readonly h: number;
-}
+import type * as S from "../util";
+
+/** Siatka pola powietrza — opis pól przy AirGrid w schema/api.ts. */
+export type AirGrid = S.AirGrid;
 
 /**
  * Odczyt pola powietrza (Physics.air.read): przewodność k po MPM, ciśnienie φ i stężenia air_gas, wiersze

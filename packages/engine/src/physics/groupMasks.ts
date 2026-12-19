@@ -34,31 +34,10 @@ const COUPLING_OFFSET = ACC.groupMpmCoupling.offset;
 /** Słowa napędu na grupę (256 grup): prędkość, μ, minNy, flaga, accel, slopeNy, brake, 1 wolne. */
 const TRACTION_WORDS = S.XPBD_ACCUMULATORS_GROUPTRACTION_LEN / 256;
 
-/** Napęd w kontakcie grupy — opis pól przy Physics.setGroupTraction. */
-export interface GroupTraction {
-  speed: number;
-  grip: number;
-  minNy?: number;
-  accel?: number;
-  slopeNy?: number;
-  brake?: number;
-}
-
-/** Ile reakcji MPM wraca do bryły grupy — opis przy Physics.setGroupMpmCoupling. */
-export interface GroupMpmCoupling {
-  fluid?: number;
-  granular?: number;
-}
-
-/** Tabele grup w zapisie gry (XpbdSnapshot.groups). */
-export interface GroupMasksSnapshot {
-  filter: number[];
-  ghost: number[];
-  drop: number[];
-  report: number[];
-  traction: number[];
-  coupling: number[];
-}
+/** Opisy pól przy typach w schema/api.ts. */
+export type GroupTraction = S.GroupTraction;
+export type GroupMpmCoupling = S.GroupMpmCoupling;
+export type GroupMasksSnapshot = S.GroupMasksSnapshot;
 
 const isGroup = (g: number) => Number.isInteger(g) && g > 0 && g <= 255;
 /** Bit pary grup w collisionFilter (min·256 + max). */
