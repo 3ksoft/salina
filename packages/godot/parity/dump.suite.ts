@@ -11,6 +11,8 @@ import { mkAnchor, mkAngle, mkArea, mkDistance, mkGridMesh, mkParticle, setForce
 import { readBuffer } from "../../engine/src/physics/readback";
 import { emptyCollider } from "../../engine/src/physics/simulation";
 import { withConstraintDefaults } from "../../engine/src/physics/mesh";
+import { buildRopeMesh, buildSolidMesh, buildTriangleMesh, type SolidMeshOptions } from "../../sandbox/src/loader/solidMesh";
+import { attachChainEndpoints, type ChainEndpointAttachment } from "../../sandbox/src/loader/excalidraw";
 import type { Physics } from "../../engine/src/physics/Physics";
 import * as S from "../../engine/src/util";
 
@@ -134,7 +136,8 @@ type Op =
   | { op: "traction"; group: number; speed: number; grip: number }
   | { op: "reserve"; count: number }
   | { op: "anchorPos"; index: number; pos: [number, number]; vel?: [number, number] }
-  | { op: "remove"; index: number };
+  | { op: "remove"; index: number }
+  | { op: "attachRopes"; meshes: number[] };
 
 /**
  * World changes for C# to repeat: each op runs in TS at once and is written down with the number of steps done
@@ -161,9 +164,21 @@ class Script {
     const fs = roundTrip(faces.map((f) => ({ ...f, alive: f.alive !== false })), FACE);
     const mesh = await this.mesh(ps, cs, fs);
     const constraintOffset = this.p.constraintCount;
+    const particleOffset = this.p.particleCount;
     if (!this.p.spawnMeshObject({ particles: ps, constraints: cs, faces: fs } as S.MeshObject)) throw new Error("spawn failed");
     this.ops.push({ at: this.steps, op: "spawn", mesh });
-    return { constraintOffset, objectId: this.p.particles[this.p.particleCount - 1]!.objectId };
+    return { mesh, constraintOffset, particleOffset, particleCount: this.p.particleCount - particleOffset,
+      objectId: this.p.particles[this.p.particleCount - 1]!.objectId };
+  }
+
+  /** The loader's attach pass for both ends of each rope (C#: XpbdWorld.RopeEnds + AttachRopeEnds). */
+  attachRopes(ropes: { mesh: number; particleOffset: number; particleCount: number }[]) {
+    const ends: ChainEndpointAttachment[] = ropes.flatMap((r) => [r.particleOffset, r.particleOffset + r.particleCount - 1].map((i) => {
+      const q = this.p.particles[i]!;
+      return { chainIdx: i, chainCollisionGroupId: q.collisionGroupId, pos: [q.pos[0], q.pos[1]] as [number, number], radius: q.radius };
+    }));
+    attachChainEndpoints(this.p, ends);
+    this.ops.push({ at: this.steps, op: "attachRopes", meshes: ropes.map((r) => r.mesh) });
   }
 
   async addConstraints(constraints: S.Constraint[]) {
@@ -195,23 +210,7 @@ class Script {
  * group masks, reserved contact channels, joints between bodies, an anchor moved and then removed, and a body
  * spawned in the middle of the run. C# compares the spawned buffers and then the positions.
  */
-async function spawns(p: Physics, device: GPUDevice) {
-  const name = "spawns";
-  const dir = path.join(OUT, name);
-  await rm(dir, { recursive: true, force: true });
-  await mkdir(dir, { recursive: true });
-  p.disableFractureMachinery = true;
-  setGlobalForce(p, [0, -9.81]);
-  p.setColliders([{ ...emptyCollider(), shape: "box", size: [10, 0.5, 0, 0], pos: [0, 0], enabled: true, friction: 0.6 }]);
-  p.simulation.params.collisionIterations = 2;
-  p.markSimulationDirty();
-  const b = p.buffers;
-  const simulation = new ArrayBuffer(S.SIZEOF_Simulation);
-  S.serializeSimulation(p.simulation, new DataView(simulation), 0);
-  await writeFile(path.join(dir, "simulation.bin"), new Uint8Array(simulation));
-  await writeFile(path.join(dir, "acc.bin"), await read(p, device, b.xpbdAccBuffer, S.SIZEOF_XpbdAccumulators, "xpbd_acc"));
-
-  const s = new Script(p, dir);
+async function spawns(s: Script, p: Physics) {
   s.run({ op: "reserve", count: 2 });
   const a = mkGridMesh([-3, 1], 4, 2, 0.4, { radius: 0.15 });
   const boxA = await s.spawn(a.particles, a.constraints, a.faces);
@@ -236,7 +235,7 @@ async function spawns(p: Physics, device: GPUDevice) {
   const ropeEnd = p.particleCount - 1;
   await s.addConstraints([mkDistance(ropeEnd, ropeEnd - 7 - 5, 1.2)]);
 
-  const after: Record<number, () => Promise<void>> = {
+  return {
     5: async () => s.run({ op: "anchorPos", index: anchor, pos: [2.5, 4.5], vel: [-3, 3] }),
     20: async () => s.run({ op: "remove", index: anchor }),
     30: async () => {
@@ -244,6 +243,62 @@ async function spawns(p: Physics, device: GPUDevice) {
       await s.spawn(e.particles, e.constraints, e.faces);
     },
   };
+}
+
+/**
+ * Bodies from the mesh builders (exact on both sides: a ready triangulation, an outline loop, ropes) and the
+ * loader's rope attach pass: one rope from a static block to a hanging body, one rope left with a free end.
+ */
+async function builtBodies(s: Script, p: Physics) {
+  const f = Math.fround;
+  const opts = { material: "wood" as S.SolidType, radius: f(0.1), polyDensity: f(0.3), objectId: 0, isStatic: false,
+    breakThreshold: f(0.1), temp: f(20) };
+  const grid = (x0: number, y0: number, nx: number, ny: number, step: number) => {
+    const points = [];
+    for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) points.push({ x: f(x0 + i * step), y: f(y0 + j * step) });
+    const indices: number[] = [];
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const a = j * (nx + 1) + i;
+      indices.push(a, a + 1, a + nx + 2, a, a + nx + 2, a + nx + 1);
+    }
+    return { points, indices };
+  };
+  const block = grid(-1, 5, 3, 1, f(0.3));
+  const top = buildTriangleMesh(block.points, block.indices, { ...opts, isStatic: true, material: "rock" })!;
+  await s.spawn(top.particles, top.constraints, top.faces);
+  const body = grid(-0.6, 1.5, 3, 2, f(0.3));
+  const hanging = buildTriangleMesh(body.points, body.indices, { ...opts, bendingConstraints: true })!;
+  await s.spawn(hanging.particles, hanging.constraints, hanging.faces);
+  const hoop = buildSolidMesh(Array.from({ length: 24 }, (_, i) => ({ x: f(3 + Math.cos(i / 24 * 2 * Math.PI)), y: f(2 + 0.7 * Math.sin(i / 24 * 2 * Math.PI)) })),
+    { ...opts, fill: "outline", bendingConstraints: true, material: "rubber" })!;
+  await s.spawn(hoop.particles, hoop.constraints, hoop.faces);
+  const ropeOpts = { material: "fabric" as S.SolidType, radius: f(0.06), polyDensity: f(0.2), objectId: 0, isStatic: false, temp: f(20) };
+  const rope = buildRopeMesh([[f(-0.25), f(4.9)], [f(-0.2), f(3.5)], [f(-0.15), f(2.3)]], ropeOpts)!;
+  const ropeA = await s.spawn(rope.particles, rope.constraints);
+  const wire = buildRopeMesh([[f(5), f(6)], [f(6.5), f(6)]], { ...ropeOpts, material: "metal", bendingConstraints: true })!;
+  const ropeB = await s.spawn(wire.particles, wire.constraints);
+  s.attachRopes([ropeA, ropeB]);
+  return {};
+}
+
+/** A scenario of world changes from an empty world (Script), for C# to repeat; see spawns and builtBodies. */
+async function scripted(name: string, p: Physics, device: GPUDevice,
+  setup: (s: Script, p: Physics) => Promise<Record<number, () => Promise<void>>>) {
+  const dir = path.join(OUT, name);
+  await rm(dir, { recursive: true, force: true });
+  await mkdir(dir, { recursive: true });
+  p.disableFractureMachinery = true;
+  setGlobalForce(p, [0, -9.81]);
+  p.setColliders([{ ...emptyCollider(), shape: "box", size: [10, 0.5, 0, 0], pos: [0, 0], enabled: true, friction: 0.6 }]);
+  p.simulation.params.collisionIterations = 2;
+  p.markSimulationDirty();
+  const b = p.buffers;
+  const simulation = new ArrayBuffer(S.SIZEOF_Simulation);
+  S.serializeSimulation(p.simulation, new DataView(simulation), 0);
+  await writeFile(path.join(dir, "simulation.bin"), new Uint8Array(simulation));
+  await writeFile(path.join(dir, "acc.bin"), await read(p, device, b.xpbdAccBuffer, S.SIZEOF_XpbdAccumulators, "xpbd_acc"));
+  const s = new Script(p, dir);
+  const after = await setup(s, p);
   // The state right after the first ops, for a byte comparison.
   await writeFile(path.join(dir, "particles.bin"), await read(p, device, b.particlesBuffer, p.particleCount * S.SIZEOF_Particle, "particles"));
   await writeFile(path.join(dir, "constraints.bin"), await read(p, device, b.constraintsBuffer, p.constraintCount * S.SIZEOF_Constraint, "constraints"));
@@ -266,9 +321,62 @@ async function spawns(p: Physics, device: GPUDevice) {
   await writeFile(path.join(dir, "meta.json"), JSON.stringify(meta, null, 2) + "\n");
 }
 
+/**
+ * Mesh builders (sandbox/src/loader/solidMesh.ts) on f32 inputs, for MeshParity in ParityTest.tscn: input.json and
+ * the built particles, constraints and faces per case in generated/mesh-parity/<case>/.
+ */
+async function meshBuilders() {
+  const root = path.join(REPO!, "packages/toy-g/generated/mesh-parity");
+  await rm(root, { recursive: true, force: true });
+  const f = Math.fround;
+  const poly = (pts: [number, number][]) => pts.map(([x, y]) => ({ x: f(x), y: f(y) }));
+  const ellipse = (cx: number, cy: number, rx: number, ry: number, n: number) =>
+    poly(Array.from({ length: n }, (_, i) => [cx + rx * Math.cos((i / n) * 2 * Math.PI), cy + ry * Math.sin((i / n) * 2 * Math.PI)]));
+  const base = { material: "rock" as S.SolidType, radius: f(0.12), polyDensity: f(0.3), objectId: 0, isStatic: false,
+    breakThreshold: f(0.1), temp: f(20) };
+  type Case = { name: string; input: Record<string, unknown>; mesh: { particles: S.Particle[]; constraints: S.Constraint[]; faces: S.MeshFace[] } | null };
+  const cases: Case[] = [];
+  const solid = (name: string, polygon: { x: number; y: number }[], opts: Partial<SolidMeshOptions>) => {
+    const o = { ...base, ...opts } as SolidMeshOptions;
+    cases.push({ name, input: { kind: "solid", polygon, opts: o }, mesh: buildSolidMesh(polygon, o) });
+  };
+  // Clockwise rectangle with a hole sticking out of its edge, bending along the outlines.
+  solid("plate-hole", poly([[-2, -1], [-2, 1], [2, 1], [2, -1]]), {
+    holes: [poly([[0.5, 0.6], [1.6, 0.6], [1.6, 1.4], [0.5, 1.4]]), poly([[-1.2, -0.4], [-0.6, -0.4], [-0.6, 0.2], [-1.2, 0.2]])],
+    bendingConstraints: true, material: "wood", stiffness: f(2),
+  });
+  solid("disc-structural", ellipse(1, 2, 1.3, 0.9, 40), { shearConstraints: false, areaConstraints: false, boundarySpacing: f(0.2), material: "metal" });
+  solid("hoop-outline", ellipse(0, 0, 1.5, 1, 48), { fill: "outline", bendingConstraints: true, material: "rubber" });
+  // A ready triangulation with mixed winding and a long diagonal: exact comparison.
+  const points = poly([[0, 0], [0.3, 0], [0.6, 0], [0.9, 0.05], [0, 0.3], [0.3, 0.3], [0.6, 0.3], [0.9, 0.35], [0.45, 0.7]]);
+  const indices = [0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 4, 5, 8, 5, 6, 8, 6, 8, 7];
+  const tri = { ...base, bendingConstraints: true, stiffness: f(0.5), material: "glass" as S.SolidType };
+  cases.push({ name: "triangles", input: { kind: "triangles", points, indices, opts: tri }, mesh: buildTriangleMesh(points, indices, tri) });
+  const ropePoints: [number, number][] = [[0, 0], [1.3, 0.4], [1.31, 2]].map(([x, y]) => [f(x!), f(y!)]);
+  const rope = { material: "metal" as S.SolidType, radius: f(0.1), polyDensity: f(0.25), objectId: 7, isStatic: false, temp: f(35),
+    stiffness: f(3), collidesWithMpm: false, bendingConstraints: true };
+  cases.push({ name: "rope", input: { kind: "rope", points: ropePoints.map(([x, y]) => ({ x, y })), opts: rope }, mesh: buildRopeMesh(ropePoints, rope) });
+
+  for (const c of cases) {
+    if (!c.mesh) throw new Error(`mesh builder ${c.name} built nothing`);
+    const dir = path.join(root, c.name);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, "input.json"), JSON.stringify(c.input, null, 2) + "\n");
+    await writeFile(path.join(dir, "particles.bin"), encode(c.mesh.particles, PARTICLE));
+    await writeFile(path.join(dir, "constraints.bin"), encode(c.mesh.constraints, CONSTRAINT));
+    await writeFile(path.join(dir, "faces.bin"), encode(c.mesh.faces, FACE));
+  }
+}
+
 const tests: UnitTest[] = [
+  test("godot parity: mesh builders", async () => {
+    await meshBuilders();
+  }),
   test("godot parity: spawns, group masks, joints, anchors", async (p, device) => {
-    await spawns(p, device);
+    await scripted("spawns", p, device, spawns);
+  }),
+  test("godot parity: built bodies and attached ropes", async (p, device) => {
+    await scripted("built", p, device, builtBodies);
   }),
   test("godot parity: joints, zones, focus", async (p, device) => {
     const focus = joints(p);

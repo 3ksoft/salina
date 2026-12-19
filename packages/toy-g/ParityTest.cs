@@ -25,6 +25,7 @@ public partial class ParityTest : Node
     private readonly List<string> _failures = new();
     private readonly List<string> _report = new();
     private int _pending;
+    private readonly Dictionary<(XpbdWorld, int), SpawnedMesh> _spawned = new();
 
     public override void _Ready() => RenderingServer.CallOnRenderThread(Callable.From(Run));
 
@@ -33,6 +34,8 @@ public partial class ParityTest : Node
     {
         try
         {
+            MeshParity.Run(ProjectSettings.GlobalizePath("res://generated/mesh-parity"), _report, _failures);
+            MeshParity.ImageCheck(_report, _failures);
             var root = ProjectSettings.GlobalizePath("res://generated/parity");
             if (!Directory.Exists(root)) throw new InvalidOperationException("No dumps. Run bun run test --suite godot.");
             var scenarios = Directory.GetDirectories(root).Order().ToArray();
@@ -128,8 +131,13 @@ public partial class ParityTest : Node
             case "spawn":
                 if (world.SpawnMeshObject(Mesh("particles", ParticleCodec.Stride, b => ParticleCodec.Read(b)),
                         Mesh("constraints", ConstraintCodec.Stride, b => ConstraintCodec.Read(b)),
-                        Mesh("faces", MeshFaceCodec.Stride, b => MeshFaceCodec.Read(b))) is null)
-                    _failures.Add($"spawn of mesh {Int("mesh")} failed");
+                        Mesh("faces", MeshFaceCodec.Stride, b => MeshFaceCodec.Read(b))) is { } spawned)
+                    _spawned[(world, Int("mesh"))] = spawned;
+                else _failures.Add($"spawn of mesh {Int("mesh")} failed");
+                break;
+            case "attachRopes":
+                world.AttachRopeEnds(op.GetProperty("meshes").EnumerateArray()
+                    .SelectMany(m => world.RopeEnds(_spawned[(world, m.GetInt32())])).ToArray());
                 break;
             case "addConstraints":
                 world.AddConstraints(Mesh("constraints", ConstraintCodec.Stride, b => ConstraintCodec.Read(b)));

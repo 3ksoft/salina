@@ -1,18 +1,16 @@
 import type { World } from "miniplex";
 import { extractImagePolygons, type ImagePolygons } from "./imageMesh";
 import { signedPolygonDistance } from "./mpmPolygon";
-import { buildSolidMesh, type SolidMeshOptions } from "./solidMesh";
+import { buildRopeMesh, buildSolidMesh, type SolidMeshOptions } from "./solidMesh";
 import {
   type Constraint,
   DEFAULT_FLUID_MATERIALS,
   DEFAULT_GAS_MATERIALS,
-  DEFAULT_SOLID_MATERIALS,
   type FluidType,
   type GasType,
   type MeshObject,
   type MpmParticle,
   type MpmType,
-  type Particle,
   type SdfShape,
   serializeSdfShape,
   serializeSolidType,
@@ -20,12 +18,7 @@ import {
 } from "../../../engine/src/util";
 import type { Physics } from "../../../engine/src/physics/Physics";
 import type { Entity, ScheduleComp } from "../types";
-import {
-  MESH_BENDING_BASE_COMPLIANCE,
-  CONSTRAINT_BASE_COMPLIANCE,
-  MESH_CONSTRAINT_DEFAULT_BREAK,
-  particleMassFromMaterial,
-} from "./xpbdMaterialPhysics";
+import { CONSTRAINT_BASE_COMPLIANCE, MESH_CONSTRAINT_DEFAULT_BREAK } from "./xpbdMaterialPhysics";
 import {
   propBool,
   propNumber,
@@ -211,7 +204,7 @@ export interface LoadOptions {
   objectIdStart?: number;
 }
 
-interface ChainEndpointAttachment {
+export interface ChainEndpointAttachment {
   chainIdx: number;
   chainCollisionGroupId: number;
   pos: [number, number];
@@ -299,7 +292,7 @@ function findNearestParticle(
   return bestIndex >= 0 ? { index: bestIndex, distance: bestDistance } : null;
 }
 
-function attachChainEndpoints(
+export function attachChainEndpoints(
   physics: Physics,
   endpoints: ChainEndpointAttachment[],
 ): void {
@@ -428,30 +421,6 @@ function ellipsePolygon(
 // Wspólna ścieżka spawnu solidnego meshu z dowolnego poligonu (world-space).
 // Triangulacja + cząstki XPBD + constrainty + render-side trójkąty. Używana przez
 // elementy z `customData.salina.kind === "solid"` i geometrią shape/closed-line.
-
-// Resample otwartej łamanej (rope/łańcuch) co ~spacing, zachowując OBA końce oraz każdy narysowany
-// róg. Każda krawędź dzielona na round(len/spacing) odcinków (start włączony), a na końcu doklejamy
-// ostatni wierzchołek — dzięki temu endpointy (mocowanie do brył) trafiają dokładnie na cząstki.
-function resamplePolyline(
-  pts: [number, number][],
-  spacing: number,
-): [number, number][] {
-  if (pts.length < 2) return pts.slice();
-  const step = Math.max(spacing, 1e-3);
-  const out: [number, number][] = [];
-  for (let i = 0; i < pts.length - 1; i++) {
-    const a = pts[i]!;
-    const b = pts[i + 1]!;
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const segs = Math.max(1, Math.round(len / step));
-    for (let s = 0; s < segs; s++) {
-      const t = s / segs;
-      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-    }
-  }
-  out.push(pts[pts.length - 1]!);
-  return out;
-}
 
 // Wspólne opcje kształtu meshu z propsów (fill + per-obiekt toggle typów więzów).
 // Spread do spawnSolidMesh w każdej ścieżce (rect/ellipse/diamond/closed-line).
@@ -1243,96 +1212,22 @@ function handleLine(
     //
     // Resamplujemy łamaną wg mesh density (polyDensity) — jak ścieżki zamknięte/outline — żeby
     // prosta linia (2 wierzchołki) nie dawała 2 odległych cząstek, tylko właściwie zagęszczony
-    // sznurek. Particle size (radius) to dolne ograniczenie odstępu: cząstki nie zagęszczają się
-    // gęściej niż ~2·radius, żeby nie nakładały się na siebie i nie rozsadzały solvera kolizji.
-    const meshDensity = propNumber(p, "polyDensity", polyDensity);
-    const spacing = Math.max(meshDensity, radius * 2);
-    const nodes = resamplePolyline(pts, spacing);
-    const existingParticleCount = physics.particleCount;
-    const matProps = DEFAULT_SOLID_MATERIALS[material];
-    const mass = particleMassFromMaterial(material, radius);
-    const particles: Particle[] = nodes.map(([x, y], i) => ({
-      kind: "particle",
-      pos: [x, y],
-      prevPos: [x, y],
-      mass,
-      friction: matProps.friction,
-      // Sekwencyjny indeks węzła liny → self-collision wyklucza sąsiednie węzły (solveMeshCollisions).
-      // y jest ustawiane na 1 dopiero przez deferred attach pass, jeśli endpoint faktycznie
-      // zostanie zamocowany do bryły.
-      topoIndex: [i, 0],
-      flags: 0,
-      radius,
-      isStatic,
+    // sznurek. Cała geometria/fizyka liny siedzi w solidMesh.ts (buildRopeMesh), tu spawn i attach pass.
+    const rope = buildRopeMesh(pts, {
       material,
+      radius,
+      polyDensity: propNumber(p, "polyDensity", polyDensity),
       objectId,
-      collisionGroupId: objectId,
-      wetness: 0,
-      salinity: 0,
-      damage: 0,
-      temp: temp ?? 20,
-    }));
-    // "Stiffness ×" na łańcuchu: dzieli compliance segmentów i bendingu (drut vs sznurek).
-    const chainInvStiffness = 1 / Math.max(propNumber(p, "stiffness", 1), 1e-3);
-    const constraints: Constraint[] = [];
-    for (let i = 0; i < particles.length - 1; i++) {
-      const a = nodes[i]!;
-      const b = nodes[i + 1]!;
-      // Baza; GPU domnaża complianceScale materiału. XPBD niestabilny przy compliance 0.
-      constraints.push({
-        kind: "distance_constraint",
-        minRatio: 0,
-        maxRatio: 0,
-        // Segment liny uczestniczy w kolizjach punkt–segment. Shader pomija własne końce oraz
-        // najbliższych sąsiadów topologicznych, ale pozwala zderzać się odległym fragmentom liny.
-        idxA: i,
-        idxB: i + 1,
-        isBoundary: true,
-        collidesWithMpm: propBool(p, "collidesWithMpm", true),
-        isRope: true,
-        oneSided: false,
-        solidSide: 0,
-        restValue: Math.hypot(a[0] - b[0], a[1] - b[1]),
-        compliance: CONSTRAINT_BASE_COMPLIANCE * chainInvStiffness,
-        damping: 0,
-        breakThreshold: 0,
-        damage: 0,
-        broken: false,
-        originalRest: 0,
-        lambda: 0,
-      });
-    }
-    // Bending na łańcuchu (checkbox jak w solid): kąt w każdym wewnętrznym węźle wraca do
-    // spawnu → lina staje się drutem/prętem (trzyma kształt narysowanej łamanej). Ta sama
-    // sztywna baza co obwód mesh'a; complianceScale materiału skaluje (stalowy drut vs guma).
-    // breakThreshold 0 jak segmenty liny (niezniszczalny).
-    if (propBool(p, "bendingConstraints", false)) {
-      for (let i = 1; i < nodes.length - 1; i++) {
-        const A = nodes[i - 1]!;
-        const B = nodes[i]!;
-        const C = nodes[i + 1]!;
-        const ax = A[0] - B[0];
-        const ay = A[1] - B[1];
-        const cx = C[0] - B[0];
-        const cy = C[1] - B[1];
-        // atan2(cross, dot) — konwencja jak solver bending / spawnOutlineLoop.
-        const angle = Math.atan2(ax * cy - ay * cx, ax * cx + ay * cy);
-        constraints.push({
-          kind: "bending_constraint",
-          idxA: i - 1,
-          idxB: i,
-          idxC: i + 1,
-          restValue: angle,
-          originalRest: angle,
-          breakThreshold: 0,
-          compliance: MESH_BENDING_BASE_COMPLIANCE * chainInvStiffness,
-          damage: 0,
-          broken: false,
-          lambda: 0,
-        });
-      }
-    }
-    physics.spawnMeshObject({ particles, constraints, faces: [] } as MeshObject);
+      isStatic,
+      temp,
+      stiffness: propNumber(p, "stiffness", 1),
+      collidesWithMpm: propBool(p, "collidesWithMpm", true),
+      bendingConstraints: propBool(p, "bendingConstraints", false),
+    });
+    if (!rope) return;
+    const { nodes } = rope;
+    const existingParticleCount = physics.particleCount;
+    physics.spawnMeshObject({ particles: rope.particles, constraints: rope.constraints, faces: [] } as MeshObject);
 
     const globalStart = existingParticleCount;
     // Zachowujemy osobną grupę liny. Constraint endpointu nie scala grup kolizyjnych, dzięki czemu
@@ -1340,7 +1235,7 @@ function handleLine(
     const chainCollisionGroupId = objectId;
     const endpointPairs = [
       { localIndex: 0, pos: nodes[0]! },
-      { localIndex: particles.length - 1, pos: nodes[nodes.length - 1]! },
+      { localIndex: rope.particles.length - 1, pos: nodes[nodes.length - 1]! },
     ];
     for (const endpoint of endpointPairs) {
       pendingChainAttachments.push({

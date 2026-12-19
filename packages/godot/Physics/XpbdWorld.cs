@@ -11,6 +11,9 @@ namespace Salina.GodotRuntime;
 
 public enum XpbdGridStrategy { Counting, Radix }
 
+/// <summary>A rope end for <see cref="XpbdWorld.AttachRopeEnds"/>: its particle, the rope's collision group, position and radius.</summary>
+public readonly record struct RopeEnd(int Particle, int CollisionGroupId, Vector2 Pos, float Radius);
+
 /// <summary>Where <see cref="XpbdWorld.SpawnMeshObject"/> put a body: its objectId and the ranges of its particles,
 /// constraints and faces in the world.</summary>
 public readonly record struct SpawnedMesh(int ObjectId, int ParticleOffset, int ParticleCount, int ConstraintOffset,
@@ -407,6 +410,63 @@ public sealed class XpbdWorld : IDisposable
             _recorder.Update("xpbd_acc", (uint)(XpbdAccumulatorsCodec.Offsets.Forces + index * AtomicVec2iCodec.Stride), words);
         }
         _forces.Clear();
+    }
+
+    /// <summary>The two ends of a rope spawned by <see cref="SpawnMeshObject"/> (first and last particle).</summary>
+    public RopeEnd[] RopeEnds(SpawnedMesh rope)
+    {
+        RopeEnd End(int index) => new(index, _particles[index].CollisionGroupId, _particles[index].Pos, _particles[index].Radius);
+        return [End(rope.ParticleOffset), End(rope.ParticleOffset + rope.ParticleCount - 1)];
+    }
+
+    /// <summary>
+    /// Ties rope ends to the nearest particle of another collision group within max(8·radius, 1.5) wu, with a
+    /// distance constraint of the current gap; the end is marked attached (TopoIndex.Y). Rope and body keep their
+    /// groups, so they still collide. Uses positions as spawned: call it right after spawning, before stepping.
+    /// The excalidraw loader's attach pass (attachChainEndpoints). Returns how many ends were attached.
+    /// </summary>
+    public int AttachRopeEnds(IReadOnlyList<RopeEnd> ends)
+    {
+        var endIndices = new HashSet<int>();
+        foreach (var end in ends) endIndices.Add(end.Particle);
+        var seen = new HashSet<(int, int)>();
+        var constraints = new List<Constraint>();
+        foreach (var end in ends)
+        {
+            var best = -1;
+            var bestDistance = Math.Max(end.Radius * 8.0, 1.5);
+            for (var i = 0; i < ParticleCount; i++)
+            {
+                if (endIndices.Contains(i)) continue;
+                var p = _particles[i];
+                if (p.CollisionGroupId == end.CollisionGroupId) continue;
+                var d = double.Hypot((double)p.Pos.X - end.Pos.X, (double)p.Pos.Y - end.Pos.Y);
+                if (d <= bestDistance) (best, bestDistance) = (i, d);
+            }
+            if (best < 0 || !seen.Add((Math.Min(end.Particle, best), Math.Max(end.Particle, best)))) continue;
+            SetRopeEndpointAttached(end.Particle, true);
+            constraints.Add(Constraint.FromDistanceConstraint(new DistanceConstraint
+            {
+                IdxA = (uint)end.Particle, IdxB = (uint)best, CollidesWithMpm = true,
+                RestValue = (float)bestDistance, OriginalRest = (float)bestDistance,
+                Compliance = (float)SolidMesh.ConstraintBaseCompliance,
+            }));
+        }
+        AddConstraints(CollectionsMarshal.AsSpan(constraints));
+        return constraints.Count;
+    }
+
+    /// <summary>Marks a rope end as tied to a body (TopoIndex.Y), which rope collisions take into account.</summary>
+    public void SetRopeEndpointAttached(int index, bool attached)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, ParticleCount);
+        var particle = _particles[index];
+        particle.TopoIndex = particle.TopoIndex with { Y = attached ? 1 : 0 };
+        _particles[index] = particle;
+        Span<byte> word = stackalloc byte[4];
+        BinaryPrimitives.WriteSingleLittleEndian(word, particle.TopoIndex.Y);
+        _recorder.Update("particles", (uint)(index * ParticleCodec.Stride + ParticleCodec.Offsets.TopoIndex + 4), word);
     }
 
     /// <summary>After particles change IsStatic: constraint_order is rebuilt before the next step.</summary>

@@ -52,7 +52,15 @@ Fizyka jest w `Physics/`:
 - `MeshPrep` to port `mesh.ts`. Spawn używa go do UV, nawinięcia ścianek, pola spoczynkowego i strony bryły krawędzi brzegowych.
 - `PositionTexture` kopiuje pozycje cząstek do tekstury dla shaderów CanvasItem.
 
-`ParityTest.tscn` porównuje `XpbdWorld` z `Physics.ts`. Najpierw `bun run test --suite godot` zapisuje do `generated/parity/` stan i pozycje po 1, 10 i 60 krokach. Scenariusz `spawns` zapisuje też surowe siatki i operacje na świecie, które C# powtarza swoim kodem. Na tym samym GPU wyniki zgadzają się bit w bit.
+Budowa brył jest w `Mesh/` i działa bez GPU:
+
+- `SolidMesh` to port `sandbox/src/loader/solidMesh.ts`. `Build` tworzy pełną bryłę z wielokąta z dziurami albo pętlę obrysu (`SolidFill.Outline`). `BuildTriangles` przyjmuje gotową triangulację, a `BuildRope` linę lub drut z łamanej. `Rectangle`, `Diamond` i `Ellipse` dają wielokąty kształtów z loadera. Masa, rodzaje więzów, cross-brace i progi pękania są jak w loaderze. Wynik (`BuiltMesh`) idzie do `XpbdWorld.SpawnMeshObject`.
+- `GridMesh` to port `engine/src/core/Mesh.ts`: obrys podzielony co krok, siatka wnętrza i triangulacja Delaunaya z `Geometry2D` zamiast d3-delaunay.
+- `ImageOutline` wycina obrys największej wyspy obrazka z dziurami przez `BitMap.OpaqueToPolygons`. Puste są piksele przezroczyste i w kolorze klucza (cyjan), jak w `imageMesh.ts`. Godot zwraca tylko zewnętrzne obrysy, więc dziury pochodzą z odwróconej maski.
+- `XpbdWorld.RopeEnds` i `AttachRopeEnds` przypinają końce lin do najbliższej bryły, jak przebieg mocowania w loaderze excalidraw.
+- Materiały i domyślne parametry `Simulation` pochodzą z `SalinaDefaults.g.cs`, który `bun run build:godot` generuje z `createDefaultSimulation()`.
+
+`ParityTest.tscn` porównuje `XpbdWorld` z `Physics.ts`. Najpierw `bun run test --suite godot` zapisuje do `generated/parity/` stan i pozycje po 1, 10 i 60 krokach. Scenariusze `spawns` i `built` zapisują też surowe siatki i operacje na świecie, które C# powtarza swoim kodem. Na tym samym GPU wyniki zgadzają się bit w bit. Ta sama scena porównuje buildery z `generated/mesh-parity/`. Lina, pętla obrysu i gotowa triangulacja zgadzają się rekord w rekord. Siatka z Delaunaya ma te same punkty, masę, ścianki i liczby więzów. Scena sprawdza też `ImageOutline` na narysowanym obrazku.
 
 Całego rdzenia używaj tylko na wątku renderowania. `XpbdSimulation` przekazuje tam polecenia przez `RenderingServer.CallOnRenderThread`. To uchwyt do `XpbdWorld` z jedną bryłą, z którego korzystają dema.
 

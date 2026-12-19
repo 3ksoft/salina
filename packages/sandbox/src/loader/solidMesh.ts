@@ -110,7 +110,11 @@ export function resamplePerimeter(poly: Vec2[], spacing: number): Vec2[] {
   return best;
 }
 
-const makeParticle = (pt: Vec2, mass: number, opts: SolidMeshOptions): Particle => ({
+const makeParticle = (
+  pt: Vec2,
+  mass: number,
+  opts: Pick<SolidMeshOptions, "material" | "radius" | "isStatic" | "objectId" | "temp">,
+): Particle => ({
   kind: "particle",
   pos: [pt.x, pt.y],
   prevPos: [pt.x, pt.y],
@@ -220,6 +224,93 @@ export function buildOutlineLoop(polygon: Vec2[], opts: SolidMeshOptions): Built
     }
   }
   return { particles, constraints, faces: [] };
+}
+
+// Resample otwartej łamanej (rope/łańcuch) co ~spacing, zachowując OBA końce oraz każdy narysowany
+// róg. Każda krawędź dzielona na round(len/spacing) odcinków (start włączony), a na końcu doklejamy
+// ostatni wierzchołek — dzięki temu endpointy (mocowanie do brył) trafiają dokładnie na cząstki.
+export function resamplePolyline(pts: [number, number][], spacing: number): [number, number][] {
+  if (pts.length < 2) return pts.slice();
+  const step = Math.max(spacing, 1e-3);
+  const out: [number, number][] = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i]!;
+    const b = pts[i + 1]!;
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const segs = Math.max(1, Math.round(len / step));
+    for (let s = 0; s < segs; s++) {
+      const t = s / segs;
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    }
+  }
+  out.push(pts[pts.length - 1]!);
+  return out;
+}
+
+export interface RopeMeshOptions {
+  material: SolidType;
+  radius: number;
+  /** Krok siatki (world units); odstęp węzłów liny to max(polyDensity, 2·radius). */
+  polyDensity: number;
+  objectId: number;
+  isStatic: boolean;
+  temp?: number;
+  stiffness?: number;
+  collidesWithMpm?: boolean;
+  bendingConstraints?: boolean;
+}
+
+// Otwarta lina z łamanej: własne cząstki wzdłuż linii + distance constraints między nimi (isRope,
+// niezniszczalne), opcjonalnie bending w węzłach (drut). `nodes` — położenia cząstek, końce liny
+// są dokładnie na końcach łamanej (mocowanie do brył). `null` gdy łamana ma mniej niż 2 punkty.
+export function buildRopeMesh(points: [number, number][], opts: RopeMeshOptions): (BuiltMesh & { nodes: [number, number][] }) | null {
+  if (points.length < 2) return null;
+  // Particle size (radius) to dolne ograniczenie odstępu: cząstki nie zagęszczają się
+  // gęściej niż ~2·radius, żeby nie nakładały się na siebie i nie rozsadzały solvera kolizji.
+  const nodes = resamplePolyline(points, Math.max(opts.polyDensity, opts.radius * 2));
+  const mass = particleMassFromMaterial(opts.material, opts.radius);
+  // Sekwencyjny indeks węzła liny → self-collision wyklucza sąsiednie węzły (solveMeshCollisions).
+  // y jest ustawiane na 1 dopiero przez attach pass, jeśli endpoint faktycznie zostanie zamocowany do bryły.
+  const particles = nodes.map(([x, y], i) => ({ ...makeParticle({ x, y }, mass, opts), topoIndex: [i, 0] as [number, number] }));
+  // "Stiffness ×" na łańcuchu: dzieli compliance segmentów i bendingu (drut vs sznurek).
+  const invStiffness = 1 / Math.max(opts.stiffness ?? 1, 1e-3);
+  const constraints: Constraint[] = [];
+  for (let i = 0; i < particles.length - 1; i++) {
+    const a = nodes[i]!;
+    const b = nodes[i + 1]!;
+    // Baza; GPU domnaża complianceScale materiału. XPBD niestabilny przy compliance 0.
+    constraints.push({
+      kind: "distance_constraint",
+      minRatio: 0,
+      maxRatio: 0,
+      // Segment liny uczestniczy w kolizjach punkt–segment. Shader pomija własne końce oraz
+      // najbliższych sąsiadów topologicznych, ale pozwala zderzać się odległym fragmentom liny.
+      idxA: i,
+      idxB: i + 1,
+      isBoundary: true,
+      collidesWithMpm: opts.collidesWithMpm !== false,
+      isRope: true,
+      oneSided: false,
+      solidSide: 0,
+      restValue: Math.hypot(a[0] - b[0], a[1] - b[1]),
+      compliance: CONSTRAINT_BASE_COMPLIANCE * invStiffness,
+      damping: 0,
+      breakThreshold: 0,
+      damage: 0,
+      broken: false,
+      originalRest: 0,
+      lambda: 0,
+    });
+  }
+  // Bending: kąt w każdym wewnętrznym węźle wraca do spawnu → lina staje się drutem/prętem. Ta sama
+  // sztywna baza co obwód mesh'a; breakThreshold 0 jak segmenty liny (niezniszczalny).
+  if (opts.bendingConstraints) {
+    for (let i = 1; i < nodes.length - 1; i++) {
+      const [A, B, C] = [nodes[i - 1]!, nodes[i]!, nodes[i + 1]!].map(([x, y]) => ({ x, y })) as [Vec2, Vec2, Vec2];
+      constraints.push(bendingAt(i - 1, i, i + 1, loopAngle(A, B, C), MESH_BENDING_BASE_COMPLIANCE * invStiffness, 0));
+    }
+  }
+  return { particles, constraints, faces: [], nodes };
 }
 
 // Pełna bryła: triangulacja gridem + cząstki XPBD (masa z pola) + więzy + faces.
