@@ -18,9 +18,11 @@ commitem sandblastera było sprawdzone.
 
 Zmiana API (stąd 0.x.0):
 
-- ArkType 3.0.11 (schema-pop `c4386421`, sandblaster `e57985d`). Gry podbijają `arktype` do
+- ArkType 3.0.11 (schema-pop `4ef88ad4`, sandblaster `0a2ec7e`). Gry podbijają `arktype` do
   3.0.11, a `scope`, `type` i `binary` importują z `@schema-pop/schema` zamiast z `arktype`
   (`import type` może zostać). Druga instalacja ArkType psuje analizę układu (arktype#1827).
+  Aliasy o identycznej budowie są w ArkType 3 jedną instancją typu: bufor nosi w WGSL nazwę
+  podaną w `engine.type("Nazwa")`, a struktura nazwę aliasu, który ją deklaruje.
   Enumy `MaterialPhase` i `SolidType` są numerowane w kolejności deklaracji (`rock = 0`), a nie
   alfabetycznie. Pola struktur ze spreadem `"..."` zmieniły kolejność w buforach. Kod po nazwach
   i kodeku Saliny działa bez zmian. Binarne zapisy stanu wymagają odtworzenia.
