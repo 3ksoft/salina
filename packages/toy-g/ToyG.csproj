@@ -4,9 +4,6 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../godot/SalinaGpu.g.cs" Link="Salina/SalinaGpu.g.cs" />
-    <Compile Include="../godot/SalinaEngine.g.cs" Link="Salina/SalinaEngine.g.cs" />
-    <Compile Include="../godot/XpbdSimulation.cs" Link="Salina/XpbdSimulation.cs" />
-    <Compile Include="../godot/XpbdMesh.cs" Link="Salina/XpbdMesh.cs" />
+    <ProjectReference Include="../godot/Salina.Godot.csproj" />
   </ItemGroup>
 </Project>

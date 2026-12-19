@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Host fizyki Saliny dla Godota: kodeki ze schematu, runtime GPU, solver. Bez węzłów sceny. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Salina.GodotRuntime</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="GodotSharp" Version="4.8.0" />
+  </ItemGroup>
+</Project>

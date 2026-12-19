@@ -30,7 +30,22 @@ W edytorze można też otworzyć `packages/toy-g/project.godot` po wygenerowaniu
 ```sh
 godot-mono --path packages/toy-g -- --smoke-test
 godot-mono --path packages/toy-g res://PolygonDemo.tscn -- --smoke-test
+godot-mono --path packages/toy-g res://RuntimeTest.tscn
 ```
+
+`RuntimeTest.tscn` sprawdza sam runtime GPU bez fizyki. Porównuje radix sort wycinków bufora z sortem na CPU, sprawdza kolejność kopii, czyszczenia i aktualizacji w jednym nagraniu oraz sloty i epoki `ReadbackRing`.
+
+## Biblioteka
+
+Host fizyki jest w `packages/godot/Salina.Godot.csproj`, a `ToyG.csproj` dołącza go przez `ProjectReference`. Biblioteka nie zawiera węzłów sceny. Składa się z kodeków ze schematu (`SalinaGpu.g.cs`, `SalinaEngine.g.cs`) i z rdzenia w `Runtime/`:
+
+- `GpuManifest` czyta `physics.json`. Zna bufory, programy i pominięte programy razem z powodem.
+- `GpuRuntime` tworzy bufory manifestu przy pierwszym użyciu w pojemności z artefaktu i kompiluje programy. Uniform sety trzyma w cache według programu, grupy i obiektu `Bindings`. `Bindings` podstawia własny bufor pod nazwę wiązania, np. osobny `state_raw` dla każdej iteracji Jacobiego. Twórz go raz i używaj ponownie.
+- `CommandRecorder` nagrywa krok w kolejności wywołań. Kolejne dispatche trafiają do jednej compute listy z barierą po każdym. Godot zabrania `buffer_clear`, `buffer_copy` i `buffer_update` przy otwartej liście, więc te operacje najpierw ją zamykają. Tak samo działa `batchCompute` w `Physics.ts`.
+- `ReadbackRing` odpowiada pierścieniowi z `readback.ts`. Krok kopiuje dane do wolnego slotu staging, może zaraz potem wyczyścić źródło, a `BufferGetDataAsync` oddaje kopię po kilku klatkach. `Invalidate` unieważnia odczyty w locie.
+- `RadixSort` to port `RadixSort.ts`. Godot wiąże tylko całe bufory, więc sort kopiuje wycinki wejścia do własnych buforów, a wynik kopiuje z powrotem.
+
+Całego rdzenia używaj tylko na wątku renderowania. `XpbdSimulation` przekazuje tam polecenia przez `RenderingServer.CallOnRenderThread`.
 
 `packages/godot/build-shaders.ts` czyta sklejony WGSL, wymiary grup roboczych, layouty i bindingi z artefaktu Sandblastera. Generuje SPIR-V przez tymczasowy GLSL oraz manifest buforów w `generated/`. Buduje wszystkie programy artefaktu i trzy przebiegi radix sortu (`engine/src/shaders/radixSort.wgsl`). Wyjątki z powodami są w `skipped` w skrypcie i w manifeście: przebiegi MPM z helperami `ptr<storage, atomic>`, których naga nie przyjmuje, oraz `claimVertexSplits`. Stałe `ENGINE` trafiają do C# jako `Salina.Gpu.ENGINE` (`godot/SalinaEngine.g.cs`, generuje `bun run schema`). Po zmianie schematu lub WGSL ponownie uruchom `bun run build:godot`.
 

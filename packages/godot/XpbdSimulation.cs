@@ -1,13 +1,8 @@
 using System;
 using System.Buffers.Binary;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Threading;
 using Godot;
 using Salina.Gpu;
-using FileAccess = Godot.FileAccess;
 using Vector2 = System.Numerics.Vector2;
 using Vector4 = System.Numerics.Vector4;
 
@@ -39,7 +34,7 @@ public sealed class XpbdSimulation : IDisposable
         Enqueue(() =>
         {
             _gpu = new XpbdGpu(initial, constraints, bounds, gravity, timeStep, substeps, iterations, assets, obstacles);
-            if (positions != null) _gpu.BindPositions(positions, assets);
+            if (positions != null) _gpu.BindPositions(positions);
         });
     }
 
@@ -110,32 +105,18 @@ public sealed class XpbdSimulation : IDisposable
     }
 }
 
-/// <summary>All device resources belong to the render thread. The device belongs to Godot.</summary>
+/// <summary>Fixed XPBD world on <see cref="GpuRuntime"/>. Render thread only. The device belongs to Godot.</summary>
 internal sealed class XpbdGpu : IDisposable
 {
-    private sealed record BufferSpec(string Name, int Stride, int Count);
-    private sealed record Binding(string Name, uint Group, [property: JsonPropertyName("binding")] int BindingIndex,
-        string Kind = "storage");
-    private static readonly HashSet<string> HostPrograms =
-        ["applyZonesXpbd", "integrate", "countConstraintRefs", "solveConstraints", "applyJacobi", "solveColliders"];
-    private sealed record ProgramSpec(string Name, int WorkgroupSize, Binding[] Bindings);
-    private sealed record SolverSettings(float JacobiRelaxation, float ChebyshevRho, uint ChebyshevDelay,
-        int MaxIterations, float ContactFriction, uint CollisionIterations);
-    private sealed record Manifest(BufferSpec[] Buffers, ProgramSpec[] Programs, SolverSettings Solver);
-    private sealed record Dispatch(Rid Pipeline, (uint Index, Rid Set)[] Sets, uint Groups);
-
-    private readonly RenderingDevice _device;
-    private readonly List<Rid> _owned = new();
-    private readonly Dictionary<string, Rid> _buffers = new();
-    private readonly Dispatch _forces;
-    private readonly Dispatch _integrate;
-    private readonly Dispatch? _colliders;
-    private readonly uint _collisionIterations;
-    private readonly Dispatch? _countRefs;
-    private readonly (Dispatch Solve, Dispatch Apply)[] _passes = [];
+    private readonly GpuRuntime _runtime;
+    private readonly CommandRecorder _recorder;
+    private readonly Bindings[] _phases;
     private readonly int _particleCount;
+    private readonly int _constraintCount;
+    private readonly int _activeConstraints;
     private readonly int _substeps;
     private readonly int _iterations;
+    private readonly uint _collisionIterations;
     private readonly byte[] _particleUpload;
     private readonly byte[] _pin = new byte[ParticleCodec.Stride];
     private Texture2Drd? _positions;
@@ -150,69 +131,46 @@ internal sealed class XpbdGpu : IDisposable
         if (particles.IsEmpty || substeps < 1 || iterations < 1 || !float.IsFinite(timeStep) || timeStep <= 0)
             throw new ArgumentException("Expected particles and positive solver step settings.");
 
-        var manifest = JsonSerializer.Deserialize<Manifest>(ReadAsset($"{assets}/physics.json"),
-            new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
-            ?? throw new InvalidOperationException("Missing physics manifest.");
-        _particleCount = particles.Length;
-        _substeps = substeps;
-        _iterations = iterations;
-        _particleUpload = new byte[particles.Length * ParticleCodec.Stride];
-
-        CheckLayout(manifest, "particles", ParticleCodec.Stride, particles.Length);
-        CheckLayout(manifest, "constraints", ConstraintCodec.Stride, links.Length);
-        CheckLayout(manifest, "constraint_order", sizeof(uint), links.Length);
-        CheckLayout(manifest, "state_raw", SimulationStateCodec.Stride);
-        CheckLayout(manifest, "simulation", SimulationCodec.Stride);
-        CheckLayout(manifest, "xpbd_acc", XpbdAccumulatorsCodec.Stride);
-        CheckLayout(manifest, "structural_degree", StructuralDegreesCodec.Stride);
-
-        if (manifest.Solver is not { MaxIterations: > 0 })
-            throw new InvalidOperationException("Rebuild the Jacobi solver manifest with bun run build:godot.");
-        _device = RenderingServer.GetRenderingDevice()
-            ?? throw new InvalidOperationException("Salina requires a RenderingDevice. Run Godot with the Vulkan renderer.");
+        _runtime = new GpuRuntime(assets);
         try
         {
-            // The manifest lists buffers of every compiled program, MPM and air included.
-            // Allocate only the ones the programs of this host bind.
-            var bound = manifest.Programs.Where(p => HostPrograms.Contains(p.Name))
-                .SelectMany(p => p.Bindings).Select(b => b.Name).ToHashSet();
-            foreach (var spec in manifest.Buffers)
-            {
-                if (spec.Name == "state_raw" || !bound.Contains(spec.Name)) continue; // state_raw: one per Chebyshev phase.
-                var size = checked(spec.Stride * spec.Count);
-                _buffers.Add(spec.Name, CreateBuffer(new byte[size], spec.Name));
-            }
+            var manifest = _runtime.Manifest;
+            manifest.CheckLayout("particles", ParticleCodec.Stride, particles.Length);
+            manifest.CheckLayout("constraints", ConstraintCodec.Stride, links.Length);
+            manifest.CheckLayout("constraint_order", sizeof(uint), links.Length);
+            manifest.CheckLayout("state_raw", SimulationStateCodec.Stride);
+            manifest.CheckLayout("simulation", SimulationCodec.Stride);
+            manifest.CheckLayout("xpbd_acc", XpbdAccumulatorsCodec.Stride);
+            manifest.CheckLayout("structural_degree", StructuralDegreesCodec.Stride);
 
-            var dt = timeStep / substeps;
-            UploadSimulation(bounds, gravity, dt, manifest.Solver, colliders);
-            ReplaceParticles(particles);
-            var active = UploadConstraints(links, particles);
-
-            var state = CreateState(bounds, dt, 0, active);
-            _forces = CreateDispatch(manifest, assets, "applyZonesXpbd", particles.Length, state);
-            _integrate = CreateDispatch(manifest, assets, "integrate", particles.Length, state);
+            _recorder = new CommandRecorder(_runtime);
+            _particleCount = particles.Length;
+            _constraintCount = links.Length;
+            _substeps = substeps;
+            _iterations = iterations;
+            _particleUpload = new byte[particles.Length * ParticleCodec.Stride];
             if (colliders.Length > 0)
             {
                 _collisionIterations = manifest.Solver.CollisionIterations;
                 if (_collisionIterations == 0) throw new InvalidOperationException("Run bun run build:godot for collider support.");
-                _colliders = CreateDispatch(manifest, assets, "solveColliders", particles.Length, state);
             }
-            if (active > 0)
-            {
-                _countRefs = CreateDispatch(manifest, assets, "countConstraintRefs", links.Length, state);
-                var solve = manifest.Programs.Single(p => p.Name == "solveConstraints");
-                var apply = manifest.Programs.Single(p => p.Name == "applyJacobi");
-                var (solveShader, solvePipeline) = CreatePipeline(assets, solve.Name);
-                var (applyShader, applyPipeline) = CreatePipeline(assets, apply.Name);
-                _passes = new (Dispatch, Dispatch)[Math.Min(iterations, manifest.Solver.MaxIterations)];
-                for (var k = 0; k < _passes.Length; k++)
-                {
-                    var phase = k == 0 ? state : CreateState(bounds, dt, k, active);
-                    _passes[k] = (
-                        BindProgram(solve, solveShader, solvePipeline, active, phase),
-                        BindProgram(apply, applyShader, applyPipeline, particles.Length, phase));
-                }
-            }
+
+            // Pipelines up front, so the first steps do not stall on shader compilation.
+            foreach (var program in new[] { "applyZonesXpbd", "integrate", "countConstraintRefs", "solveConstraints",
+                         "applyJacobi", "solveColliders" })
+                _runtime.Program(program);
+
+            var dt = timeStep / substeps;
+            UploadSimulation(bounds, gravity, dt, manifest.Solver, colliders);
+            ReplaceParticles(particles);
+            _activeConstraints = UploadConstraints(links, particles);
+
+            // Each Jacobi iteration reads its Chebyshev phase from its own state_raw. Phase 0 also serves
+            // the passes outside the solver.
+            _phases = new Bindings[Math.Min(iterations, manifest.Solver.MaxIterations)];
+            for (var k = 0; k < _phases.Length; k++)
+                _phases[k] = new Bindings(("state_raw", CreateState(bounds, dt, k, _activeConstraints)));
+            _recorder.Flush();
         }
         catch
         {
@@ -224,39 +182,36 @@ internal sealed class XpbdGpu : IDisposable
     public void Step()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        var state = _phases[0];
         for (var substep = 0; substep < _substeps; substep++)
         {
-            if (_countRefs != null)
+            if (_activeConstraints > 0)
             {
                 // As in Physics.ts, degree and XPBD lambda are recomputed every substep.
-                Check(_device.BufferClear(_buffers["xpbd_acc"], XpbdAccumulatorsCodec.Offsets.Deltas,
-                    (uint)(_particleCount * AtomicVec2iCodec.Stride)), "clear XPBD deltas");
-                Check(_device.BufferClear(_buffers["structural_degree"], StructuralDegreesCodec.Offsets.Values,
-                    (uint)(_particleCount * sizeof(uint))), "clear structural degrees");
+                _recorder.Clear("xpbd_acc", XpbdAccumulatorsCodec.Offsets.Deltas, (uint)(_particleCount * AtomicVec2iCodec.Stride));
+                _recorder.Clear("structural_degree", StructuralDegreesCodec.Offsets.Values, (uint)(_particleCount * sizeof(uint)));
             }
-
-            var list = _device.ComputeListBegin();
-            Run(list, _forces);
-            Run(list, _integrate);
-            if (_countRefs != null)
+            _recorder.Dispatch("applyZonesXpbd", _particleCount, state);
+            _recorder.Dispatch("integrate", _particleCount, state);
+            if (_activeConstraints > 0)
             {
-                Run(list, _countRefs);
+                _recorder.Dispatch("countConstraintRefs", _constraintCount, state);
                 for (var i = 0; i < _iterations; i++)
                 {
-                    var pass = _passes[Math.Min(i, _passes.Length - 1)];
-                    Run(list, pass.Solve);
-                    Run(list, pass.Apply);
+                    var phase = _phases[Math.Min(i, _phases.Length - 1)];
+                    _recorder.Dispatch("solveConstraints", _activeConstraints, phase);
+                    _recorder.Dispatch("applyJacobi", _particleCount, phase);
                 }
             }
-            if (_colliders != null)
-                for (var i = 0; i < _collisionIterations; i++) Run(list, _colliders);
-            _device.ComputeListEnd();
+            for (var i = 0; i < _collisionIterations; i++) _recorder.Dispatch("solveColliders", _particleCount, state);
         }
+        _recorder.Flush();
     }
 
     // CanvasItem shaders can sample textures, while the solver uses a storage buffer.
-    public void BindPositions(Texture2Drd positions, string assets)
+    public void BindPositions(Texture2Drd positions)
     {
+        var device = _runtime.Device;
         var width = Math.Min(1024, _particleCount);
         using var format = new RDTextureFormat
         {
@@ -265,13 +220,17 @@ internal sealed class XpbdGpu : IDisposable
             UsageBits = RenderingDevice.TextureUsageBits.StorageBit | RenderingDevice.TextureUsageBits.SamplingBit,
         };
         using var view = new RDTextureView();
-        var texture = Own(_device.TextureCreate(format, view), "XPBD positions");
-        var (shader, pipeline) = CreatePipeline(assets, "positions");
+        var texture = _runtime.Own(device.TextureCreate(format, view), "XPBD positions");
+        // positions.comp is not an artifact program: it writes an image and takes push constants.
+        using var spirv = new RDShaderSpirV();
+        spirv.SetStageBytecode(RenderingDevice.ShaderStage.Compute, GpuManifest.ReadAsset($"{_runtime.Assets}/positions.spv"));
+        var shader = _runtime.Own(device.ShaderCreateFromSpirV(spirv, "positions"), "positions shader");
+        var pipeline = _runtime.Own(device.ComputePipelineCreate(shader), "positions pipeline");
         using var source = new RDUniform { UniformType = RenderingDevice.UniformType.StorageBuffer, Binding = 0 };
         using var target = new RDUniform { UniformType = RenderingDevice.UniformType.Image, Binding = 1 };
-        source.AddId(_buffers["particles"]);
+        source.AddId(_runtime.Buffer("particles"));
         target.AddId(texture);
-        var set = Own(_device.UniformSetCreate([source, target], shader, 0), "position bindings");
+        var set = _runtime.Own(device.UniformSetCreate([source, target], shader, 0), "position bindings");
         _publish = (pipeline, set, (uint)((_particleCount + 63) / 64));
         Buffer.BlockCopy(new[] { _particleCount, ParticleCodec.Stride / 4, ParticleCodec.Offsets.Pos / 4, width },
             0, _positionLayout, 0, _positionLayout.Length);
@@ -283,17 +242,20 @@ internal sealed class XpbdGpu : IDisposable
     public void PublishPositions()
     {
         if (_publish is not { } pass) return;
-        var list = _device.ComputeListBegin();
-        _device.ComputeListBindComputePipeline(list, pass.Pipeline);
-        _device.ComputeListBindUniformSet(list, pass.Set, 0);
-        _device.ComputeListSetPushConstant(list, _positionLayout, (uint)_positionLayout.Length);
-        _device.ComputeListDispatch(list, pass.Groups, 1, 1);
-        _device.ComputeListEnd();
+        _recorder.Flush();
+        var device = _runtime.Device;
+        var list = device.ComputeListBegin();
+        device.ComputeListBindComputePipeline(list, pass.Pipeline);
+        device.ComputeListBindUniformSet(list, pass.Set, 0);
+        device.ComputeListSetPushConstant(list, _positionLayout, (uint)_positionLayout.Length);
+        device.ComputeListDispatch(list, pass.Groups, 1, 1);
+        device.ComputeListEnd();
     }
 
     public void ReadAsync(Action<byte[]> receive)
     {
-        Check(_device.BufferGetDataAsync(_buffers["particles"], Callable.From(receive),
+        _recorder.Flush();
+        CommandRecorder.Check(_runtime.Device.BufferGetDataAsync(_runtime.Buffer("particles"), Callable.From(receive),
             0, (uint)_particleUpload.Length), "queue particle readback");
     }
 
@@ -303,7 +265,7 @@ internal sealed class XpbdGpu : IDisposable
         if (particles.Length != _particleCount) throw new ArgumentException("Particle count differs.");
         for (var i = 0; i < particles.Length; i++)
             ParticleCodec.Write(_particleUpload.AsSpan(i * ParticleCodec.Stride), particles[i]);
-        Upload("particles", _particleUpload);
+        _recorder.Update("particles", 0, _particleUpload);
         PublishPositions();
     }
 
@@ -316,12 +278,10 @@ internal sealed class XpbdGpu : IDisposable
         {
             ParticleCodec.WritePos(_pin, point);
             ParticleCodec.WritePrevPos(_pin, point);
-            Check(_device.BufferUpdate(_buffers["particles"], offset + ParticleCodec.Offsets.Pos, 8,
-                _pin.AsSpan(ParticleCodec.Offsets.Pos, 8)), "pin position");
-            Check(_device.BufferUpdate(_buffers["particles"], offset + ParticleCodec.Offsets.PrevPos, 8,
-                _pin.AsSpan(ParticleCodec.Offsets.PrevPos, 8)), "pin previous position");
+            _recorder.Update("particles", offset + ParticleCodec.Offsets.Pos, _pin.AsSpan(ParticleCodec.Offsets.Pos, 8));
+            _recorder.Update("particles", offset + ParticleCodec.Offsets.PrevPos, _pin.AsSpan(ParticleCodec.Offsets.PrevPos, 8));
         }
-        Upload("particles", BitConverter.GetBytes(target.HasValue ? 1u : 0u), offset + ParticleCodec.Offsets.IsStatic);
+        _recorder.Update("particles", offset + ParticleCodec.Offsets.IsStatic, BitConverter.GetBytes(target.HasValue ? 1u : 0u));
     }
 
     // integrate consumes and clears the force accumulator on the first substep.
@@ -330,8 +290,9 @@ internal sealed class XpbdGpu : IDisposable
         ArgumentOutOfRangeException.ThrowIfNegative(index);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, _particleCount);
         const float scale = 1048576f; // MPM_FP_SCALE in constants.wgsl
-        Upload("xpbd_acc", BitConverter.GetBytes(checked((int)(forceX * scale))),
-            (uint)(XpbdAccumulatorsCodec.Offsets.Forces + index * AtomicVec2iCodec.Stride + AtomicVec2iCodec.Offsets.X));
+        _recorder.Update("xpbd_acc",
+            (uint)(XpbdAccumulatorsCodec.Offsets.Forces + index * AtomicVec2iCodec.Stride + AtomicVec2iCodec.Offsets.X),
+            BitConverter.GetBytes(checked((int)(forceX * scale))));
     }
 
     private void UploadSimulation(Vector4 bounds, Vector2 gravity, float dt, SolverSettings solver, Collider[] colliders)
@@ -381,7 +342,7 @@ internal sealed class XpbdGpu : IDisposable
         Array.Fill(simulation.XpbdMaterials, new XpbdMaterial { ComplianceScale = 1, Friction = 0.5f });
         var bytes = new byte[SimulationCodec.Size];
         SimulationCodec.Write(bytes, simulation);
-        Upload("simulation", bytes);
+        _recorder.Update("simulation", 0, bytes);
     }
 
     private int UploadConstraints(ReadOnlySpan<Constraint> links, ReadOnlySpan<Particle> particles)
@@ -418,8 +379,8 @@ internal sealed class XpbdGpu : IDisposable
             BinaryPrimitives.WriteUInt32LittleEndian(order.AsSpan(active * sizeof(uint)), (uint)i);
             active++;
         }
-        Upload("constraints", constraints);
-        Upload("constraint_order", order);
+        _recorder.Update("constraints", 0, constraints);
+        _recorder.Update("constraint_order", 0, order);
         return active;
     }
 
@@ -431,97 +392,7 @@ internal sealed class XpbdGpu : IDisposable
             Dt = dt, WorldBounds = bounds, Phase = (uint)phase,
             ConstraintCount = (uint)count,
         });
-        return CreateBuffer(bytes, $"state_raw[{phase}]");
-    }
-
-    private Dispatch CreateDispatch(Manifest manifest, string assets, string name, int count, Rid state)
-    {
-        var program = manifest.Programs.Single(p => p.Name == name);
-        var (shader, pipeline) = CreatePipeline(assets, program.Name);
-        return BindProgram(program, shader, pipeline, count, state);
-    }
-
-    private (Rid Shader, Rid Pipeline) CreatePipeline(string assets, string name)
-    {
-        using var spirv = new RDShaderSpirV();
-        spirv.SetStageBytecode(RenderingDevice.ShaderStage.Compute, ReadAsset($"{assets}/{name}.spv"));
-        var shader = Own(_device.ShaderCreateFromSpirV(spirv, name), $"{name} shader");
-        return (shader, Own(_device.ComputePipelineCreate(shader), $"{name} pipeline"));
-    }
-
-    private Dispatch BindProgram(ProgramSpec program, Rid shader, Rid pipeline, int count, Rid state)
-    {
-        var sets = new List<(uint, Rid)>();
-        foreach (var group in program.Bindings.GroupBy(binding => binding.Group))
-        {
-            var uniforms = new Godot.Collections.Array<RDUniform>();
-            try
-            {
-                foreach (var binding in group)
-                {
-                    var uniform = new RDUniform
-                    {
-                        UniformType = binding.Kind == "uniform"
-                            ? RenderingDevice.UniformType.UniformBuffer
-                            : RenderingDevice.UniformType.StorageBuffer,
-                        Binding = binding.BindingIndex,
-                    };
-                    uniforms.Add(uniform);
-                    uniform.AddId(binding.Name == "state_raw" ? state : _buffers[binding.Name]);
-                }
-                var set = Own(_device.UniformSetCreate(uniforms, shader, group.Key),
-                    $"{program.Name} set {group.Key}");
-                sets.Add((group.Key, set));
-            }
-            finally
-            {
-                foreach (var uniform in uniforms) uniform.Dispose();
-            }
-        }
-
-        var groups = (count + program.WorkgroupSize - 1) / program.WorkgroupSize;
-        return new Dispatch(pipeline, sets.ToArray(), (uint)groups);
-    }
-
-    private void Run(long list, Dispatch dispatch)
-    {
-        _device.ComputeListBindComputePipeline(list, dispatch.Pipeline);
-        foreach (var (index, set) in dispatch.Sets)
-            _device.ComputeListBindUniformSet(list, set, index);
-        _device.ComputeListDispatch(list, dispatch.Groups, 1, 1);
-        _device.ComputeListAddBarrier(list);
-    }
-
-    private static byte[] ReadAsset(string path)
-    {
-        using var file = FileAccess.Open(path, FileAccess.ModeFlags.Read);
-        if (file == null) throw new InvalidOperationException($"Missing {path}. Run bun run build:godot.");
-        return file.GetBuffer((long)file.GetLength());
-    }
-
-    private static void CheckLayout(Manifest manifest, string name, int stride, int count = 1)
-    {
-        var spec = manifest.Buffers.Single(b => b.Name == name);
-        if (spec.Stride != stride || count > spec.Count)
-            throw new InvalidOperationException($"Incompatible size or capacity for {name}.");
-    }
-
-    private Rid CreateBuffer(byte[] bytes, string name) =>
-        Own(_device.StorageBufferCreate((uint)bytes.Length, bytes), name);
-
-    private void Upload(string name, byte[] bytes, uint offset = 0) =>
-        Check(_device.BufferUpdate(_buffers[name], offset, (uint)bytes.Length, bytes), $"upload {name}");
-
-    private Rid Own(Rid id, string label)
-    {
-        if (!id.IsValid) throw new InvalidOperationException($"Could not create {label}.");
-        _owned.Add(id);
-        return id;
-    }
-
-    private static void Check(Error error, string operation)
-    {
-        if (error != Error.Ok) throw new InvalidOperationException($"Could not {operation}: {error}.");
+        return _runtime.CreateStorageBuffer((uint)bytes.Length, $"state_raw[{phase}]", bytes);
     }
 
     public void Dispose()
@@ -529,7 +400,6 @@ internal sealed class XpbdGpu : IDisposable
         if (_disposed) return;
         _disposed = true;
         if (_positions != null) _positions.TextureRdRid = default;
-        for (var i = _owned.Count - 1; i >= 0; i--)
-            _device.FreeRid(_owned[i]);
+        _runtime.Dispose();
     }
 }
