@@ -2586,9 +2586,9 @@ export class Physics {
     const layoutEpoch = this.xpbdLayoutEpoch;
     const seq = this.splitSeq;
     void this.readXpbdAllocatorBack()
-      .then((alloc) => {
+      .then(async (alloc) => {
         // Inna epoka (reset, kompaktowanie, import): układ przepisany z CPU, liczniki CPU już prawdziwe.
-        this.applyAllocatorReadback(alloc, layoutEpoch);
+        if (this.applyAllocatorReadback(alloc, layoutEpoch)) await this.readSplitParticlesBack(layoutEpoch);
         this.splitSeqKnown = Math.max(this.splitSeqKnown, seq);
       })
       .catch((error) => {
@@ -2600,6 +2600,26 @@ export class Physics {
         this.splitAllocatorReadbackPending = false;
         if (this.splitSeqKnown < this.splitSeq) this.syncGpuAllocatedParticleCount();
       });
+  }
+
+  /**
+   * Kopie z rozszczepienia wierzchołków do kopii CPU (`particles`): GPU dopisuje je za licznikiem, CPU zna je dopiero
+   * z odczytu alokatora. Bez tego tablica zostawała krótsza niż `particleCount`, następny spawn dopisywał się w niej
+   * za nisko, a `writeParticle` (np. setParticleCollisionGroup) wysyłał na GPU cudzą cząstkę. Wołane przed
+   * podniesieniem `splitSeqKnown`, więc spawn z force: false czeka i na ten odczyt.
+   */
+  private async readSplitParticlesBack(layoutEpoch: number) {
+    const start = this.particles.length;
+    const count = this.particleCount - start;
+    if (count <= 0) return;
+    const copies = await readBuffer(this.device, this.buffers.particlesBuffer, start * S.SIZEOF_Particle,
+      count * S.SIZEOF_Particle, "split_particles_readback", (raw) => {
+        const view = new DataView(raw);
+        return Array.from({ length: count }, (_, k) => S.deserializeParticle(view, k * S.SIZEOF_Particle));
+      });
+    // Reset albo kompaktowanie w trakcie odczytu przepisały tablicę; spawn z force w tym oknie już ją wydłużył.
+    if (layoutEpoch !== this.xpbdLayoutEpoch || this.particles.length !== start) return;
+    this.particles.push(...copies);
   }
 
   /**

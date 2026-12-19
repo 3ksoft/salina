@@ -4135,6 +4135,12 @@ export const ALL_TESTS: UnitTest[] = [
       return Math.max(Math.hypot(pb[0] - pa[0], pb[1] - pa[1]), Math.hypot(pc[0] - pb[0], pc[1] - pb[1]), Math.hypot(pa[0] - pc[0], pa[1] - pc[1]));
     });
     assert(spans.every((s) => s < 0.5), `ścianka łączy dwie bryły: boki do ${Math.max(...spans).toFixed(2)} wu`);
+    // Kopia CPU (particles) też zna kopie z rozszczepienia: nowa bryła stoi w niej pod tymi samymi indeksami co na GPU.
+    // Dopisana za krótką tablicą stała o 2 za nisko — writeParticle (setParticleCollisionGroup…) wysyłał wtedy na GPU
+    // cudzą cząstkę, a uploadConstraintOrder oceniał ruchomość więzów po złych cząstkach.
+    assert(p.particles.length === p.particleCount, `kopia CPU: ${p.particles.length} cząstek, licznik ${p.particleCount}`);
+    const misplaced = p.particles.findIndex((q, i) => q.objectId !== rb[i]!.objectId || Math.fround(q.mass) !== rb[i]!.mass);
+    assert(misplaced < 0, `kopia CPU cząstki ${misplaced} to nie ta z GPU (objectId ${p.particles[misplaced]?.objectId} vs ${rb[misplaced]?.objectId})`);
   }),
 
   test("5.68 ciężka bryła spada na drugą (prosto i rogiem): zatrzymuje się na niej, nie przechodzi na wylot", async (p) => {

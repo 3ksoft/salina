@@ -229,6 +229,11 @@ Poprawki:
   także w parze przeplecionych ruchomych brył (tangled), którą jednocześnie rozplątywał resolvePenetrations —
   oba pchały te same cząstki w przeciwne strony. Para tangled milknie teraz w kontakcie w całości (rozplątuje
   ją sam resolver, z limitem prędkości). Przejścia przez nieruchome bryły i liny bez zmian. Test 5.63.
+- Po rozszczepieniu wierzchołków kopia CPU `Physics.particles` zostawała krótsza niż `particleCount` (kopie
+  z rozszczepienia powstają tylko na GPU). Bryła zespawnowana potem stała w tej tablicy pod indeksami o tyle
+  przesuniętymi: `setParticleCollisionGroup` i `setParticleRopeEndpointAttached` wysyłały na GPU cudzą cząstkę,
+  a kolejność więzów oceniała ich ruchomość po złych cząstkach. Odczyt licznika po rozszczepieniu doczytuje
+  teraz kopie z GPU, zanim `xpbdSpawnSafe` znów pozwoli spawnować. Gry nic nie zmieniają. Test 5.65.
 
 ## 0.2.0 — 2026-10-27
 
