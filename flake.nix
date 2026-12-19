@@ -27,6 +27,8 @@
           nodejs
           deno
           bun
+          dotnet-sdk_8
+          godot-mono
           gcc
           vulkan-loader
           vulkan-tools
