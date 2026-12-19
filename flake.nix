@@ -21,15 +21,66 @@
         libXrandr
         libXi
       ];
+
+      dotnet = pkgs.dotnet-sdk_10;
+
+      # Godot 4.8 .NET: nixpkgs ma tylko 4.7.2, więc oficjalna binarka z GitHuba. Biblioteki ładowane
+      # przez dlopen (okno, Vulkan, dźwięk, czcionki) idą w LD_LIBRARY_PATH wrappera, a GodotSharp
+      # szuka runtime'u .NET 10 w DOTNET_ROOT. Komenda zostaje godot-mono.
+      godotVersion = "4.8-stable";
+      godotRuntimeLibs = with pkgs; [
+        alsa-lib
+        dbus
+        fontconfig
+        libGL
+        libdecor
+        libpulseaudio
+        libX11
+        libXcursor
+        libXext
+        libXi
+        libXinerama
+        libXrandr
+        libXrender
+        libxkbcommon
+        speechd-minimal
+        udev
+        vulkan-loader
+        wayland
+      ];
+      godot-mono = pkgs.stdenv.mkDerivation {
+        pname = "godot-mono-bin";
+        version = godotVersion;
+        src = pkgs.fetchzip {
+          url = "https://github.com/godotengine/godot/releases/download/${godotVersion}/Godot_v${godotVersion}_mono_linux_x86_64.zip";
+          hash = "sha256-b0gfyxWOXsbzJVXk7xQYn8rRi8cOR1zY9fugsdEnmxI=";
+        };
+        nativeBuildInputs = with pkgs; [ autoPatchelfHook makeWrapper ];
+        buildInputs = with pkgs; [ stdenv.cc.cc.lib dbus udev ];
+        dontBuild = true;
+        installPhase = ''
+          runHook preInstall
+          mkdir -p $out/libexec/godot $out/bin
+          cp -r . $out/libexec/godot/
+          makeWrapper $out/libexec/godot/Godot_v${godotVersion}_mono_linux.x86_64 $out/bin/godot-mono \
+            --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath godotRuntimeLibs} \
+            --set DOTNET_ROOT ${dotnet}/share/dotnet \
+            --prefix PATH : ${dotnet}/bin
+          runHook postInstall
+        '';
+      };
     in {
+      packages.${system}.godot-mono = godot-mono;
+
       devShells.${system}.default = pkgs.mkShell {
         buildInputs = with pkgs; [
           nodejs
           deno
           bun
-          dotnet-sdk_8
+          dotnet
           godot-mono
           glslang
+          wgpu-utils # naga (WGSL → GLSL) dla build:godot
           gcc
           vulkan-loader
           vulkan-tools

@@ -10,7 +10,7 @@ const emptyGroups = () => ({ filter: [], ghost: [], drop: [], report: [], tracti
 
 // Typy publicznego API fizyki po stronie CPU (argumenty, odczyty, zdarzenia, zapisy stanu, konfiguracja) —
 // scope poza pipeline'em GPU (cli.ts go nie widzi, jak tools.ts). Opisane w ArkType, żeby ten sam opis
-// służył walidacji, wartościom domyślnym i późniejszemu FFI. Szerokości liczb (f32, u32) są tu
+// służył walidacji, wartościom domyślnym i eksportowi do C# (host fizyki w Godocie). Szerokości liczb (f32, u32) są tu
 // dokumentacją kontraktu: w JS to zwykłe number.
 export const $api = scope({
   ...binary.import(),

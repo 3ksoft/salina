@@ -6,9 +6,9 @@ Przy starcie każdy wierzchołek obrysu staje się cząstką, a krawędzie trian
 
 Domyślna scena `Main.tscn` uruchamia linę XPBD. Strzałki lewo i prawo popychają koniec liny, a Spacja przywraca pozycję początkową.
 
-Wymagane są Godot 4.7.2 .NET, SDK .NET 8, Bun, Vulkan oraz kompilatory `naga` i `glslangValidator` w `PATH`. Build sprawdzono z Naga 31.0.1 (`cargo install naga-cli --version 31.0.1 --locked`) i glslang 16.6.
+Wymagane są Godot 4.8 .NET, SDK .NET 10, Bun, Vulkan oraz kompilatory `naga` i `glslangValidator` w `PATH`. Build sprawdzono z Naga 31.0.1 (`cargo install naga-cli --version 31.0.1 --locked`) i glslang 16.6.
 
-Na NixOS `nix develop` z katalogu głównego repozytorium udostępnia Godota .NET, SDK .NET 8, Bun i glslang 16.4. Naga wymaga osobnej instalacji.
+Na NixOS `nix develop` z katalogu głównego repozytorium udostępnia Godota 4.8 .NET, SDK .NET 10, Bun, glslang 16.4 i naga 29.0.1 (z `wgpu-utils`), z którymi build i smoke testy przechodzą. Nixpkgs ma tylko Godota 4.7.2, więc flake pakuje oficjalną binarkę 4.8 z GitHuba (`nix build .#godot-mono`). Przy zmianie wersji podmień `godotVersion` i `hash` w `flake.nix`, a w `ToyG.csproj` wersję `Godot.NET.Sdk`.
 
 Z katalogu głównego repozytorium wykonaj poniższe polecenia.
 
@@ -32,11 +32,11 @@ godot-mono --path packages/toy-g -- --smoke-test
 godot-mono --path packages/toy-g res://PolygonDemo.tscn -- --smoke-test
 ```
 
-`packages/godot/build-shaders.ts` czyta sklejony WGSL, wymiary grup roboczych, layouty i bindingi z artefaktu Sandblastera. Generuje SPIR-V przez tymczasowy GLSL oraz manifest buforów w `generated/`. Po zmianie schematu lub WGSL ponownie uruchom `bun run build:godot`.
+`packages/godot/build-shaders.ts` czyta sklejony WGSL, wymiary grup roboczych, layouty i bindingi z artefaktu Sandblastera. Generuje SPIR-V przez tymczasowy GLSL oraz manifest buforów w `generated/`. Buduje wszystkie programy artefaktu i trzy przebiegi radix sortu (`engine/src/shaders/radixSort.wgsl`). Wyjątki z powodami są w `skipped` w skrypcie i w manifeście: przebiegi MPM z helperami `ptr<storage, atomic>`, których naga nie przyjmuje, oraz `claimVertexSplits`. Stałe `ENGINE` trafiają do C# jako `Salina.Gpu.ENGINE` (`godot/SalinaEngine.g.cs`, generuje `bun run schema`). Po zmianie schematu lub WGSL ponownie uruchom `bun run build:godot`.
 
 ## Wspólne urządzenie GPU
 
-Obie sceny używają głównego `RenderingDevice` Godota. `XpbdSimulation` przekazuje polecenia przez `RenderingServer.CallOnRenderThread`. Tam `XpbdGpu` tworzy zasoby, nagrywa obliczenia i zwalnia własne RID-y. Godot zarządza wysyłaniem klatek i czasem życia urządzenia. Zostaw domyślny tryb wątków `Safe`. W testowanym Godocie 4.7.2 na NixOS eksperymentalny `--render-thread separate` powodował awarię przy wyjściu nawet z pustej sceny.
+Obie sceny używają głównego `RenderingDevice` Godota. `XpbdSimulation` przekazuje polecenia przez `RenderingServer.CallOnRenderThread`. Tam `XpbdGpu` tworzy zasoby, nagrywa obliczenia i zwalnia własne RID-y. Godot zarządza wysyłaniem klatek i czasem życia urządzenia. Zostaw domyślny tryb wątków `Safe`. W Godocie 4.7.2 na NixOS (na 4.8 nie sprawdzano) eksperymentalny `--render-thread separate` powodował awarię przy wyjściu nawet z pustej sceny.
 
 W `PolygonDemo` po kroku XPBD shader `packages/godot/positions.comp` kopiuje pozycje z bufora cząstek do tekstury RG32F na GPU. Po zmianie tego pliku uruchom `bun run build:godot`. Shader `Xpbd.gdshader` odczytuje tę samą teksturę przez `Texture2DRD` dla wierzchołków bryły (`VERTEX_ID`) i uchwytów (`INSTANCE_ID`). Test sceny sprawdza także piksele viewportu po przypięciu, upadku i resecie.
 

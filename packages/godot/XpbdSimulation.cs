@@ -114,7 +114,10 @@ public sealed class XpbdSimulation : IDisposable
 internal sealed class XpbdGpu : IDisposable
 {
     private sealed record BufferSpec(string Name, int Stride, int Count);
-    private sealed record Binding(string Name, uint Group, [property: JsonPropertyName("binding")] int BindingIndex);
+    private sealed record Binding(string Name, uint Group, [property: JsonPropertyName("binding")] int BindingIndex,
+        string Kind = "storage");
+    private static readonly HashSet<string> HostPrograms =
+        ["applyZonesXpbd", "integrate", "countConstraintRefs", "solveConstraints", "applyJacobi", "solveColliders"];
     private sealed record ProgramSpec(string Name, int WorkgroupSize, Binding[] Bindings);
     private sealed record SolverSettings(float JacobiRelaxation, float ChebyshevRho, uint ChebyshevDelay,
         int MaxIterations, float ContactFriction, uint CollisionIterations);
@@ -169,9 +172,13 @@ internal sealed class XpbdGpu : IDisposable
             ?? throw new InvalidOperationException("Salina requires a RenderingDevice. Run Godot with the Vulkan renderer.");
         try
         {
+            // The manifest lists buffers of every compiled program, MPM and air included.
+            // Allocate only the ones the programs of this host bind.
+            var bound = manifest.Programs.Where(p => HostPrograms.Contains(p.Name))
+                .SelectMany(p => p.Bindings).Select(b => b.Name).ToHashSet();
             foreach (var spec in manifest.Buffers)
             {
-                if (spec.Name == "state_raw") continue; // Each iteration has its own Chebyshev phase.
+                if (spec.Name == "state_raw" || !bound.Contains(spec.Name)) continue; // state_raw: one per Chebyshev phase.
                 var size = checked(spec.Stride * spec.Count);
                 _buffers.Add(spec.Name, CreateBuffer(new byte[size], spec.Name));
             }
@@ -454,7 +461,9 @@ internal sealed class XpbdGpu : IDisposable
                 {
                     var uniform = new RDUniform
                     {
-                        UniformType = RenderingDevice.UniformType.StorageBuffer,
+                        UniformType = binding.Kind == "uniform"
+                            ? RenderingDevice.UniformType.UniformBuffer
+                            : RenderingDevice.UniformType.StorageBuffer,
                         Binding = binding.BindingIndex,
                     };
                     uniforms.Add(uniform);
