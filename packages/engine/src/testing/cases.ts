@@ -3998,6 +3998,46 @@ export const ALL_TESTS: UnitTest[] = [
     assert(!lost, "piasta usunięta przy kompaktowaniu (skan sierot)");
   }),
 
+  test("5.83 rozszczepianie wierzchołków nie zrywa złączy między bryłami (więzy odległości i kąta z addConstraints)", async (p) => {
+    // Złącza Godota (Joints.Build): skrzynka przyspawana do półki więzami odległości, staw kąta przez obie bryły.
+    // Łamliwa bryła gdziekolwiek włącza maszynerię; co 16 klatek rewriteSplitConstraints brał więz między siatkami
+    // dwóch obiektów za przekątną (końce w różnych komponentach) i zrywał go bez zdarzenia.
+    setParams(p, { damping: 1, substeps: 4, worldBounds: [-30, -30, 30, 30] });
+    const glass = mkGridMesh([-3, 0], 2, 2, 0.25, { radius: 0.05, mass: 0.05 });
+    for (const c of glass.constraints) (c as S.DistanceConstraint).breakThreshold = 0.5;
+    spawnMesh(p, glass.particles, glass.constraints, glass.faces);
+    const shelf = mkGridMesh([0, 0], 2, 1, 0.25, { radius: 0.05, mass: 0.05, isStatic: true });
+    const shelfStart = p.particleCount;
+    spawnMesh(p, shelf.particles, shelf.constraints, shelf.faces);
+    // Skrzynka 0.15 za prawym bokiem półki (x = 0.5), bez kontaktu.
+    const box = mkGridMesh([0.65, 0], 1, 1, 0.25, { radius: 0.05, mass: 0.05 });
+    const boxStart = p.particleCount;
+    spawnMesh(p, box.particles, box.constraints, box.faces);
+    const at = (start: number, mesh: { particles: S.Particle[] }, x: number, y: number) =>
+      start + mesh.particles.findIndex((q) => Math.hypot(q.pos[0] - x, q.pos[1] - y) < 1e-6);
+    const diagonal = Math.hypot(0.15, 0.25);
+    const joints = [
+      mkDistance(at(boxStart, box, 0.65, 0), at(shelfStart, shelf, 0.5, 0.25), diagonal),
+      mkDistance(at(boxStart, box, 0.65, 0.25), at(shelfStart, shelf, 0.5, 0), diagonal),
+      mkDistance(at(boxStart, box, 0.9, 0), at(shelfStart, shelf, 0.25, 0), 0.65),
+      mkAngle(at(shelfStart, shelf, 0.25, 0), at(shelfStart, shelf, 0.5, 0), at(boxStart, box, 0.9, 0), Math.PI, {
+        minAngle: -0.1, maxAngle: 0.1,
+      }),
+    ];
+    const first = p.constraintCount;
+    p.addConstraints(joints);
+    for (let k = 0; k < 4; k++) {
+      stepN(p, 16);
+      await p.readParticlesBack();
+    }
+    const cs = await p.readConstraintsBack(p.constraintCount);
+    const kept = joints.map((_, k) => cs[first + k] as S.DistanceConstraint | S.AngleConstraint);
+    assert(kept.every((c) => !c.broken), `złącza zerwane: broken=[${kept.map((c) => c.broken).join(", ")}]`);
+    const rb = await p.readParticlesBack();
+    const drop = Math.max(...[0, 1, 2, 3].map((k) => Math.abs(rb[boxStart + k]!.pos[1] - box.particles[k]!.pos[1])));
+    assert(drop < 0.02, `skrzynka odpadła od półki: przesunięcie ${drop.toFixed(3)} wu`);
+  }),
+
   test("5.54 tablice materiałów w kolejności enumów (sól, solanka, sypka sól); sól degraduje się do sypkiej soli", async (p) => {
     // Shader czyta materials[MpmType] i xpbd_materials[SolidType]. Nowe nazwy przesuwają indeksy
     // (enum sortowany alfabetycznie) — każdy materiał musi czytać swoje parametry.

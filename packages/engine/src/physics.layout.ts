@@ -143,7 +143,7 @@ export const PHYSICS_PROGRAMS = {
   findPrimaryFaceComponents: ["mesh_faces", "mesh_topology"],
   claimVertexSplits: ["particles", "mesh_faces", "mesh_topology", "xpbd_alloc"],
   planVertexSplit: ["mesh_faces", "mesh_topology"],
-  rewriteSplitConstraints: ["constraints", "mesh_faces", "mesh_topology"],
+  rewriteSplitConstraints: ["particles", "constraints", "mesh_faces", "mesh_topology"],
   applyVertexSplit: ["mesh_faces", "mesh_topology"],
   clearStructuralDegree: ["structural_degree"],
   snapshotStructuralDegree: ["particles", "mesh_topology", "structural_degree", "structural_degree_snapshot"],

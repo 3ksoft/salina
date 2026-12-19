@@ -234,6 +234,12 @@ Poprawki:
   przesuniętymi: `setParticleCollisionGroup` i `setParticleRopeEndpointAttached` wysyłały na GPU cudzą cząstkę,
   a kolejność więzów oceniała ich ruchomość po złych cząstkach. Odczyt licznika po rozszczepieniu doczytuje
   teraz kopie z GPU, zanim `xpbdSpawnSafe` znów pozwoli spawnować. Gry nic nie zmieniają. Test 5.65.
+- Więzy odległości i kąta z `Physics.addConstraints` między cząstkami siatek dwóch różnych obiektów (złącza: spaw,
+  sprężyna, staw przez dwie bryły) pękały po cichu, bez zdarzenia, przy pierwszym przebiegu rozszczepiania
+  wierzchołków, czyli co 16 klatek, gdy w świecie jest jakakolwiek łamliwa bryła z siatką. `rewriteSplitConstraints`
+  brał je za przekątne siatki, których końce trafiły do różnych komponentów. Teraz więz między różnymi obiektami
+  zostaje na swoich indeksach. Przekątne i stawy wewnątrz jednego obiektu działają jak dotąd. Gry, które łączyły
+  bryły takimi więzami, zobaczą, że złącza trzymają. Test 5.83.
 
 ## 0.2.0 — 2026-10-27
 
