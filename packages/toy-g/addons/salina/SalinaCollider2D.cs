@@ -1,7 +1,12 @@
+using System;
 using System.Collections.Generic;
 using Godot;
 using Salina.Gpu;
 
+/// <summary>
+/// Static obstacles for Salina from the CollisionShape2D children: rectangles and uniformly scaled circles become
+/// world colliders (SDF shapes) when the SalinaWorld2D starts. Drawn in <see cref="Color"/>.
+/// </summary>
 [GlobalClass]
 public partial class SalinaCollider2D : StaticBody2D
 {
@@ -9,23 +14,28 @@ public partial class SalinaCollider2D : StaticBody2D
     public float Friction { get; set; } = 0.6f;
     [Export] public Color Color { get; set; } = new("58718f");
 
-    internal void Collect(List<Collider> colliders, float pixelsPerUnit)
+    private readonly List<CollisionShape2D> _shapes = new();
+
+    /// <summary>Adds the shapes as colliders: <paramref name="toWorld"/> maps global canvas space to the world node,
+    /// whose points map to simulation space as (x, −y) / <paramref name="pixelsPerUnit"/>.</summary>
+    internal void Collect(List<Collider> colliders, Transform2D toWorld, float pixelsPerUnit)
     {
         _shapes.Clear();
         foreach (var child in GetChildren())
         {
             if (child is not CollisionShape2D { Disabled: false } shape) continue;
-            var t = Transform * shape.Transform;
+            var t = toWorld * shape.GlobalTransform;
             var scale = new Vector2(t.X.Length(), t.Y.Length());
             if (scale.X == 0 || scale.Y == 0 || Mathf.Abs(t.X.Normalized().Dot(t.Y.Normalized())) > 0.0001f)
             {
                 GD.PushWarning($"{shape.GetPath()}: Salina requires nonzero scale and perpendicular axes.");
                 continue;
             }
+            // y flips into simulation space, so angles change sign.
             var collider = new Collider
             {
-                Enabled = true, Friction = Friction, Rotation = t.X.Angle(),
-                Pos = new(t.Origin.X / pixelsPerUnit, t.Origin.Y / pixelsPerUnit),
+                Enabled = true, Friction = Friction, Rotation = -t.X.Angle(),
+                Pos = new(t.Origin.X / pixelsPerUnit, -t.Origin.Y / pixelsPerUnit),
             };
             switch (shape.Shape)
             {
@@ -48,13 +58,11 @@ public partial class SalinaCollider2D : StaticBody2D
         QueueRedraw();
     }
 
-    private readonly List<CollisionShape2D> _shapes = new();
-
     public override void _Draw()
     {
         foreach (var shape in _shapes)
         {
-            DrawSetTransformMatrix(shape.Transform);
+            DrawSetTransformMatrix(GlobalTransform.AffineInverse() * shape.GlobalTransform);
             shape.Shape.Draw(GetCanvasItem(), Color);
         }
     }

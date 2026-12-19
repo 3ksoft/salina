@@ -134,6 +134,13 @@ public sealed class GpuRuntime : IDisposable
         return id;
     }
 
+    /// <summary>Frees an owned resource before the runtime goes, e.g. a texture outgrown by its contents.</summary>
+    public void Release(Rid id)
+    {
+        if (_disposed || !_owned.Remove(id)) return;
+        Device.FreeRid(id);
+    }
+
     public void Dispose()
     {
         if (_disposed) return;

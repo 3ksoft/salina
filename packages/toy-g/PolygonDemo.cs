@@ -1,53 +1,71 @@
 using System;
+using System.Linq;
 using Godot;
 using Salina.GodotRuntime;
 using SimVector = System.Numerics.Vector2;
 
+/// <summary>
+/// SalinaWorld2D demo: drag bodies by their nearest particle, Space rebuilds the world. With --smoke-test it checks
+/// the nodes (spawn, landing on a box and a circle collider, holes, pinning, drawing from faces) and quits.
+/// </summary>
 public partial class PolygonDemo : Node2D
 {
 	private SalinaWorld2D _world = null!;
-	private XpbdSolid? _held;
-	private int _vertex;
-	private Vector2? _pick;
+	private int _held = -1;
+	private bool _picking;
 
 	public override void _Ready()
 	{
 		_world = GetParent<SalinaWorld2D>();
-		_world.Ready += () => _world.AddHandles(this);
-		if (Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--smoke-test"))
+		var args = OS.GetCmdlineUserArgs();
+		if (Array.Exists(args, arg => arg == "--smoke-test"))
 			Callable.From(SmokeTest).CallDeferred();
+		// --screenshot=<png>[,<frames>]: the scene as it plays, after <frames> frames (default 120).
+		if (Array.Find(args, arg => arg.StartsWith("--screenshot=")) is { } shot)
+		{
+			var parts = shot["--screenshot=".Length..].Split(',');
+			Screenshot(parts[0], parts.Length > 1 ? int.Parse(parts[1]) : 120);
+		}
 	}
 
-	private Vector2 PositionOf(XpbdSolid solid, int index) => _world.SnapshotPosition(solid, index);
+	private async void Screenshot(string path, int frames)
+	{
+		for (var i = 0; i < frames; i++) await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+		await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+		GetViewport().GetTexture().GetImage().SavePng(path);
+		GetTree().Quit();
+	}
 
 	public override void _UnhandledInput(InputEvent input)
 	{
 		if (input.IsActionPressed("ui_accept"))
 		{
-			_held = null;
-			_pick = null;
-			_world.ResetSolids();
+			_held = -1;
+			_world.Start();
 		}
 		if (input is not InputEventMouseButton { ButtonIndex: MouseButton.Left } button) return;
-		ReleaseVertex();
-		_pick = button.Pressed ? _world.GetLocalMousePosition() : null;
-		if (button.Pressed) _world.RequestPick();
+		Release();
+		if (!button.Pressed || _picking) return;
+		// Pick from fresh positions: the readback lands a few frames later.
+		_picking = true;
+		_world.ReadParticles(() =>
+		{
+			_picking = false;
+			if (Input.IsMouseButtonPressed(MouseButton.Left)) _held = _world.ParticleAt(_world.GetLocalMousePosition());
+		});
 	}
 
-	private void ReleaseVertex()
+	private void Release()
 	{
-		if (_held != null && IsInstanceValid(_held)) _world.PinVertex(_held, _vertex, null);
-		_held = null;
+		if (_held >= 0) _world.Pin(_held, null);
+		_held = -1;
 	}
 
 	public override void _PhysicsProcess(double delta)
 	{
-		if (_pick is Vector2 mouse && _world.TryPick(mouse, out _held, out _vertex)) _pick = null;
-		if (_held != null)
-		{
-			if (!IsInstanceValid(_held) || !Input.IsMouseButtonPressed(MouseButton.Left)) ReleaseVertex();
-			else _world.PinVertex(_held, _vertex, _world.GetLocalMousePosition().Clamp(Vector2.Zero, GetViewportRect().Size));
-		}
+		if (_held < 0) return;
+		if (!Input.IsMouseButtonPressed(MouseButton.Left)) Release();
+		else _world.Pin(_held, _world.GetLocalMousePosition().Clamp(Vector2.Zero, GetViewportRect().Size));
 	}
 
 	// Two fixed vertices and no distance links: only the signed area can restore the third vertex.
@@ -99,41 +117,24 @@ public partial class PolygonDemo : Node2D
 		GD.Print("Salina pending reset and force smoke test passed.");
 	}
 
-	private async System.Threading.Tasks.Task TestColliders()
+	/// <summary>Positions (this node's pixels) of a solid's particles from the last readback.</summary>
+	private Vector2[] Points(SalinaSolid2D solid)
 	{
-		var colliders = new System.Collections.Generic.List<Salina.Gpu.Collider>();
-		_world.GetNode<SalinaCollider2D>("Obstacles").Collect(colliders, 60f);
-		Salina.Gpu.Particle Probe(float x, float y) => new()
-		{
-			Pos = new(x / 60, y / 60), PrevPos = new(x / 60, y / 60), Radius = 0.05f, Mass = 1,
-		};
-		// Start one pixel outside each surface. The particle radius is three pixels.
-		Salina.Gpu.Particle[] particles = [Probe(465, 379), Probe(800, 399), Probe(100, 379)];
-		using var sim = new XpbdSimulation(particles, [], new(0, 0, 16, 9), SimVector.Zero,
-			1f / 60, 1, 1, colliders: colliders.ToArray());
-		sim.Step();
-		for (var frame = 0; !sim.TryReadParticles(particles); frame++)
-		{
-			if (frame == 120) throw new TimeoutException("Collider readback timed out.");
-			await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-		}
-		float[] expected = [377, 397, 379];
-		for (var i = 0; i < particles.Length; i++)
-			if (!(Math.Abs(particles[i].Pos.Y * 60 - expected[i]) < 0.01f))
-				throw new InvalidOperationException($"Collider probe {i} failed: {particles[i].Pos}");
-		GD.Print("Salina box and circle smoke test passed.");
+		var s = solid.Spawned ?? throw new InvalidOperationException($"{solid.Name} was not spawned.");
+		return Enumerable.Range(s.ParticleOffset, s.ParticleCount).Select(i => _world.FromSim(_world.Particles[i].Pos)).ToArray();
 	}
 
-	private async System.Threading.Tasks.Task TestRenderedSolid(XpbdSolid solid)
+	/// <summary>The particle with the most neighbours: inside the body, where faces cover the pixel.</summary>
+	private static Vector2 Interior(Vector2[] points, float spacing) =>
+		points.MaxBy(p => points.Count(q => q.DistanceTo(p) < spacing * 1.5f));
+
+	private async System.Threading.Tasks.Task ExpectColor(Vector2 at, Color color, string what)
 	{
 		await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
 		using var image = GetViewport().GetTexture().GetImage();
-		var a = PositionOf(solid, 0);
-		var inside = a.Lerp((PositionOf(solid, 1) + PositionOf(solid, 5)) / 2, 0.3f);
-		var fill = image.GetPixelv((Vector2I)inside);
-		var handle = image.GetPixelv((Vector2I)a);
-		if (fill.G < 0.6f || fill.B < 0.6f || fill.R > 0.6f || handle.R < 0.85f)
-			throw new InvalidOperationException($"Unexpected GPU polygon at {inside}: {fill}, handle at {a}: {handle}");
+		var pixel = image.GetPixelv((Vector2I)(_world.GetGlobalTransformWithCanvas() * at));
+		if (!(Math.Abs(pixel.R - color.R) < 0.1f && Math.Abs(pixel.G - color.G) < 0.1f && Math.Abs(pixel.B - color.B) < 0.1f))
+			throw new InvalidOperationException($"{what}: pixel at {at} is {pixel}, expected {color}");
 	}
 
 	private async void SmokeTest()
@@ -141,54 +142,59 @@ public partial class PolygonDemo : Node2D
 		try
 		{
 			SetPhysicsProcess(false);
-			_world.SetPhysicsProcess(false);
+			_world.Paused = true;
 			await TestAreaConstraint();
 			await TestPendingReset();
-			await TestColliders();
-			var solid = _world.GetNode<XpbdSolid>("Solid");
-			_world.ResetSolids();
-			var start = PositionOf(solid, 0);
-			_world.SetPhysicsProcess(true);
-			_world.RequestPick();
-			XpbdSolid? picked;
-			int index;
-			for (var frame = 0; !_world.TryPick(start, out picked, out index); frame++)
+			var solid = _world.GetNode<SalinaSolid2D>("Solid");
+			var pebble = _world.GetNode<SalinaSolid2D>("Pebble");
+			for (var frame = 0; !_world.Started; frame++)
 			{
-				if (frame == 120) throw new TimeoutException("Picking timed out.");
+				if (frame == 120) throw new TimeoutException("Spawn timed out.");
 				await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
 			}
-			_world.SetPhysicsProcess(false);
-			if (picked != solid || index != 0) throw new InvalidOperationException("Picking failed.");
-			_world.ResetSolids();
-			var target = start + new Vector2(30, 0);
-			_held = solid;
-			_vertex = 0;
-			_world.PinVertex(solid, _vertex, target);
-			await _world.StepAndWait(10);
-			if (!PositionOf(solid, 0).IsEqualApprox(target)) throw new InvalidOperationException("Pin failed.");
-			await TestRenderedSolid(solid);
-			ReleaseVertex();
-			await _world.StepAndWait(60);
-			var end = PositionOf(solid, 0);
-			if (!end.IsFinite() || end.Y < start.Y + 60) throw new InvalidOperationException("Release failed.");
-			await TestRenderedSolid(solid);
-			// Observe first contact on a free drop, independently of the subsequent bounce.
-			_world.ResetSolids();
-			await _world.StepAndWait(40);
-			var bottom = float.NegativeInfinity;
-			var vertices = solid.Polygon.Length;
-			for (var frame = 0; frame < 20 && bottom < 376.99f; frame++)
+			await _world.StepAndRead(1);
+			var start = Points(solid);
+			var spacing = solid.Spacing * _world.PixelsPerUnit;
+			// The hole (Window, a child polygon) leaves no particles inside it.
+			var window = solid.GetNode<Polygon2D>("Window");
+			var hole = window.Polygon.Select(p => _world.ToLocal(window.GlobalTransform * p)).ToArray();
+			// Particles of the hole's outline sit on its edges.
+			float ToEdge(Vector2 p) => Enumerable.Range(0, hole.Length)
+				.Min(k => p.DistanceTo(Geometry2D.GetClosestPointToSegment(p, hole[k], hole[(k + 1) % hole.Length])));
+			var inside = start.Where(p => Geometry2D.IsPointInPolygon(p, hole) && ToEdge(p) > spacing / 2).ToArray();
+			if (inside.Length > 0) throw new InvalidOperationException($"{inside.Length} particles inside the hole, e.g. {inside[0]}.");
+			await ExpectColor(Interior(start, spacing), solid.Color, "Solid before the drop");
+
+			// Free drop onto the platform (top at y = 380): the lowest particle rests one radius above it.
+			var radius = solid.Radius * _world.PixelsPerUnit;
+			var ballCenter = _world.GetNode<CollisionShape2D>("Obstacles/Ball").GlobalPosition;
+			var closest = float.PositiveInfinity;
+			for (var frame = 0; frame < 12; frame++)
 			{
-				await _world.StepAndWait(1);
-				for (var i = 0; i < vertices; i++)
-					bottom = Math.Max(bottom, PositionOf(solid, i).Y);
+				await _world.StepAndRead(10);
+				closest = Math.Min(closest, Points(pebble).Min(p => p.DistanceTo(ballCenter)));
 			}
-			if (!(Math.Abs(bottom - 377) < 0.1f)) throw new InvalidOperationException($"Platform missed: {bottom}");
-			await TestRenderedSolid(solid);
-			_world.ResetSolids();
-			if (!PositionOf(solid, 0).IsEqualApprox(start)) throw new InvalidOperationException("Reset failed.");
-			await TestRenderedSolid(solid);
-			GD.Print($"Salina polygon smoke test passed. Vertex: {start} -> {target} -> {end}");
+			var landed = Points(solid);
+			var bottom = landed.Max(p => p.Y);
+			if (!landed.All(p => p.IsFinite()) || !(Math.Abs(bottom - (380 - radius)) < 2))
+				throw new InvalidOperationException($"Platform missed: lowest particle at {bottom}, expected {380 - radius}");
+			// The pebble never sinks into the ball (radius 65).
+			var pebbleRadius = pebble.Radius * _world.PixelsPerUnit;
+			if (!(closest > 65 + pebbleRadius - 2))
+				throw new InvalidOperationException($"Pebble inside the ball: {closest} from its center");
+			await ExpectColor(Interior(landed, spacing), solid.Color, "Solid after landing");
+
+			// Pin the particle nearest to the solid's first outline point and drag it 30 px right.
+			var index = _world.ParticleAt(landed[0], 1);
+			if (index != solid.Spawned!.Value.ParticleOffset) throw new InvalidOperationException($"Picked {index}.");
+			var target = landed[0] + new Vector2(30, -20);
+			_world.Pin(index, target);
+			await _world.StepAndRead(20);
+			var held = _world.FromSim(_world.Particles[index].Pos);
+			if (!(held.DistanceTo(target) < 0.5f)) throw new InvalidOperationException($"Pin failed: {held}, expected {target}");
+			_world.Pin(index, null);
+			await _world.StepAndRead(60);
+			GD.Print($"Salina world smoke test passed. Lowest particle {bottom:F2} px, pebble {closest:F1} px from the ball, pin {held}.");
 			GetTree().Quit();
 		}
 		catch (Exception error)

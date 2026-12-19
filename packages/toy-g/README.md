@@ -1,8 +1,15 @@
 # Salina w Godocie
 
-Otwórz `PolygonDemo.tscn`, wybierz `Solid`, zmień obrys narzędziami Polygon2D i uruchom scenę klawiszem F6. W Inspectorze w sekcji Salina ustawisz gęstość, podatność więzów i unieruchomienie. Dodawaj kolejne `XpbdSolid` bezpośrednio pod `SalinaWorld2D`.
+Otwórz `PolygonDemo.tscn`, wybierz `Solid`, zmień obrys narzędziami Polygon2D i uruchom scenę klawiszem F6. Chwyć bryłę lewym przyciskiem myszy (najbliższą cząstkę) i przeciągnij. Spacja buduje świat od nowa.
 
-Przy starcie każdy wierzchołek obrysu staje się cząstką, a krawędzie triangulacji tworzą więzy odległościowe. Chwyć biały punkt lewym przyciskiem myszy i przeciągnij go. Spacja przywraca początkowe położenie brył. Demo obsługuje pojedyncze proste obrysy i kontakt z granicami widoku. Bryły przenikają przez siebie.
+Węzły są w `addons/salina/`:
+
+- `SalinaWorld2D` to świat. Przy starcie gry buduje wszystkie `SalinaSolid2D` i `SalinaCollider2D` ze swojego poddrzewa, liczy krok na takcie fizyki i rysuje wszystkie żywe ścianki jednym elementem kanwy (`faces.gdshader`), w kolorach brył. Bryła ugina się, pęka i rozpada się na ekranie tak, jak na GPU. Przestrzeń symulacji to przestrzeń węzła jako (x, −y) / `PixelsPerUnit`, czyli y w górę i grawitacja ujemna. W Inspectorze ustawisz granice świata, grawitację, podkroki, iteracje, pękanie i materiały.
+- `SalinaSolid2D` to Polygon2D, z którego `SolidMesh` buduje bryłę: materiał, statyczność, pełna bryła albo sam obrys, promień cząstek i odstęp między nimi (w jednostkach świata), próg pękania, sztywność, zginanie i temperatura. Dzieci typu Polygon2D są dziurami. W grze sam wielokąt się chowa, bo bryłę rysuje świat.
+- `SalinaCollider2D` to StaticBody2D, którego prostokąty i okręgi `CollisionShape2D` stają się koliderami świata.
+- `SalinaMaterial` to zasób (`.tres`) ze strojeniem jednego typu materiału. Świat bierze je z listy `Materials`, a resztę typów zostawia z domyślnymi wartościami Saliny. Przycisk „Load defaults of Type” wczytuje domyślne wartości wybranego typu.
+
+Ścianki sięgają do środków cząstek, więc bryła na ekranie jest o promień cząstki mniejsza od tej, która się zderza.
 
 Domyślna scena `Main.tscn` uruchamia linę XPBD. Strzałki lewo i prawo popychają koniec liny, a Spacja przywraca pozycję początkową.
 
@@ -31,13 +38,16 @@ W edytorze można też otworzyć `packages/toy-g/project.godot` po wygenerowaniu
 godot-mono --path packages/toy-g -- --smoke-test
 godot-mono --path packages/toy-g res://PolygonDemo.tscn -- --smoke-test
 godot-mono --path packages/toy-g res://RuntimeTest.tscn
+godot-mono --path packages/toy-g res://PolygonDemo.tscn -- --screenshot=/tmp/shot.png,120
 ```
+
+Smoke test `PolygonDemo` sprawdza nowe węzły: spawn, dziurę bez cząstek, lądowanie na prostokącie i na okręgu, przypięcie cząstki i kolor ścianek na ekranie. `--screenshot` zapisuje obraz gry po podanej liczbie klatek.
 
 `RuntimeTest.tscn` sprawdza sam runtime GPU bez fizyki. Porównuje radix sort wycinków bufora z sortem na CPU, sprawdza kolejność kopii, czyszczenia i aktualizacji w jednym nagraniu oraz sloty i epoki `ReadbackRing`.
 
 ## Biblioteka
 
-Host fizyki jest w `packages/godot/Salina.Godot.csproj`, a `ToyG.csproj` dołącza go przez `ProjectReference`. Biblioteka nie zawiera węzłów sceny. Składa się z kodeków ze schematu (`SalinaGpu.g.cs`, `SalinaEngine.g.cs`) i z rdzenia w `Runtime/`:
+Host fizyki jest w `packages/godot/Salina.Godot.csproj`, a `ToyG.csproj` dołącza go przez `ProjectReference`. Biblioteka nie zawiera węzłów sceny (te są w `addons/salina/`, bo Godot rozpoznaje skrypty tylko w projekcie). Składa się z kodeków ze schematu (`SalinaGpu.g.cs`, `SalinaEngine.g.cs`) i z rdzenia w `Runtime/`:
 
 - `GpuManifest` czyta `physics.json`. Zna bufory, programy i pominięte programy razem z powodem.
 - `GpuRuntime` tworzy bufory manifestu przy pierwszym użyciu w pojemności z artefaktu i kompiluje programy. Uniform sety trzyma w cache według programu, grupy i obiektu `Bindings`. `Bindings` podstawia własny bufor pod nazwę wiązania, np. osobny `state_raw` dla każdej iteracji Jacobiego. Twórz go raz i używaj ponownie.
@@ -51,7 +61,7 @@ Fizyka jest w `Physics/`:
 - Pękanie (`XpbdWorld.Fracture`, domyślnie włączone) działa jak w `Physics.ts`. Więzy pękają od przeciążenia, a krawędzie od przecięcia (`TearOnCrossing`). Wiszące krawędzie się odrywają, a ścianki z pękniętym bokiem giną. Co 16 klatek wierzchołki między rozłączonymi grupami ścianek rozszczepiają się na nowe cząstki. Liczby cząstek i więzów po rozszczepieniu wracają odczytem asynchronicznym, a `SynchronousSplitReadback` czeka na nie w tej samej klatce. `ConstraintsBroken` podaje indeksy więzów pękniętych w kroku, kilka klatek później. Z martwych ścianek nie powstają jeszcze ziarna MPM, nie ma też przenoszenia osieroconych cząstek do MPM (`scanAndConvertOrphanParticles`).
 - `GroupMasks` (`XpbdWorld.Groups`) to port `groupMasks.ts`: kolizje między grupami, duch, przelatywanie przez półki, raport kontaktów, napęd stopy i sprzężenie z MPM.
 - `MeshPrep` to port `mesh.ts`. Spawn używa go do UV, nawinięcia ścianek, pola spoczynkowego i strony bryły krawędzi brzegowych.
-- `PositionTexture` kopiuje pozycje cząstek do tekstury dla shaderów CanvasItem.
+- `RecordTexture` kopiuje rekordy z GPU do tekstury dla shaderów CanvasItem: pozycje cząstek (`positions.comp`) albo ścianki (`faces.comp`, martwe jako −1). Tekstura rośnie razem z liczbą rekordów, a obiekt `Texture2Drd` zostaje ten sam, więc materiały, które go trzymają, nie wymagają zmian.
 
 Budowa brył jest w `Mesh/` i działa bez GPU:
 
@@ -63,32 +73,28 @@ Budowa brył jest w `Mesh/` i działa bez GPU:
 
 `ParityTest.tscn` porównuje `XpbdWorld` z `Physics.ts`. Najpierw `bun run test --suite godot` zapisuje do `generated/parity/` stan i pozycje po 1, 10 i 60 krokach. Scenariusze `spawns` i `built` zapisują też surowe siatki i operacje na świecie, które C# powtarza swoim kodem. Na tym samym GPU wyniki zgadzają się bit w bit. Scenariusz `fracture` zrzuca pozycje i więzy w 15 punktach wokół rozszczepień. Pozycje zgadzają się bit w bit, a więzy pole w pole poza `lambda` i `damage`. Tint (Dawn) i naga z glslang inaczej skracają wyrażenia zmiennoprzecinkowe, a uszkodzenie rośnie z różnicy bliskich liczb. Na końcu scena porównuje liczby cząstek, więzów i ścianek, liczbę pękniętych więzów i martwych ścianek oraz zdarzenia `ConstraintsBroken`. Ta sama scena porównuje buildery z `generated/mesh-parity/`. Lina, pętla obrysu i gotowa triangulacja zgadzają się rekord w rekord. Siatka z Delaunaya ma te same punkty, masę, ścianki i liczby więzów. Scena sprawdza też `ImageOutline` na narysowanym obrazku.
 
-Całego rdzenia używaj tylko na wątku renderowania. `XpbdSimulation` przekazuje tam polecenia przez `RenderingServer.CallOnRenderThread`. To uchwyt do `XpbdWorld` z jedną bryłą, z którego korzystają dema.
+Całego rdzenia używaj tylko na wątku renderowania. `XpbdHost` to uchwyt z wątku sceny: przekazuje polecenia przez `RenderingServer.CallOnRenderThread`, po każdym kroku publikuje tekstury pozycji i ścianek, a wyniki (spawny, odczyty cząstek) oddaje w `Poll()`, które właściciel woła w `_Process`. Korzysta z niego `SalinaWorld2D`. `XpbdSimulation` to starszy uchwyt do świata z jedną bryłą, którego używa demo liny.
 
 `packages/godot/build-shaders.ts` czyta sklejony WGSL, wymiary grup roboczych, layouty i bindingi z artefaktu Sandblastera. Generuje SPIR-V przez tymczasowy GLSL oraz manifest buforów w `generated/`. Buduje wszystkie programy artefaktu i trzy przebiegi radix sortu (`engine/src/shaders/radixSort.wgsl`). Wyjątki z powodami są w `skipped` w skrypcie i w manifeście: przebiegi MPM z helperami `ptr<storage, atomic>`, których naga nie przyjmuje. Stałe `ENGINE` trafiają do C# jako `Salina.Gpu.ENGINE` (`godot/SalinaEngine.g.cs`, generuje `bun run schema`). Po zmianie schematu lub WGSL ponownie uruchom `bun run build:godot`.
 
 ## Wspólne urządzenie GPU
 
-Obie sceny używają głównego `RenderingDevice` Godota. `XpbdSimulation` przekazuje polecenia przez `RenderingServer.CallOnRenderThread`. Tam `XpbdWorld` tworzy zasoby, nagrywa obliczenia i zwalnia własne RID-y. Godot zarządza wysyłaniem klatek i czasem życia urządzenia. Zostaw domyślny tryb wątków `Safe`. W Godocie 4.7.2 na NixOS (na 4.8 nie sprawdzano) eksperymentalny `--render-thread separate` powodował awarię przy wyjściu nawet z pustej sceny.
+Wszystkie sceny używają głównego `RenderingDevice` Godota. `XpbdHost` i `XpbdSimulation` przekazują polecenia przez `RenderingServer.CallOnRenderThread`. Tam `XpbdWorld` tworzy zasoby, nagrywa obliczenia i zwalnia własne RID-y. Godot zarządza wysyłaniem klatek i czasem życia urządzenia. Zostaw domyślny tryb wątków `Safe`. W Godocie 4.7.2 na NixOS (na 4.8 nie sprawdzano) eksperymentalny `--render-thread separate` powodował awarię przy wyjściu nawet z pustej sceny.
 
-W `PolygonDemo` po kroku XPBD shader `packages/godot/positions.comp` kopiuje pozycje z bufora cząstek do tekstury RG32F na GPU. Po zmianie tego pliku uruchom `bun run build:godot`. Shader `Xpbd.gdshader` odczytuje tę samą teksturę przez `Texture2DRD` dla wierzchołków bryły (`VERTEX_ID`) i uchwytów (`INSTANCE_ID`). Test sceny sprawdza także piksele viewportu po przypięciu, upadku i resecie.
+Po kroku XPBD shadery `packages/godot/positions.comp` i `faces.comp` kopiują pozycje i ścianki z buforów do tekstur na GPU. Po zmianie tych plików uruchom `bun run build:godot`. `addons/salina/faces.gdshader` czyta obie tekstury przez `Texture2DRD`: wierzchołek `VERTEX_ID` to róg ścianki `VERTEX_ID / 3`, a martwa ścianka zapada się w punkt. Dane nie wracają na CPU.
 
-Dynamiczny `XpbdSolid` dostaje przy starcie materiał shadera. Zachowuje teksturę, UV i początkową triangulację. Właściwość `Polygon` nadal zawiera obrys z edytora. Transformację bryły względem świata ustaw przed startem symulacji.
-
-Zwykły krok brył używa `Step(readback: false)`. Kliknięcie zleca jednorazowy odczyt cząstek przez `BufferGetDataAsync`, więc złapanie uchwytu może potrwać kilka klatek. Testy i demo liny korzystają z `Step()` z odczytem i pobierają wynik przez `TryReadParticles`. Przy resecie odrzucamy starsze wyniki.
+Zwykły krok świata nie czyta niczego z GPU. Kliknięcie w demie zleca jednorazowy odczyt cząstek (`SalinaWorld2D.ReadParticles`), więc chwycenie bryły może potrwać kilka klatek. Demo liny korzysta z `XpbdSimulation.Step()` z odczytem i pobiera wynik przez `TryReadParticles`.
 
 Podkrok `XpbdWorld` liczy siatkę więzów, strefy, całkowanie, iteracje Jacobiego (`solveConstraints` i `applyJacobi`) i kolizje, jak `Physics.ts`. Numer iteracji w `SimulationState.phase` steruje przyspieszeniem Czebyszewa. Parametry solvera trafiają ze schematu TypeScript do manifestu podczas budowania. Rekordy zapisują wygenerowane kodeki C#.
 
 ## Przeszkody
 
-Dodaj `SalinaCollider2D` bezpośrednio pod `SalinaWorld2D`. Pod nim utwórz jeden lub więcej węzłów `CollisionShape2D` z zasobem `RectangleShape2D` albo `CircleShape2D`. Ustaw rozmiar i położenie w edytorze. Koło wymaga jednakowej skali na obu osiach. Parametr `Friction` określa tarcie przeszkody. Przykład znajdziesz w `PolygonDemo.tscn` pod `Obstacles`.
+Dodaj `SalinaCollider2D` w dowolnym miejscu pod `SalinaWorld2D`. Pod nim utwórz jeden lub więcej węzłów `CollisionShape2D` z zasobem `RectangleShape2D` albo `CircleShape2D`. Ustaw rozmiar i położenie w edytorze. Koło wymaga jednakowej skali na obu osiach. Parametr `Friction` określa tarcie przeszkody. Przykład znajdziesz w `PolygonDemo.tscn` pod `Obstacles`.
 
-Przy starcie sceny świat pobiera do 256 aktywnych kształtów. W każdym podkroku po więzach shader Saliny `solveColliders` rozwiązuje kontakt cząstek z tymi przeszkodami. Uwzględnia promień wierzchołka (3 px w demie). Długa krawędź może przeciąć przeszkodę między wierzchołkami. Ruch przeszkód w trakcie gry, platformy jednostronne i wzajemne kolizje brył XPBD pozostają poza tym etapem.
+Przy starcie sceny świat pobiera do 256 aktywnych kształtów. W każdym podkroku shader Saliny `solveColliders` rozwiązuje kontakt cząstek z tymi przeszkodami, z promieniem cząstki. Bryły zderzają się też ze sobą. Ruch przeszkód w trakcie gry i platformy jednostronne pozostają na później.
 
 ## Budowa bryły
 
-`SalinaWorld2D` trianguluje obrys przez `Geometry2D` i przelicza współrzędne na jednostki symulacji. `XpbdMesh` rozdziela masę każdego trójkąta równo na trzy wierzchołki. Wspólna krawędź sąsiednich trójkątów dostaje jeden więz odległościowy.
-
-W Inspectorze `Compliance` steruje rozciągliwością krawędzi. Włączone domyślnie `Area Constraints` dodaje więz pola do każdego trójkąta. `Area Compliance` określa, jak łatwo zmienia się pole. W obu przypadkach mniejsze wartości dają sztywniejszą bryłę. Zmiany parametrów działają od następnego uruchomienia sceny.
+`SalinaSolid2D` przelicza obrys i dziury na przestrzeń symulacji, a `SolidMesh.Build` buduje z nich siatkę jak loader sandboxa: obrys co `Spacing`, siatkę wnętrza, triangulację Delaunaya, masę z pola materiału oraz więzy krawędzi, przekątnych, pól i opcjonalnie zginania. Sztywność wynika z materiału (`complianceScale`) i z mnożnika `Stiffness`. Zmiany parametrów działają od następnego startu świata.
 
 Kod gry i sterowanie symulacją działają w C#. Bun służy wyłącznie do przygotowania shaderów i kodeków przed uruchomieniem.

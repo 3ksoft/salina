@@ -179,8 +179,10 @@ try {
     return { name: buffer.label, stride: type.paddedSize, count: buffer.count };
   });
   await mkdir(output, { recursive: true });
-  run(["glslangValidator", "-V", "--target-env", "vulkan1.1", join(import.meta.dir, "positions.comp"),
-    "-o", join(output, "positions.spv")]);
+  // Records into textures for CanvasItem shaders (RecordTexture): not artifact programs.
+  for (const name of ["positions", "faces"])
+    run(["glslangValidator", "-V", "--target-env", "vulkan1.1", join(import.meta.dir, `${name}.comp`),
+      "-o", join(output, `${name}.spv`)]);
   for (const { name } of programs) await writeFile(join(output, `${name}.spv`), await readFile(join(scratch, `${name}.spv`)));
   const { jacobiRelaxation, chebyshevRho, chebyshevDelay, contactFriction, collisionIterations } = SimulationParamsDefaults;
   const solver = { jacobiRelaxation, chebyshevRho, chebyshevDelay, contactFriction, collisionIterations,

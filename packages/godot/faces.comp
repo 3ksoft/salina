@@ -1,0 +1,20 @@
+#version 450
+// Mesh faces into a texture for CanvasItem shaders: texel i = (idxA, idxB, idxC, objectId), w = -1 for a dead or
+// unused face. Covers the whole image, so faces past the count read as dead.
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) readonly buffer Faces { uint data[]; };
+layout(set = 0, binding = 1, rgba32f) uniform writeonly image2D faces;
+layout(push_constant) uniform Layout { uint count; uint stride; uint offsetWords; uint width; };
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    ivec2 size = imageSize(faces);
+    if (i >= uint(size.x * size.y)) return;
+    vec4 face = vec4(0, 0, 0, -1);
+    if (i < count) {
+        uint f = i * stride + offsetWords;
+        // MeshFace: idxA, idxB, idxC, objectId, alive (low byte of word 4).
+        if ((data[f + 4] & 0xffu) != 0u) face = vec4(float(data[f]), float(data[f + 1]), float(data[f + 2]), float(data[f + 3]));
+    }
+    imageStore(faces, ivec2(i % width, i / width), face);
+}

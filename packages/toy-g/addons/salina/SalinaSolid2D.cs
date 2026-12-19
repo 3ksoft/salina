@@ -1,0 +1,55 @@
+using System.Collections.Generic;
+using System.Linq;
+using Godot;
+using Salina.Gpu;
+using Salina.GodotRuntime;
+
+/// <summary>
+/// An XPBD body from this polygon, built by SolidMesh when its SalinaWorld2D starts. Child Polygon2D nodes are holes.
+/// In the running game the world draws the body from its live faces (so it bends, cracks and splits) in this node's
+/// color, and this polygon hides. Units: the world's pixels per unit; radius and spacing are in world units.
+/// </summary>
+[GlobalClass]
+public partial class SalinaSolid2D : Polygon2D
+{
+    [ExportGroup("Salina")]
+    [Export] public SolidType MaterialType { get; set; } = SolidType.Rock;
+    [Export] public bool IsStatic { get; set; }
+    [Export] public SolidFill Fill { get; set; } = SolidFill.Solid;
+    /// <summary>Particle radius (wu).</summary>
+    [Export(PropertyHint.Range, "0.01,1,0.005,or_greater")]
+    public float Radius { get; set; } = 0.1f;
+    /// <summary>Distance between particles (wu).</summary>
+    [Export(PropertyHint.Range, "0.02,2,0.01,or_greater")]
+    public float Spacing { get; set; } = 0.25f;
+    /// <summary>Break strain (fraction of the rest length; 0 = unbreakable).</summary>
+    [Export(PropertyHint.Range, "0,1,0.01,or_greater")]
+    public float BreakThreshold { get; set; } = SolidMesh.DefaultBreakThreshold;
+    /// <summary>Divides the compliance of every constraint of the body.</summary>
+    [Export(PropertyHint.Range, "0.01,10,0.01,or_greater")]
+    public float Stiffness { get; set; } = 1;
+    [Export] public bool Bending { get; set; }
+    [Export] public bool CrossBrace { get; set; } = true;
+    [Export(PropertyHint.Range, "-50,2000,1")]
+    public float Temperature { get; set; } = 20;
+
+    /// <summary>Where the body went in the world, once spawned.</summary>
+    public SpawnedMesh? Spawned { get; internal set; }
+
+    /// <summary>The body in simulation space: <paramref name="toSim"/> maps global canvas points there.</summary>
+    internal BuiltMesh? Build(System.Func<Vector2, Point2> toSim)
+    {
+        if (Polygon.Length < 3) return null;
+        var outline = Polygon.Select(p => toSim(GlobalTransform * (p + Offset))).ToArray();
+        var holes = new List<IReadOnlyList<Point2>>();
+        foreach (var child in GetChildren())
+            if (child is Polygon2D { Polygon.Length: >= 3 } hole and not SalinaSolid2D)
+                holes.Add(hole.Polygon.Select(p => toSim(hole.GlobalTransform * (p + hole.Offset))).ToArray());
+        return SolidMesh.Build(outline, new SolidMeshOptions
+        {
+            Material = MaterialType, IsStatic = IsStatic, Fill = Fill, Radius = Radius, PolyDensity = Spacing,
+            BreakThreshold = BreakThreshold, Stiffness = Stiffness, BendingConstraints = Bending,
+            CrossBrace = CrossBrace, Temp = Temperature, Holes = holes.Count > 0 ? holes : null,
+        });
+    }
+}

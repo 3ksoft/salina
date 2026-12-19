@@ -1,0 +1,244 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+using Salina.Gpu;
+using Salina.GodotRuntime;
+using SimVector = System.Numerics.Vector2;
+
+/// <summary>
+/// A Salina XPBD world over this node. When the scene runs it builds every SalinaSolid2D and SalinaCollider2D in
+/// its subtree, steps on the physics tick and draws all live mesh faces in one canvas item, colored like the
+/// solids. Simulation space is this node's space as (x, −y) / <see cref="PixelsPerUnit"/>: y up, gravity negative.
+/// </summary>
+[GlobalClass]
+public partial class SalinaWorld2D : Node2D
+{
+    [Export(PropertyHint.Range, "1,500,1")] public float PixelsPerUnit { get; set; } = 60;
+    /// <summary>World units per second², y up.</summary>
+    [Export] public Vector2 Gravity { get; set; } = new(0, -9.81f);
+    /// <summary>The simulated area in this node's pixels; particles stay inside.</summary>
+    [Export] public Rect2 Bounds { get; set; } = new(0, 0, 960, 540);
+    [Export(PropertyHint.Range, "1,16,1")] public int Substeps { get; set; } = 4;
+    [Export(PropertyHint.Range, "1,64,1")] public int Iterations { get; set; } = 16;
+    /// <summary>Constraints break, faces die and bodies split (XpbdWorld.Fracture).</summary>
+    [Export] public bool Fracture { get; set; } = true;
+    /// <summary>Tuning of material slots, at most one per type; the rest keep Salina's defaults.</summary>
+    [Export] public SalinaMaterial[] Materials { get; set; } = [];
+    [Export] public bool Paused { get; set; }
+
+    private static readonly Shader FacesShader = GD.Load<Shader>("res://addons/salina/faces.gdshader");
+    private readonly List<SalinaSolid2D> _solids = new();
+    private readonly Image _colorImage = Image.CreateEmpty(256, 1, false, Image.Format.Rgba8);
+    private ImageTexture? _colors;
+    private MeshInstance2D? _faces;
+    private ShaderMaterial? _material;
+    private int _meshFaces;
+    private XpbdHost? _host;
+    private int _pendingSpawns;
+
+    /// <summary>The world on the render thread, null until the scene runs.</summary>
+    public XpbdHost? Host => _host;
+    /// <summary>True once every solid has been spawned.</summary>
+    public bool Started => _host != null && _pendingSpawns == 0;
+    /// <summary>Particles from the last <see cref="ReadParticles"/>.</summary>
+    public Particle[] Particles { get; private set; } = [];
+
+    public override void _Ready()
+    {
+        if (Engine.IsEditorHint()) return;
+        Start();
+    }
+
+    /// <summary>Builds the world from the scene as it is now; drops a running one.</summary>
+    public void Start()
+    {
+        _host?.Dispose();
+        _solids.Clear();
+        Particles = [];
+        _colorImage.Fill(Colors.Transparent);
+        var colliders = new List<Collider>();
+        var toWorld = GlobalTransform.AffineInverse();
+        Collect(this, colliders, toWorld);
+        var simulation = CreateSimulation(colliders);
+        _host = new XpbdHost(() => new XpbdWorld(simulation) { Fracture = Fracture });
+        EnsureRenderer();
+        _pendingSpawns = 0;
+        foreach (var solid in _solids)
+        {
+            solid.Spawned = null;
+            if (solid.Build(ToSim) is not { } mesh)
+            {
+                GD.PushWarning($"{solid.GetPath()}: no body (needs a simple polygon of at least three points, larger than the spacing).");
+                continue;
+            }
+            solid.Visible = false;
+            _pendingSpawns++;
+            _host.Request(world => world.SpawnMeshObject(mesh.Particles, mesh.Constraints, mesh.Faces), spawned =>
+            {
+                _pendingSpawns--;
+                if (!IsInstanceValid(solid)) return;
+                solid.Spawned = spawned;
+                if (spawned is { } s) _colorImage.SetPixel(s.ObjectId, 0, solid.Color);
+                else GD.PushWarning($"{solid.GetPath()}: the world is full.");
+                _colors!.Update(_colorImage);
+            });
+        }
+    }
+
+    private void Collect(Node node, List<Collider> colliders, Transform2D toWorld)
+    {
+        foreach (var child in node.GetChildren())
+        {
+            if (child is SalinaSolid2D solid) _solids.Add(solid);
+            else if (child is SalinaCollider2D collider) collider.Collect(colliders, toWorld, PixelsPerUnit);
+            if (child is not SalinaSolid2D) Collect(child, colliders, toWorld);
+        }
+    }
+
+    /// <summary>A global canvas point in simulation space.</summary>
+    public Point2 ToSim(Vector2 global)
+    {
+        var local = ToLocal(global);
+        return new Point2(local.X / PixelsPerUnit, -local.Y / PixelsPerUnit);
+    }
+
+    /// <summary>A simulation point in this node's space.</summary>
+    public Vector2 FromSim(SimVector p) => new(p.X * PixelsPerUnit, -p.Y * PixelsPerUnit);
+
+    private Simulation CreateSimulation(List<Collider> colliders)
+    {
+        if (colliders.Count > SimulationCodec.Lengths.Colliders)
+        {
+            GD.PushWarning($"Salina takes {SimulationCodec.Lengths.Colliders} colliders; {colliders.Count - SimulationCodec.Lengths.Colliders} dropped.");
+            colliders.RemoveRange(SimulationCodec.Lengths.Colliders, colliders.Count - SimulationCodec.Lengths.Colliders);
+        }
+        var simulation = SalinaDefaults.Simulation();
+        ref var p = ref simulation.Params;
+        var (min, max) = (Bounds.Position / PixelsPerUnit, Bounds.End / PixelsPerUnit);
+        p.WorldBounds = new(min.X, -max.Y, max.X, -min.Y);
+        p.Substeps = (uint)Substeps;
+        p.ConstraintIterations = (uint)Iterations;
+        Array.Clear(simulation.Colliders);
+        colliders.CopyTo(simulation.Colliders);
+        simulation.ColliderCount = (uint)colliders.Count;
+        var center = new SimVector((p.WorldBounds.X + p.WorldBounds.Z) / 2, (p.WorldBounds.Y + p.WorldBounds.W) / 2);
+        simulation.Forces[0] = new GameObject
+        {
+            Tag = GameObjectTag.Force,
+            Force = new Force
+            {
+                Enabled = true, AffectXpbd = true, Field = ForceField.Gravity, Force_ = new(Gravity.X, Gravity.Y),
+                Shape = SdfShape.Box, Pos = center,
+                Size = new((p.WorldBounds.Z - p.WorldBounds.X) / 2 + 1, (p.WorldBounds.W - p.WorldBounds.Y) / 2 + 1, 0, 0),
+            },
+        };
+        var seen = new HashSet<SolidType>();
+        foreach (var material in Materials)
+        {
+            if (material == null) continue;
+            if (!seen.Add(material.Type)) GD.PushWarning($"{Name}: two materials for {material.Type}; the last one wins.");
+            simulation.XpbdMaterials[(int)material.Type] = material.ToGpu();
+        }
+        return simulation;
+    }
+
+    private void EnsureRenderer()
+    {
+        _colors ??= ImageTexture.CreateFromImage(_colorImage);
+        _colors.Update(_colorImage);
+        if (_faces == null)
+        {
+            _material = new ShaderMaterial { Shader = FacesShader };
+            _faces = new MeshInstance2D { Name = "SalinaFaces", Material = _material };
+            AddChild(_faces, false, InternalMode.Back);
+            // Vertices come from textures: the mesh's own bounds mean nothing.
+            RenderingServer.CanvasItemSetCustomRect(_faces.GetCanvasItem(), true, new Rect2(-1e6f, -1e6f, 2e6f, 2e6f));
+        }
+        _material!.SetShaderParameter("positions", _host!.Positions);
+        _material.SetShaderParameter("faces", _host.Faces);
+        _material.SetShaderParameter("colors", _colors);
+        _material.SetShaderParameter("pixels_per_unit", PixelsPerUnit);
+        _meshFaces = 0;
+        _faces.Mesh = null;
+    }
+
+    /// <summary>One vertex per face corner; the shader places them. Grows by powers of two.</summary>
+    private void GrowMesh(int faces)
+    {
+        if (faces <= _meshFaces) return;
+        var capacity = Math.Max(64, _meshFaces);
+        while (capacity < faces) capacity *= 2;
+        var arrays = new Godot.Collections.Array();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = new Vector2[capacity * 3];
+        var mesh = new ArrayMesh();
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        _faces!.Mesh = mesh;
+        _meshFaces = capacity;
+    }
+
+    public override void _Process(double delta)
+    {
+        if (_host == null) return;
+        _host.Poll();
+        GrowMesh(_host.FaceCount);
+    }
+
+    public override void _PhysicsProcess(double delta)
+    {
+        if (_host == null || Paused) return;
+        _host.Step(1f / Engine.PhysicsTicksPerSecond);
+    }
+
+    /// <summary>Reads every particle back; <see cref="Particles"/> holds them when <paramref name="done"/> runs.</summary>
+    public void ReadParticles(Action? done = null) =>
+        _host?.ReadParticles(particles =>
+        {
+            Particles = particles;
+            done?.Invoke();
+        });
+
+    /// <summary>The moving particle nearest to <paramref name="point"/> (this node's space) within <paramref name="radius"/>
+    /// pixels, from <see cref="Particles"/>; −1 when none.</summary>
+    public int ParticleAt(Vector2 point, float radius = 18)
+    {
+        var best = -1;
+        var nearest = radius * radius;
+        for (var i = 0; i < Particles.Length; i++)
+        {
+            ref readonly var p = ref Particles[i];
+            if (p.IsStatic || !(p.Mass > 0)) continue;
+            var distance = point.DistanceSquaredTo(FromSim(p.Pos));
+            if (distance >= nearest) continue;
+            (nearest, best) = (distance, i);
+        }
+        return best;
+    }
+
+    /// <summary>Holds particle <paramref name="index"/> at <paramref name="point"/> (this node's space); null releases it.</summary>
+    public void Pin(int index, Vector2? point)
+    {
+        SimVector? target = point is { } q ? new SimVector(q.X / PixelsPerUnit, -q.Y / PixelsPerUnit) : null;
+        _host?.Enqueue(world => world.PinParticle(index, target));
+    }
+
+    /// <summary>Steps <paramref name="steps"/> frames now (on top of the physics tick) and reads the particles back.</summary>
+    public async System.Threading.Tasks.Task StepAndRead(int steps)
+    {
+        if (_host == null) throw new InvalidOperationException("The world is not running.");
+        _host.Step(1f / Engine.PhysicsTicksPerSecond, steps);
+        var done = false;
+        ReadParticles(() => done = true);
+        for (var frame = 0; !done; frame++)
+        {
+            if (frame == 300) throw new TimeoutException("Salina readback timed out.");
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+    }
+
+    public override void _ExitTree()
+    {
+        _host?.Dispose();
+        _host = null;
+    }
+}

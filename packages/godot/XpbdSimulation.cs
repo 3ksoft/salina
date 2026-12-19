@@ -14,7 +14,7 @@ namespace Salina.GodotRuntime;
 public sealed class XpbdSimulation : IDisposable
 {
     private XpbdWorld? _world;
-    private PositionTexture? _positions;
+    private RecordTexture? _positions;
     private int _objectId;
     private readonly int _count;
     private readonly float _timeStep;
@@ -49,8 +49,8 @@ public sealed class XpbdSimulation : IDisposable
                 ?? throw new InvalidOperationException("Could not spawn the particles.");
             _world.Recorder.Flush();
             if (positions == null) return;
-            _positions = new PositionTexture(_world.Runtime, positions, _count);
-            _positions.Publish();
+            _positions = RecordTexture.Positions(_world.Runtime, positions);
+            _positions.Publish(_count);
         });
     }
 
@@ -78,7 +78,7 @@ public sealed class XpbdSimulation : IDisposable
         Enqueue(() =>
         {
             for (var i = 0; i < steps; i++) _world!.Step(_timeStep);
-            _positions?.Publish();
+            _positions?.Publish(_count);
             if (!readback) return;
             _world!.ReadParticles(particles =>
             {
@@ -113,7 +113,7 @@ public sealed class XpbdSimulation : IDisposable
             foreach (ref var p in copy.AsSpan()) p.ObjectId = p.CollisionGroupId = (byte)_objectId;
             _world!.ReplaceParticles(0, copy);
             _world.Recorder.Flush();
-            _positions?.Publish();
+            _positions?.Publish(_count);
         });
     }
 
