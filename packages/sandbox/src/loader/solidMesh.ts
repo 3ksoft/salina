@@ -155,7 +155,6 @@ const bendingAt = (
   breakThreshold,
   compliance,
   damage: 0,
-  color: 0,
   broken: false,
   lambda: 0,
 });
@@ -196,7 +195,6 @@ export function buildOutlineLoop(polygon: Vec2[], opts: SolidMeshOptions): Built
         damping: 0,
         breakThreshold: opts.breakThreshold,
         damage: 0,
-        color: 0,
         broken: false,
         originalRest: rest,
         lambda: 0,
@@ -322,7 +320,6 @@ export function buildTriangleMesh(points: Vec2[], indices: ArrayLike<number>, op
       damping: 0,
       breakThreshold: opts.breakThreshold,
       damage: 0,
-      color: 0,
       broken: false,
       originalRest: rest,
       lambda: 0,
@@ -430,7 +427,6 @@ export function buildTriangleMesh(points: Vec2[], indices: ArrayLike<number>, op
       // krawędzi. breakScale materiału auto-gejtuje. Dawniej 0 (nigdy) → zombie-trójkąty.
       breakThreshold: opts.breakThreshold,
       damage: 0,
-      color: 0,
       broken: false,
       originalRest: restArea,
       lambda: 0,

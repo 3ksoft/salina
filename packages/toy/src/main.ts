@@ -974,11 +974,6 @@ async function boot() {
     engine.physics.disableFractureMachinery = true;
     record("nofracture", "maszyneria topologii/fracture wyłączona");
   }
-  const flushMode = qnum("flush");
-  if (flushMode) {
-    engine.physics.debugFlushBetweenColorDispatches = flushMode;
-    record("flush-override", `flush tryb ${flushMode} między dispatchami kolorów`);
-  }
 
   new ResizeObserver(() => {
     engine.resize(appEl.clientWidth * RES_SCALE, appEl.clientHeight * RES_SCALE);
@@ -1051,24 +1046,17 @@ async function boot() {
         engine.physics.readConstraintsBack(),
         engine.physics.readParticlesBack(),
       ]).then(([cs2, parts]) => {
-        // Strain per kolor: max |dist−rest|/rest po distance constraints.
-        const strainByColor = new Map<number, number>();
+        // Najgorszy strain |dist−rest|/rest po distance constraints.
+        let worst = 0;
         for (const c of cs2) {
-          if (!c || c.kind !== "distance_constraint" || (c as { broken?: boolean }).broken) continue;
-          const dc = c as { idxA: number; idxB: number; restValue: number; color: number };
-          const a = parts[dc.idxA];
-          const b = parts[dc.idxB];
-          if (!a || !b || dc.restValue <= 1e-6) continue;
+          if (!c || c.kind !== "distance_constraint" || c.broken) continue;
+          const a = parts[c.idxA];
+          const b = parts[c.idxB];
+          if (!a || !b || c.restValue <= 1e-6) continue;
           const dist = Math.hypot(a.pos[0] - b.pos[0], a.pos[1] - b.pos[1]);
-          const strain = Math.abs(dist - dc.restValue) / dc.restValue;
-          strainByColor.set(dc.color, Math.max(strainByColor.get(dc.color) ?? 0, strain));
+          worst = Math.max(worst, Math.abs(dist - c.restValue) / c.restValue);
         }
-        const worst = [...strainByColor.entries()]
-          .sort((x, y) => y[1] - x[1])
-          .slice(0, 4)
-          .map(([col, st]) => `c${col}:${st.toFixed(2)}`)
-          .join(" ");
-        colorStats = `col ${engine.physics.maxColor + 1} · strain ${worst || "-"}`;
+        colorStats = `strain max ${worst.toFixed(2)}`;
       });
       void engine.physics.readConstraintsBack().then((cs) => {
         let broken = 0;

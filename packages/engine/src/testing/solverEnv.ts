@@ -1,4 +1,4 @@
-// Solver więzów z env dla testów i ławki pod Node (porównania wersji): SALINA_JACOBI=1,
+// Solver więzów (Jacobi) z env dla testów i ławki pod Node (porównania wersji):
 // SALINA_JACOBI_GAMMA (γ), SALINA_CHEBYSHEV_RHO (ρ, 0 — bez Czebyszewa), SALINA_CHEBYSHEV_DELAY,
 // SALINA_ITERATIONS (iteracje więzów). Bez zmiennych — domyślne parametry silnika.
 import type { Physics } from "../physics/Physics";
@@ -9,7 +9,6 @@ const env = (name: string): number | undefined => {
 };
 
 const SOLVER_ENV = {
-  jacobi: env("SALINA_JACOBI"),
   jacobiRelaxation: env("SALINA_JACOBI_GAMMA"),
   chebyshevRho: env("SALINA_CHEBYSHEV_RHO"),
   chebyshevDelay: env("SALINA_CHEBYSHEV_DELAY"),
@@ -30,8 +29,6 @@ export function applySolverEnv(p: Physics): void {
 /** Opis solvera po nadpisaniu (nagłówek tabel ławki). */
 export function solverName(p: Physics): string {
   const s = p.simulation.params;
-  const name = s.jacobi
-    ? `Jacobi γ ${s.jacobiRelaxation}${s.chebyshevRho > 0 ? `, Czebyszew ρ ${s.chebyshevRho}, opóźnienie ${s.chebyshevDelay}` : ""}`
-    : "kolory (Gauss-Seidel)";
+  const name = `Jacobi γ ${s.jacobiRelaxation}${s.chebyshevRho > 0 ? `, Czebyszew ρ ${s.chebyshevRho}, opóźnienie ${s.chebyshevDelay}` : ""}`;
   return `${name}, ${s.constraintIterations} iteracji więzów`;
 }

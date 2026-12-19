@@ -54,8 +54,7 @@ export class Renderer {
   maxOverlayVal = 100;
 
   // Debug toggles — gating draw calls + override koloru w shaderze (bity w debugFlags).
-  //   showConstraints: rysuj wszystkie distance/area/bending jako linie, kolor = hash(c.color)
-  //                    (wizualizacja graph-coloringu przed solverem)
+  //   showConstraints: rysuj wszystkie distance/area/bending jako linie, kolor = hash(indeksu więzu)
   //   showObjects:     particle color = hash(object_id) zamiast material color
   //   showTriangles:   gate na meshTrianglesPipeline (wyłącz żeby zobaczyć szkielet)
   //   showZones:       renderuj debugowe SDF-y stref force/heater/absorber

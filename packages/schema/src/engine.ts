@@ -14,7 +14,7 @@ export const ENGINE = {
   MPM_GRID_RES: 512,
   MPM_GRID_SIZE: 512 * 512,
   MPM_DOMAIN: 128,
-  MAX_COLORS: 32,
+  MAX_SOLVER_ITERATIONS: 32,
   TOPOLOGY_EDGE_SLOTS: 131072,
   PARTICLE_FLAG_MESH: 1,
   // Sonda kontaktu w Particle.flags: bity 1–7 = kanał raportu kontaktów (grupa 1..127, Physics.reserveContactGroups;
@@ -67,7 +67,7 @@ export const ENGINE = {
 //   MPM_GRID_RES: 128,
 //   MPM_GRID_SIZE: 128 * 128,
 //   MPM_DOMAIN: 128,
-//   MAX_COLORS: 32,
+//   MAX_SOLVER_ITERATIONS: 32,
 //   TOPOLOGY_EDGE_SLOTS: 2048 * 8,
 //   PARTICLE_FLAG_MESH: 1,
 //   COLLISION_GRID_SIZE: 64 * 64,

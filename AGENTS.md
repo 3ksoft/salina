@@ -53,7 +53,7 @@ bun run dev                  # sandbox (edytor) w vite
 ```
 
 Testy mają numery (np. 10.17, 5.39), CHANGELOG się do nich odwołuje. Solver z env:
-`SALINA_JACOBI`, `SALINA_ITERATIONS`… (`engine/src/testing/solverEnv.ts`).
+`SALINA_ITERATIONS`, `SALINA_JACOBI_GAMMA`… (`engine/src/testing/solverEnv.ts`).
 
 ## Podgląd obrazu
 

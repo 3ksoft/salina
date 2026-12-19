@@ -106,7 +106,6 @@ export function mkDistance(
     damage: 0,
     compliance: o.compliance ?? 1e-6,
     damping: o.damping ?? 0,
-    color: 0,
     broken: false,
     lambda: 0,
   };
@@ -129,7 +128,6 @@ export function mkArea(
     breakThreshold: o.breakThreshold ?? 0,
     damage: 0,
     compliance: o.compliance ?? 1e-6,
-    color: 0,
     broken: false,
     lambda: 0,
   };
@@ -152,7 +150,6 @@ export function mkAnchor(idxA: number, pos: [number, number], o: AnchorOpts = {}
     damping: o.damping ?? 0,
     vel: [0, 0],
     compliance: o.compliance ?? 1e-6,
-    color: 0,
     broken: false,
     lambda: 0,
   };
@@ -195,7 +192,6 @@ export function mkAngle(
     motorDamping: o.motorDamping ?? 0,
     motorRate: 0,
     compliance: o.compliance ?? 1e-6,
-    color: 0,
     broken: false,
     lambda: 0,
   };

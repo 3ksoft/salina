@@ -229,7 +229,6 @@ export function buildRagdoll(opts: {
       damping: 0,
       breakThreshold: bt,
       damage: 0,
-      color: 0,
       broken: false,
       originalRest: rest,
       lambda: 0,
@@ -293,7 +292,6 @@ export function buildRagdoll(opts: {
         compliance: AREA_CONSTRAINT_BASE_COMPLIANCE,
         breakThreshold,
         damage: 0,
-        color: 0,
         broken: false,
         originalRest: rest,
         lambda: 0,
@@ -330,7 +328,6 @@ export function buildRagdoll(opts: {
       motorCompliance: R.toneSag / Math.max(gravityTorque, 1e-6),
       motorLambda: 0,
       compliance: R.jointCompliance,
-      color: 0,
       broken: false,
       lambda: 0,
     } as S.Constraint);

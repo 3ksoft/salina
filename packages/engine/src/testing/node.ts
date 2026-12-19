@@ -61,7 +61,7 @@ export function registerSuite(tests: readonly UnitTest[]): void {
     test(t.name, { skip }, async () => {
       gpuErrors.length = 0;
       resetState(physics);
-      // SALINA_JACOBI=1 … — suite na innym solverze więzów (solverEnv.ts).
+      // SALINA_ITERATIONS … — suite z innymi parametrami solvera więzów (solverEnv.ts).
       applySolverEnv(physics);
       await t.fn(physics, device);
       await device.queue.onSubmittedWorkDone();

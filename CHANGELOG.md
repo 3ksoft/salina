@@ -37,6 +37,14 @@ Zmiana API (stąd 0.x.0):
   `1 << MpmType`, 0 = każdy, jak w Force i Transfer. Gry: `filterGas: mpmIndex(m)` →
   `filterMaterials: 1 << mpmIndex(m)`, a `0xFFFFFFFF` → 0 (domyślne). Uwaga: dawne 0 znaczyło „tylko
   MpmType 0”, nowe 0 to każdy materiał. Test 10.17.
+- Gauss-Seidel po kolorach grafu usunięty — solver więzów to zawsze Jacobi. Ze schematu znikają
+  `SimulationParams.jacobi` i `Constraint.color` (unia Constraint ma 4 B więcej zapasu, układ
+  buforów więzów i parametrów się zmienił — binarne zapisy wymagają odtworzenia). Gry: usuń
+  `color: 0` z literałów więzów i `params.jacobi = …` / `world.jacobi` z tuningu (gry w
+  `~/Projects/games` i pirapitinga/web już zmigrowane). Znikają też `Physics.maxColor`,
+  `debugFlushBetweenColorDispatches`, env `SALINA_JACOBI`, test 3.9; `ENGINE.MAX_COLORS` →
+  `ENGINE.MAX_SOLVER_ITERATIONS` (limit buforów stanu na iteracje podkroku). Widok więzów w
+  rendererze koloruje po indeksie więzu, sandbox pokazuje liczbę więzów per typ.
 - Domyślny solver więzów to Jacobi z Czebyszewem: `jacobi: 1`, `chebyshevRho: 0.95`, `chebyshevDelay: 1`,
   `constraintIterations: 16` (było: Gauss-Seidel po kolorach, 8 iteracji). Gra, która chce kolorów, ustawia
   `jacobi: 0`. Kolorowanie nie rzuca już wyjątku po przekroczeniu MAX_COLORS (32) — nadmiar idzie do

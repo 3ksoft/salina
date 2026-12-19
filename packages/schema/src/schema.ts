@@ -113,7 +113,6 @@ export const $ = scope({
   // --- Constraints ---\n
   "#BaseConstraint": {
     idxA: "u32",
-    color: "u32",
     broken: "boolean = false",
     compliance: "f32 = 0.00001",
     // Akumulator XPBD λ w ramach substepu: Δλ = (−C − α̃λ)/(Σw∇C² + α̃), λ += Δλ.
@@ -784,12 +783,9 @@ export const $ = scope({
     // 0 = kontakt bez tarcia (tak było do 2026-10-02 dla krawędzi). Napęd grupy
     // (Physics.setGroupTraction) ma własną przyczepność i od tego nie zależy.
     contactFriction: "f32",
-    // Solver więzów: 1 — Jacobi (domyślnie): wszystkie więzy naraz z jednego stanu pozycji,
-    // przesunięcia uśrednione per cząstka (applyJacobi), z przyspieszeniem Czebyszewa (Wang 2015).
-    // Bez kolorów: na iterację jeden dispatch więzów i jeden nakładania. 0 — Gauss-Seidel po kolorach
-    // grafu (tryb porównawczy; więzy ponad MAX_COLORS kolorów liczy z wyścigami).
-    jacobi: "u32",
-    // Jacobi: mnożnik uśrednionego przesunięcia (γ; > 1 — nadrelaksacja).
+    // Solver więzów to Jacobi: wszystkie więzy naraz z jednego stanu pozycji, przesunięcia
+    // uśrednione per cząstka (applyJacobi), z przyspieszeniem Czebyszewa (Wang 2015).
+    // Mnożnik uśrednionego przesunięcia (γ; > 1 — nadrelaksacja).
     jacobiRelaxation: "f32",
     // Czebyszew: promień spektralny ρ (0 = wyłączony) i ile pierwszych iteracji podkroku idzie bez
     // niego (ω = 1).
@@ -995,7 +991,7 @@ export const $ = scope({
     // z nieruchomym, więc solveMeshCollisions i resolvePenetrations przeglądają dla niego tylko te
     // komórki — kopie postaci w jednym miejscu (np. gałęzie symulacji) nie skanują siebie nawzajem.
     staticCells: `au32[] == ${ENGINE.COLLISION_GRID_SIZE / 32}`,
-    // Solver Jacobiego (params.jacobi): przesunięcia od więzów w bieżącej iteracji (fixed-point
+    // Solver Jacobiego: przesunięcia od więzów w bieżącej iteracji (fixed-point
     // JACOBI_SCALE) i ich liczba per cząstka — applyJacobi uśrednia, nakłada i zeruje — oraz pozycja
     // sprzed poprzedniej iteracji (f32 przez bitcast, x i y) dla Czebyszewa.
     jacobiDelta: `AtomicVec2i[] == ${ENGINE.MAX_PARTICLES}`,
@@ -1239,7 +1235,6 @@ export const SimulationParamsDefaults = {
   depenetrationSpeed: 2.5,
   maxParticleRadius: 0.5,
   contactFriction: 1,
-  jacobi: 1,
   jacobiRelaxation: 1,
   chebyshevRho: 0.95,
   chebyshevDelay: 1,

@@ -67,18 +67,6 @@ export const emptyTransfer = (): S.Transfer => ({
   tally: 0,
 });
 
-/** Bajt params.focusFrozen w serializacji Simulation. Codec nie wystawia offsetów pól, więc
- * szukamy go sondą: serializujemy domyślną symulację z charakterystyczną wartością w tym polu. */
-export function focusFrozenOffset(): number {
-  const probe = 0x5eedf0c5;
-  const sim = createDefaultSimulation();
-  sim.params.focusFrozen = probe;
-  const view = new DataView(new ArrayBuffer(S.SIZEOF_Simulation));
-  S.serializeSimulation(sim, view, 0);
-  for (let o = 0; o + 4 <= view.byteLength; o += 4) if (view.getUint32(o, true) === probe) return o;
-  throw new Error("Physics: params.focusFrozen not found in Simulation layout");
-}
-
 export const createDefaultSimulation = (): S.Simulation => {
   const emptyArray = (length: number): (typeof S.none)[] => Array(length).fill({ kind: "none" });
 

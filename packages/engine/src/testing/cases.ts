@@ -1560,7 +1560,6 @@ export const ALL_TESTS: UnitTest[] = [
       breakThreshold: 0,
       damage: 0,
       compliance: 1e-6,
-      color: 0,
       broken: false,
       lambda: 0,
     };
@@ -1587,42 +1586,18 @@ export const ALL_TESTS: UnitTest[] = [
     assertApprox(distance2(rb[0].pos, rb[1].pos), 2, 0.12, "distance trzyma długość pod grawitacją");
   }),
 
-  test("3.8 graph coloring rozwiązuje constrainty z wielu kolorów", async (p) => {
+  test("3.8 dwa distance na wspólnej cząstce → obie długości trzymane", async (p) => {
     setParams(p, { damping: 0, constraintIterations: 16 });
     spawnMesh(
       p,
       [mkParticle([0, 0]), mkParticle([0, 1]), mkParticle([0, 2])],
       [mkDistance(0, 1, 2, { compliance: 1e-8 }), mkDistance(1, 2, 2, { compliance: 1e-8 })],
     );
-    assert(p.maxColor >= 1, `scena powinna wymusić co najmniej 2 kolory, maxColor=${p.maxColor}`);
     stepN(p, 40);
     const rb = await p.readParticlesBack();
     assertFinite(rb, "3.8");
-    assertApprox(distance2(rb[0].pos, rb[1].pos), 2, 0.08, "kolor 0 distance");
-    assertApprox(distance2(rb[1].pos, rb[2].pos), 2, 0.08, "kolor 1 distance");
-  }),
-
-  test("3.9 graph coloring rozdziela anchor i distance współdzielące cząstkę", async (p) => {
-    const anchor: S.AnchorConstraint = {
-      kind: "anchor_constraint",
-      maxForce: 0,
-      damping: 0,
-      vel: [0, 0],
-      idxA: 0,
-      pos: [0, 0],
-      color: 0,
-      broken: false,
-      compliance: 1e-6,
-      lambda: 0,
-    };
-    spawnMesh(
-      p,
-      [mkParticle([0, 0]), mkParticle([2, 0])],
-      [anchor, mkDistance(0, 1, 2)],
-    );
-    assert(p.maxColor >= 1, `anchor + distance powinny użyć 2 kolorów, maxColor=${p.maxColor}`);
-    const [c0, c1] = p.constraints.slice(0, 2).map((c) => (c.kind === "none" ? undefined : c.color));
-    assert(c0 !== c1, `współdzielone constrainty dostały ten sam kolor ${c0}`);
+    assertApprox(distance2(rb[0].pos, rb[1].pos), 2, 0.08, "distance 0–1");
+    assertApprox(distance2(rb[1].pos, rb[2].pos), 2, 0.08, "distance 1–2");
   }),
 
   // === Poziom 4 — struktury (repro kolapsu meshu) ===
@@ -4172,7 +4147,7 @@ export const ALL_TESTS: UnitTest[] = [
       for (const tilt of [0, 0.5]) {
         p.reset();
         setParams(p, { damping: 1, substeps: 4, collisionIterations: 3, worldBounds: [-20, -20, 20, 20] });
-        Object.assign(p.simulation.params, { jacobi: 1, constraintIterations: 16, chebyshevRho: 0.95, chebyshevDelay: 1, depenetrationSpeed: 2.5 });
+        Object.assign(p.simulation.params, { constraintIterations: 16, chebyshevRho: 0.95, chebyshevDelay: 1, depenetrationSpeed: 2.5 });
         p.markSimulationDirty();
         setForce(p, 0, { force: [0, -15], size: [100, 100, 0, 0], affectXpbd: true });
         p.setColliders([collider([0, -0.5], 10, 0.5)]);
@@ -4373,7 +4348,7 @@ export const ALL_TESTS: UnitTest[] = [
     const scene = async (tear: boolean, staticSpike: boolean) => {
       p.reset();
       setParams(p, { damping: 1, substeps: 4, collisionIterations: 3, worldBounds: [-20, -20, 20, 20] });
-      Object.assign(p.simulation.params, { jacobi: 1, constraintIterations: 16, chebyshevRho: 0.95, chebyshevDelay: 1, depenetrationSpeed: 2.5 });
+      Object.assign(p.simulation.params, { constraintIterations: 16, chebyshevRho: 0.95, chebyshevDelay: 1, depenetrationSpeed: 2.5 });
       p.markSimulationDirty();
       p.fractureGrains = false;
       p.tearOnCrossing = tear;

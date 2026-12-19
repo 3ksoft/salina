@@ -1807,7 +1807,6 @@ namespace Salina.Gpu
 	public partial record struct DistanceConstraint
 	{
 		public uint IdxA;
-		public uint Color;
 		public bool Broken;
 		public float Compliance;
 		public float Lambda;
@@ -1828,31 +1827,30 @@ namespace Salina.Gpu
 
 	public static partial class DistanceConstraintCodec
 	{
-		public const int Size = 72;
+		public const int Size = 68;
 		public const int Align = 4;
 		/// <summary>Distance between consecutive records in an array buffer.</summary>
-		public const int Stride = 72;
+		public const int Stride = 68;
 
 		public static class Offsets
 		{
 			public const int IdxA = 0;
-			public const int Color = 4;
-			public const int Broken = 8;
-			public const int Compliance = 12;
-			public const int Lambda = 16;
-			public const int IdxB = 20;
-			public const int RestValue = 24;
-			public const int OriginalRest = 28;
-			public const int BreakThreshold = 32;
-			public const int Damage = 36;
-			public const int IsBoundary = 40;
-			public const int CollidesWithMpm = 44;
-			public const int IsRope = 48;
-			public const int OneSided = 52;
-			public const int MinRatio = 56;
-			public const int MaxRatio = 60;
-			public const int Damping = 64;
-			public const int SolidSide = 68;
+			public const int Broken = 4;
+			public const int Compliance = 8;
+			public const int Lambda = 12;
+			public const int IdxB = 16;
+			public const int RestValue = 20;
+			public const int OriginalRest = 24;
+			public const int BreakThreshold = 28;
+			public const int Damage = 32;
+			public const int IsBoundary = 36;
+			public const int CollidesWithMpm = 40;
+			public const int IsRope = 44;
+			public const int OneSided = 48;
+			public const int MinRatio = 52;
+			public const int MaxRatio = 56;
+			public const int Damping = 60;
+			public const int SolidSide = 64;
 		}
 
 		public static DistanceConstraint Read(ReadOnlySpan<byte> src)
@@ -1860,23 +1858,22 @@ namespace Salina.Gpu
 			if (src.Length < Size) throw new ArgumentException($"DistanceConstraint: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
 			var value = new DistanceConstraint();
 			value.IdxA = BP.ReadUInt32LittleEndian(src);
-			value.Color = BP.ReadUInt32LittleEndian(src.Slice(4));
-			value.Broken = (BP.ReadUInt32LittleEndian(src.Slice(8)) != 0);
-			value.Compliance = BP.ReadSingleLittleEndian(src.Slice(12));
-			value.Lambda = BP.ReadSingleLittleEndian(src.Slice(16));
-			value.IdxB = BP.ReadUInt32LittleEndian(src.Slice(20));
-			value.RestValue = BP.ReadSingleLittleEndian(src.Slice(24));
-			value.OriginalRest = BP.ReadSingleLittleEndian(src.Slice(28));
-			value.BreakThreshold = BP.ReadSingleLittleEndian(src.Slice(32));
-			value.Damage = BP.ReadSingleLittleEndian(src.Slice(36));
-			value.IsBoundary = (BP.ReadUInt32LittleEndian(src.Slice(40)) != 0);
-			value.CollidesWithMpm = (BP.ReadUInt32LittleEndian(src.Slice(44)) != 0);
-			value.IsRope = (BP.ReadUInt32LittleEndian(src.Slice(48)) != 0);
-			value.OneSided = (BP.ReadUInt32LittleEndian(src.Slice(52)) != 0);
-			value.MinRatio = BP.ReadSingleLittleEndian(src.Slice(56));
-			value.MaxRatio = BP.ReadSingleLittleEndian(src.Slice(60));
-			value.Damping = BP.ReadSingleLittleEndian(src.Slice(64));
-			value.SolidSide = src[68];
+			value.Broken = (BP.ReadUInt32LittleEndian(src.Slice(4)) != 0);
+			value.Compliance = BP.ReadSingleLittleEndian(src.Slice(8));
+			value.Lambda = BP.ReadSingleLittleEndian(src.Slice(12));
+			value.IdxB = BP.ReadUInt32LittleEndian(src.Slice(16));
+			value.RestValue = BP.ReadSingleLittleEndian(src.Slice(20));
+			value.OriginalRest = BP.ReadSingleLittleEndian(src.Slice(24));
+			value.BreakThreshold = BP.ReadSingleLittleEndian(src.Slice(28));
+			value.Damage = BP.ReadSingleLittleEndian(src.Slice(32));
+			value.IsBoundary = (BP.ReadUInt32LittleEndian(src.Slice(36)) != 0);
+			value.CollidesWithMpm = (BP.ReadUInt32LittleEndian(src.Slice(40)) != 0);
+			value.IsRope = (BP.ReadUInt32LittleEndian(src.Slice(44)) != 0);
+			value.OneSided = (BP.ReadUInt32LittleEndian(src.Slice(48)) != 0);
+			value.MinRatio = BP.ReadSingleLittleEndian(src.Slice(52));
+			value.MaxRatio = BP.ReadSingleLittleEndian(src.Slice(56));
+			value.Damping = BP.ReadSingleLittleEndian(src.Slice(60));
+			value.SolidSide = src[64];
 			return value;
 		}
 
@@ -1886,23 +1883,22 @@ namespace Salina.Gpu
 			if (dst.Length < Size) throw new ArgumentException($"DistanceConstraint: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
 			dst.Slice(0, Size).Clear();
 			BP.WriteUInt32LittleEndian(dst, (uint)(value.IdxA));
-			BP.WriteUInt32LittleEndian(dst.Slice(4), (uint)(value.Color));
-			BP.WriteUInt32LittleEndian(dst.Slice(8), (uint)(value.Broken ? 1u : 0u));
-			BP.WriteSingleLittleEndian(dst.Slice(12), value.Compliance);
-			BP.WriteSingleLittleEndian(dst.Slice(16), value.Lambda);
-			BP.WriteUInt32LittleEndian(dst.Slice(20), (uint)(value.IdxB));
-			BP.WriteSingleLittleEndian(dst.Slice(24), value.RestValue);
-			BP.WriteSingleLittleEndian(dst.Slice(28), value.OriginalRest);
-			BP.WriteSingleLittleEndian(dst.Slice(32), value.BreakThreshold);
-			BP.WriteSingleLittleEndian(dst.Slice(36), value.Damage);
-			BP.WriteUInt32LittleEndian(dst.Slice(40), (uint)(value.IsBoundary ? 1u : 0u));
-			BP.WriteUInt32LittleEndian(dst.Slice(44), (uint)(value.CollidesWithMpm ? 1u : 0u));
-			BP.WriteUInt32LittleEndian(dst.Slice(48), (uint)(value.IsRope ? 1u : 0u));
-			BP.WriteUInt32LittleEndian(dst.Slice(52), (uint)(value.OneSided ? 1u : 0u));
-			BP.WriteSingleLittleEndian(dst.Slice(56), value.MinRatio);
-			BP.WriteSingleLittleEndian(dst.Slice(60), value.MaxRatio);
-			BP.WriteSingleLittleEndian(dst.Slice(64), value.Damping);
-			dst[68] = (byte)(value.SolidSide);
+			BP.WriteUInt32LittleEndian(dst.Slice(4), (uint)(value.Broken ? 1u : 0u));
+			BP.WriteSingleLittleEndian(dst.Slice(8), value.Compliance);
+			BP.WriteSingleLittleEndian(dst.Slice(12), value.Lambda);
+			BP.WriteUInt32LittleEndian(dst.Slice(16), (uint)(value.IdxB));
+			BP.WriteSingleLittleEndian(dst.Slice(20), value.RestValue);
+			BP.WriteSingleLittleEndian(dst.Slice(24), value.OriginalRest);
+			BP.WriteSingleLittleEndian(dst.Slice(28), value.BreakThreshold);
+			BP.WriteSingleLittleEndian(dst.Slice(32), value.Damage);
+			BP.WriteUInt32LittleEndian(dst.Slice(36), (uint)(value.IsBoundary ? 1u : 0u));
+			BP.WriteUInt32LittleEndian(dst.Slice(40), (uint)(value.CollidesWithMpm ? 1u : 0u));
+			BP.WriteUInt32LittleEndian(dst.Slice(44), (uint)(value.IsRope ? 1u : 0u));
+			BP.WriteUInt32LittleEndian(dst.Slice(48), (uint)(value.OneSided ? 1u : 0u));
+			BP.WriteSingleLittleEndian(dst.Slice(52), value.MinRatio);
+			BP.WriteSingleLittleEndian(dst.Slice(56), value.MaxRatio);
+			BP.WriteSingleLittleEndian(dst.Slice(60), value.Damping);
+			dst[64] = (byte)(value.SolidSide);
 		}
 
 		/// <summary>Reads record <paramref name="index"/> of an array buffer (stride <see cref="Stride"/>).</summary>
@@ -1930,208 +1926,196 @@ namespace Salina.Gpu
 			BP.WriteUInt32LittleEndian(dst, (uint)(value));
 		}
 
-		public static uint ReadColor(ReadOnlySpan<byte> src)
-		{
-			if (src.Length < Size) throw new ArgumentException($"DistanceConstraint.Color: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadUInt32LittleEndian(src.Slice(4));
-		}
-
-		public static void WriteColor(Span<byte> dst, uint value)
-		{
-			if (dst.Length < Size) throw new ArgumentException($"DistanceConstraint.Color: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(4), (uint)(value));
-		}
-
 		public static bool ReadBroken(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"DistanceConstraint.Broken: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return (BP.ReadUInt32LittleEndian(src.Slice(8)) != 0);
+			return (BP.ReadUInt32LittleEndian(src.Slice(4)) != 0);
 		}
 
 		public static void WriteBroken(Span<byte> dst, bool value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"DistanceConstraint.Broken: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(8), (uint)(value ? 1u : 0u));
+			BP.WriteUInt32LittleEndian(dst.Slice(4), (uint)(value ? 1u : 0u));
 		}
 
 		public static float ReadCompliance(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"DistanceConstraint.Compliance: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(12));
+			return BP.ReadSingleLittleEndian(src.Slice(8));
 		}
 
 		public static void WriteCompliance(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"DistanceConstraint.Compliance: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(12), value);
+			BP.WriteSingleLittleEndian(dst.Slice(8), value);
 		}
 
 		public static float ReadLambda(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"DistanceConstraint.Lambda: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(16));
+			return BP.ReadSingleLittleEndian(src.Slice(12));
 		}
 
 		public static void WriteLambda(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"DistanceConstraint.Lambda: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(16), value);
+			BP.WriteSingleLittleEndian(dst.Slice(12), value);
 		}
 
 		public static uint ReadIdxB(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"DistanceConstraint.IdxB: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadUInt32LittleEndian(src.Slice(20));
+			return BP.ReadUInt32LittleEndian(src.Slice(16));
 		}
 
 		public static void WriteIdxB(Span<byte> dst, uint value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"DistanceConstraint.IdxB: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(20), (uint)(value));
+			BP.WriteUInt32LittleEndian(dst.Slice(16), (uint)(value));
 		}
 
 		public static float ReadRestValue(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"DistanceConstraint.RestValue: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(24));
+			return BP.ReadSingleLittleEndian(src.Slice(20));
 		}
 
 		public static void WriteRestValue(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"DistanceConstraint.RestValue: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(24), value);
+			BP.WriteSingleLittleEndian(dst.Slice(20), value);
 		}
 
 		public static float ReadOriginalRest(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"DistanceConstraint.OriginalRest: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(28));
+			return BP.ReadSingleLittleEndian(src.Slice(24));
 		}
 
 		public static void WriteOriginalRest(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"DistanceConstraint.OriginalRest: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(28), value);
+			BP.WriteSingleLittleEndian(dst.Slice(24), value);
 		}
 
 		public static float ReadBreakThreshold(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"DistanceConstraint.BreakThreshold: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(32));
+			return BP.ReadSingleLittleEndian(src.Slice(28));
 		}
 
 		public static void WriteBreakThreshold(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"DistanceConstraint.BreakThreshold: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(32), value);
+			BP.WriteSingleLittleEndian(dst.Slice(28), value);
 		}
 
 		public static float ReadDamage(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"DistanceConstraint.Damage: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(36));
+			return BP.ReadSingleLittleEndian(src.Slice(32));
 		}
 
 		public static void WriteDamage(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"DistanceConstraint.Damage: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(36), value);
+			BP.WriteSingleLittleEndian(dst.Slice(32), value);
 		}
 
 		public static bool ReadIsBoundary(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"DistanceConstraint.IsBoundary: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return (BP.ReadUInt32LittleEndian(src.Slice(40)) != 0);
+			return (BP.ReadUInt32LittleEndian(src.Slice(36)) != 0);
 		}
 
 		public static void WriteIsBoundary(Span<byte> dst, bool value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"DistanceConstraint.IsBoundary: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(40), (uint)(value ? 1u : 0u));
+			BP.WriteUInt32LittleEndian(dst.Slice(36), (uint)(value ? 1u : 0u));
 		}
 
 		public static bool ReadCollidesWithMpm(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"DistanceConstraint.CollidesWithMpm: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return (BP.ReadUInt32LittleEndian(src.Slice(44)) != 0);
+			return (BP.ReadUInt32LittleEndian(src.Slice(40)) != 0);
 		}
 
 		public static void WriteCollidesWithMpm(Span<byte> dst, bool value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"DistanceConstraint.CollidesWithMpm: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(44), (uint)(value ? 1u : 0u));
+			BP.WriteUInt32LittleEndian(dst.Slice(40), (uint)(value ? 1u : 0u));
 		}
 
 		public static bool ReadIsRope(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"DistanceConstraint.IsRope: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return (BP.ReadUInt32LittleEndian(src.Slice(48)) != 0);
+			return (BP.ReadUInt32LittleEndian(src.Slice(44)) != 0);
 		}
 
 		public static void WriteIsRope(Span<byte> dst, bool value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"DistanceConstraint.IsRope: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(48), (uint)(value ? 1u : 0u));
+			BP.WriteUInt32LittleEndian(dst.Slice(44), (uint)(value ? 1u : 0u));
 		}
 
 		public static bool ReadOneSided(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"DistanceConstraint.OneSided: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return (BP.ReadUInt32LittleEndian(src.Slice(52)) != 0);
+			return (BP.ReadUInt32LittleEndian(src.Slice(48)) != 0);
 		}
 
 		public static void WriteOneSided(Span<byte> dst, bool value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"DistanceConstraint.OneSided: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(52), (uint)(value ? 1u : 0u));
+			BP.WriteUInt32LittleEndian(dst.Slice(48), (uint)(value ? 1u : 0u));
 		}
 
 		public static float ReadMinRatio(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"DistanceConstraint.MinRatio: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(56));
+			return BP.ReadSingleLittleEndian(src.Slice(52));
 		}
 
 		public static void WriteMinRatio(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"DistanceConstraint.MinRatio: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(56), value);
+			BP.WriteSingleLittleEndian(dst.Slice(52), value);
 		}
 
 		public static float ReadMaxRatio(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"DistanceConstraint.MaxRatio: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(60));
+			return BP.ReadSingleLittleEndian(src.Slice(56));
 		}
 
 		public static void WriteMaxRatio(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"DistanceConstraint.MaxRatio: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(60), value);
+			BP.WriteSingleLittleEndian(dst.Slice(56), value);
 		}
 
 		public static float ReadDamping(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"DistanceConstraint.Damping: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(64));
+			return BP.ReadSingleLittleEndian(src.Slice(60));
 		}
 
 		public static void WriteDamping(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"DistanceConstraint.Damping: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(64), value);
+			BP.WriteSingleLittleEndian(dst.Slice(60), value);
 		}
 
 		public static byte ReadSolidSide(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"DistanceConstraint.SolidSide: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return src[68];
+			return src[64];
 		}
 
 		public static void WriteSolidSide(Span<byte> dst, byte value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"DistanceConstraint.SolidSide: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			dst[68] = (byte)(value);
+			dst[64] = (byte)(value);
 		}
 
 	}
@@ -2139,7 +2123,6 @@ namespace Salina.Gpu
 	public partial record struct BendingConstraint
 	{
 		public uint IdxA;
-		public uint Color;
 		public bool Broken;
 		public float Compliance;
 		public float Lambda;
@@ -2153,24 +2136,23 @@ namespace Salina.Gpu
 
 	public static partial class BendingConstraintCodec
 	{
-		public const int Size = 48;
+		public const int Size = 44;
 		public const int Align = 4;
 		/// <summary>Distance between consecutive records in an array buffer.</summary>
-		public const int Stride = 48;
+		public const int Stride = 44;
 
 		public static class Offsets
 		{
 			public const int IdxA = 0;
-			public const int Color = 4;
-			public const int Broken = 8;
-			public const int Compliance = 12;
-			public const int Lambda = 16;
-			public const int IdxB = 20;
-			public const int RestValue = 24;
-			public const int OriginalRest = 28;
-			public const int BreakThreshold = 32;
-			public const int Damage = 36;
-			public const int IdxC = 40;
+			public const int Broken = 4;
+			public const int Compliance = 8;
+			public const int Lambda = 12;
+			public const int IdxB = 16;
+			public const int RestValue = 20;
+			public const int OriginalRest = 24;
+			public const int BreakThreshold = 28;
+			public const int Damage = 32;
+			public const int IdxC = 36;
 		}
 
 		public static BendingConstraint Read(ReadOnlySpan<byte> src)
@@ -2178,16 +2160,15 @@ namespace Salina.Gpu
 			if (src.Length < Size) throw new ArgumentException($"BendingConstraint: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
 			var value = new BendingConstraint();
 			value.IdxA = BP.ReadUInt32LittleEndian(src);
-			value.Color = BP.ReadUInt32LittleEndian(src.Slice(4));
-			value.Broken = (BP.ReadUInt32LittleEndian(src.Slice(8)) != 0);
-			value.Compliance = BP.ReadSingleLittleEndian(src.Slice(12));
-			value.Lambda = BP.ReadSingleLittleEndian(src.Slice(16));
-			value.IdxB = BP.ReadUInt32LittleEndian(src.Slice(20));
-			value.RestValue = BP.ReadSingleLittleEndian(src.Slice(24));
-			value.OriginalRest = BP.ReadSingleLittleEndian(src.Slice(28));
-			value.BreakThreshold = BP.ReadSingleLittleEndian(src.Slice(32));
-			value.Damage = BP.ReadSingleLittleEndian(src.Slice(36));
-			value.IdxC = BP.ReadUInt32LittleEndian(src.Slice(40));
+			value.Broken = (BP.ReadUInt32LittleEndian(src.Slice(4)) != 0);
+			value.Compliance = BP.ReadSingleLittleEndian(src.Slice(8));
+			value.Lambda = BP.ReadSingleLittleEndian(src.Slice(12));
+			value.IdxB = BP.ReadUInt32LittleEndian(src.Slice(16));
+			value.RestValue = BP.ReadSingleLittleEndian(src.Slice(20));
+			value.OriginalRest = BP.ReadSingleLittleEndian(src.Slice(24));
+			value.BreakThreshold = BP.ReadSingleLittleEndian(src.Slice(28));
+			value.Damage = BP.ReadSingleLittleEndian(src.Slice(32));
+			value.IdxC = BP.ReadUInt32LittleEndian(src.Slice(36));
 			return value;
 		}
 
@@ -2197,16 +2178,15 @@ namespace Salina.Gpu
 			if (dst.Length < Size) throw new ArgumentException($"BendingConstraint: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
 			dst.Slice(0, Size).Clear();
 			BP.WriteUInt32LittleEndian(dst, (uint)(value.IdxA));
-			BP.WriteUInt32LittleEndian(dst.Slice(4), (uint)(value.Color));
-			BP.WriteUInt32LittleEndian(dst.Slice(8), (uint)(value.Broken ? 1u : 0u));
-			BP.WriteSingleLittleEndian(dst.Slice(12), value.Compliance);
-			BP.WriteSingleLittleEndian(dst.Slice(16), value.Lambda);
-			BP.WriteUInt32LittleEndian(dst.Slice(20), (uint)(value.IdxB));
-			BP.WriteSingleLittleEndian(dst.Slice(24), value.RestValue);
-			BP.WriteSingleLittleEndian(dst.Slice(28), value.OriginalRest);
-			BP.WriteSingleLittleEndian(dst.Slice(32), value.BreakThreshold);
-			BP.WriteSingleLittleEndian(dst.Slice(36), value.Damage);
-			BP.WriteUInt32LittleEndian(dst.Slice(40), (uint)(value.IdxC));
+			BP.WriteUInt32LittleEndian(dst.Slice(4), (uint)(value.Broken ? 1u : 0u));
+			BP.WriteSingleLittleEndian(dst.Slice(8), value.Compliance);
+			BP.WriteSingleLittleEndian(dst.Slice(12), value.Lambda);
+			BP.WriteUInt32LittleEndian(dst.Slice(16), (uint)(value.IdxB));
+			BP.WriteSingleLittleEndian(dst.Slice(20), value.RestValue);
+			BP.WriteSingleLittleEndian(dst.Slice(24), value.OriginalRest);
+			BP.WriteSingleLittleEndian(dst.Slice(28), value.BreakThreshold);
+			BP.WriteSingleLittleEndian(dst.Slice(32), value.Damage);
+			BP.WriteUInt32LittleEndian(dst.Slice(36), (uint)(value.IdxC));
 		}
 
 		/// <summary>Reads record <paramref name="index"/> of an array buffer (stride <see cref="Stride"/>).</summary>
@@ -2234,124 +2214,112 @@ namespace Salina.Gpu
 			BP.WriteUInt32LittleEndian(dst, (uint)(value));
 		}
 
-		public static uint ReadColor(ReadOnlySpan<byte> src)
-		{
-			if (src.Length < Size) throw new ArgumentException($"BendingConstraint.Color: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadUInt32LittleEndian(src.Slice(4));
-		}
-
-		public static void WriteColor(Span<byte> dst, uint value)
-		{
-			if (dst.Length < Size) throw new ArgumentException($"BendingConstraint.Color: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(4), (uint)(value));
-		}
-
 		public static bool ReadBroken(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"BendingConstraint.Broken: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return (BP.ReadUInt32LittleEndian(src.Slice(8)) != 0);
+			return (BP.ReadUInt32LittleEndian(src.Slice(4)) != 0);
 		}
 
 		public static void WriteBroken(Span<byte> dst, bool value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"BendingConstraint.Broken: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(8), (uint)(value ? 1u : 0u));
+			BP.WriteUInt32LittleEndian(dst.Slice(4), (uint)(value ? 1u : 0u));
 		}
 
 		public static float ReadCompliance(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"BendingConstraint.Compliance: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(12));
+			return BP.ReadSingleLittleEndian(src.Slice(8));
 		}
 
 		public static void WriteCompliance(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"BendingConstraint.Compliance: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(12), value);
+			BP.WriteSingleLittleEndian(dst.Slice(8), value);
 		}
 
 		public static float ReadLambda(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"BendingConstraint.Lambda: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(16));
+			return BP.ReadSingleLittleEndian(src.Slice(12));
 		}
 
 		public static void WriteLambda(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"BendingConstraint.Lambda: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(16), value);
+			BP.WriteSingleLittleEndian(dst.Slice(12), value);
 		}
 
 		public static uint ReadIdxB(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"BendingConstraint.IdxB: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadUInt32LittleEndian(src.Slice(20));
+			return BP.ReadUInt32LittleEndian(src.Slice(16));
 		}
 
 		public static void WriteIdxB(Span<byte> dst, uint value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"BendingConstraint.IdxB: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(20), (uint)(value));
+			BP.WriteUInt32LittleEndian(dst.Slice(16), (uint)(value));
 		}
 
 		public static float ReadRestValue(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"BendingConstraint.RestValue: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(24));
+			return BP.ReadSingleLittleEndian(src.Slice(20));
 		}
 
 		public static void WriteRestValue(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"BendingConstraint.RestValue: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(24), value);
+			BP.WriteSingleLittleEndian(dst.Slice(20), value);
 		}
 
 		public static float ReadOriginalRest(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"BendingConstraint.OriginalRest: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(28));
+			return BP.ReadSingleLittleEndian(src.Slice(24));
 		}
 
 		public static void WriteOriginalRest(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"BendingConstraint.OriginalRest: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(28), value);
+			BP.WriteSingleLittleEndian(dst.Slice(24), value);
 		}
 
 		public static float ReadBreakThreshold(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"BendingConstraint.BreakThreshold: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(32));
+			return BP.ReadSingleLittleEndian(src.Slice(28));
 		}
 
 		public static void WriteBreakThreshold(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"BendingConstraint.BreakThreshold: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(32), value);
+			BP.WriteSingleLittleEndian(dst.Slice(28), value);
 		}
 
 		public static float ReadDamage(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"BendingConstraint.Damage: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(36));
+			return BP.ReadSingleLittleEndian(src.Slice(32));
 		}
 
 		public static void WriteDamage(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"BendingConstraint.Damage: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(36), value);
+			BP.WriteSingleLittleEndian(dst.Slice(32), value);
 		}
 
 		public static uint ReadIdxC(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"BendingConstraint.IdxC: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadUInt32LittleEndian(src.Slice(40));
+			return BP.ReadUInt32LittleEndian(src.Slice(36));
 		}
 
 		public static void WriteIdxC(Span<byte> dst, uint value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"BendingConstraint.IdxC: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(40), (uint)(value));
+			BP.WriteUInt32LittleEndian(dst.Slice(36), (uint)(value));
 		}
 
 	}
@@ -2359,7 +2327,6 @@ namespace Salina.Gpu
 	public partial record struct AreaConstraint
 	{
 		public uint IdxA;
-		public uint Color;
 		public bool Broken;
 		public float Compliance;
 		public float Lambda;
@@ -2373,24 +2340,23 @@ namespace Salina.Gpu
 
 	public static partial class AreaConstraintCodec
 	{
-		public const int Size = 48;
+		public const int Size = 44;
 		public const int Align = 4;
 		/// <summary>Distance between consecutive records in an array buffer.</summary>
-		public const int Stride = 48;
+		public const int Stride = 44;
 
 		public static class Offsets
 		{
 			public const int IdxA = 0;
-			public const int Color = 4;
-			public const int Broken = 8;
-			public const int Compliance = 12;
-			public const int Lambda = 16;
-			public const int IdxB = 20;
-			public const int RestValue = 24;
-			public const int OriginalRest = 28;
-			public const int BreakThreshold = 32;
-			public const int Damage = 36;
-			public const int IdxC = 40;
+			public const int Broken = 4;
+			public const int Compliance = 8;
+			public const int Lambda = 12;
+			public const int IdxB = 16;
+			public const int RestValue = 20;
+			public const int OriginalRest = 24;
+			public const int BreakThreshold = 28;
+			public const int Damage = 32;
+			public const int IdxC = 36;
 		}
 
 		public static AreaConstraint Read(ReadOnlySpan<byte> src)
@@ -2398,16 +2364,15 @@ namespace Salina.Gpu
 			if (src.Length < Size) throw new ArgumentException($"AreaConstraint: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
 			var value = new AreaConstraint();
 			value.IdxA = BP.ReadUInt32LittleEndian(src);
-			value.Color = BP.ReadUInt32LittleEndian(src.Slice(4));
-			value.Broken = (BP.ReadUInt32LittleEndian(src.Slice(8)) != 0);
-			value.Compliance = BP.ReadSingleLittleEndian(src.Slice(12));
-			value.Lambda = BP.ReadSingleLittleEndian(src.Slice(16));
-			value.IdxB = BP.ReadUInt32LittleEndian(src.Slice(20));
-			value.RestValue = BP.ReadSingleLittleEndian(src.Slice(24));
-			value.OriginalRest = BP.ReadSingleLittleEndian(src.Slice(28));
-			value.BreakThreshold = BP.ReadSingleLittleEndian(src.Slice(32));
-			value.Damage = BP.ReadSingleLittleEndian(src.Slice(36));
-			value.IdxC = BP.ReadUInt32LittleEndian(src.Slice(40));
+			value.Broken = (BP.ReadUInt32LittleEndian(src.Slice(4)) != 0);
+			value.Compliance = BP.ReadSingleLittleEndian(src.Slice(8));
+			value.Lambda = BP.ReadSingleLittleEndian(src.Slice(12));
+			value.IdxB = BP.ReadUInt32LittleEndian(src.Slice(16));
+			value.RestValue = BP.ReadSingleLittleEndian(src.Slice(20));
+			value.OriginalRest = BP.ReadSingleLittleEndian(src.Slice(24));
+			value.BreakThreshold = BP.ReadSingleLittleEndian(src.Slice(28));
+			value.Damage = BP.ReadSingleLittleEndian(src.Slice(32));
+			value.IdxC = BP.ReadUInt32LittleEndian(src.Slice(36));
 			return value;
 		}
 
@@ -2417,16 +2382,15 @@ namespace Salina.Gpu
 			if (dst.Length < Size) throw new ArgumentException($"AreaConstraint: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
 			dst.Slice(0, Size).Clear();
 			BP.WriteUInt32LittleEndian(dst, (uint)(value.IdxA));
-			BP.WriteUInt32LittleEndian(dst.Slice(4), (uint)(value.Color));
-			BP.WriteUInt32LittleEndian(dst.Slice(8), (uint)(value.Broken ? 1u : 0u));
-			BP.WriteSingleLittleEndian(dst.Slice(12), value.Compliance);
-			BP.WriteSingleLittleEndian(dst.Slice(16), value.Lambda);
-			BP.WriteUInt32LittleEndian(dst.Slice(20), (uint)(value.IdxB));
-			BP.WriteSingleLittleEndian(dst.Slice(24), value.RestValue);
-			BP.WriteSingleLittleEndian(dst.Slice(28), value.OriginalRest);
-			BP.WriteSingleLittleEndian(dst.Slice(32), value.BreakThreshold);
-			BP.WriteSingleLittleEndian(dst.Slice(36), value.Damage);
-			BP.WriteUInt32LittleEndian(dst.Slice(40), (uint)(value.IdxC));
+			BP.WriteUInt32LittleEndian(dst.Slice(4), (uint)(value.Broken ? 1u : 0u));
+			BP.WriteSingleLittleEndian(dst.Slice(8), value.Compliance);
+			BP.WriteSingleLittleEndian(dst.Slice(12), value.Lambda);
+			BP.WriteUInt32LittleEndian(dst.Slice(16), (uint)(value.IdxB));
+			BP.WriteSingleLittleEndian(dst.Slice(20), value.RestValue);
+			BP.WriteSingleLittleEndian(dst.Slice(24), value.OriginalRest);
+			BP.WriteSingleLittleEndian(dst.Slice(28), value.BreakThreshold);
+			BP.WriteSingleLittleEndian(dst.Slice(32), value.Damage);
+			BP.WriteUInt32LittleEndian(dst.Slice(36), (uint)(value.IdxC));
 		}
 
 		/// <summary>Reads record <paramref name="index"/> of an array buffer (stride <see cref="Stride"/>).</summary>
@@ -2454,124 +2418,112 @@ namespace Salina.Gpu
 			BP.WriteUInt32LittleEndian(dst, (uint)(value));
 		}
 
-		public static uint ReadColor(ReadOnlySpan<byte> src)
-		{
-			if (src.Length < Size) throw new ArgumentException($"AreaConstraint.Color: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadUInt32LittleEndian(src.Slice(4));
-		}
-
-		public static void WriteColor(Span<byte> dst, uint value)
-		{
-			if (dst.Length < Size) throw new ArgumentException($"AreaConstraint.Color: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(4), (uint)(value));
-		}
-
 		public static bool ReadBroken(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AreaConstraint.Broken: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return (BP.ReadUInt32LittleEndian(src.Slice(8)) != 0);
+			return (BP.ReadUInt32LittleEndian(src.Slice(4)) != 0);
 		}
 
 		public static void WriteBroken(Span<byte> dst, bool value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AreaConstraint.Broken: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(8), (uint)(value ? 1u : 0u));
+			BP.WriteUInt32LittleEndian(dst.Slice(4), (uint)(value ? 1u : 0u));
 		}
 
 		public static float ReadCompliance(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AreaConstraint.Compliance: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(12));
+			return BP.ReadSingleLittleEndian(src.Slice(8));
 		}
 
 		public static void WriteCompliance(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AreaConstraint.Compliance: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(12), value);
+			BP.WriteSingleLittleEndian(dst.Slice(8), value);
 		}
 
 		public static float ReadLambda(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AreaConstraint.Lambda: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(16));
+			return BP.ReadSingleLittleEndian(src.Slice(12));
 		}
 
 		public static void WriteLambda(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AreaConstraint.Lambda: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(16), value);
+			BP.WriteSingleLittleEndian(dst.Slice(12), value);
 		}
 
 		public static uint ReadIdxB(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AreaConstraint.IdxB: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadUInt32LittleEndian(src.Slice(20));
+			return BP.ReadUInt32LittleEndian(src.Slice(16));
 		}
 
 		public static void WriteIdxB(Span<byte> dst, uint value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AreaConstraint.IdxB: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(20), (uint)(value));
+			BP.WriteUInt32LittleEndian(dst.Slice(16), (uint)(value));
 		}
 
 		public static float ReadRestValue(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AreaConstraint.RestValue: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(24));
+			return BP.ReadSingleLittleEndian(src.Slice(20));
 		}
 
 		public static void WriteRestValue(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AreaConstraint.RestValue: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(24), value);
+			BP.WriteSingleLittleEndian(dst.Slice(20), value);
 		}
 
 		public static float ReadOriginalRest(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AreaConstraint.OriginalRest: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(28));
+			return BP.ReadSingleLittleEndian(src.Slice(24));
 		}
 
 		public static void WriteOriginalRest(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AreaConstraint.OriginalRest: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(28), value);
+			BP.WriteSingleLittleEndian(dst.Slice(24), value);
 		}
 
 		public static float ReadBreakThreshold(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AreaConstraint.BreakThreshold: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(32));
+			return BP.ReadSingleLittleEndian(src.Slice(28));
 		}
 
 		public static void WriteBreakThreshold(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AreaConstraint.BreakThreshold: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(32), value);
+			BP.WriteSingleLittleEndian(dst.Slice(28), value);
 		}
 
 		public static float ReadDamage(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AreaConstraint.Damage: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(36));
+			return BP.ReadSingleLittleEndian(src.Slice(32));
 		}
 
 		public static void WriteDamage(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AreaConstraint.Damage: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(36), value);
+			BP.WriteSingleLittleEndian(dst.Slice(32), value);
 		}
 
 		public static uint ReadIdxC(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AreaConstraint.IdxC: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadUInt32LittleEndian(src.Slice(40));
+			return BP.ReadUInt32LittleEndian(src.Slice(36));
 		}
 
 		public static void WriteIdxC(Span<byte> dst, uint value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AreaConstraint.IdxC: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(40), (uint)(value));
+			BP.WriteUInt32LittleEndian(dst.Slice(36), (uint)(value));
 		}
 
 	}
@@ -2581,7 +2533,6 @@ namespace Salina.Gpu
 		public Vector2 Pos;
 		public Vector2 Vel;
 		public uint IdxA;
-		public uint Color;
 		public bool Broken;
 		public float Compliance;
 		public float Lambda;
@@ -2601,12 +2552,11 @@ namespace Salina.Gpu
 			public const int Pos = 0;
 			public const int Vel = 8;
 			public const int IdxA = 16;
-			public const int Color = 20;
-			public const int Broken = 24;
-			public const int Compliance = 28;
-			public const int Lambda = 32;
-			public const int MaxForce = 36;
-			public const int Damping = 40;
+			public const int Broken = 20;
+			public const int Compliance = 24;
+			public const int Lambda = 28;
+			public const int MaxForce = 32;
+			public const int Damping = 36;
 		}
 
 		public static AnchorConstraint Read(ReadOnlySpan<byte> src)
@@ -2616,12 +2566,11 @@ namespace Salina.Gpu
 			value.Pos = new Vector2(BP.ReadSingleLittleEndian(src), BP.ReadSingleLittleEndian(src.Slice(4)));
 			value.Vel = new Vector2(BP.ReadSingleLittleEndian(src.Slice(8)), BP.ReadSingleLittleEndian(src.Slice(12)));
 			value.IdxA = BP.ReadUInt32LittleEndian(src.Slice(16));
-			value.Color = BP.ReadUInt32LittleEndian(src.Slice(20));
-			value.Broken = (BP.ReadUInt32LittleEndian(src.Slice(24)) != 0);
-			value.Compliance = BP.ReadSingleLittleEndian(src.Slice(28));
-			value.Lambda = BP.ReadSingleLittleEndian(src.Slice(32));
-			value.MaxForce = BP.ReadSingleLittleEndian(src.Slice(36));
-			value.Damping = BP.ReadSingleLittleEndian(src.Slice(40));
+			value.Broken = (BP.ReadUInt32LittleEndian(src.Slice(20)) != 0);
+			value.Compliance = BP.ReadSingleLittleEndian(src.Slice(24));
+			value.Lambda = BP.ReadSingleLittleEndian(src.Slice(28));
+			value.MaxForce = BP.ReadSingleLittleEndian(src.Slice(32));
+			value.Damping = BP.ReadSingleLittleEndian(src.Slice(36));
 			return value;
 		}
 
@@ -2633,12 +2582,11 @@ namespace Salina.Gpu
 			BP.WriteSingleLittleEndian(dst, value.Pos.X); BP.WriteSingleLittleEndian(dst.Slice(4), value.Pos.Y);
 			BP.WriteSingleLittleEndian(dst.Slice(8), value.Vel.X); BP.WriteSingleLittleEndian(dst.Slice(12), value.Vel.Y);
 			BP.WriteUInt32LittleEndian(dst.Slice(16), (uint)(value.IdxA));
-			BP.WriteUInt32LittleEndian(dst.Slice(20), (uint)(value.Color));
-			BP.WriteUInt32LittleEndian(dst.Slice(24), (uint)(value.Broken ? 1u : 0u));
-			BP.WriteSingleLittleEndian(dst.Slice(28), value.Compliance);
-			BP.WriteSingleLittleEndian(dst.Slice(32), value.Lambda);
-			BP.WriteSingleLittleEndian(dst.Slice(36), value.MaxForce);
-			BP.WriteSingleLittleEndian(dst.Slice(40), value.Damping);
+			BP.WriteUInt32LittleEndian(dst.Slice(20), (uint)(value.Broken ? 1u : 0u));
+			BP.WriteSingleLittleEndian(dst.Slice(24), value.Compliance);
+			BP.WriteSingleLittleEndian(dst.Slice(28), value.Lambda);
+			BP.WriteSingleLittleEndian(dst.Slice(32), value.MaxForce);
+			BP.WriteSingleLittleEndian(dst.Slice(36), value.Damping);
 		}
 
 		/// <summary>Reads record <paramref name="index"/> of an array buffer (stride <see cref="Stride"/>).</summary>
@@ -2690,76 +2638,64 @@ namespace Salina.Gpu
 			BP.WriteUInt32LittleEndian(dst.Slice(16), (uint)(value));
 		}
 
-		public static uint ReadColor(ReadOnlySpan<byte> src)
-		{
-			if (src.Length < Size) throw new ArgumentException($"AnchorConstraint.Color: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadUInt32LittleEndian(src.Slice(20));
-		}
-
-		public static void WriteColor(Span<byte> dst, uint value)
-		{
-			if (dst.Length < Size) throw new ArgumentException($"AnchorConstraint.Color: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(20), (uint)(value));
-		}
-
 		public static bool ReadBroken(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AnchorConstraint.Broken: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return (BP.ReadUInt32LittleEndian(src.Slice(24)) != 0);
+			return (BP.ReadUInt32LittleEndian(src.Slice(20)) != 0);
 		}
 
 		public static void WriteBroken(Span<byte> dst, bool value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AnchorConstraint.Broken: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(24), (uint)(value ? 1u : 0u));
+			BP.WriteUInt32LittleEndian(dst.Slice(20), (uint)(value ? 1u : 0u));
 		}
 
 		public static float ReadCompliance(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AnchorConstraint.Compliance: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(28));
+			return BP.ReadSingleLittleEndian(src.Slice(24));
 		}
 
 		public static void WriteCompliance(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AnchorConstraint.Compliance: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(28), value);
+			BP.WriteSingleLittleEndian(dst.Slice(24), value);
 		}
 
 		public static float ReadLambda(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AnchorConstraint.Lambda: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(32));
+			return BP.ReadSingleLittleEndian(src.Slice(28));
 		}
 
 		public static void WriteLambda(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AnchorConstraint.Lambda: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(32), value);
+			BP.WriteSingleLittleEndian(dst.Slice(28), value);
 		}
 
 		public static float ReadMaxForce(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AnchorConstraint.MaxForce: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(36));
+			return BP.ReadSingleLittleEndian(src.Slice(32));
 		}
 
 		public static void WriteMaxForce(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AnchorConstraint.MaxForce: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(36), value);
+			BP.WriteSingleLittleEndian(dst.Slice(32), value);
 		}
 
 		public static float ReadDamping(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AnchorConstraint.Damping: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(40));
+			return BP.ReadSingleLittleEndian(src.Slice(36));
 		}
 
 		public static void WriteDamping(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AnchorConstraint.Damping: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(40), value);
+			BP.WriteSingleLittleEndian(dst.Slice(36), value);
 		}
 
 	}
@@ -2767,7 +2703,6 @@ namespace Salina.Gpu
 	public partial record struct AngleConstraint
 	{
 		public uint IdxA;
-		public uint Color;
 		public bool Broken;
 		public float Compliance;
 		public float Lambda;
@@ -2787,30 +2722,29 @@ namespace Salina.Gpu
 
 	public static partial class AngleConstraintCodec
 	{
-		public const int Size = 72;
+		public const int Size = 68;
 		public const int Align = 4;
 		/// <summary>Distance between consecutive records in an array buffer.</summary>
-		public const int Stride = 72;
+		public const int Stride = 68;
 
 		public static class Offsets
 		{
 			public const int IdxA = 0;
-			public const int Color = 4;
-			public const int Broken = 8;
-			public const int Compliance = 12;
-			public const int Lambda = 16;
-			public const int IdxB = 20;
-			public const int IdxC = 24;
-			public const int RestValue = 28;
-			public const int OriginalRest = 32;
-			public const int MinAngle = 36;
-			public const int MaxAngle = 40;
-			public const int MotorTorque = 44;
-			public const int MotorCompliance = 48;
-			public const int MotorLambda = 52;
-			public const int WorldAxis = 56;
-			public const int MotorDamping = 60;
-			public const int MotorRate = 64;
+			public const int Broken = 4;
+			public const int Compliance = 8;
+			public const int Lambda = 12;
+			public const int IdxB = 16;
+			public const int IdxC = 20;
+			public const int RestValue = 24;
+			public const int OriginalRest = 28;
+			public const int MinAngle = 32;
+			public const int MaxAngle = 36;
+			public const int MotorTorque = 40;
+			public const int MotorCompliance = 44;
+			public const int MotorLambda = 48;
+			public const int WorldAxis = 52;
+			public const int MotorDamping = 56;
+			public const int MotorRate = 60;
 		}
 
 		public static AngleConstraint Read(ReadOnlySpan<byte> src)
@@ -2818,22 +2752,21 @@ namespace Salina.Gpu
 			if (src.Length < Size) throw new ArgumentException($"AngleConstraint: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
 			var value = new AngleConstraint();
 			value.IdxA = BP.ReadUInt32LittleEndian(src);
-			value.Color = BP.ReadUInt32LittleEndian(src.Slice(4));
-			value.Broken = (BP.ReadUInt32LittleEndian(src.Slice(8)) != 0);
-			value.Compliance = BP.ReadSingleLittleEndian(src.Slice(12));
-			value.Lambda = BP.ReadSingleLittleEndian(src.Slice(16));
-			value.IdxB = BP.ReadUInt32LittleEndian(src.Slice(20));
-			value.IdxC = BP.ReadUInt32LittleEndian(src.Slice(24));
-			value.RestValue = BP.ReadSingleLittleEndian(src.Slice(28));
-			value.OriginalRest = BP.ReadSingleLittleEndian(src.Slice(32));
-			value.MinAngle = BP.ReadSingleLittleEndian(src.Slice(36));
-			value.MaxAngle = BP.ReadSingleLittleEndian(src.Slice(40));
-			value.MotorTorque = BP.ReadSingleLittleEndian(src.Slice(44));
-			value.MotorCompliance = BP.ReadSingleLittleEndian(src.Slice(48));
-			value.MotorLambda = BP.ReadSingleLittleEndian(src.Slice(52));
-			value.WorldAxis = (BP.ReadUInt32LittleEndian(src.Slice(56)) != 0);
-			value.MotorDamping = BP.ReadSingleLittleEndian(src.Slice(60));
-			value.MotorRate = BP.ReadSingleLittleEndian(src.Slice(64));
+			value.Broken = (BP.ReadUInt32LittleEndian(src.Slice(4)) != 0);
+			value.Compliance = BP.ReadSingleLittleEndian(src.Slice(8));
+			value.Lambda = BP.ReadSingleLittleEndian(src.Slice(12));
+			value.IdxB = BP.ReadUInt32LittleEndian(src.Slice(16));
+			value.IdxC = BP.ReadUInt32LittleEndian(src.Slice(20));
+			value.RestValue = BP.ReadSingleLittleEndian(src.Slice(24));
+			value.OriginalRest = BP.ReadSingleLittleEndian(src.Slice(28));
+			value.MinAngle = BP.ReadSingleLittleEndian(src.Slice(32));
+			value.MaxAngle = BP.ReadSingleLittleEndian(src.Slice(36));
+			value.MotorTorque = BP.ReadSingleLittleEndian(src.Slice(40));
+			value.MotorCompliance = BP.ReadSingleLittleEndian(src.Slice(44));
+			value.MotorLambda = BP.ReadSingleLittleEndian(src.Slice(48));
+			value.WorldAxis = (BP.ReadUInt32LittleEndian(src.Slice(52)) != 0);
+			value.MotorDamping = BP.ReadSingleLittleEndian(src.Slice(56));
+			value.MotorRate = BP.ReadSingleLittleEndian(src.Slice(60));
 			return value;
 		}
 
@@ -2843,22 +2776,21 @@ namespace Salina.Gpu
 			if (dst.Length < Size) throw new ArgumentException($"AngleConstraint: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
 			dst.Slice(0, Size).Clear();
 			BP.WriteUInt32LittleEndian(dst, (uint)(value.IdxA));
-			BP.WriteUInt32LittleEndian(dst.Slice(4), (uint)(value.Color));
-			BP.WriteUInt32LittleEndian(dst.Slice(8), (uint)(value.Broken ? 1u : 0u));
-			BP.WriteSingleLittleEndian(dst.Slice(12), value.Compliance);
-			BP.WriteSingleLittleEndian(dst.Slice(16), value.Lambda);
-			BP.WriteUInt32LittleEndian(dst.Slice(20), (uint)(value.IdxB));
-			BP.WriteUInt32LittleEndian(dst.Slice(24), (uint)(value.IdxC));
-			BP.WriteSingleLittleEndian(dst.Slice(28), value.RestValue);
-			BP.WriteSingleLittleEndian(dst.Slice(32), value.OriginalRest);
-			BP.WriteSingleLittleEndian(dst.Slice(36), value.MinAngle);
-			BP.WriteSingleLittleEndian(dst.Slice(40), value.MaxAngle);
-			BP.WriteSingleLittleEndian(dst.Slice(44), value.MotorTorque);
-			BP.WriteSingleLittleEndian(dst.Slice(48), value.MotorCompliance);
-			BP.WriteSingleLittleEndian(dst.Slice(52), value.MotorLambda);
-			BP.WriteUInt32LittleEndian(dst.Slice(56), (uint)(value.WorldAxis ? 1u : 0u));
-			BP.WriteSingleLittleEndian(dst.Slice(60), value.MotorDamping);
-			BP.WriteSingleLittleEndian(dst.Slice(64), value.MotorRate);
+			BP.WriteUInt32LittleEndian(dst.Slice(4), (uint)(value.Broken ? 1u : 0u));
+			BP.WriteSingleLittleEndian(dst.Slice(8), value.Compliance);
+			BP.WriteSingleLittleEndian(dst.Slice(12), value.Lambda);
+			BP.WriteUInt32LittleEndian(dst.Slice(16), (uint)(value.IdxB));
+			BP.WriteUInt32LittleEndian(dst.Slice(20), (uint)(value.IdxC));
+			BP.WriteSingleLittleEndian(dst.Slice(24), value.RestValue);
+			BP.WriteSingleLittleEndian(dst.Slice(28), value.OriginalRest);
+			BP.WriteSingleLittleEndian(dst.Slice(32), value.MinAngle);
+			BP.WriteSingleLittleEndian(dst.Slice(36), value.MaxAngle);
+			BP.WriteSingleLittleEndian(dst.Slice(40), value.MotorTorque);
+			BP.WriteSingleLittleEndian(dst.Slice(44), value.MotorCompliance);
+			BP.WriteSingleLittleEndian(dst.Slice(48), value.MotorLambda);
+			BP.WriteUInt32LittleEndian(dst.Slice(52), (uint)(value.WorldAxis ? 1u : 0u));
+			BP.WriteSingleLittleEndian(dst.Slice(56), value.MotorDamping);
+			BP.WriteSingleLittleEndian(dst.Slice(60), value.MotorRate);
 		}
 
 		/// <summary>Reads record <paramref name="index"/> of an array buffer (stride <see cref="Stride"/>).</summary>
@@ -2886,196 +2818,184 @@ namespace Salina.Gpu
 			BP.WriteUInt32LittleEndian(dst, (uint)(value));
 		}
 
-		public static uint ReadColor(ReadOnlySpan<byte> src)
-		{
-			if (src.Length < Size) throw new ArgumentException($"AngleConstraint.Color: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadUInt32LittleEndian(src.Slice(4));
-		}
-
-		public static void WriteColor(Span<byte> dst, uint value)
-		{
-			if (dst.Length < Size) throw new ArgumentException($"AngleConstraint.Color: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(4), (uint)(value));
-		}
-
 		public static bool ReadBroken(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AngleConstraint.Broken: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return (BP.ReadUInt32LittleEndian(src.Slice(8)) != 0);
+			return (BP.ReadUInt32LittleEndian(src.Slice(4)) != 0);
 		}
 
 		public static void WriteBroken(Span<byte> dst, bool value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AngleConstraint.Broken: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(8), (uint)(value ? 1u : 0u));
+			BP.WriteUInt32LittleEndian(dst.Slice(4), (uint)(value ? 1u : 0u));
 		}
 
 		public static float ReadCompliance(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AngleConstraint.Compliance: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(12));
+			return BP.ReadSingleLittleEndian(src.Slice(8));
 		}
 
 		public static void WriteCompliance(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AngleConstraint.Compliance: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(12), value);
+			BP.WriteSingleLittleEndian(dst.Slice(8), value);
 		}
 
 		public static float ReadLambda(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AngleConstraint.Lambda: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(16));
+			return BP.ReadSingleLittleEndian(src.Slice(12));
 		}
 
 		public static void WriteLambda(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AngleConstraint.Lambda: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(16), value);
+			BP.WriteSingleLittleEndian(dst.Slice(12), value);
 		}
 
 		public static uint ReadIdxB(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AngleConstraint.IdxB: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadUInt32LittleEndian(src.Slice(20));
+			return BP.ReadUInt32LittleEndian(src.Slice(16));
 		}
 
 		public static void WriteIdxB(Span<byte> dst, uint value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AngleConstraint.IdxB: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(20), (uint)(value));
+			BP.WriteUInt32LittleEndian(dst.Slice(16), (uint)(value));
 		}
 
 		public static uint ReadIdxC(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AngleConstraint.IdxC: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadUInt32LittleEndian(src.Slice(24));
+			return BP.ReadUInt32LittleEndian(src.Slice(20));
 		}
 
 		public static void WriteIdxC(Span<byte> dst, uint value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AngleConstraint.IdxC: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(24), (uint)(value));
+			BP.WriteUInt32LittleEndian(dst.Slice(20), (uint)(value));
 		}
 
 		public static float ReadRestValue(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AngleConstraint.RestValue: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(28));
+			return BP.ReadSingleLittleEndian(src.Slice(24));
 		}
 
 		public static void WriteRestValue(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AngleConstraint.RestValue: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(28), value);
+			BP.WriteSingleLittleEndian(dst.Slice(24), value);
 		}
 
 		public static float ReadOriginalRest(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AngleConstraint.OriginalRest: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(32));
+			return BP.ReadSingleLittleEndian(src.Slice(28));
 		}
 
 		public static void WriteOriginalRest(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AngleConstraint.OriginalRest: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(32), value);
+			BP.WriteSingleLittleEndian(dst.Slice(28), value);
 		}
 
 		public static float ReadMinAngle(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AngleConstraint.MinAngle: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(36));
+			return BP.ReadSingleLittleEndian(src.Slice(32));
 		}
 
 		public static void WriteMinAngle(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AngleConstraint.MinAngle: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(36), value);
+			BP.WriteSingleLittleEndian(dst.Slice(32), value);
 		}
 
 		public static float ReadMaxAngle(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AngleConstraint.MaxAngle: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(40));
+			return BP.ReadSingleLittleEndian(src.Slice(36));
 		}
 
 		public static void WriteMaxAngle(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AngleConstraint.MaxAngle: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(40), value);
+			BP.WriteSingleLittleEndian(dst.Slice(36), value);
 		}
 
 		public static float ReadMotorTorque(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AngleConstraint.MotorTorque: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(44));
+			return BP.ReadSingleLittleEndian(src.Slice(40));
 		}
 
 		public static void WriteMotorTorque(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AngleConstraint.MotorTorque: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(44), value);
+			BP.WriteSingleLittleEndian(dst.Slice(40), value);
 		}
 
 		public static float ReadMotorCompliance(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AngleConstraint.MotorCompliance: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(48));
+			return BP.ReadSingleLittleEndian(src.Slice(44));
 		}
 
 		public static void WriteMotorCompliance(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AngleConstraint.MotorCompliance: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(48), value);
+			BP.WriteSingleLittleEndian(dst.Slice(44), value);
 		}
 
 		public static float ReadMotorLambda(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AngleConstraint.MotorLambda: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(52));
+			return BP.ReadSingleLittleEndian(src.Slice(48));
 		}
 
 		public static void WriteMotorLambda(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AngleConstraint.MotorLambda: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(52), value);
+			BP.WriteSingleLittleEndian(dst.Slice(48), value);
 		}
 
 		public static bool ReadWorldAxis(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AngleConstraint.WorldAxis: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return (BP.ReadUInt32LittleEndian(src.Slice(56)) != 0);
+			return (BP.ReadUInt32LittleEndian(src.Slice(52)) != 0);
 		}
 
 		public static void WriteWorldAxis(Span<byte> dst, bool value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AngleConstraint.WorldAxis: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(56), (uint)(value ? 1u : 0u));
+			BP.WriteUInt32LittleEndian(dst.Slice(52), (uint)(value ? 1u : 0u));
 		}
 
 		public static float ReadMotorDamping(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AngleConstraint.MotorDamping: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(60));
+			return BP.ReadSingleLittleEndian(src.Slice(56));
 		}
 
 		public static void WriteMotorDamping(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AngleConstraint.MotorDamping: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(60), value);
+			BP.WriteSingleLittleEndian(dst.Slice(56), value);
 		}
 
 		public static float ReadMotorRate(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"AngleConstraint.MotorRate: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(64));
+			return BP.ReadSingleLittleEndian(src.Slice(60));
 		}
 
 		public static void WriteMotorRate(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AngleConstraint.MotorRate: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(64), value);
+			BP.WriteSingleLittleEndian(dst.Slice(60), value);
 		}
 
 	}
@@ -8829,7 +8749,6 @@ namespace Salina.Gpu
 		public float DepenetrationSpeed;
 		public float MaxParticleRadius;
 		public float ContactFriction;
-		public uint Jacobi;
 		public float JacobiRelaxation;
 		public float ChebyshevRho;
 		public uint ChebyshevDelay;
@@ -8920,10 +8839,9 @@ namespace Salina.Gpu
 			public const int DepenetrationSpeed = 308;
 			public const int MaxParticleRadius = 312;
 			public const int ContactFriction = 316;
-			public const int Jacobi = 320;
-			public const int JacobiRelaxation = 324;
-			public const int ChebyshevRho = 328;
-			public const int ChebyshevDelay = 332;
+			public const int JacobiRelaxation = 320;
+			public const int ChebyshevRho = 324;
+			public const int ChebyshevDelay = 328;
 		}
 
 		public static SimulationParams Read(ReadOnlySpan<byte> src)
@@ -9006,10 +8924,9 @@ namespace Salina.Gpu
 			value.DepenetrationSpeed = BP.ReadSingleLittleEndian(src.Slice(308));
 			value.MaxParticleRadius = BP.ReadSingleLittleEndian(src.Slice(312));
 			value.ContactFriction = BP.ReadSingleLittleEndian(src.Slice(316));
-			value.Jacobi = BP.ReadUInt32LittleEndian(src.Slice(320));
-			value.JacobiRelaxation = BP.ReadSingleLittleEndian(src.Slice(324));
-			value.ChebyshevRho = BP.ReadSingleLittleEndian(src.Slice(328));
-			value.ChebyshevDelay = BP.ReadUInt32LittleEndian(src.Slice(332));
+			value.JacobiRelaxation = BP.ReadSingleLittleEndian(src.Slice(320));
+			value.ChebyshevRho = BP.ReadSingleLittleEndian(src.Slice(324));
+			value.ChebyshevDelay = BP.ReadUInt32LittleEndian(src.Slice(328));
 			return value;
 		}
 
@@ -9094,10 +9011,9 @@ namespace Salina.Gpu
 			BP.WriteSingleLittleEndian(dst.Slice(308), value.DepenetrationSpeed);
 			BP.WriteSingleLittleEndian(dst.Slice(312), value.MaxParticleRadius);
 			BP.WriteSingleLittleEndian(dst.Slice(316), value.ContactFriction);
-			BP.WriteUInt32LittleEndian(dst.Slice(320), (uint)(value.Jacobi));
-			BP.WriteSingleLittleEndian(dst.Slice(324), value.JacobiRelaxation);
-			BP.WriteSingleLittleEndian(dst.Slice(328), value.ChebyshevRho);
-			BP.WriteUInt32LittleEndian(dst.Slice(332), (uint)(value.ChebyshevDelay));
+			BP.WriteSingleLittleEndian(dst.Slice(320), value.JacobiRelaxation);
+			BP.WriteSingleLittleEndian(dst.Slice(324), value.ChebyshevRho);
+			BP.WriteUInt32LittleEndian(dst.Slice(328), (uint)(value.ChebyshevDelay));
 		}
 
 		/// <summary>Reads record <paramref name="index"/> of an array buffer (stride <see cref="Stride"/>).</summary>
@@ -10025,52 +9941,40 @@ namespace Salina.Gpu
 			BP.WriteSingleLittleEndian(dst.Slice(316), value);
 		}
 
-		public static uint ReadJacobi(ReadOnlySpan<byte> src)
-		{
-			if (src.Length < Size) throw new ArgumentException($"SimulationParams.Jacobi: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadUInt32LittleEndian(src.Slice(320));
-		}
-
-		public static void WriteJacobi(Span<byte> dst, uint value)
-		{
-			if (dst.Length < Size) throw new ArgumentException($"SimulationParams.Jacobi: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(320), (uint)(value));
-		}
-
 		public static float ReadJacobiRelaxation(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"SimulationParams.JacobiRelaxation: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(324));
+			return BP.ReadSingleLittleEndian(src.Slice(320));
 		}
 
 		public static void WriteJacobiRelaxation(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"SimulationParams.JacobiRelaxation: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(324), value);
+			BP.WriteSingleLittleEndian(dst.Slice(320), value);
 		}
 
 		public static float ReadChebyshevRho(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"SimulationParams.ChebyshevRho: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(328));
+			return BP.ReadSingleLittleEndian(src.Slice(324));
 		}
 
 		public static void WriteChebyshevRho(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"SimulationParams.ChebyshevRho: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(328), value);
+			BP.WriteSingleLittleEndian(dst.Slice(324), value);
 		}
 
 		public static uint ReadChebyshevDelay(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"SimulationParams.ChebyshevDelay: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadUInt32LittleEndian(src.Slice(332));
+			return BP.ReadUInt32LittleEndian(src.Slice(328));
 		}
 
 		public static void WriteChebyshevDelay(Span<byte> dst, uint value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"SimulationParams.ChebyshevDelay: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(332), (uint)(value));
+			BP.WriteUInt32LittleEndian(dst.Slice(328), (uint)(value));
 		}
 
 	}

@@ -1,29 +1,35 @@
 import * as S from "../util";
 
 const WORD = Uint32Array.BYTES_PER_ELEMENT;
+const ACC = S.LAYOUT.XpbdAccumulators;
 
-/** Początek trwałych pól XpbdAccumulators (groupContacts, contactReport, groupTraction, collisionGhost,
- * dropThrough, collisionFilter, groupMpmCoupling, inside) — ostatnich w strukturze, w tej kolejności. */
-export const XPBD_ACC_PERSISTENT_OFFSET =
-  S.SIZEOF_XpbdAccumulators -
-  (S.XPBD_ACCUMULATORS_GROUPCONTACTS_LEN +
-    S.XPBD_ACCUMULATORS_CONTACTREPORT_LEN +
-    S.XPBD_ACCUMULATORS_GROUPTRACTION_LEN +
-    S.XPBD_ACCUMULATORS_COLLISIONGHOST_LEN +
-    S.XPBD_ACCUMULATORS_DROPTHROUGH_LEN +
-    S.XPBD_ACCUMULATORS_COLLISIONFILTER_LEN +
-    S.XPBD_ACCUMULATORS_GROUPMPMCOUPLING_LEN +
-    S.XPBD_ACCUMULATORS_INSIDE_LEN) *
-    WORD;
-/** groupContacts otwiera trwałe pola, ale czyści się co krok (raport kontaktów kroku). */
-export const CONTACTS_OFFSET = XPBD_ACC_PERSISTENT_OFFSET;
-export const CONTACTS_BYTES = S.XPBD_ACCUMULATORS_GROUPCONTACTS_LEN * WORD;
-const REPORT_OFFSET = CONTACTS_OFFSET + CONTACTS_BYTES;
-const TRACTION_OFFSET = REPORT_OFFSET + S.XPBD_ACCUMULATORS_CONTACTREPORT_LEN * WORD;
-const GHOST_OFFSET = TRACTION_OFFSET + S.XPBD_ACCUMULATORS_GROUPTRACTION_LEN * WORD;
-const DROP_OFFSET = GHOST_OFFSET + S.XPBD_ACCUMULATORS_COLLISIONGHOST_LEN * WORD;
-const FILTER_OFFSET = DROP_OFFSET + S.XPBD_ACCUMULATORS_DROPTHROUGH_LEN * WORD;
-const COUPLING_OFFSET = FILTER_OFFSET + S.XPBD_ACCUMULATORS_COLLISIONFILTER_LEN * WORD;
+/** Pola xpbd_acc, które przeżywają podkrok: maski grup z CPU, raport kontaktów kroku (czyszczony raz na
+ * krok) i `inside` (resolvePenetrations pamięta między podkrokami). Reszta to akumulatory podkroku. */
+const PERSISTENT = new Set<keyof typeof ACC>([
+  "groupContacts", "contactReport", "groupTraction", "collisionGhost",
+  "dropThrough", "collisionFilter", "groupMpmCoupling", "inside",
+]);
+
+/** Początek trwałych pól: podkrok czyści xpbd_acc od 0 do tego miejsca jednym clearBuffer, więc wszystkie
+ * akumulatory podkroku muszą leżeć przed wszystkimi trwałymi polami — sprawdzane przy ładowaniu. */
+export const XPBD_ACC_PERSISTENT_OFFSET = (() => {
+  const fields = Object.entries(ACC) as [keyof typeof ACC, S.LayoutSpan][];
+  const start = Math.min(...fields.filter(([name]) => PERSISTENT.has(name)).map(([, f]) => f.offset));
+  const late = fields.filter(([name, f]) => !PERSISTENT.has(name) && f.offset + f.size > start);
+  if (late.length > 0) {
+    throw new Error(`XpbdAccumulators: akumulatory podkroku za trwałymi polami (${late.map(([n]) => n).join(", ")})`);
+  }
+  return start;
+})();
+/** Raport kontaktów kroku (czyszczony raz na krok, kopiowany z raportem obiektów). */
+export const CONTACTS_OFFSET = ACC.groupContacts.offset;
+export const CONTACTS_BYTES = ACC.groupContacts.size;
+const REPORT_OFFSET = ACC.contactReport.offset;
+const TRACTION_OFFSET = ACC.groupTraction.offset;
+const GHOST_OFFSET = ACC.collisionGhost.offset;
+const DROP_OFFSET = ACC.dropThrough.offset;
+const FILTER_OFFSET = ACC.collisionFilter.offset;
+const COUPLING_OFFSET = ACC.groupMpmCoupling.offset;
 
 /** Słowa napędu na grupę (256 grup): prędkość, μ, minNy, flaga, accel, slopeNy, brake, 1 wolne. */
 const TRACTION_WORDS = S.XPBD_ACCUMULATORS_GROUPTRACTION_LEN / 256;

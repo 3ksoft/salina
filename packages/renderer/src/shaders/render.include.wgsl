@@ -701,7 +701,6 @@ fn vs_constraint(vi: u32, ii: u32) -> ConstraintLineOut {
 	out.alive = 1u;
 	var pA = vec2<f32>(0.0);
 	var pB = vec2<f32>(0.0);
-	var colorIdx: u32 = 0u;
 	var broken = false;
 	var is_boundary = false;
 	var stale = false;
@@ -710,7 +709,6 @@ fn vs_constraint(vi: u32, ii: u32) -> ConstraintLineOut {
 		broken = dc.broken != 0u;
 		pA = unpack_particle(particles[dc.idxA]).pos;
 		pB = unpack_particle(particles[dc.idxB]).pos;
-		colorIdx = dc.color;
 		is_boundary = dc.isBoundary != 0u;
 		// Zerwana krawędź szczeliny koliduje tylko do 1.5× długości ze spawnu (silnik: boundaryEdgeLive,
 		// FRACTURE_EDGE_MAX_STRETCH) — dłuższej nie ma też w widoku.
@@ -727,7 +725,6 @@ fn vs_constraint(vi: u32, ii: u32) -> ConstraintLineOut {
 		else if (edge == 2u) { ia = ac.idxC; ib = ac.idxA; }
 		pA = unpack_particle(particles[ia]).pos;
 		pB = unpack_particle(particles[ib]).pos;
-		colorIdx = ac.color;
 	} else if (tag == ConstraintTag_BendingConstraint) {
 		let bc = unpack_constraint_as_bending_constraint(c);
 		broken = bc.broken != 0u;
@@ -740,7 +737,6 @@ fn vs_constraint(vi: u32, ii: u32) -> ConstraintLineOut {
 		} else {
 			out.alive = 0u;
 		}
-		colorIdx = bc.color;
 	} else if (tag == ConstraintTag_AngleConstraint) {
 		// Staw rysowany jak bending: dwa ramiona A–B i B–C.
 		let jc = unpack_constraint_as_angle_constraint(c);
@@ -754,7 +750,6 @@ fn vs_constraint(vi: u32, ii: u32) -> ConstraintLineOut {
 		} else {
 			out.alive = 0u;
 		}
-		colorIdx = jc.color;
 	} else {
 		out.alive = 0u;
 	}
@@ -765,9 +760,8 @@ fn vs_constraint(vi: u32, ii: u32) -> ConstraintLineOut {
 	}
 	let p = select(pA, pB, (vi & 1u) == 1u);
 	out.pos = view_proj() * vec4<f32>(p, 0.0, 1.0);
-	// Faktyczny kolor grafu używany przez solveConstraints. Constrainty o tym samym
-	// kolorze są rozwiązywane w jednym dispatchu, więc nie mogą współdzielić cząstki.
-	out.color = debug_color_from_index(colorIdx);
+	// Kolor z indeksu więzu — sąsiednie więzy odróżniają się w gęstej siatce.
+	out.color = debug_color_from_index(ii);
 	// Tryb boundaries: brzegowe distance-constrainty (isBoundary — kolizje z MPM) na magenta;
 	// reszta widoczna tylko gdy równolegle włączony pełny widok constraintów.
 	if ((renderParams.debugFlags & DEBUG_FLAGS_SHOW_BOUNDARIES) != 0u) {

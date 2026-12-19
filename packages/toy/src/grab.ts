@@ -64,7 +64,6 @@ export async function startGrab(
       damping: 0,
       vel: [0, 0],
       lambda: 0,
-      color: 0,
       broken: false,
     } as S.Constraint;
     physics.addConstraints([anchor]);

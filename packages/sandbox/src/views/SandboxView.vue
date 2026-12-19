@@ -52,7 +52,7 @@ const xpbdCount = ref(0);
 const mpmCount = ref(0);
 const zoneCount = ref(0);
 const frameCount = ref(0);
-const constraintStats = ref<{ total: number; buckets: number[] }>({ total: 0, buckets: [] });
+const constraintStats = ref<{ total: number; byKind: Record<string, number> }>({ total: 0, byKind: {} });
 const meshFaceCount = ref(0);
 
 // Globalne statystyki fizyki (energia, temp, stężenia per materiał). Zbierane throttlowanym
@@ -149,18 +149,18 @@ function refreshCounts() {
   refreshConstraintStats();
 }
 
-// CPU ma kanoniczne kolory nadane podczas spawnu. Histogram jest odświeżany razem z HUD-em
-// (~1/s), więc nie wymaga kosztownego readbacku bufora constraintów z GPU.
+// Więzy per typ z kopii CPU, odświeżane razem z HUD-em (~1/s) — bez readbacku z GPU.
 function refreshConstraintStats() {
   if (!engine) return;
   const total = engine.physics.constraintCount;
-  const buckets = new Array<number>(engine.physics.maxColor + 1).fill(0);
+  const byKind: Record<string, number> = {};
   for (let i = 0; i < total; i++) {
     const constraint = engine.physics.constraints[i];
     if (!constraint || constraint.kind === "none") continue;
-    buckets[constraint.color] = (buckets[constraint.color] ?? 0) + 1;
+    const kind = constraint.kind.replace("_constraint", "");
+    byKind[kind] = (byKind[kind] ?? 0) + 1;
   }
-  constraintStats.value = { total, buckets };
+  constraintStats.value = { total, byKind };
 }
 
 async function loadScene(name: string) {
@@ -1052,11 +1052,10 @@ function formatLoupeHit(hit: any): string[] {
             <div>zones: {{ zoneCount }}</div>
             <div>frame: {{ frameCount }}</div>
           </div>
-          <div v-if="showConstraints && constraintStats.buckets.length" class="stats-global constraint-colors">
-            <div>graph colors: {{ constraintStats.buckets.length }}</div>
+          <div v-if="showConstraints && Object.keys(constraintStats.byKind).length" class="stats-global constraint-colors">
             <div class="constraint-color-list">
-              <span v-for="(count, color) in constraintStats.buckets" :key="color">
-                C{{ color }}&nbsp;{{ count }}
+              <span v-for="(count, kind) in constraintStats.byKind" :key="kind">
+                {{ kind }}&nbsp;{{ count }}
               </span>
             </div>
           </div>

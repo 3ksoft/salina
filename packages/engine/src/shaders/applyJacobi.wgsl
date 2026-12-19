@@ -1,4 +1,4 @@
-// Solver Jacobiego (params.jacobi), krok po przebiegu solveConstraints: per cząstka średnia przesunięć
+// Solver Jacobiego, krok po przebiegu solveConstraints: per cząstka średnia przesunięć
 // od więzów z tej iteracji (xpbd_acc.jacobiDelta / jacobiCount, fixed-point) razy γ
 // (jacobiRelaxation), do tego przyspieszenie Czebyszewa (Wang 2015, „A Chebyshev Semi-Iterative
 // Approach for Accelerating Projective and Position-based Dynamics”):

@@ -79,7 +79,6 @@ export const BENCHMARK_TESTS: UnitTest[] = [
         breakThreshold: 1,
         damage: 0,
         compliance: 1e-6,
-        color: 0,
         broken: false,
         isBoundary: false,
         collidesWithMpm: true,

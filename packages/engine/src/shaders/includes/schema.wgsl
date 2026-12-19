@@ -307,7 +307,6 @@ const DistanceConstraintKind_distance_constraint: DistanceConstraintKind = 0u;
 
 struct DistanceConstraint {
 	idxA: u32,
-	color: u32,
 	broken: u32,
 	compliance: f32,
 	lambda: f32,
@@ -333,7 +332,6 @@ const BendingConstraintKind_bending_constraint: BendingConstraintKind = 0u;
 
 struct BendingConstraint {
 	idxA: u32,
-	color: u32,
 	broken: u32,
 	compliance: f32,
 	lambda: f32,
@@ -352,7 +350,6 @@ const AreaConstraintKind_area_constraint: AreaConstraintKind = 0u;
 
 struct AreaConstraint {
 	idxA: u32,
-	color: u32,
 	broken: u32,
 	compliance: f32,
 	lambda: f32,
@@ -373,7 +370,6 @@ struct AnchorConstraint {
 	pos: vec2<f32>,
 	vel: vec2<f32>,
 	idxA: u32,
-	color: u32,
 	broken: u32,
 	compliance: f32,
 	lambda: f32,
@@ -390,7 +386,6 @@ const AngleConstraintKind_angle_constraint: AngleConstraintKind = 0u;
 
 struct AngleConstraint {
 	idxA: u32,
-	color: u32,
 	broken: u32,
 	compliance: f32,
 	lambda: f32,
@@ -894,7 +889,6 @@ struct SimulationParams {
 	depenetrationSpeed: f32,
 	maxParticleRadius: f32,
 	contactFriction: f32,
-	jacobi: u32,
 	jacobiRelaxation: f32,
 	chebyshevRho: f32,
 	chebyshevDelay: u32,

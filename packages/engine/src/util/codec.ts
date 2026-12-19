@@ -161,13 +161,13 @@ export const SIZEOF_Particle = 56;
 export const PARTICLE_POS_LEN = 2;
 export const PARTICLE_PREVPOS_LEN = 2;
 export const PARTICLE_TOPOINDEX_LEN = 2;
-export const SIZEOF_DistanceConstraint = 72;
-export const SIZEOF_BendingConstraint = 48;
-export const SIZEOF_AreaConstraint = 48;
+export const SIZEOF_DistanceConstraint = 68;
+export const SIZEOF_BendingConstraint = 44;
+export const SIZEOF_AreaConstraint = 44;
 export const SIZEOF_AnchorConstraint = 48;
 export const ANCHOR_CONSTRAINT_POS_LEN = 2;
 export const ANCHOR_CONSTRAINT_VEL_LEN = 2;
-export const SIZEOF_AngleConstraint = 72;
+export const SIZEOF_AngleConstraint = 68;
 export const SIZEOF_Constraint = 80;
 export const SIZEOF_Absorber = 48;
 export const ABSORBER_SIZE_LEN = 4;
@@ -1367,68 +1367,65 @@ export function deserializeDistanceConstraint(view: DataView, offset: number, ou
 	if (!outObj) {
 		return {
 			idxA: view.getUint32(offset, true),
-			color: view.getUint32(offset + 4, true),
-			broken: (view.getUint8(offset + 8) !== 0),
-			compliance: view.getFloat32(offset + 12, true),
-			lambda: view.getFloat32(offset + 16, true),
-			idxB: view.getUint32(offset + 20, true),
-			restValue: view.getFloat32(offset + 24, true),
-			originalRest: view.getFloat32(offset + 28, true),
-			breakThreshold: view.getFloat32(offset + 32, true),
-			damage: view.getFloat32(offset + 36, true),
-			isBoundary: (view.getUint8(offset + 40) !== 0),
-			collidesWithMpm: (view.getUint8(offset + 44) !== 0),
-			isRope: (view.getUint8(offset + 48) !== 0),
-			oneSided: (view.getUint8(offset + 52) !== 0),
-			minRatio: view.getFloat32(offset + 56, true),
-			maxRatio: view.getFloat32(offset + 60, true),
-			damping: view.getFloat32(offset + 64, true),
-			solidSide: view.getUint8(offset + 68),
+			broken: (view.getUint8(offset + 4) !== 0),
+			compliance: view.getFloat32(offset + 8, true),
+			lambda: view.getFloat32(offset + 12, true),
+			idxB: view.getUint32(offset + 16, true),
+			restValue: view.getFloat32(offset + 20, true),
+			originalRest: view.getFloat32(offset + 24, true),
+			breakThreshold: view.getFloat32(offset + 28, true),
+			damage: view.getFloat32(offset + 32, true),
+			isBoundary: (view.getUint8(offset + 36) !== 0),
+			collidesWithMpm: (view.getUint8(offset + 40) !== 0),
+			isRope: (view.getUint8(offset + 44) !== 0),
+			oneSided: (view.getUint8(offset + 48) !== 0),
+			minRatio: view.getFloat32(offset + 52, true),
+			maxRatio: view.getFloat32(offset + 56, true),
+			damping: view.getFloat32(offset + 60, true),
+			solidSide: view.getUint8(offset + 64),
 			kind: "distance_constraint",
 		} as any;
 	}
 	outObj.idxA = view.getUint32(offset, true);
-	outObj.color = view.getUint32(offset + 4, true);
-	outObj.broken = (view.getUint8(offset + 8) !== 0);
-	outObj.compliance = view.getFloat32(offset + 12, true);
-	outObj.lambda = view.getFloat32(offset + 16, true);
-	outObj.idxB = view.getUint32(offset + 20, true);
-	outObj.restValue = view.getFloat32(offset + 24, true);
-	outObj.originalRest = view.getFloat32(offset + 28, true);
-	outObj.breakThreshold = view.getFloat32(offset + 32, true);
-	outObj.damage = view.getFloat32(offset + 36, true);
-	outObj.isBoundary = (view.getUint8(offset + 40) !== 0);
-	outObj.collidesWithMpm = (view.getUint8(offset + 44) !== 0);
-	outObj.isRope = (view.getUint8(offset + 48) !== 0);
-	outObj.oneSided = (view.getUint8(offset + 52) !== 0);
-	outObj.minRatio = view.getFloat32(offset + 56, true);
-	outObj.maxRatio = view.getFloat32(offset + 60, true);
-	outObj.damping = view.getFloat32(offset + 64, true);
-	outObj.solidSide = view.getUint8(offset + 68);
+	outObj.broken = (view.getUint8(offset + 4) !== 0);
+	outObj.compliance = view.getFloat32(offset + 8, true);
+	outObj.lambda = view.getFloat32(offset + 12, true);
+	outObj.idxB = view.getUint32(offset + 16, true);
+	outObj.restValue = view.getFloat32(offset + 20, true);
+	outObj.originalRest = view.getFloat32(offset + 24, true);
+	outObj.breakThreshold = view.getFloat32(offset + 28, true);
+	outObj.damage = view.getFloat32(offset + 32, true);
+	outObj.isBoundary = (view.getUint8(offset + 36) !== 0);
+	outObj.collidesWithMpm = (view.getUint8(offset + 40) !== 0);
+	outObj.isRope = (view.getUint8(offset + 44) !== 0);
+	outObj.oneSided = (view.getUint8(offset + 48) !== 0);
+	outObj.minRatio = view.getFloat32(offset + 52, true);
+	outObj.maxRatio = view.getFloat32(offset + 56, true);
+	outObj.damping = view.getFloat32(offset + 60, true);
+	outObj.solidSide = view.getUint8(offset + 64);
 	outObj.kind = "distance_constraint";
 	return outObj;
 }
 
 export function serializeDistanceConstraint(val: DistanceConstraint, view: DataView, offset: number): void {
 	view.setUint32(offset, val.idxA, true);
-	view.setUint32(offset + 4, val.color, true);
-	view.setUint8(offset + 8, (val.broken ? 1 : 0));
-	view.setFloat32(offset + 12, val.compliance, true);
-	view.setFloat32(offset + 16, val.lambda, true);
-	view.setUint32(offset + 20, val.idxB, true);
-	view.setFloat32(offset + 24, val.restValue, true);
-	view.setFloat32(offset + 28, val.originalRest, true);
-	view.setFloat32(offset + 32, val.breakThreshold, true);
-	view.setFloat32(offset + 36, val.damage, true);
-	view.setUint8(offset + 40, (val.isBoundary ? 1 : 0));
-	view.setUint8(offset + 44, (val.collidesWithMpm ? 1 : 0));
-	view.setUint8(offset + 48, (val.isRope ? 1 : 0));
-	view.setUint8(offset + 52, (val.oneSided ? 1 : 0));
-	view.setFloat32(offset + 56, val.minRatio, true);
-	view.setFloat32(offset + 60, val.maxRatio, true);
-	view.setFloat32(offset + 64, val.damping, true);
-	view.setUint8(offset + 68, val.solidSide);
-	view.setUint8(offset + 69, 0);
+	view.setUint8(offset + 4, (val.broken ? 1 : 0));
+	view.setFloat32(offset + 8, val.compliance, true);
+	view.setFloat32(offset + 12, val.lambda, true);
+	view.setUint32(offset + 16, val.idxB, true);
+	view.setFloat32(offset + 20, val.restValue, true);
+	view.setFloat32(offset + 24, val.originalRest, true);
+	view.setFloat32(offset + 28, val.breakThreshold, true);
+	view.setFloat32(offset + 32, val.damage, true);
+	view.setUint8(offset + 36, (val.isBoundary ? 1 : 0));
+	view.setUint8(offset + 40, (val.collidesWithMpm ? 1 : 0));
+	view.setUint8(offset + 44, (val.isRope ? 1 : 0));
+	view.setUint8(offset + 48, (val.oneSided ? 1 : 0));
+	view.setFloat32(offset + 52, val.minRatio, true);
+	view.setFloat32(offset + 56, val.maxRatio, true);
+	view.setFloat32(offset + 60, val.damping, true);
+	view.setUint8(offset + 64, val.solidSide);
+	view.setUint8(offset + 65, 0);
 }
 
 export function patchDistanceConstraint(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -1441,59 +1438,56 @@ export function patchDistanceConstraint(path: (string | number)[], pathIdx: numb
 		case "idxA":
 			view.setUint32(offset + 0, val, true);
 			break;
-		case "color":
-			view.setUint32(offset + 4, val, true);
-			break;
 		case "broken":
-			view.setUint8(offset + 8, (val ? 1 : 0));
+			view.setUint8(offset + 4, (val ? 1 : 0));
 			break;
 		case "compliance":
-			view.setFloat32(offset + 12, val, true);
+			view.setFloat32(offset + 8, val, true);
 			break;
 		case "lambda":
-			view.setFloat32(offset + 16, val, true);
+			view.setFloat32(offset + 12, val, true);
 			break;
 		case "idxB":
-			view.setUint32(offset + 20, val, true);
+			view.setUint32(offset + 16, val, true);
 			break;
 		case "restValue":
-			view.setFloat32(offset + 24, val, true);
+			view.setFloat32(offset + 20, val, true);
 			break;
 		case "originalRest":
-			view.setFloat32(offset + 28, val, true);
+			view.setFloat32(offset + 24, val, true);
 			break;
 		case "breakThreshold":
-			view.setFloat32(offset + 32, val, true);
+			view.setFloat32(offset + 28, val, true);
 			break;
 		case "damage":
-			view.setFloat32(offset + 36, val, true);
+			view.setFloat32(offset + 32, val, true);
 			break;
 		case "isBoundary":
-			view.setUint8(offset + 40, (val ? 1 : 0));
+			view.setUint8(offset + 36, (val ? 1 : 0));
 			break;
 		case "collidesWithMpm":
-			view.setUint8(offset + 44, (val ? 1 : 0));
+			view.setUint8(offset + 40, (val ? 1 : 0));
 			break;
 		case "isRope":
-			view.setUint8(offset + 48, (val ? 1 : 0));
+			view.setUint8(offset + 44, (val ? 1 : 0));
 			break;
 		case "oneSided":
-			view.setUint8(offset + 52, (val ? 1 : 0));
+			view.setUint8(offset + 48, (val ? 1 : 0));
 			break;
 		case "minRatio":
-			view.setFloat32(offset + 56, val, true);
+			view.setFloat32(offset + 52, val, true);
 			break;
 		case "maxRatio":
-			view.setFloat32(offset + 60, val, true);
+			view.setFloat32(offset + 56, val, true);
 			break;
 		case "damping":
-			view.setFloat32(offset + 64, val, true);
+			view.setFloat32(offset + 60, val, true);
 			break;
 		case "solidSide":
-			view.setUint8(offset + 68, val);
+			view.setUint8(offset + 64, val);
 			break;
 		case "kind":
-			view.setUint8(offset + 69, 0);
+			view.setUint8(offset + 65, 0);
 			break;
 		default: break;
 	}
@@ -1503,47 +1497,44 @@ export function deserializeBendingConstraint(view: DataView, offset: number, out
 	if (!outObj) {
 		return {
 			idxA: view.getUint32(offset, true),
-			color: view.getUint32(offset + 4, true),
-			broken: (view.getUint8(offset + 8) !== 0),
-			compliance: view.getFloat32(offset + 12, true),
-			lambda: view.getFloat32(offset + 16, true),
-			idxB: view.getUint32(offset + 20, true),
-			restValue: view.getFloat32(offset + 24, true),
-			originalRest: view.getFloat32(offset + 28, true),
-			breakThreshold: view.getFloat32(offset + 32, true),
-			damage: view.getFloat32(offset + 36, true),
-			idxC: view.getUint32(offset + 40, true),
+			broken: (view.getUint8(offset + 4) !== 0),
+			compliance: view.getFloat32(offset + 8, true),
+			lambda: view.getFloat32(offset + 12, true),
+			idxB: view.getUint32(offset + 16, true),
+			restValue: view.getFloat32(offset + 20, true),
+			originalRest: view.getFloat32(offset + 24, true),
+			breakThreshold: view.getFloat32(offset + 28, true),
+			damage: view.getFloat32(offset + 32, true),
+			idxC: view.getUint32(offset + 36, true),
 			kind: "bending_constraint",
 		} as any;
 	}
 	outObj.idxA = view.getUint32(offset, true);
-	outObj.color = view.getUint32(offset + 4, true);
-	outObj.broken = (view.getUint8(offset + 8) !== 0);
-	outObj.compliance = view.getFloat32(offset + 12, true);
-	outObj.lambda = view.getFloat32(offset + 16, true);
-	outObj.idxB = view.getUint32(offset + 20, true);
-	outObj.restValue = view.getFloat32(offset + 24, true);
-	outObj.originalRest = view.getFloat32(offset + 28, true);
-	outObj.breakThreshold = view.getFloat32(offset + 32, true);
-	outObj.damage = view.getFloat32(offset + 36, true);
-	outObj.idxC = view.getUint32(offset + 40, true);
+	outObj.broken = (view.getUint8(offset + 4) !== 0);
+	outObj.compliance = view.getFloat32(offset + 8, true);
+	outObj.lambda = view.getFloat32(offset + 12, true);
+	outObj.idxB = view.getUint32(offset + 16, true);
+	outObj.restValue = view.getFloat32(offset + 20, true);
+	outObj.originalRest = view.getFloat32(offset + 24, true);
+	outObj.breakThreshold = view.getFloat32(offset + 28, true);
+	outObj.damage = view.getFloat32(offset + 32, true);
+	outObj.idxC = view.getUint32(offset + 36, true);
 	outObj.kind = "bending_constraint";
 	return outObj;
 }
 
 export function serializeBendingConstraint(val: BendingConstraint, view: DataView, offset: number): void {
 	view.setUint32(offset, val.idxA, true);
-	view.setUint32(offset + 4, val.color, true);
-	view.setUint8(offset + 8, (val.broken ? 1 : 0));
-	view.setFloat32(offset + 12, val.compliance, true);
-	view.setFloat32(offset + 16, val.lambda, true);
-	view.setUint32(offset + 20, val.idxB, true);
-	view.setFloat32(offset + 24, val.restValue, true);
-	view.setFloat32(offset + 28, val.originalRest, true);
-	view.setFloat32(offset + 32, val.breakThreshold, true);
-	view.setFloat32(offset + 36, val.damage, true);
-	view.setUint32(offset + 40, val.idxC, true);
-	view.setUint8(offset + 44, 0);
+	view.setUint8(offset + 4, (val.broken ? 1 : 0));
+	view.setFloat32(offset + 8, val.compliance, true);
+	view.setFloat32(offset + 12, val.lambda, true);
+	view.setUint32(offset + 16, val.idxB, true);
+	view.setFloat32(offset + 20, val.restValue, true);
+	view.setFloat32(offset + 24, val.originalRest, true);
+	view.setFloat32(offset + 28, val.breakThreshold, true);
+	view.setFloat32(offset + 32, val.damage, true);
+	view.setUint32(offset + 36, val.idxC, true);
+	view.setUint8(offset + 40, 0);
 }
 
 export function patchBendingConstraint(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -1556,38 +1547,35 @@ export function patchBendingConstraint(path: (string | number)[], pathIdx: numbe
 		case "idxA":
 			view.setUint32(offset + 0, val, true);
 			break;
-		case "color":
-			view.setUint32(offset + 4, val, true);
-			break;
 		case "broken":
-			view.setUint8(offset + 8, (val ? 1 : 0));
+			view.setUint8(offset + 4, (val ? 1 : 0));
 			break;
 		case "compliance":
-			view.setFloat32(offset + 12, val, true);
+			view.setFloat32(offset + 8, val, true);
 			break;
 		case "lambda":
-			view.setFloat32(offset + 16, val, true);
+			view.setFloat32(offset + 12, val, true);
 			break;
 		case "idxB":
-			view.setUint32(offset + 20, val, true);
+			view.setUint32(offset + 16, val, true);
 			break;
 		case "restValue":
-			view.setFloat32(offset + 24, val, true);
+			view.setFloat32(offset + 20, val, true);
 			break;
 		case "originalRest":
-			view.setFloat32(offset + 28, val, true);
+			view.setFloat32(offset + 24, val, true);
 			break;
 		case "breakThreshold":
-			view.setFloat32(offset + 32, val, true);
+			view.setFloat32(offset + 28, val, true);
 			break;
 		case "damage":
-			view.setFloat32(offset + 36, val, true);
+			view.setFloat32(offset + 32, val, true);
 			break;
 		case "idxC":
-			view.setUint32(offset + 40, val, true);
+			view.setUint32(offset + 36, val, true);
 			break;
 		case "kind":
-			view.setUint8(offset + 44, 0);
+			view.setUint8(offset + 40, 0);
 			break;
 		default: break;
 	}
@@ -1597,47 +1585,44 @@ export function deserializeAreaConstraint(view: DataView, offset: number, outObj
 	if (!outObj) {
 		return {
 			idxA: view.getUint32(offset, true),
-			color: view.getUint32(offset + 4, true),
-			broken: (view.getUint8(offset + 8) !== 0),
-			compliance: view.getFloat32(offset + 12, true),
-			lambda: view.getFloat32(offset + 16, true),
-			idxB: view.getUint32(offset + 20, true),
-			restValue: view.getFloat32(offset + 24, true),
-			originalRest: view.getFloat32(offset + 28, true),
-			breakThreshold: view.getFloat32(offset + 32, true),
-			damage: view.getFloat32(offset + 36, true),
-			idxC: view.getUint32(offset + 40, true),
+			broken: (view.getUint8(offset + 4) !== 0),
+			compliance: view.getFloat32(offset + 8, true),
+			lambda: view.getFloat32(offset + 12, true),
+			idxB: view.getUint32(offset + 16, true),
+			restValue: view.getFloat32(offset + 20, true),
+			originalRest: view.getFloat32(offset + 24, true),
+			breakThreshold: view.getFloat32(offset + 28, true),
+			damage: view.getFloat32(offset + 32, true),
+			idxC: view.getUint32(offset + 36, true),
 			kind: "area_constraint",
 		} as any;
 	}
 	outObj.idxA = view.getUint32(offset, true);
-	outObj.color = view.getUint32(offset + 4, true);
-	outObj.broken = (view.getUint8(offset + 8) !== 0);
-	outObj.compliance = view.getFloat32(offset + 12, true);
-	outObj.lambda = view.getFloat32(offset + 16, true);
-	outObj.idxB = view.getUint32(offset + 20, true);
-	outObj.restValue = view.getFloat32(offset + 24, true);
-	outObj.originalRest = view.getFloat32(offset + 28, true);
-	outObj.breakThreshold = view.getFloat32(offset + 32, true);
-	outObj.damage = view.getFloat32(offset + 36, true);
-	outObj.idxC = view.getUint32(offset + 40, true);
+	outObj.broken = (view.getUint8(offset + 4) !== 0);
+	outObj.compliance = view.getFloat32(offset + 8, true);
+	outObj.lambda = view.getFloat32(offset + 12, true);
+	outObj.idxB = view.getUint32(offset + 16, true);
+	outObj.restValue = view.getFloat32(offset + 20, true);
+	outObj.originalRest = view.getFloat32(offset + 24, true);
+	outObj.breakThreshold = view.getFloat32(offset + 28, true);
+	outObj.damage = view.getFloat32(offset + 32, true);
+	outObj.idxC = view.getUint32(offset + 36, true);
 	outObj.kind = "area_constraint";
 	return outObj;
 }
 
 export function serializeAreaConstraint(val: AreaConstraint, view: DataView, offset: number): void {
 	view.setUint32(offset, val.idxA, true);
-	view.setUint32(offset + 4, val.color, true);
-	view.setUint8(offset + 8, (val.broken ? 1 : 0));
-	view.setFloat32(offset + 12, val.compliance, true);
-	view.setFloat32(offset + 16, val.lambda, true);
-	view.setUint32(offset + 20, val.idxB, true);
-	view.setFloat32(offset + 24, val.restValue, true);
-	view.setFloat32(offset + 28, val.originalRest, true);
-	view.setFloat32(offset + 32, val.breakThreshold, true);
-	view.setFloat32(offset + 36, val.damage, true);
-	view.setUint32(offset + 40, val.idxC, true);
-	view.setUint8(offset + 44, 0);
+	view.setUint8(offset + 4, (val.broken ? 1 : 0));
+	view.setFloat32(offset + 8, val.compliance, true);
+	view.setFloat32(offset + 12, val.lambda, true);
+	view.setUint32(offset + 16, val.idxB, true);
+	view.setFloat32(offset + 20, val.restValue, true);
+	view.setFloat32(offset + 24, val.originalRest, true);
+	view.setFloat32(offset + 28, val.breakThreshold, true);
+	view.setFloat32(offset + 32, val.damage, true);
+	view.setUint32(offset + 36, val.idxC, true);
+	view.setUint8(offset + 40, 0);
 }
 
 export function patchAreaConstraint(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -1650,38 +1635,35 @@ export function patchAreaConstraint(path: (string | number)[], pathIdx: number, 
 		case "idxA":
 			view.setUint32(offset + 0, val, true);
 			break;
-		case "color":
-			view.setUint32(offset + 4, val, true);
-			break;
 		case "broken":
-			view.setUint8(offset + 8, (val ? 1 : 0));
+			view.setUint8(offset + 4, (val ? 1 : 0));
 			break;
 		case "compliance":
-			view.setFloat32(offset + 12, val, true);
+			view.setFloat32(offset + 8, val, true);
 			break;
 		case "lambda":
-			view.setFloat32(offset + 16, val, true);
+			view.setFloat32(offset + 12, val, true);
 			break;
 		case "idxB":
-			view.setUint32(offset + 20, val, true);
+			view.setUint32(offset + 16, val, true);
 			break;
 		case "restValue":
-			view.setFloat32(offset + 24, val, true);
+			view.setFloat32(offset + 20, val, true);
 			break;
 		case "originalRest":
-			view.setFloat32(offset + 28, val, true);
+			view.setFloat32(offset + 24, val, true);
 			break;
 		case "breakThreshold":
-			view.setFloat32(offset + 32, val, true);
+			view.setFloat32(offset + 28, val, true);
 			break;
 		case "damage":
-			view.setFloat32(offset + 36, val, true);
+			view.setFloat32(offset + 32, val, true);
 			break;
 		case "idxC":
-			view.setUint32(offset + 40, val, true);
+			view.setUint32(offset + 36, val, true);
 			break;
 		case "kind":
-			view.setUint8(offset + 44, 0);
+			view.setUint8(offset + 40, 0);
 			break;
 		default: break;
 	}
@@ -1701,12 +1683,11 @@ export function deserializeAnchorConstraint(view: DataView, offset: number, outO
 			pos: _arr_pos,
 			vel: _arr_vel,
 			idxA: view.getUint32(offset + 16, true),
-			color: view.getUint32(offset + 20, true),
-			broken: (view.getUint8(offset + 24) !== 0),
-			compliance: view.getFloat32(offset + 28, true),
-			lambda: view.getFloat32(offset + 32, true),
-			maxForce: view.getFloat32(offset + 36, true),
-			damping: view.getFloat32(offset + 40, true),
+			broken: (view.getUint8(offset + 20) !== 0),
+			compliance: view.getFloat32(offset + 24, true),
+			lambda: view.getFloat32(offset + 28, true),
+			maxForce: view.getFloat32(offset + 32, true),
+			damping: view.getFloat32(offset + 36, true),
 			kind: "anchor_constraint",
 		} as any;
 	}
@@ -1721,12 +1702,11 @@ export function deserializeAnchorConstraint(view: DataView, offset: number, outO
 	outObj.pos = _arr_pos;
 	outObj.vel = _arr_vel;
 	outObj.idxA = view.getUint32(offset + 16, true);
-	outObj.color = view.getUint32(offset + 20, true);
-	outObj.broken = (view.getUint8(offset + 24) !== 0);
-	outObj.compliance = view.getFloat32(offset + 28, true);
-	outObj.lambda = view.getFloat32(offset + 32, true);
-	outObj.maxForce = view.getFloat32(offset + 36, true);
-	outObj.damping = view.getFloat32(offset + 40, true);
+	outObj.broken = (view.getUint8(offset + 20) !== 0);
+	outObj.compliance = view.getFloat32(offset + 24, true);
+	outObj.lambda = view.getFloat32(offset + 28, true);
+	outObj.maxForce = view.getFloat32(offset + 32, true);
+	outObj.damping = view.getFloat32(offset + 36, true);
 	outObj.kind = "anchor_constraint";
 	return outObj;
 }
@@ -1735,13 +1715,12 @@ export function serializeAnchorConstraint(val: AnchorConstraint, view: DataView,
 	{ view.setFloat32(offset, val.pos[0]!, true); view.setFloat32(offset + 4, val.pos[1]!, true); }
 	{ view.setFloat32(offset + 8, val.vel[0]!, true); view.setFloat32(offset + 12, val.vel[1]!, true); }
 	view.setUint32(offset + 16, val.idxA, true);
-	view.setUint32(offset + 20, val.color, true);
-	view.setUint8(offset + 24, (val.broken ? 1 : 0));
-	view.setFloat32(offset + 28, val.compliance, true);
-	view.setFloat32(offset + 32, val.lambda, true);
-	view.setFloat32(offset + 36, val.maxForce, true);
-	view.setFloat32(offset + 40, val.damping, true);
-	view.setUint8(offset + 44, 0);
+	view.setUint8(offset + 20, (val.broken ? 1 : 0));
+	view.setFloat32(offset + 24, val.compliance, true);
+	view.setFloat32(offset + 28, val.lambda, true);
+	view.setFloat32(offset + 32, val.maxForce, true);
+	view.setFloat32(offset + 36, val.damping, true);
+	view.setUint8(offset + 40, 0);
 }
 
 export function patchAnchorConstraint(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -1760,26 +1739,23 @@ export function patchAnchorConstraint(path: (string | number)[], pathIdx: number
 		case "idxA":
 			view.setUint32(offset + 16, val, true);
 			break;
-		case "color":
-			view.setUint32(offset + 20, val, true);
-			break;
 		case "broken":
-			view.setUint8(offset + 24, (val ? 1 : 0));
+			view.setUint8(offset + 20, (val ? 1 : 0));
 			break;
 		case "compliance":
-			view.setFloat32(offset + 28, val, true);
+			view.setFloat32(offset + 24, val, true);
 			break;
 		case "lambda":
-			view.setFloat32(offset + 32, val, true);
+			view.setFloat32(offset + 28, val, true);
 			break;
 		case "maxForce":
-			view.setFloat32(offset + 36, val, true);
+			view.setFloat32(offset + 32, val, true);
 			break;
 		case "damping":
-			view.setFloat32(offset + 40, val, true);
+			view.setFloat32(offset + 36, val, true);
 			break;
 		case "kind":
-			view.setUint8(offset + 44, 0);
+			view.setUint8(offset + 40, 0);
 			break;
 		default: break;
 	}
@@ -1789,65 +1765,62 @@ export function deserializeAngleConstraint(view: DataView, offset: number, outOb
 	if (!outObj) {
 		return {
 			idxA: view.getUint32(offset, true),
-			color: view.getUint32(offset + 4, true),
-			broken: (view.getUint8(offset + 8) !== 0),
-			compliance: view.getFloat32(offset + 12, true),
-			lambda: view.getFloat32(offset + 16, true),
-			idxB: view.getUint32(offset + 20, true),
-			idxC: view.getUint32(offset + 24, true),
-			restValue: view.getFloat32(offset + 28, true),
-			originalRest: view.getFloat32(offset + 32, true),
-			minAngle: view.getFloat32(offset + 36, true),
-			maxAngle: view.getFloat32(offset + 40, true),
-			motorTorque: view.getFloat32(offset + 44, true),
-			motorCompliance: view.getFloat32(offset + 48, true),
-			motorLambda: view.getFloat32(offset + 52, true),
-			worldAxis: (view.getUint8(offset + 56) !== 0),
-			motorDamping: view.getFloat32(offset + 60, true),
-			motorRate: view.getFloat32(offset + 64, true),
+			broken: (view.getUint8(offset + 4) !== 0),
+			compliance: view.getFloat32(offset + 8, true),
+			lambda: view.getFloat32(offset + 12, true),
+			idxB: view.getUint32(offset + 16, true),
+			idxC: view.getUint32(offset + 20, true),
+			restValue: view.getFloat32(offset + 24, true),
+			originalRest: view.getFloat32(offset + 28, true),
+			minAngle: view.getFloat32(offset + 32, true),
+			maxAngle: view.getFloat32(offset + 36, true),
+			motorTorque: view.getFloat32(offset + 40, true),
+			motorCompliance: view.getFloat32(offset + 44, true),
+			motorLambda: view.getFloat32(offset + 48, true),
+			worldAxis: (view.getUint8(offset + 52) !== 0),
+			motorDamping: view.getFloat32(offset + 56, true),
+			motorRate: view.getFloat32(offset + 60, true),
 			kind: "angle_constraint",
 		} as any;
 	}
 	outObj.idxA = view.getUint32(offset, true);
-	outObj.color = view.getUint32(offset + 4, true);
-	outObj.broken = (view.getUint8(offset + 8) !== 0);
-	outObj.compliance = view.getFloat32(offset + 12, true);
-	outObj.lambda = view.getFloat32(offset + 16, true);
-	outObj.idxB = view.getUint32(offset + 20, true);
-	outObj.idxC = view.getUint32(offset + 24, true);
-	outObj.restValue = view.getFloat32(offset + 28, true);
-	outObj.originalRest = view.getFloat32(offset + 32, true);
-	outObj.minAngle = view.getFloat32(offset + 36, true);
-	outObj.maxAngle = view.getFloat32(offset + 40, true);
-	outObj.motorTorque = view.getFloat32(offset + 44, true);
-	outObj.motorCompliance = view.getFloat32(offset + 48, true);
-	outObj.motorLambda = view.getFloat32(offset + 52, true);
-	outObj.worldAxis = (view.getUint8(offset + 56) !== 0);
-	outObj.motorDamping = view.getFloat32(offset + 60, true);
-	outObj.motorRate = view.getFloat32(offset + 64, true);
+	outObj.broken = (view.getUint8(offset + 4) !== 0);
+	outObj.compliance = view.getFloat32(offset + 8, true);
+	outObj.lambda = view.getFloat32(offset + 12, true);
+	outObj.idxB = view.getUint32(offset + 16, true);
+	outObj.idxC = view.getUint32(offset + 20, true);
+	outObj.restValue = view.getFloat32(offset + 24, true);
+	outObj.originalRest = view.getFloat32(offset + 28, true);
+	outObj.minAngle = view.getFloat32(offset + 32, true);
+	outObj.maxAngle = view.getFloat32(offset + 36, true);
+	outObj.motorTorque = view.getFloat32(offset + 40, true);
+	outObj.motorCompliance = view.getFloat32(offset + 44, true);
+	outObj.motorLambda = view.getFloat32(offset + 48, true);
+	outObj.worldAxis = (view.getUint8(offset + 52) !== 0);
+	outObj.motorDamping = view.getFloat32(offset + 56, true);
+	outObj.motorRate = view.getFloat32(offset + 60, true);
 	outObj.kind = "angle_constraint";
 	return outObj;
 }
 
 export function serializeAngleConstraint(val: AngleConstraint, view: DataView, offset: number): void {
 	view.setUint32(offset, val.idxA, true);
-	view.setUint32(offset + 4, val.color, true);
-	view.setUint8(offset + 8, (val.broken ? 1 : 0));
-	view.setFloat32(offset + 12, val.compliance, true);
-	view.setFloat32(offset + 16, val.lambda, true);
-	view.setUint32(offset + 20, val.idxB, true);
-	view.setUint32(offset + 24, val.idxC, true);
-	view.setFloat32(offset + 28, val.restValue, true);
-	view.setFloat32(offset + 32, val.originalRest, true);
-	view.setFloat32(offset + 36, val.minAngle, true);
-	view.setFloat32(offset + 40, val.maxAngle, true);
-	view.setFloat32(offset + 44, val.motorTorque, true);
-	view.setFloat32(offset + 48, val.motorCompliance, true);
-	view.setFloat32(offset + 52, val.motorLambda, true);
-	view.setUint8(offset + 56, (val.worldAxis ? 1 : 0));
-	view.setFloat32(offset + 60, val.motorDamping, true);
-	view.setFloat32(offset + 64, val.motorRate, true);
-	view.setUint8(offset + 68, 0);
+	view.setUint8(offset + 4, (val.broken ? 1 : 0));
+	view.setFloat32(offset + 8, val.compliance, true);
+	view.setFloat32(offset + 12, val.lambda, true);
+	view.setUint32(offset + 16, val.idxB, true);
+	view.setUint32(offset + 20, val.idxC, true);
+	view.setFloat32(offset + 24, val.restValue, true);
+	view.setFloat32(offset + 28, val.originalRest, true);
+	view.setFloat32(offset + 32, val.minAngle, true);
+	view.setFloat32(offset + 36, val.maxAngle, true);
+	view.setFloat32(offset + 40, val.motorTorque, true);
+	view.setFloat32(offset + 44, val.motorCompliance, true);
+	view.setFloat32(offset + 48, val.motorLambda, true);
+	view.setUint8(offset + 52, (val.worldAxis ? 1 : 0));
+	view.setFloat32(offset + 56, val.motorDamping, true);
+	view.setFloat32(offset + 60, val.motorRate, true);
+	view.setUint8(offset + 64, 0);
 }
 
 export function patchAngleConstraint(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -1860,56 +1833,53 @@ export function patchAngleConstraint(path: (string | number)[], pathIdx: number,
 		case "idxA":
 			view.setUint32(offset + 0, val, true);
 			break;
-		case "color":
-			view.setUint32(offset + 4, val, true);
-			break;
 		case "broken":
-			view.setUint8(offset + 8, (val ? 1 : 0));
+			view.setUint8(offset + 4, (val ? 1 : 0));
 			break;
 		case "compliance":
-			view.setFloat32(offset + 12, val, true);
+			view.setFloat32(offset + 8, val, true);
 			break;
 		case "lambda":
-			view.setFloat32(offset + 16, val, true);
+			view.setFloat32(offset + 12, val, true);
 			break;
 		case "idxB":
-			view.setUint32(offset + 20, val, true);
+			view.setUint32(offset + 16, val, true);
 			break;
 		case "idxC":
-			view.setUint32(offset + 24, val, true);
+			view.setUint32(offset + 20, val, true);
 			break;
 		case "restValue":
-			view.setFloat32(offset + 28, val, true);
+			view.setFloat32(offset + 24, val, true);
 			break;
 		case "originalRest":
-			view.setFloat32(offset + 32, val, true);
+			view.setFloat32(offset + 28, val, true);
 			break;
 		case "minAngle":
-			view.setFloat32(offset + 36, val, true);
+			view.setFloat32(offset + 32, val, true);
 			break;
 		case "maxAngle":
-			view.setFloat32(offset + 40, val, true);
+			view.setFloat32(offset + 36, val, true);
 			break;
 		case "motorTorque":
-			view.setFloat32(offset + 44, val, true);
+			view.setFloat32(offset + 40, val, true);
 			break;
 		case "motorCompliance":
-			view.setFloat32(offset + 48, val, true);
+			view.setFloat32(offset + 44, val, true);
 			break;
 		case "motorLambda":
-			view.setFloat32(offset + 52, val, true);
+			view.setFloat32(offset + 48, val, true);
 			break;
 		case "worldAxis":
-			view.setUint8(offset + 56, (val ? 1 : 0));
+			view.setUint8(offset + 52, (val ? 1 : 0));
 			break;
 		case "motorDamping":
-			view.setFloat32(offset + 60, val, true);
+			view.setFloat32(offset + 56, val, true);
 			break;
 		case "motorRate":
-			view.setFloat32(offset + 64, val, true);
+			view.setFloat32(offset + 60, val, true);
 			break;
 		case "kind":
-			view.setUint8(offset + 68, 0);
+			view.setUint8(offset + 64, 0);
 			break;
 		default: break;
 	}
@@ -4497,10 +4467,9 @@ export function deserializeSimulationParams(view: DataView, offset: number, outO
 			depenetrationSpeed: view.getFloat32(offset + 308, true),
 			maxParticleRadius: view.getFloat32(offset + 312, true),
 			contactFriction: view.getFloat32(offset + 316, true),
-			jacobi: view.getUint32(offset + 320, true),
-			jacobiRelaxation: view.getFloat32(offset + 324, true),
-			chebyshevRho: view.getFloat32(offset + 328, true),
-			chebyshevDelay: view.getUint32(offset + 332, true),
+			jacobiRelaxation: view.getFloat32(offset + 320, true),
+			chebyshevRho: view.getFloat32(offset + 324, true),
+			chebyshevDelay: view.getUint32(offset + 328, true),
 		} as any;
 	}
 	const _arr_worldBounds = new Array(4);
@@ -4587,10 +4556,9 @@ export function deserializeSimulationParams(view: DataView, offset: number, outO
 	outObj.depenetrationSpeed = view.getFloat32(offset + 308, true);
 	outObj.maxParticleRadius = view.getFloat32(offset + 312, true);
 	outObj.contactFriction = view.getFloat32(offset + 316, true);
-	outObj.jacobi = view.getUint32(offset + 320, true);
-	outObj.jacobiRelaxation = view.getFloat32(offset + 324, true);
-	outObj.chebyshevRho = view.getFloat32(offset + 328, true);
-	outObj.chebyshevDelay = view.getUint32(offset + 332, true);
+	outObj.jacobiRelaxation = view.getFloat32(offset + 320, true);
+	outObj.chebyshevRho = view.getFloat32(offset + 324, true);
+	outObj.chebyshevDelay = view.getUint32(offset + 328, true);
 	return outObj;
 }
 
@@ -4671,10 +4639,9 @@ export function serializeSimulationParams(val: SimulationParams, view: DataView,
 	view.setFloat32(offset + 308, val.depenetrationSpeed, true);
 	view.setFloat32(offset + 312, val.maxParticleRadius, true);
 	view.setFloat32(offset + 316, val.contactFriction, true);
-	view.setUint32(offset + 320, val.jacobi, true);
-	view.setFloat32(offset + 324, val.jacobiRelaxation, true);
-	view.setFloat32(offset + 328, val.chebyshevRho, true);
-	view.setUint32(offset + 332, val.chebyshevDelay, true);
+	view.setFloat32(offset + 320, val.jacobiRelaxation, true);
+	view.setFloat32(offset + 324, val.chebyshevRho, true);
+	view.setUint32(offset + 328, val.chebyshevDelay, true);
 }
 
 export function patchSimulationParams(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -4912,17 +4879,14 @@ export function patchSimulationParams(path: (string | number)[], pathIdx: number
 		case "contactFriction":
 			view.setFloat32(offset + 316, val, true);
 			break;
-		case "jacobi":
-			view.setUint32(offset + 320, val, true);
-			break;
 		case "jacobiRelaxation":
-			view.setFloat32(offset + 324, val, true);
+			view.setFloat32(offset + 320, val, true);
 			break;
 		case "chebyshevRho":
-			view.setFloat32(offset + 328, val, true);
+			view.setFloat32(offset + 324, val, true);
 			break;
 		case "chebyshevDelay":
-			view.setUint32(offset + 332, val, true);
+			view.setUint32(offset + 328, val, true);
 			break;
 		default: break;
 	}

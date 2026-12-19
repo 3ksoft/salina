@@ -29,14 +29,9 @@ fn tearScale(at: vec2<f32>) -> f32 {
     return s;
 }
 
-// Nowa pozycja cząstki z więzu. Gauss-Seidel (kolory): zapis od razu — kolejny kolor ją widzi.
-// Jacobi (params.jacobi): pozycji nie ruszamy, wszystkie więzy liczą z tego samego stanu;
-// przesunięcie trafia do akumulatora (fixed-point), applyJacobi uśrednia je po przebiegu.
+// Nowa pozycja cząstki z więzu (Jacobi): pozycji nie ruszamy, wszystkie więzy liczą z tego samego
+// stanu; przesunięcie trafia do akumulatora (fixed-point), applyJacobi uśrednia je po przebiegu.
 fn commitPos(i: u32, before: vec2<f32>, after: vec2<f32>) {
-    if (simulation.params.jacobi == 0u) {
-        particles_set_pos(i, after);
-        return;
-    }
     let d = after - before;
     atomicAdd(&xpbd_acc.jacobiDelta[i].x, bitcast<u32>(i32(round(d.x * JACOBI_SCALE))));
     atomicAdd(&xpbd_acc.jacobiDelta[i].y, bitcast<u32>(i32(round(d.y * JACOBI_SCALE))));
@@ -66,15 +61,10 @@ fn armTorn(a: Particle, b: Particle) -> bool {
     return a.damage >= 255u && b.damage >= 255u;
 }
 
-// Jacobi liczy wszystkie więzy w każdym dispatchu — kolor nie ma znaczenia.
-fn otherPhase(color: u32, phase: u32) -> bool {
-    return simulation.params.jacobi == 0u && color != phase;
-}
-
 @compute @workgroup_size(64)
 fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
     let state = unpack_words_to_simulation_state(state_raw);
-    jacobiMain = simulation.params.jacobi != 0u && (state.phase & JACOBI_ANCHOR_PASS) == 0u;
+    jacobiMain = (state.phase & JACOBI_ANCHOR_PASS) == 0u;
     // Bound po `arrayLength` — empty sloty w buforze są
     // zerami, czyli tag=0. Bez tag-checka poniżej każdy
     // unused slot ściągałby particle 0 do origin (efekt: pionowy spike z meshu).
@@ -84,14 +74,14 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
     if (i >= arrayLength(&constraints)) { return; }
     let c = constraints[i];
     let tag = get_constraint_tag(c);
-    // Jacobi: kotwice idą osobnym przebiegiem (JACOBI_ANCHOR_PASS w state.phase), reszta bez nich.
-    if (simulation.params.jacobi != 0u && (tag == ConstraintTag_AnchorConstraint) != ((state.phase & JACOBI_ANCHOR_PASS) != 0u)) { return; }
+    // Kotwice idą osobnym przebiegiem (JACOBI_ANCHOR_PASS w state.phase), reszta bez nich.
+    if ((tag == ConstraintTag_AnchorConstraint) != ((state.phase & JACOBI_ANCHOR_PASS) != 0u)) { return; }
 
     if (tag == ConstraintTag_BendingConstraint) {
         // BendingConstraint
         if (simulation.params.enableBendingConstraints == 0u) { return; }
         var bc = unpack_constraint_as_bending_constraint(c);
-        if (bc.broken != 0u || otherPhase(bc.color, state.phase)) { return; }
+        if (bc.broken != 0u) { return; }
 
         let ia = bc.idxA; let ib = bc.idxB; let ic = bc.idxC;
         // Unpack RAZ per wątek — invMass/materiały liczone z lokalnych kopii.
@@ -180,7 +170,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         // AreaConstraint
         if (simulation.params.enableAreaConstraints == 0u) { return; }
         var ac = unpack_constraint_as_area_constraint(c);
-        if (ac.broken != 0u || otherPhase(ac.color, state.phase)) { return; }
+        if (ac.broken != 0u) { return; }
 
         let ia = ac.idxA; let ib = ac.idxB; let ic = ac.idxC;
         var pA = unpack_particle(particles[ia]);
@@ -252,7 +242,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         // DistanceConstraint
         if (simulation.params.enableDistanceConstraints == 0u) { return; }
         var dc = unpack_constraint_as_distance_constraint(c);
-        if (dc.broken != 0u || otherPhase(dc.color, state.phase)) { return; }
+        if (dc.broken != 0u) { return; }
 
         let ia = dc.idxA; let ib = dc.idxB;
         var pA = unpack_particle(particles[ia]);
@@ -368,7 +358,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         // AnchorConstraint
         if (simulation.params.enableAnchorConstraints == 0u) { return; }
         var ac = unpack_constraint_as_anchor_constraint(c);
-        if (ac.broken != 0u || otherPhase(ac.color, state.phase)) { return; }
+        if (ac.broken != 0u) { return; }
 
         let ia = ac.idxA;
         var pA = unpack_particle(particles[ia]);
@@ -411,7 +401,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         // celu, własne motorCompliance, |λ| ≤ motorTorque·dt²). Staw się nie kruszy.
         if (simulation.params.enableAngleConstraints == 0u) { return; }
         var jc = unpack_constraint_as_angle_constraint(c);
-        if (jc.broken != 0u || otherPhase(jc.color, state.phase)) { return; }
+        if (jc.broken != 0u) { return; }
 
         let ia = jc.idxA; let ib = jc.idxB; let ic = jc.idxC;
         var pA = unpack_particle(particles[ia]);

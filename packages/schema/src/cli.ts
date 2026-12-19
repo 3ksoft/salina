@@ -51,8 +51,41 @@ const result = analyzer.analyze(popSchema, cfg);
 assertSchema(result);
 const schemaIR = result.plan;
 
+/**
+ * Offsety i rozmiary pól structów z planu (po autoSort, czyli tak, jak leżą w buforze). Physics czyści,
+ * kopiuje i pisze fragmenty dużych buforów (trwały ogon xpbd_acc, pierścień spalań w Spatials, flagi
+ * ścianek w MeshTopology…) — z tej tabeli, a nie z sum długości w założonej kolejności deklaracji.
+ */
+const layoutTable = (plan: typeof schemaIR): string => {
+  const lines = ["export const LAYOUT = {"];
+  for (const type of plan.types as { kind: string; name: string; size: number; fields?: { name: string; offset: number; size: number }[] }[]) {
+    if (type.kind !== "struct" || !type.fields) continue;
+    lines.push(`  ${type.name}: {`);
+    for (const f of type.fields) lines.push(`    ${f.name}: { offset: ${f.offset}, size: ${f.size} },`);
+    lines.push("  },");
+  }
+  lines.push(
+    "} as const;",
+    "",
+    "/** Pole albo zakres sąsiednich pól w buforze. */",
+    "export interface LayoutSpan {",
+    "  readonly offset: number;",
+    "  readonly size: number;",
+    "}",
+    "",
+    "/** Bajty od początku pola `first` do końca pola `last` (first leży przed last). */",
+    "export function layoutSpan(first: LayoutSpan, last: LayoutSpan): LayoutSpan {",
+    "  if (last.offset < first.offset) throw new Error(`layoutSpan: pole na ${last.offset} leży przed ${first.offset}`);",
+    "  return { offset: first.offset, size: last.offset + last.size - first.offset };",
+    "}",
+    "",
+  );
+  return lines.join("\n");
+};
+
 const paths = {
   codec: "src/util/codec.ts",
+  layout: "src/util/layout.ts",
   wgslCodec: "src/shaders/includes/codec.wgsl",
   wgslSchema: "src/shaders/includes/schema.wgsl",
 };
@@ -69,6 +102,7 @@ saveEngine(
   paths.codec,
   schemaContent + tsCodec({ importPath: "./schema", generatePatches: true }).generate(schemaIR),
 );
+saveEngine(paths.layout, layoutTable(schemaIR));
 saveEngine(paths.wgslSchema, wgsl({ outputStyle: "types" }).generate(schemaIR));
 saveEngine(paths.wgslCodec, wgsl({ outputStyle: "helpers" }).generate(schemaIR));
 save("godot/SalinaGpu.g.cs", exportPlan(schemaIR, "csharp", { namespace: "Salina.Gpu" }));

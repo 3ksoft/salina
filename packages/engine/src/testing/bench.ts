@@ -426,7 +426,6 @@ function freshTrash(p: Physics) {
     substeps: 4,
     collisionIterations: 3,
     damping: 1,
-    jacobi: 1,
     constraintIterations: 16,
     chebyshevRho: 0.95,
     chebyshevDelay: 1,
@@ -518,10 +517,10 @@ export const BENCH_TESTS: UnitTest[] = [
     await device.queue.onSubmittedWorkDone();
     const ms = (performance.now() - t0) / 120;
     const s = p.simulation.params;
-    const colors = p.maxColor + 1;
-    const dispatches = s.substeps * s.constraintIterations * (s.jacobi ? 2 : colors);
+    // Na iterację: solveConstraints + applyJacobi dla więzów i drugi raz dla kotwic.
+    const dispatches = s.substeps * s.constraintIterations * 4;
     assertFinite((await p.readParticlesBack()).slice(0, p.particleCount), "ławka koszt");
-    row("0 koszt", `${p.particleCount} cząstek, ${p.constraintCount} więzów, ${colors} kolorów`, { "ms/krok": ms.toFixed(2), "dispatche więzów/krok": `${dispatches}` });
+    row("0 koszt", `${p.particleCount} cząstek, ${p.constraintCount} więzów`, { "ms/krok": ms.toFixed(2), "dispatche więzów/krok": `${dispatches}` });
   }),
 
   test("bench 1 łańcuch — zwis z ciężarkiem i ciągnięcie z limitem siły", async (p) => {

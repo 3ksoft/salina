@@ -339,7 +339,6 @@ function attachChainEndpoints(
       damping: 0,
       breakThreshold: 0,
       damage: 0,
-      color: 0,
       broken: false,
       originalRest: nearest.distance,
       lambda: 0,
@@ -1298,7 +1297,6 @@ function handleLine(
         damping: 0,
         breakThreshold: 0,
         damage: 0,
-        color: 0,
         broken: false,
         originalRest: 0,
         lambda: 0,
@@ -1329,7 +1327,6 @@ function handleLine(
           breakThreshold: 0,
           compliance: MESH_BENDING_BASE_COMPLIANCE * chainInvStiffness,
           damage: 0,
-          color: 0,
           broken: false,
           lambda: 0,
         });
