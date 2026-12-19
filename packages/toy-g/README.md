@@ -45,13 +45,22 @@ Host fizyki jest w `packages/godot/Salina.Godot.csproj`, a `ToyG.csproj` dołąc
 - `ReadbackRing` odpowiada pierścieniowi z `readback.ts`. Krok kopiuje dane do wolnego slotu staging, może zaraz potem wyczyścić źródło, a `BufferGetDataAsync` oddaje kopię po kilku klatkach. `Invalidate` unieważnia odczyty w locie.
 - `RadixSort` to port `RadixSort.ts`. Godot wiąże tylko całe bufory, więc sort kopiuje wycinki wejścia do własnych buforów, a wynik kopiuje z powrotem.
 
-Całego rdzenia używaj tylko na wątku renderowania. `XpbdSimulation` przekazuje tam polecenia przez `RenderingServer.CallOnRenderThread`.
+Fizyka jest w `Physics/`:
+
+- `XpbdWorld` to pętla kroku XPBD z `Physics.ts` w tej samej kolejności przebiegów: strefy, kolidery, kolizje brył, przewodzenie ciepła, kotwice i focus. Świat zmienia się w trakcie gry przez `SpawnMeshObject`, `AddConstraints`, `RemoveConstraint`, `SetAnchorPos`, `PinParticle`, `AddForce` i `ReserveContactGroups`. Brakuje jeszcze MPM, powietrza, pękania i odczytów zdarzeń.
+- `GroupMasks` (`XpbdWorld.Groups`) to port `groupMasks.ts`: kolizje między grupami, duch, przelatywanie przez półki, raport kontaktów, napęd stopy i sprzężenie z MPM.
+- `MeshPrep` to port `mesh.ts`. Spawn używa go do UV, nawinięcia ścianek, pola spoczynkowego i strony bryły krawędzi brzegowych.
+- `PositionTexture` kopiuje pozycje cząstek do tekstury dla shaderów CanvasItem.
+
+`ParityTest.tscn` porównuje `XpbdWorld` z `Physics.ts`. Najpierw `bun run test --suite godot` zapisuje do `generated/parity/` stan i pozycje po 1, 10 i 60 krokach. Scenariusz `spawns` zapisuje też surowe siatki i operacje na świecie, które C# powtarza swoim kodem. Na tym samym GPU wyniki zgadzają się bit w bit.
+
+Całego rdzenia używaj tylko na wątku renderowania. `XpbdSimulation` przekazuje tam polecenia przez `RenderingServer.CallOnRenderThread`. To uchwyt do `XpbdWorld` z jedną bryłą, z którego korzystają dema.
 
 `packages/godot/build-shaders.ts` czyta sklejony WGSL, wymiary grup roboczych, layouty i bindingi z artefaktu Sandblastera. Generuje SPIR-V przez tymczasowy GLSL oraz manifest buforów w `generated/`. Buduje wszystkie programy artefaktu i trzy przebiegi radix sortu (`engine/src/shaders/radixSort.wgsl`). Wyjątki z powodami są w `skipped` w skrypcie i w manifeście: przebiegi MPM z helperami `ptr<storage, atomic>`, których naga nie przyjmuje, oraz `claimVertexSplits`. Stałe `ENGINE` trafiają do C# jako `Salina.Gpu.ENGINE` (`godot/SalinaEngine.g.cs`, generuje `bun run schema`). Po zmianie schematu lub WGSL ponownie uruchom `bun run build:godot`.
 
 ## Wspólne urządzenie GPU
 
-Obie sceny używają głównego `RenderingDevice` Godota. `XpbdSimulation` przekazuje polecenia przez `RenderingServer.CallOnRenderThread`. Tam `XpbdGpu` tworzy zasoby, nagrywa obliczenia i zwalnia własne RID-y. Godot zarządza wysyłaniem klatek i czasem życia urządzenia. Zostaw domyślny tryb wątków `Safe`. W Godocie 4.7.2 na NixOS (na 4.8 nie sprawdzano) eksperymentalny `--render-thread separate` powodował awarię przy wyjściu nawet z pustej sceny.
+Obie sceny używają głównego `RenderingDevice` Godota. `XpbdSimulation` przekazuje polecenia przez `RenderingServer.CallOnRenderThread`. Tam `XpbdWorld` tworzy zasoby, nagrywa obliczenia i zwalnia własne RID-y. Godot zarządza wysyłaniem klatek i czasem życia urządzenia. Zostaw domyślny tryb wątków `Safe`. W Godocie 4.7.2 na NixOS (na 4.8 nie sprawdzano) eksperymentalny `--render-thread separate` powodował awarię przy wyjściu nawet z pustej sceny.
 
 W `PolygonDemo` po kroku XPBD shader `packages/godot/positions.comp` kopiuje pozycje z bufora cząstek do tekstury RG32F na GPU. Po zmianie tego pliku uruchom `bun run build:godot`. Shader `Xpbd.gdshader` odczytuje tę samą teksturę przez `Texture2DRD` dla wierzchołków bryły (`VERTEX_ID`) i uchwytów (`INSTANCE_ID`). Test sceny sprawdza także piksele viewportu po przypięciu, upadku i resecie.
 
@@ -59,7 +68,7 @@ Dynamiczny `XpbdSolid` dostaje przy starcie materiał shadera. Zachowuje tekstur
 
 Zwykły krok brył używa `Step(readback: false)`. Kliknięcie zleca jednorazowy odczyt cząstek przez `BufferGetDataAsync`, więc złapanie uchwytu może potrwać kilka klatek. Testy i demo liny korzystają z `Step()` z odczytem i pobierają wynik przez `TryReadParticles`. Przy resecie odrzucamy starsze wyniki.
 
-W podkroku `XpbdGpu` wywołuje `applyZonesXpbd`, `integrate` i przy aktywnych więzach `countConstraintRefs`. Każda iteracja Jacobiego uruchamia `solveConstraints` dla więzów oraz `applyJacobi` dla cząstek. Numer iteracji w `SimulationState.phase` steruje przyspieszeniem Czebyszewa. Parametry solvera trafiają ze schematu TypeScript do manifestu podczas budowania. Rekordy zapisują wygenerowane kodeki C#.
+Podkrok `XpbdWorld` liczy siatkę więzów, strefy, całkowanie, iteracje Jacobiego (`solveConstraints` i `applyJacobi`) i kolizje, jak `Physics.ts`. Numer iteracji w `SimulationState.phase` steruje przyspieszeniem Czebyszewa. Parametry solvera trafiają ze schematu TypeScript do manifestu podczas budowania. Rekordy zapisują wygenerowane kodeki C#.
 
 ## Przeszkody
 

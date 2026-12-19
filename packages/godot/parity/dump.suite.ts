@@ -3,13 +3,14 @@
 // Każdy scenariusz zapisuje do packages/toy-g/generated/parity/<nazwa>/ stan GPU tuż przed pierwszym
 // krokiem (cząstki, więzy, ścianki, xpbd_acc, Simulation z CPU) i cząstki po wybranych krokach.
 // ParityTest.tscn w toy-g wczytuje ten sam stan, liczy te kroki w C# i porównuje.
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { registerSuite } from "../../engine/src/testing/node";
 import { test, type UnitTest } from "../../engine/src/testing/harness";
 import { mkAnchor, mkAngle, mkArea, mkDistance, mkGridMesh, mkParticle, setForce, setGlobalForce, spawnMesh } from "../../engine/src/testing/helpers";
 import { readBuffer } from "../../engine/src/physics/readback";
 import { emptyCollider } from "../../engine/src/physics/simulation";
+import { withConstraintDefaults } from "../../engine/src/physics/mesh";
 import type { Physics } from "../../engine/src/physics/Physics";
 import * as S from "../../engine/src/util";
 
@@ -106,7 +107,169 @@ function joints(p: Physics) {
   return { objectId: wheelId, timeScale: 0.5 };
 }
 
+/** Record type with its codec, for writing raw meshes. */
+type Codec<T> = { size: number; write: (v: T, view: DataView, offset: number) => void; read: (view: DataView, offset: number) => T };
+const PARTICLE: Codec<S.Particle> = { size: S.SIZEOF_Particle, write: S.serializeParticle, read: (v, o) => S.deserializeParticle(v, o) };
+const CONSTRAINT: Codec<S.Constraint> = { size: S.SIZEOF_Constraint, write: S.serializeConstraint, read: S.deserializeConstraint };
+const FACE: Codec<S.MeshFace> = { size: S.SIZEOF_MeshFace, write: S.serializeMeshFace, read: (v, o) => S.deserializeMeshFace(v, o) };
+
+function encode<T>(items: T[], codec: Codec<T>): Uint8Array {
+  const bytes = new ArrayBuffer(items.length * codec.size);
+  const view = new DataView(bytes);
+  items.forEach((item, i) => codec.write(item, view, i * codec.size));
+  return new Uint8Array(bytes);
+}
+
+/** The records as C# will read them (f32, defaults filled in), so both sides spawn from the same values. */
+function roundTrip<T>(items: T[], codec: Codec<T>): T[] {
+  const view = new DataView(encode(items, codec).buffer);
+  return items.map((_, i) => codec.read(view, i * codec.size));
+}
+
+type Op =
+  | { op: "spawn"; mesh: number }
+  | { op: "addConstraints"; mesh: number }
+  | { op: "collide"; a: number; b: number; collide: boolean }
+  | { op: "ghost"; group: number; on: boolean }
+  | { op: "traction"; group: number; speed: number; grip: number }
+  | { op: "reserve"; count: number }
+  | { op: "anchorPos"; index: number; pos: [number, number]; vel?: [number, number] }
+  | { op: "remove"; index: number };
+
+/**
+ * World changes for C# to repeat: each op runs in TS at once and is written down with the number of steps done
+ * before it. Meshes go to mesh_<k>_{particles,constraints,faces}.bin.
+ */
+class Script {
+  readonly ops: (Op & { at: number })[] = [];
+  private meshes = 0;
+  steps = 0;
+  constructor(private readonly p: Physics, private readonly dir: string) {}
+
+  private async mesh(particles: S.Particle[], constraints: S.Constraint[], faces: S.MeshFace[]) {
+    const k = this.meshes++;
+    const prefix = path.join(this.dir, `mesh_${k}`);
+    await writeFile(`${prefix}_particles.bin`, encode(particles, PARTICLE));
+    await writeFile(`${prefix}_constraints.bin`, encode(constraints, CONSTRAINT));
+    await writeFile(`${prefix}_faces.bin`, encode(faces, FACE));
+    return k;
+  }
+
+  async spawn(particles: S.Particle[], constraints: S.Constraint[] = [], faces: S.MeshFace[] = []) {
+    const ps = roundTrip(particles, PARTICLE);
+    const cs = roundTrip(constraints.map((c) => withConstraintDefaults({ ...c })), CONSTRAINT);
+    const fs = roundTrip(faces.map((f) => ({ ...f, alive: f.alive !== false })), FACE);
+    const mesh = await this.mesh(ps, cs, fs);
+    const constraintOffset = this.p.constraintCount;
+    if (!this.p.spawnMeshObject({ particles: ps, constraints: cs, faces: fs } as S.MeshObject)) throw new Error("spawn failed");
+    this.ops.push({ at: this.steps, op: "spawn", mesh });
+    return { constraintOffset, objectId: this.p.particles[this.p.particleCount - 1]!.objectId };
+  }
+
+  async addConstraints(constraints: S.Constraint[]) {
+    const cs = roundTrip(constraints.map((c) => withConstraintDefaults({ ...c })), CONSTRAINT);
+    const mesh = await this.mesh([], cs, []);
+    const first = this.p.constraintCount;
+    this.p.addConstraints(cs);
+    this.ops.push({ at: this.steps, op: "addConstraints", mesh });
+    return first;
+  }
+
+  run(op: Op) {
+    const p = this.p;
+    switch (op.op) {
+      case "collide": p.setGroupsCollide(op.a, op.b, op.collide); break;
+      case "ghost": p.setGroupGhost(op.group, op.on); break;
+      case "traction": p.setGroupTraction(op.group, { speed: op.speed, grip: op.grip }); break;
+      case "reserve": if (!p.reserveContactGroups(op.count)) throw new Error("reserve failed"); break;
+      case "anchorPos": p.setAnchorPos(op.index, op.pos, op.vel); break;
+      case "remove": p.removeConstraint(op.index); break;
+      default: throw new Error(`run: ${op.op}`);
+    }
+    this.ops.push({ at: this.steps, ...op });
+  }
+}
+
+/**
+ * Bodies spawned on an empty world, as C# spawns them from the same raw meshes: pooled and loader objectIds,
+ * group masks, reserved contact channels, joints between bodies, an anchor moved and then removed, and a body
+ * spawned in the middle of the run. C# compares the spawned buffers and then the positions.
+ */
+async function spawns(p: Physics, device: GPUDevice) {
+  const name = "spawns";
+  const dir = path.join(OUT, name);
+  await rm(dir, { recursive: true, force: true });
+  await mkdir(dir, { recursive: true });
+  p.disableFractureMachinery = true;
+  setGlobalForce(p, [0, -9.81]);
+  p.setColliders([{ ...emptyCollider(), shape: "box", size: [10, 0.5, 0, 0], pos: [0, 0], enabled: true, friction: 0.6 }]);
+  p.simulation.params.collisionIterations = 2;
+  p.markSimulationDirty();
+  const b = p.buffers;
+  const simulation = new ArrayBuffer(S.SIZEOF_Simulation);
+  S.serializeSimulation(p.simulation, new DataView(simulation), 0);
+  await writeFile(path.join(dir, "simulation.bin"), new Uint8Array(simulation));
+  await writeFile(path.join(dir, "acc.bin"), await read(p, device, b.xpbdAccBuffer, S.SIZEOF_XpbdAccumulators, "xpbd_acc"));
+
+  const s = new Script(p, dir);
+  s.run({ op: "reserve", count: 2 });
+  const a = mkGridMesh([-3, 1], 4, 2, 0.4, { radius: 0.15 });
+  const boxA = await s.spawn(a.particles, a.constraints, a.faces);
+  // Flipped winding (and a broken-edge mask) on one face: spawn must turn it counter-clockwise.
+  const c = mkGridMesh([-2.6, 2.5], 3, 3, 0.4, { radius: 0.15, material: "wood" });
+  const f0 = c.faces[0]!;
+  c.faces[0] = { ...f0, idxB: f0.idxC, idxC: f0.idxB, brokenEdges: 1 } as S.MeshFace;
+  const boxC = await s.spawn(c.particles, c.constraints, c.faces);
+  s.run({ op: "collide", a: boxA.objectId, b: boxC.objectId, collide: false });
+  // Loader objectId on every particle.
+  const d = mkGridMesh([1, 1], 3, 2, 0.4, { radius: 0.15, material: "metal" });
+  for (const q of d.particles) q.objectId = 40;
+  await s.spawn(d.particles, d.constraints, d.faces);
+  s.run({ op: "ghost", group: 40, on: true });
+  s.run({ op: "traction", group: boxA.objectId, speed: 1.5, grip: 0.8 });
+  const rope = Array.from({ length: 7 }, (_, i) => mkParticle([3 + i * 0.3, 4], { radius: 0.1, mass: 0.2 }));
+  const links: S.Constraint[] = rope.slice(1).map((_, i) => mkDistance(i, i + 1, 0.3));
+  links.push(mkAnchor(0, [3, 4]));
+  const r = await s.spawn(rope, links);
+  const anchor = r.constraintOffset + links.length - 1;
+  // A joint between the rope's end and box D (global indices).
+  const ropeEnd = p.particleCount - 1;
+  await s.addConstraints([mkDistance(ropeEnd, ropeEnd - 7 - 5, 1.2)]);
+
+  const after: Record<number, () => Promise<void>> = {
+    5: async () => s.run({ op: "anchorPos", index: anchor, pos: [2.5, 4.5], vel: [-3, 3] }),
+    20: async () => s.run({ op: "remove", index: anchor }),
+    30: async () => {
+      const e = mkGridMesh([-0.5, 3], 2, 2, 0.4, { radius: 0.15 });
+      await s.spawn(e.particles, e.constraints, e.faces);
+    },
+  };
+  // The state right after the first ops, for a byte comparison.
+  await writeFile(path.join(dir, "particles.bin"), await read(p, device, b.particlesBuffer, p.particleCount * S.SIZEOF_Particle, "particles"));
+  await writeFile(path.join(dir, "constraints.bin"), await read(p, device, b.constraintsBuffer, p.constraintCount * S.SIZEOF_Constraint, "constraints"));
+  await writeFile(path.join(dir, "faces.bin"), await read(p, device, b.meshFacesBuffer, p.meshFaceCount * S.SIZEOF_MeshFace, "faces"));
+  await writeFile(path.join(dir, "spawned_acc.bin"), await read(p, device, b.xpbdAccBuffer, S.SIZEOF_XpbdAccumulators, "xpbd_acc"));
+  for (const checkpoint of CHECKPOINTS) {
+    for (; s.steps < checkpoint; s.steps++) {
+      await after[s.steps]?.();
+      p.step(DT, false);
+    }
+    await device.queue.onSubmittedWorkDone();
+    await writeFile(path.join(dir, `after_${checkpoint}.bin`),
+      await read(p, device, b.particlesBuffer, p.particleCount * S.SIZEOF_Particle, `after ${checkpoint}`));
+  }
+  const meta = {
+    dt: DT, checkpoints: CHECKPOINTS, script: true, ops: s.ops,
+    particleCount: 0, constraintCount: 0, faceCount: 0,
+    mpmCellSize: p.mpmCellSize, xpbdGridStrategy: p.xpbdGridStrategy,
+  };
+  await writeFile(path.join(dir, "meta.json"), JSON.stringify(meta, null, 2) + "\n");
+}
+
 const tests: UnitTest[] = [
+  test("godot parity: spawns, group masks, joints, anchors", async (p, device) => {
+    await spawns(p, device);
+  }),
   test("godot parity: joints, zones, focus", async (p, device) => {
     const focus = joints(p);
     await dump("joints", p, device, { focus });

@@ -1,12 +1,20 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 using Godot;
 using Salina.Gpu;
+using Vector2 = System.Numerics.Vector2;
 
 namespace Salina.GodotRuntime;
 
 public enum XpbdGridStrategy { Counting, Radix }
+
+/// <summary>Where <see cref="XpbdWorld.SpawnMeshObject"/> put a body: its objectId and the ranges of its particles,
+/// constraints and faces in the world.</summary>
+public readonly record struct SpawnedMesh(int ObjectId, int ParticleOffset, int ParticleCount, int ConstraintOffset,
+    int ConstraintCount, int FaceOffset, int FaceCount);
 
 /// <summary>What <see cref="XpbdWorld.OnSubstep"/> gets after each substep's collisions.</summary>
 public readonly record struct SubstepInfo(int Substep, int Substeps, bool World, float Dt);
@@ -53,8 +61,13 @@ public sealed class XpbdWorld : IDisposable
     private readonly byte[] _stateBytes = new byte[SimulationStateCodec.Size];
     private Simulation _simulation;
     private bool _simulationDirty = true;
-    private Particle[] _particles = [];
-    private Constraint[] _constraints = [];
+    private readonly List<Particle> _particles = [];
+    private readonly List<Constraint> _constraints = [];
+    private readonly GroupMasks _groups;
+    /// <summary>Contact probe channels reserved by <see cref="ReserveContactGroups"/>.</summary>
+    private readonly HashSet<int> _contactChannels = [];
+    private int _nextObjectId = 1;
+    private readonly Dictionary<int, Vector2> _forces = [];
     private bool _constraintOrderDirty = true;
     private int _mainConstraintCount;
     private int _anchorConstraintCount;
@@ -78,6 +91,7 @@ public sealed class XpbdWorld : IDisposable
             manifest.CheckLayout("xpbd_acc", XpbdAccumulatorsCodec.Stride);
             manifest.CheckLayout("xpbd_alloc", XpbdAllocatorCodec.Stride);
             _recorder = new CommandRecorder(_runtime);
+            _groups = new GroupMasks((offset, bytes) => _recorder.Update("xpbd_acc", (uint)offset, bytes));
             _simulation = simulation;
             for (var k = 0; k < ENGINE.MAX_SOLVER_ITERATIONS; k++)
             {
@@ -139,20 +153,17 @@ public sealed class XpbdWorld : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (particles.Length > ENGINE.MAX_PARTICLES) throw new ArgumentOutOfRangeException(nameof(particles));
         if (constraints.Length > ENGINE.MAX_CONSTRAINTS) throw new ArgumentOutOfRangeException(nameof(constraints));
-        _particles = particles.ToArray();
-        _constraints = constraints.ToArray();
+        _particles.Clear();
+        _particles.AddRange(particles);
+        _constraints.Clear();
+        _constraints.AddRange(constraints);
         ParticleCount = particles.Length;
         ConstraintCount = constraints.Length;
         FaceCount = faces.Length;
         _recorder.Update("particles", 0, Encode(particles, ParticleCodec.Stride, ParticleCodec.Write));
         _recorder.Update("constraints", 0, Encode(constraints, ConstraintCodec.Stride, ConstraintCodec.Write));
         _recorder.Update("mesh_faces", 0, Encode(faces, MeshFaceCodec.Stride, MeshFaceCodec.Write));
-        var allocator = new byte[XpbdAllocatorCodec.Size];
-        XpbdAllocatorCodec.Write(allocator, new XpbdAllocator
-        {
-            ParticleCount = (uint)ParticleCount, ConstraintCount = (uint)ConstraintCount, FaceCount = (uint)FaceCount,
-        });
-        _recorder.Update("xpbd_alloc", 0, allocator);
+        SyncAllocatorCounts();
         _simulation.XpbdParticles = (uint)ParticleCount;
         _simulationDirty = true;
         _constraintOrderDirty = true;
@@ -164,7 +175,351 @@ public sealed class XpbdWorld : IDisposable
     {
         if (raw.Length != XpbdAccumulatorsCodec.Size) throw new ArgumentException("xpbd_acc size differs.", nameof(raw));
         _recorder.Update("xpbd_acc", 0, raw);
+        _groups.ReadFrom(raw);
         _recorder.Flush();
+    }
+
+    /// <summary>Collision group settings (filter, ghost, drop-through, contact report, traction, MPM coupling).</summary>
+    public GroupMasks Groups => _groups;
+
+    public Particle GetParticle(int index) => _particles[index];
+    public Constraint GetConstraint(int index) => _constraints[index];
+
+    /// <summary>
+    /// Adds a body: particles with their constraints and mesh faces in local indices (0 = first particle of the
+    /// mesh). Only particles with mass &gt; 0 are added; constraints of kind none or broken are skipped. Boundary
+    /// edges get their solid side, faces counter-clockwise winding and rest area. The body keeps an objectId the
+    /// loader gave all its particles; otherwise it gets a free one and its group starts with default settings.
+    /// Faces must have Alive set. Null when a limit or the objectIds run out (nothing changes then).
+    /// Physics.spawnMeshObject.
+    /// </summary>
+    public SpawnedMesh? SpawnMeshObject(ReadOnlySpan<Particle> particles, ReadOnlySpan<Constraint> constraints = default,
+        ReadOnlySpan<MeshFace> faces = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var particleOffset = ParticleCount;
+        var offset = (uint)particleOffset;
+        var local = particles.ToArray();
+        var belongsToMesh = false;
+        foreach (ref readonly var f in faces) belongsToMesh |= f.Alive;
+        var active = new List<int>(local.Length);
+        for (var i = 0; i < local.Length; i++)
+            if (local[i].Mass > 0) active.Add(i);
+        if (active.Count == 0) return null;
+
+        var activeConstraints = new List<Constraint>(constraints.Length);
+        foreach (var source in constraints)
+        {
+            if (source.Tag == ConstraintTag.None || IsBroken(source)) continue;
+            activeConstraints.Add(Offset(source, offset));
+        }
+        var constraintSpan = CollectionsMarshal.AsSpan(activeConstraints);
+        MeshPrep.AssignSolidSides(local, constraintSpan, faces, offset);
+
+        // Every rejection is checked before anything changes on the CPU or the GPU.
+        if (ParticleCount + active.Count > ENGINE.MAX_PARTICLES)
+        {
+            GD.PushWarning("Cannot spawn MeshObject: particles limit exceeded.");
+            return null;
+        }
+        if (ConstraintCount + activeConstraints.Count > ENGINE.MAX_CONSTRAINTS)
+        {
+            GD.PushWarning("Cannot spawn MeshObject: constraints limit exceeded.");
+            return null;
+        }
+        if (FaceCount + faces.Length > ENGINE.MAX_CONSTRAINTS)
+        {
+            GD.PushWarning("Cannot spawn MeshObject: face limit exceeded.");
+            return null;
+        }
+
+        // An objectId the loader gave all particles stays (CPU maps indexed by it must match); otherwise one from the pool.
+        int provided = local[active[0]].ObjectId;
+        var useProvided = provided > 0 && active.TrueForAll(i => local[i].ObjectId == provided);
+        var objectId = useProvided ? provided : AllocateObjectId();
+        if (objectId is not { } id)
+        {
+            GD.PushWarning("Cannot spawn MeshObject: all non-zero u8 objectIds are in use.");
+            return null;
+        }
+        if (useProvided) _nextObjectId = id == 255 ? 1 : id + 1;
+        // An id from the pool may remember the previous body: the new one starts with the group's default state.
+        // A loader id stays (it adds to an existing body, e.g. terrain chunks).
+        else _groups.Reset(id);
+
+        var added = new Particle[active.Count];
+        var loaderUvs = true;
+        for (var k = 0; k < active.Count; k++)
+        {
+            ref var p = ref local[active[k]];
+            p.ObjectId = (byte)id;
+            p.CollisionGroupId = (byte)id;
+            if (belongsToMesh) p.Flags |= ENGINE.PARTICLE_FLAG_MESH;
+            loaderUvs &= (p.Flags & ENGINE.PARTICLE_FLAG_UV) != 0;
+            added[k] = p;
+        }
+        // UVs from the loader (all particles with PARTICLE_FLAG_UV) stay; otherwise material texture UVs from positions.
+        if (belongsToMesh && !loaderUvs) MeshPrep.PackMeshUvs(added);
+
+        _recorder.Update("particles", (uint)(ParticleCount * ParticleCodec.Stride),
+            Encode<Particle>(added, ParticleCodec.Stride, ParticleCodec.Write));
+        _particles.AddRange(added);
+        var maxRadius = 0f;
+        foreach (var p in added) maxRadius = Math.Max(maxRadius, p.Radius);
+        if (maxRadius > _simulation.Params.MaxParticleRadius)
+        {
+            _simulation.Params.MaxParticleRadius = maxRadius;
+            _simulationDirty = true;
+        }
+        ParticleCount += added.Length;
+
+        var activeFaces = new MeshFace[faces.Length];
+        for (var i = 0; i < faces.Length; i++)
+        {
+            var face = MeshPrep.WithRestArea(MeshPrep.CounterClockwise(faces[i], local), local);
+            activeFaces[i] = face with
+            {
+                IdxA = face.IdxA + offset, IdxB = face.IdxB + offset, IdxC = face.IdxC + offset, ObjectId = (uint)id,
+            };
+        }
+        var constraintOffset = ConstraintCount;
+        _recorder.Update("constraints", (uint)(ConstraintCount * ConstraintCodec.Stride),
+            Encode<Constraint>(constraintSpan, ConstraintCodec.Stride, ConstraintCodec.Write));
+        _constraints.AddRange(activeConstraints);
+        var faceOffset = FaceCount;
+        if (activeFaces.Length > 0)
+            _recorder.Update("mesh_faces", (uint)(FaceCount * MeshFaceCodec.Stride),
+                Encode<MeshFace>(activeFaces, MeshFaceCodec.Stride, MeshFaceCodec.Write));
+        FaceCount += activeFaces.Length;
+        ConstraintCount += activeConstraints.Count;
+        _constraintOrderDirty = true;
+        _simulation.XpbdParticles = (uint)ParticleCount;
+        _simulationDirty = true;
+        SyncAllocatorCounts();
+        return new SpawnedMesh(id, particleOffset, added.Length, constraintOffset, activeConstraints.Count, faceOffset,
+            activeFaces.Length);
+    }
+
+    /// <summary>Constraints in global particle indices (joints between bodies). Index of the first, or −1 when none
+    /// was added (all none or broken, or the limit). Physics.addConstraints.</summary>
+    public int AddConstraints(ReadOnlySpan<Constraint> constraints)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var active = new List<Constraint>(constraints.Length);
+        foreach (var c in constraints)
+            if (c.Tag != ConstraintTag.None && !IsBroken(c)) active.Add(c);
+        if (active.Count == 0) return -1;
+        if (ConstraintCount + active.Count > ENGINE.MAX_CONSTRAINTS)
+        {
+            GD.PushWarning("Cannot add constraints: constraints limit exceeded.");
+            return -1;
+        }
+        var first = ConstraintCount;
+        _recorder.Update("constraints", (uint)(first * ConstraintCodec.Stride),
+            Encode<Constraint>(CollectionsMarshal.AsSpan(active), ConstraintCodec.Stride, ConstraintCodec.Write));
+        _constraints.AddRange(active);
+        ConstraintCount += active.Count;
+        _constraintOrderDirty = true;
+        _simulationDirty = true;
+        SyncAllocatorCounts();
+        return first;
+    }
+
+    /// <summary>Frees a constraint slot (kind none). The slot is not reused; fine for short-lived anchors (grabs).</summary>
+    public void RemoveConstraint(int index)
+    {
+        if ((uint)index >= (uint)ConstraintCount || _constraints[index].Tag == ConstraintTag.None) return;
+        _constraints[index] = Constraint.FromNone();
+        WriteConstraint(index);
+        _constraintOrderDirty = true;
+        _simulationDirty = true;
+    }
+
+    /// <summary>New target of an anchor (grab); <paramref name="vel"/> is the target's velocity (wu/s), which anchor
+    /// damping brakes relative to. Without it the previous one stays.</summary>
+    public void SetAnchorPos(int index, Vector2 pos, Vector2? vel = null)
+    {
+        if ((uint)index >= (uint)ConstraintCount) return;
+        var c = _constraints[index];
+        if (c.Tag != ConstraintTag.AnchorConstraint) return;
+        c.AnchorConstraint.Pos = pos;
+        if (vel is { } v) c.AnchorConstraint.Vel = v;
+        _constraints[index] = c;
+        WriteConstraint(index);
+    }
+
+    /// <summary>
+    /// Overwrites particle records from <paramref name="offset"/> (a reset). ObjectId and CollisionGroupId are
+    /// written as given. Rebuilds constraint_order, since IsStatic may change.
+    /// </summary>
+    public void ReplaceParticles(int offset, ReadOnlySpan<Particle> particles)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (offset < 0 || offset + particles.Length > ParticleCount) throw new ArgumentOutOfRangeException(nameof(offset));
+        particles.CopyTo(CollectionsMarshal.AsSpan(_particles)[offset..]);
+        _recorder.Update("particles", (uint)(offset * ParticleCodec.Stride), Encode(particles, ParticleCodec.Stride, ParticleCodec.Write));
+        MarkConstraintOrderDirty();
+    }
+
+    /// <summary>Holds a particle static at <paramref name="target"/> (with zero velocity), or releases it with null.</summary>
+    public void PinParticle(int index, Vector2? target)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, ParticleCount);
+        var offset = (uint)(index * ParticleCodec.Stride);
+        Span<byte> word = stackalloc byte[8];
+        var particle = _particles[index];
+        if (target is { } point)
+        {
+            BinaryPrimitives.WriteSingleLittleEndian(word, point.X);
+            BinaryPrimitives.WriteSingleLittleEndian(word[4..], point.Y);
+            _recorder.Update("particles", offset + ParticleCodec.Offsets.Pos, word);
+            _recorder.Update("particles", offset + ParticleCodec.Offsets.PrevPos, word);
+            particle.Pos = particle.PrevPos = point;
+        }
+        var pinned = target.HasValue;
+        BinaryPrimitives.WriteUInt32LittleEndian(word, pinned ? 1u : 0u);
+        _recorder.Update("particles", offset + ParticleCodec.Offsets.IsStatic, word[..4]);
+        if (particle.IsStatic != pinned) MarkConstraintOrderDirty();
+        particle.IsStatic = pinned;
+        _particles[index] = particle;
+    }
+
+    /// <summary>A force (mass·wu/s²) on a particle during the first substep of the next step, as zones apply theirs.</summary>
+    public void AddForce(int index, Vector2 force)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, ParticleCount);
+        _forces[index] = _forces.GetValueOrDefault(index) + force;
+    }
+
+    /// <summary>Pending forces into xpbd_acc.forces, after the substep clear and before applyZonesXpbd adds to them.</summary>
+    private void UploadForces()
+    {
+        if (_forces.Count == 0) return;
+        const float scale = 1048576f; // MPM_FP_SCALE in constants.wgsl
+        Span<byte> words = stackalloc byte[AtomicVec2iCodec.Stride];
+        foreach (var (index, force) in _forces)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(words[AtomicVec2iCodec.Offsets.X..], checked((int)(force.X * scale)));
+            BinaryPrimitives.WriteInt32LittleEndian(words[AtomicVec2iCodec.Offsets.Y..], checked((int)(force.Y * scale)));
+            _recorder.Update("xpbd_acc", (uint)(XpbdAccumulatorsCodec.Offsets.Forces + index * AtomicVec2iCodec.Stride), words);
+        }
+        _forces.Clear();
+    }
+
+    /// <summary>After particles change IsStatic: constraint_order is rebuilt before the next step.</summary>
+    public void MarkConstraintOrderDirty()
+    {
+        _constraintOrderDirty = true;
+        _simulationDirty = true;
+    }
+
+    /// <summary>
+    /// Reserves <paramref name="count"/> contact probe channels (groups 1..127 that no particle has as objectId or
+    /// collision group, and that new bodies will not get) and turns their contact report on. Null when too few are free.
+    /// </summary>
+    public int[]? ReserveContactGroups(int count)
+    {
+        var used = UsedGroups();
+        var result = new List<int>(count);
+        // From the top: AllocateObjectId goes up from 1, so channels rarely meet the next bodies.
+        for (var g = 127; g >= 1 && result.Count < count; g--)
+            if (!used[g]) result.Add(g);
+        if (result.Count < count) return null;
+        foreach (var g in result)
+        {
+            _contactChannels.Add(g);
+            _groups.SetContactReport(g, true);
+        }
+        return [.. result];
+    }
+
+    private bool[] UsedGroups()
+    {
+        var used = new bool[256];
+        foreach (var g in _contactChannels) used[g] = true;
+        // Collision groups too: a new body gets the group equal to its objectId.
+        foreach (var p in _particles)
+        {
+            if (p.Mass <= 0) continue;
+            if (p.ObjectId > 0) used[p.ObjectId] = true;
+            if (p.CollisionGroupId > 0) used[p.CollisionGroupId] = true;
+        }
+        return used;
+    }
+
+    /// <summary>A non-zero id that fits Particle.ObjectId (u8).</summary>
+    private int? AllocateObjectId()
+    {
+        var used = UsedGroups();
+        for (var step = 0; step < 255; step++)
+        {
+            var candidate = (_nextObjectId - 1 + step) % 255 + 1;
+            if (used[candidate]) continue;
+            _nextObjectId = candidate == 255 ? 1 : candidate + 1;
+            return candidate;
+        }
+        return null;
+    }
+
+    private void WriteConstraint(int index)
+    {
+        Span<byte> bytes = stackalloc byte[ConstraintCodec.Stride];
+        ConstraintCodec.Write(bytes, _constraints[index]);
+        _recorder.Update("constraints", (uint)(index * ConstraintCodec.Stride), bytes);
+    }
+
+    private void SyncAllocatorCounts()
+    {
+        var allocator = new byte[XpbdAllocatorCodec.Size];
+        XpbdAllocatorCodec.Write(allocator, new XpbdAllocator
+        {
+            ParticleCount = (uint)ParticleCount, ConstraintCount = (uint)ConstraintCount, FaceCount = (uint)FaceCount,
+        });
+        _recorder.Update("xpbd_alloc", 0, allocator);
+    }
+
+    private static bool IsBroken(in Constraint c) => c.Tag switch
+    {
+        ConstraintTag.DistanceConstraint => c.DistanceConstraint.Broken,
+        ConstraintTag.BendingConstraint => c.BendingConstraint.Broken,
+        ConstraintTag.AreaConstraint => c.AreaConstraint.Broken,
+        ConstraintTag.AngleConstraint => c.AngleConstraint.Broken,
+        ConstraintTag.AnchorConstraint => c.AnchorConstraint.Broken,
+        _ => false,
+    };
+
+    /// <summary>The constraint with particle indices moved by <paramref name="offset"/>.</summary>
+    private static Constraint Offset(Constraint c, uint offset)
+    {
+        switch (c.Tag)
+        {
+            case ConstraintTag.DistanceConstraint:
+                c.DistanceConstraint.IdxA += offset;
+                c.DistanceConstraint.IdxB += offset;
+                break;
+            case ConstraintTag.BendingConstraint:
+                c.BendingConstraint.IdxA += offset;
+                c.BendingConstraint.IdxB += offset;
+                c.BendingConstraint.IdxC += offset;
+                break;
+            case ConstraintTag.AreaConstraint:
+                c.AreaConstraint.IdxA += offset;
+                c.AreaConstraint.IdxB += offset;
+                c.AreaConstraint.IdxC += offset;
+                break;
+            case ConstraintTag.AngleConstraint:
+                c.AngleConstraint.IdxA += offset;
+                c.AngleConstraint.IdxB += offset;
+                c.AngleConstraint.IdxC += offset;
+                break;
+            case ConstraintTag.AnchorConstraint:
+                c.AnchorConstraint.IdxA += offset;
+                break;
+        }
+        return c;
     }
 
     /// <summary>The particles as they are after the recorded work, a few frames later, on the render thread.</summary>
@@ -269,6 +624,7 @@ public sealed class XpbdWorld : IDisposable
             // Clear the substep accumulators before buildConstraintGrid writes dynamicCells and before
             // applyZonesXpbd adds forces that integrate reads (and zeroes).
             _recorder.Clear(_runtime.Buffer("xpbd_acc"), 0, (uint)AccPersistentOffset);
+            if (s == 0) UploadForces();
             EncodeConstraintGrid();
             EncodeIntegration(spinZones, world);
             EncodeConstraints();
@@ -434,9 +790,10 @@ public sealed class XpbdWorld : IDisposable
         var order = new byte[Math.Max(1, ConstraintCount) * sizeof(uint)];
         var main = 0;
         var anchors = 0;
+        var constraints = CollectionsMarshal.AsSpan(_constraints);
         for (var i = 0; i < ConstraintCount; i++)
         {
-            ref readonly var c = ref _constraints[i];
+            ref readonly var c = ref constraints[i];
             if (c.Tag == ConstraintTag.None || !IsDynamic(c)) continue;
             if (c.Tag == ConstraintTag.AnchorConstraint) anchors++;
             else BinaryPrimitives.WriteUInt32LittleEndian(order.AsSpan(main++ * sizeof(uint)), (uint)i);
@@ -444,7 +801,7 @@ public sealed class XpbdWorld : IDisposable
         var cursor = main;
         for (var i = 0; i < ConstraintCount && anchors > 0; i++)
         {
-            ref readonly var c = ref _constraints[i];
+            ref readonly var c = ref constraints[i];
             if (c.Tag == ConstraintTag.AnchorConstraint && IsDynamic(c))
                 BinaryPrimitives.WriteUInt32LittleEndian(order.AsSpan(cursor++ * sizeof(uint)), (uint)i);
         }
@@ -456,7 +813,7 @@ public sealed class XpbdWorld : IDisposable
     /// <summary>Whether the constraint has at least one movable particle.</summary>
     private bool IsDynamic(in Constraint c)
     {
-        bool Movable(uint index) => index < ParticleCount && _particles[index] is { IsStatic: false, Mass: > 0 };
+        bool Movable(uint index) => index < ParticleCount && _particles[(int)index] is { IsStatic: false, Mass: > 0 };
         return c.Tag switch
         {
             ConstraintTag.DistanceConstraint => Movable(c.DistanceConstraint.IdxA) || Movable(c.DistanceConstraint.IdxB),

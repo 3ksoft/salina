@@ -16,7 +16,7 @@ using Salina.Gpu;
 public partial class ParityTest : Node
 {
     private sealed record Meta(float Dt, int[] Checkpoints, int ParticleCount, int ConstraintCount, int FaceCount,
-        float MpmCellSize, string XpbdGridStrategy, FocusMeta? Focus);
+        float MpmCellSize, string XpbdGridStrategy, FocusMeta? Focus, bool Script, JsonElement[]? Ops);
     private sealed record FocusMeta(int ObjectId, float TimeScale);
 
     /// <summary>Largest allowed position difference (wu) at a checkpoint, by step count.</summary>
@@ -73,13 +73,35 @@ public partial class ParityTest : Node
             GridStrategy = meta.XpbdGridStrategy == "radix" ? XpbdGridStrategy.Radix : XpbdGridStrategy.Counting,
             Focus = meta.Focus is { } focus ? (focus.ObjectId, focus.TimeScale) : null,
         };
-        world.Load(particles, constraints, faces);
-        world.LoadAccumulators(File.ReadAllBytes(Path.Combine(dir, "acc.bin")));
+        var ops = meta.Ops ?? [];
+        var nextOp = 0;
+        void RunOps(int at)
+        {
+            for (; nextOp < ops.Length && ops[nextOp].GetProperty("at").GetInt32() == at; nextOp++)
+                Apply(dir, world, ops[nextOp]);
+        }
+        if (meta.Script)
+        {
+            // Empty world, then the same spawns and changes as TS; the state after the first ones must match byte for byte.
+            world.LoadAccumulators(File.ReadAllBytes(Path.Combine(dir, "acc.bin")));
+            RunOps(0);
+            CompareState(name, world, particleBytes, constraintBytes, faceBytes,
+                File.ReadAllBytes(Path.Combine(dir, "spawned_acc.bin")));
+        }
+        else
+        {
+            world.Load(particles, constraints, faces);
+            world.LoadAccumulators(File.ReadAllBytes(Path.Combine(dir, "acc.bin")));
+        }
         var done = 0;
         var remaining = meta.Checkpoints.Length;
         foreach (var checkpoint in meta.Checkpoints)
         {
-            for (; done < checkpoint; done++) world.Step(meta.Dt);
+            for (; done < checkpoint; done++)
+            {
+                if (done > 0) RunOps(done);
+                world.Step(meta.Dt);
+            }
             var expected = Decode(File.ReadAllBytes(Path.Combine(dir, $"after_{checkpoint}.bin")), ParticleCodec.Stride,
                 b => ParticleCodec.Read(b));
             var step = checkpoint;
@@ -91,6 +113,79 @@ public partial class ParityTest : Node
                 if (--_pending == 0) Finish();
             });
         }
+    }
+
+    /// <summary>One recorded world change (dump.suite.ts, Script).</summary>
+    private void Apply(string dir, XpbdWorld world, JsonElement op)
+    {
+        int Int(string key) => op.GetProperty(key).GetInt32();
+        System.Numerics.Vector2 Vec(JsonElement e) => new(e[0].GetSingle(), e[1].GetSingle());
+        T[] Mesh<T>(string part, int stride, Func<byte[], T> read) =>
+            Decode(File.ReadAllBytes(Path.Combine(dir, $"mesh_{Int("mesh")}_{part}.bin")), stride, read);
+        var kind = op.GetProperty("op").GetString();
+        switch (kind)
+        {
+            case "spawn":
+                if (world.SpawnMeshObject(Mesh("particles", ParticleCodec.Stride, b => ParticleCodec.Read(b)),
+                        Mesh("constraints", ConstraintCodec.Stride, b => ConstraintCodec.Read(b)),
+                        Mesh("faces", MeshFaceCodec.Stride, b => MeshFaceCodec.Read(b))) is null)
+                    _failures.Add($"spawn of mesh {Int("mesh")} failed");
+                break;
+            case "addConstraints":
+                world.AddConstraints(Mesh("constraints", ConstraintCodec.Stride, b => ConstraintCodec.Read(b)));
+                break;
+            case "collide": world.Groups.SetCollide(Int("a"), Int("b"), op.GetProperty("collide").GetBoolean()); break;
+            case "ghost": world.Groups.SetGhost(Int("group"), op.GetProperty("on").GetBoolean()); break;
+            case "traction":
+                world.Groups.SetTraction(Int("group"),
+                    new GroupTraction(op.GetProperty("speed").GetSingle(), op.GetProperty("grip").GetSingle()));
+                break;
+            case "reserve":
+                if (world.ReserveContactGroups(Int("count")) is null) _failures.Add("ReserveContactGroups failed");
+                break;
+            case "anchorPos":
+                world.SetAnchorPos(Int("index"), Vec(op.GetProperty("pos")),
+                    op.TryGetProperty("vel", out var vel) ? Vec(vel) : null);
+                break;
+            case "remove": world.RemoveConstraint(Int("index")); break;
+            default: throw new InvalidOperationException($"Unknown op {kind}");
+        }
+    }
+
+    /// <summary>The world's buffers after spawning against what Physics.ts uploaded.</summary>
+    private void CompareState(string name, XpbdWorld world, byte[] particles, byte[] constraints, byte[] faces, byte[] acc)
+    {
+        if (world.ParticleCount * ParticleCodec.Stride != particles.Length ||
+            world.ConstraintCount * ConstraintCodec.Stride != constraints.Length ||
+            world.FaceCount * MeshFaceCodec.Stride != faces.Length)
+        {
+            _failures.Add($"{name}: spawned {world.ParticleCount} particles, {world.ConstraintCount} constraints, " +
+                $"{world.FaceCount} faces; TS {particles.Length / ParticleCodec.Stride}, " +
+                $"{constraints.Length / ConstraintCodec.Stride}, {faces.Length / MeshFaceCodec.Stride}");
+            return;
+        }
+        world.Recorder.Flush();
+        void Gpu(string buffer, byte[] expected, int stride)
+        {
+            if (expected.Length == 0) return;
+            _pending++;
+            var error = world.Runtime.Device.BufferGetDataAsync(world.Runtime.Buffer(buffer), Callable.From((byte[] actual) =>
+            {
+                for (var i = 0; i < expected.Length; i++)
+                {
+                    if (actual[i] == expected[i]) continue;
+                    _failures.Add($"{name}: spawned {buffer} differs at byte {i} (record {i / stride}, byte {i % stride}): " +
+                        $"{actual[i]} vs TS {expected[i]}");
+                    break;
+                }
+                if (--_pending == 0) Finish();
+            }), 0, (uint)expected.Length);
+            if (error != Error.Ok) throw new InvalidOperationException($"read {buffer}: {error}");
+        }
+        Gpu("particles", particles, ParticleCodec.Stride);
+        Gpu("constraints", constraints, ConstraintCodec.Stride);
+        Gpu("mesh_faces", faces, MeshFaceCodec.Stride);
+        Gpu("xpbd_acc", acc, 4);
     }
 
     private void Compare(string name, int step, Particle[] expected, Particle[] actual)
