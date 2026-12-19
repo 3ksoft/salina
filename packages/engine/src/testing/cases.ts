@@ -1,6 +1,7 @@
 // Case'y testów fizyki — patrz docs/physics-tests.md. Kolejność od podstaw.
 import { assert, assertApprox, assertFinite, assertPos, type UnitTest, test } from "./harness";
 import * as S from "../util";
+import { AudioImpacts, decodeBurns, decodeFaceDeaths, ingestBreaks } from "../physics/events";
 import { collisionGridFor, CONTACT_FLAGS, decodeGroupContacts, type Physics, withContactChannel, withParticleSpill } from "../physics/Physics";
 import {
   jointAngle,
@@ -5093,6 +5094,50 @@ export const ALL_TESTS: UnitTest[] = [
     assertApprox(telemetry.xpbdConstraints, 0, 0, "liczba constraintów w telemetrii");
     assertApprox(telemetry.averageTemperature, 30, 1e-3, "średnia temperatura telemetrii");
     assertApprox(telemetry.maxTemperature, 40, 1e-3, "maksymalna temperatura telemetrii");
+  }),
+
+  test("6.4 pierścienie zdarzeń: kursor, przepełnienie, solanka i zerwane więzy", async () => {
+    const raw = new ArrayBuffer(S.SIZEOF_FaceDeaths);
+    const view = new DataView(raw);
+    const faces = S.deserializeFaceDeaths(view, 0);
+    assert(decodeFaceDeaths(raw).events.length === 0, "pusty pierścień");
+    faces.cursor = faces.events.length + 3;
+    faces.events.at(-1)!.group = 7;
+    S.serializeFaceDeaths(faces, view, 0);
+    const result = decodeFaceDeaths(raw);
+    assert(result.events.length === faces.events.length && result.overflow === 3, "limit i nadmiar");
+    assert(result.events.at(-1)!.group === 7, "ostatnia ścianka");
+
+    const burns = S.deserializeMpmBurns(view, 0);
+    burns.cursor = 2;
+    burns.events[0] = { x: 1, y: 2, mass: 3, material: mpmIdx("brine") };
+    burns.events[1] = { x: 4, y: 5, mass: 6, material: mpmIdx("methane") };
+    S.serializeMpmBurns(burns, view, 0);
+    const { events, brine } = decodeBurns(raw);
+    assert(events.length === 1 && events[0]!.mass === 6 && brine[0]![0] === 1, "sól osobno od paliwa");
+
+    const constraints = [mkDistance(0, 1, 1), mkDistance(1, 2, 1)];
+    S.serializeConstraintBreaks({ cursor: 1, ids: Array(S.CONSTRAINT_BREAKS_IDS_LEN).fill(1) }, view, 0);
+    const ids = ingestBreaks(raw, constraints);
+    assert(ids.length === 1 && !constraints[0]!.broken && constraints[1]!.broken, "tylko zerwany więz");
+  }),
+
+  test("6.5 dźwięk: suma energii grupy, pozycja najsilniejszego kontaktu i przerwa", async () => {
+    const raw = new ArrayBuffer(S.SIZEOF_AudioSignals);
+    const view = new DataView(raw);
+    const signals = S.deserializeAudioSignals(view, 0);
+    signals.cursor = 2;
+    signals.impacts[0] = { pos: [1, 1], energy: 1, material: 2, groupId: 3 };
+    signals.impacts[1] = { pos: [2, 2], energy: 3, material: 2, groupId: 3 };
+    S.serializeAudioSignals(signals, view, 0);
+    const audio = new AudioImpacts();
+    const config = { audioEnergyReference: 4, audioMinEnergy: 0 };
+    const hits = audio.decode(raw, 0, config);
+    assert(hits.length === 1 && hits[0]!.pos[0] === 2, "pozycja silniejszego kontaktu");
+    assertApprox(hits[0]!.energy, 1 - Math.exp(-1), 1e-6, "energia po zsumowaniu");
+    assert(audio.decode(raw, 1, config).length === 0, "przerwa po uderzeniu");
+    audio.reset();
+    assert(audio.decode(raw, 1, config).length === 1, "reset usuwa przerwę");
   }),
 
   // === Poziom 9 — regresje objętości MPM ===
