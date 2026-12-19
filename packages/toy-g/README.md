@@ -4,9 +4,10 @@ Otwórz `PolygonDemo.tscn`, wybierz `Solid`, zmień obrys narzędziami Polygon2D
 
 Węzły są w `addons/salina/`:
 
-- `SalinaWorld2D` to świat. Przy starcie gry buduje wszystkie `SalinaSolid2D`, `SalinaRope2D` i `SalinaCollider2D` ze swojego poddrzewa, liczy krok na takcie fizyki i rysuje wszystkie żywe ścianki jednym elementem kanwy (`faces.gdshader`), w kolorach brył. Bryła ugina się, pęka i rozpada się na ekranie tak, jak na GPU. Przestrzeń symulacji to przestrzeń węzła jako (x, −y) / `PixelsPerUnit`, czyli y w górę i grawitacja ujemna. W Inspectorze ustawisz granice świata, grawitację, podkroki, iteracje, pękanie i materiały.
+- `SalinaWorld2D` to świat. Przy starcie gry buduje wszystkie `SalinaSolid2D`, `SalinaRope2D`, `SalinaJoint2D` i `SalinaCollider2D` ze swojego poddrzewa, liczy krok na takcie fizyki i rysuje wszystkie żywe ścianki jednym elementem kanwy (`faces.gdshader`), w kolorach brył. Bryła ugina się, pęka i rozpada się na ekranie tak, jak na GPU. Przestrzeń symulacji to przestrzeń węzła jako (x, −y) / `PixelsPerUnit`, czyli y w górę i grawitacja ujemna. W Inspectorze ustawisz granice świata, grawitację, podkroki, iteracje, pękanie i materiały.
 - `SalinaSolid2D` to Polygon2D, z którego `SolidMesh` buduje bryłę: materiał, statyczność, pełna bryła albo sam obrys, promień cząstek i odstęp między nimi (w jednostkach świata), próg pękania, sztywność, zginanie i temperatura. Dzieci typu Polygon2D są dziurami. W grze sam wielokąt się chowa, bo bryłę rysuje świat.
 - `SalinaRope2D` to Line2D, z którego `SolidMesh.BuildRope` buduje linę albo drut (`Bending`): materiał, promień i odstęp węzłów, sztywność, temperatura. Końce z `AttachEnds` przywiązują się do najbliższej cząstki innej bryły w zasięgu max(8 promieni, 1.5 j.), a `PinStart` i `PinEnd` przybijają je w miejscu. W grze linę rysuje świat z pozycji cząstek (`rope.gdshader`), szeroką na `Width` i w kolorze `DefaultColor`.
+- `SalinaJoint2D` łączy dwie bryły lub liny (`Body A`, `Body B`) w swoim położeniu, a bez `Body B` łączy A ze światem. `Pin` to zawias z opcjonalnym limitem kąta (stopnie zgodnie z ruchem wskazówek, jak obrót w Godocie), `Weld` to sztywny spaw, a `Spring` to tłumiona sprężyna do końca leżącego `Length` pikseli w dół osi y węzła, jak w DampedSpringJoint2D. `Disable Collision` wyłącza kontakt między łączonymi bryłami. Złącza buduje `Joints.Build` (patrz niżej).
 - `SalinaCollider2D` to StaticBody2D, którego prostokąty i okręgi `CollisionShape2D` stają się koliderami świata.
 - `SalinaMaterial` to zasób (`.tres`) ze strojeniem jednego typu materiału. Świat bierze je z listy `Materials`, a resztę typów zostawia z domyślnymi wartościami Saliny. Przycisk „Load defaults of Type” wczytuje domyślne wartości wybranego typu.
 
@@ -42,11 +43,12 @@ W edytorze można też otworzyć `packages/toy-g/project.godot` po wygenerowaniu
 ```sh
 godot-mono --path packages/toy-g -- --smoke-test
 godot-mono --path packages/toy-g res://PolygonDemo.tscn -- --smoke-test
+godot-mono --path packages/toy-g res://JointsDemo.tscn -- --smoke-test
 godot-mono --path packages/toy-g res://RuntimeTest.tscn
 godot-mono --path packages/toy-g res://PolygonDemo.tscn -- --screenshot=/tmp/shot.png,120
 ```
 
-Smoke test `PolygonDemo` sprawdza nowe węzły: spawn, dziurę bez cząstek, lądowanie na prostokącie i na okręgu, przypięcie cząstki, kolor ścianek i liny na ekranie oraz linę przywiązaną do ciężarka. `--screenshot` zapisuje obraz gry po podanej liczbie klatek.
+Smoke test `PolygonDemo` sprawdza nowe węzły: spawn, dziurę bez cząstek, lądowanie na prostokącie i na okręgu, przypięcie cząstki, kolor ścianek i liny na ekranie oraz linę przywiązaną do ciężarka. Smoke test `JointsDemo` sprawdza każde złącze: oś zawiasu stoi w miejscu, a deska się wokół niej obraca, limit zatrzymuje klapę przy 30°, przyspawana skrzynka nie odpada od półki, a ciężarek wisi na sprężynie. Oba dema dziedziczą po `SalinaDemo` (przeciąganie, Spacja, `--smoke-test`, `--screenshot`). `--screenshot` zapisuje obraz gry po podanej liczbie klatek.
 
 `RuntimeTest.tscn` sprawdza sam runtime GPU bez fizyki. Porównuje radix sort wycinków bufora z sortem na CPU, sprawdza kolejność kopii, czyszczenia i aktualizacji w jednym nagraniu oraz sloty i epoki `ReadbackRing`.
 
@@ -104,5 +106,15 @@ Przy starcie sceny świat pobiera do 256 aktywnych kształtów. W każdym podkro
 `SalinaSolid2D` przelicza obrys i dziury na przestrzeń symulacji, a `SolidMesh.Build` buduje z nich siatkę jak loader sandboxa: obrys co `Spacing`, siatkę wnętrza, triangulację Delaunaya, masę z pola materiału oraz więzy krawędzi, przekątnych, pól i opcjonalnie zginania. Sztywność wynika z materiału (`complianceScale`) i z mnożnika `Stiffness`. Zmiany parametrów działają od następnego startu świata.
 
 Świat spawnuje wszystkie bryły i liny jednym poleceniem na wątku renderowania, najpierw bryły, potem liny, i od razu wiąże końce lin (`XpbdWorld.AttachRopeEnds`, jak przebieg `attachChainEndpoints` loadera). Lina dźwiga tylko lekkie ciała. Ciężarek o masie cząstki ~10× większej niż cząstka liny rozciąga 13 ogniw ~2.7×, bo 16 iteracji Jacobiego nie przenosi jego ciężaru wzdłuż łańcucha. To cecha solvera, te same shadery liczą sandbox w przeglądarce. W `PolygonDemo` ciężarek jest więc ze styropianu.
+
+## Złącza
+
+`Joints.Build` (`packages/godot/Physics/Joints.cs`) składa złącza z więzów, które Salina już liczy: odległości z tłumieniem, kotwic i kątów z limitem. Złącze nigdy nie wisi na jednej cząstce bryły, bo jej krawędzie przenosiłyby cały ciężar i pękały przy progu materiału. Bierze więc skupisko cząstek wokół punktu: najbliższą i te w zasięgu 1.6 odstępu za nią, najwyżej 8.
+
+- `Pin` spawnuje cząstkę osi w punkcie złącza (bez `Body B` statyczną) i wiąże z nią oba skupiska. Każda bryła obraca się swobodnie wokół osi. Limit kąta działa na najdalszych cząstkach obu brył, bo długie ramię daje małą siłę.
+- `Weld` wiąże każdą cząstkę skupiska A z każdą cząstką skupiska B, a bez `Body B` kotwiczy skupisko A w miejscu.
+- `Spring` łączy skupiska równoległymi sprężynami, z których każda jest n·m razy bardziej podatna, więc razem są jak jedna. Bez `Body B` drugi koniec to statyczna cząstka w punkcie końca.
+
+Cząstki osi i końca nie mają ścianek, więc nic ich nie rysuje. Zajmują po jednym identyfikatorze obiektu z 255.
 
 Kod gry i sterowanie symulacją działają w C#. Bun służy wyłącznie do przygotowania shaderów i kodeków przed uruchomieniem.

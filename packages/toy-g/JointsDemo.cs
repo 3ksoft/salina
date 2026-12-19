@@ -1,0 +1,68 @@
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using Godot;
+
+/// <summary>
+/// SalinaJoint2D demo (see <see cref="SalinaDemo"/>): a plank pinned to the world, one with an angle limit, a door
+/// hinged to a static beam, a box welded to a shelf and a box on a spring. The smoke test checks each joint holds.
+/// </summary>
+public partial class JointsDemo : SalinaDemo
+{
+	protected override async Task SmokeTest()
+	{
+		SalinaSolid2D Solid(string name) => World.GetNode<SalinaSolid2D>(name);
+		SalinaJoint2D Joint(string name) => World.GetNode<SalinaJoint2D>(name);
+		foreach (var name in new[] { "PendulumPin", "FlapPin", "Hinge", "Weld", "Spring" })
+			if (Joint(name).Built is not { ConstraintCount: > 0 }) throw new InvalidOperationException($"{name} was not built.");
+
+		await World.StepAndRead(1);
+		// A hinge's axis particle, and the plank's particle nearest to it and its far end (indices into Points).
+		Vector2 Axis(string joint) => World.FromSim(World.Particles[Joint(joint).Built!.Value.Axis!.Value.ParticleOffset].Pos);
+		(int Near, int End) Ends(string body, string joint)
+		{
+			var points = Points(Solid(body));
+			var at = Axis(joint);
+			return (Array.IndexOf(points, points.MinBy(p => p.DistanceTo(at))), Array.IndexOf(points, points.MaxBy(p => p.DistanceTo(at))));
+		}
+		var pendulum = Ends("Pendulum", "PendulumPin");
+		var flap = Ends("Flap", "FlapPin");
+		var door = Ends("Door", "Hinge");
+		var pendulumAxis = Axis("PendulumPin");
+		var doorAxis = Axis("Hinge");
+		// The plank's nearest particle keeps its distance to the axis: the plank turns around it.
+		var pendulumArm = Points(Solid("Pendulum"))[pendulum.Near].DistanceTo(pendulumAxis);
+		var doorArm = Points(Solid("Door"))[door.Near].DistanceTo(doorAxis);
+		var box = Centroid(Points(Solid("Box")));
+		var springEnd = World.ToLocal(Joint("Spring").GlobalEnd);
+
+		// 5 s. The pendulum and the door swing from horizontal (little damping, so they swing back up), the flap
+		// falls to its 30° limit, the box stays on the shelf and the bob hangs on the spring.
+		float pendulumLow = 0, doorLow = 0, flapAngle = 0, pendulumDrift = 0, doorDrift = 0, boxDrift = 0;
+		for (var frame = 0; frame < 30; frame++)
+		{
+			await World.StepAndRead(10);
+			var p = Points(Solid("Pendulum"));
+			var pa = Axis("PendulumPin");
+			pendulumLow = Math.Max(pendulumLow, p[pendulum.End].Y - pa.Y);
+			pendulumDrift = Math.Max(pendulumDrift, Math.Max(pa.DistanceTo(pendulumAxis), Math.Abs(p[pendulum.Near].DistanceTo(pa) - pendulumArm)));
+			var d = Points(Solid("Door"));
+			var da = Axis("Hinge");
+			doorLow = Math.Max(doorLow, d[door.End].Y - da.Y);
+			doorDrift = Math.Max(doorDrift, Math.Max(da.DistanceTo(doorAxis), Math.Abs(d[door.Near].DistanceTo(da) - doorArm)));
+			var f = Points(Solid("Flap"));
+			flapAngle = Math.Max(flapAngle, Mathf.RadToDeg((f[flap.End] - Axis("FlapPin")).Angle()));
+			boxDrift = Math.Max(boxDrift, Centroid(Points(Solid("Box"))).DistanceTo(box));
+		}
+		var bob = Points(Solid("Bob"));
+		var springLength = bob.Min(p => p.DistanceTo(springEnd));
+		var report = $"pendulum axis drift {pendulumDrift:F2} px, lowest {pendulumLow:F0} px; flap max {flapAngle:F1}°; " +
+			$"door axis drift {doorDrift:F2} px, lowest {doorLow:F0} px; box drift {boxDrift:F2} px; spring {springLength:F1} px";
+		if (!(pendulumDrift < 1.5f && pendulumLow > 90)) throw new InvalidOperationException($"Pin to the world failed: {report}");
+		if (!(flapAngle > 20 && flapAngle < 38)) throw new InvalidOperationException($"Angle limit failed: {report}");
+		if (!(doorDrift < 2 && doorLow > 90)) throw new InvalidOperationException($"Hinge failed: {report}");
+		if (!(boxDrift < 6)) throw new InvalidOperationException($"Weld failed: {report}");
+		if (!(springLength > 90 && springLength < 140)) throw new InvalidOperationException($"Spring failed: {report}");
+		GD.Print($"Salina joints smoke test passed: {report}.");
+	}
+}

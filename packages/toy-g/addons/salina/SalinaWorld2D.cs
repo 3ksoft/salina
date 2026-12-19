@@ -34,6 +34,7 @@ public partial class SalinaWorld2D : Node2D
     private static readonly Shader RopeShader = GD.Load<Shader>("res://addons/salina/rope.gdshader");
     private readonly List<SalinaSolid2D> _solids = new();
     private readonly List<SalinaRope2D> _ropes = new();
+    private readonly List<SalinaJoint2D> _joints = new();
     private readonly List<MeshInstance2D> _ropeRenderers = new();
     private bool _spawning;
     private readonly Image _colorImage = Image.CreateEmpty(256, 1, false, Image.Format.Rgba8);
@@ -62,6 +63,7 @@ public partial class SalinaWorld2D : Node2D
         _host?.Dispose();
         _solids.Clear();
         _ropes.Clear();
+        _joints.Clear();
         foreach (var renderer in _ropeRenderers) renderer.QueueFree();
         _ropeRenderers.Clear();
         Particles = [];
@@ -89,6 +91,17 @@ public partial class SalinaWorld2D : Node2D
             else GD.PushWarning($"{rope.GetPath()}: no rope (needs two points).");
         }
         foreach (var body in bodies) body.Node.Visible = false;
+        // Joints by body index (−1 for B: the world).
+        var joints = new List<(SalinaJoint2D Node, int A, int B, JointOptions Options)>();
+        foreach (var joint in _joints)
+        {
+            joint.Built = null;
+            var a = bodies.FindIndex(b => b.Node == joint.BodyA);
+            var b = joint.BodyB == null ? -1 : bodies.FindIndex(x => x.Node == joint.BodyB);
+            if (a < 0 || (joint.BodyB != null && b < 0) || a == b)
+                GD.PushWarning($"{joint.GetPath()}: no joint (Body A and Body B must be different Salina bodies of this world).");
+            else joints.Add((joint, a, b, joint.Options(ToSim, PixelsPerUnit)));
+        }
         _spawning = true;
         _host.Request(world =>
         {
@@ -96,10 +109,20 @@ public partial class SalinaWorld2D : Node2D
             var ends = bodies.Zip(spawned).Where(x => x.First.Attach && x.Second.HasValue)
                 .SelectMany(x => world.RopeEnds(x.Second!.Value)).ToArray();
             if (ends.Length > 0) world.AttachRopeEnds(ends);
-            return spawned;
-        }, spawned =>
+            // A body that did not spawn (world full) leaves its joints out; B null is the world.
+            var built = joints.Select(j => spawned[j.A] is { } a && (j.B < 0 || spawned[j.B] != null)
+                ? Joints.Build(world, a, j.B < 0 ? null : spawned[j.B], j.Options) : null).ToArray();
+            return (spawned, built);
+        }, result =>
         {
+            var (spawned, built) = result;
             _spawning = false;
+            for (var i = 0; i < joints.Count; i++)
+            {
+                if (!IsInstanceValid(joints[i].Node)) continue;
+                joints[i].Node.Built = built[i];
+                if (built[i] == null) GD.PushWarning($"{joints[i].Node.GetPath()}: no joint (a body has too few particles).");
+            }
             for (var i = 0; i < bodies.Count; i++)
             {
                 var node = bodies[i].Node;
@@ -130,8 +153,9 @@ public partial class SalinaWorld2D : Node2D
         {
             if (child is SalinaSolid2D solid) _solids.Add(solid);
             else if (child is SalinaRope2D rope) _ropes.Add(rope);
+            else if (child is SalinaJoint2D joint) _joints.Add(joint);
             else if (child is SalinaCollider2D collider) collider.Collect(colliders, toWorld, PixelsPerUnit);
-            if (child is not SalinaSolid2D and not SalinaRope2D) Collect(child, colliders, toWorld);
+            Collect(child, colliders, toWorld);
         }
     }
 
