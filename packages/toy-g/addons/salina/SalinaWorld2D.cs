@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Godot;
 using Salina.Gpu;
 using Salina.GodotRuntime;
@@ -30,19 +31,22 @@ public partial class SalinaWorld2D : Node2D
     [Signal] public delegate void ConstraintsBrokenEventHandler(int[] constraints);
 
     private static readonly Shader FacesShader = GD.Load<Shader>("res://addons/salina/faces.gdshader");
+    private static readonly Shader RopeShader = GD.Load<Shader>("res://addons/salina/rope.gdshader");
     private readonly List<SalinaSolid2D> _solids = new();
+    private readonly List<SalinaRope2D> _ropes = new();
+    private readonly List<MeshInstance2D> _ropeRenderers = new();
+    private bool _spawning;
     private readonly Image _colorImage = Image.CreateEmpty(256, 1, false, Image.Format.Rgba8);
     private ImageTexture? _colors;
     private MeshInstance2D? _faces;
     private ShaderMaterial? _material;
     private int _meshFaces;
     private XpbdHost? _host;
-    private int _pendingSpawns;
 
     /// <summary>The world on the render thread, null until the scene runs.</summary>
     public XpbdHost? Host => _host;
-    /// <summary>True once every solid has been spawned.</summary>
-    public bool Started => _host != null && _pendingSpawns == 0;
+    /// <summary>True once every solid and rope has been spawned.</summary>
+    public bool Started => _host != null && !_spawning;
     /// <summary>Particles from the last <see cref="ReadParticles"/>.</summary>
     public Particle[] Particles { get; private set; } = [];
 
@@ -57,6 +61,9 @@ public partial class SalinaWorld2D : Node2D
     {
         _host?.Dispose();
         _solids.Clear();
+        _ropes.Clear();
+        foreach (var renderer in _ropeRenderers) renderer.QueueFree();
+        _ropeRenderers.Clear();
         Particles = [];
         _colorImage.Fill(Colors.Transparent);
         var colliders = new List<Collider>();
@@ -66,27 +73,55 @@ public partial class SalinaWorld2D : Node2D
         _host = new XpbdHost(() => new XpbdWorld(simulation) { Fracture = Fracture });
         _host.ConstraintsBroken += ids => EmitSignal(SignalName.ConstraintsBroken, ids);
         EnsureRenderer();
-        _pendingSpawns = 0;
+
+        // Bodies in scene order; ropes after them, so their ends find the bodies when attaching.
+        var bodies = new List<(Node2D Node, BuiltMesh Mesh, bool Attach)>();
         foreach (var solid in _solids)
         {
             solid.Spawned = null;
-            if (solid.Build(ToSim) is not { } mesh)
-            {
-                GD.PushWarning($"{solid.GetPath()}: no body (needs a simple polygon of at least three points, larger than the spacing).");
-                continue;
-            }
-            solid.Visible = false;
-            _pendingSpawns++;
-            _host.Request(world => world.SpawnMeshObject(mesh.Particles, mesh.Constraints, mesh.Faces), spawned =>
-            {
-                _pendingSpawns--;
-                if (!IsInstanceValid(solid)) return;
-                solid.Spawned = spawned;
-                if (spawned is { } s) _colorImage.SetPixel(s.ObjectId, 0, solid.Color);
-                else GD.PushWarning($"{solid.GetPath()}: the world is full.");
-                _colors!.Update(_colorImage);
-            });
+            if (solid.Build(ToSim) is { } mesh) bodies.Add((solid, mesh, false));
+            else GD.PushWarning($"{solid.GetPath()}: no body (needs a simple polygon of at least three points, larger than the spacing).");
         }
+        foreach (var rope in _ropes)
+        {
+            rope.Spawned = null;
+            if (rope.Build(ToSim) is { } mesh) bodies.Add((rope, mesh, rope.AttachEnds));
+            else GD.PushWarning($"{rope.GetPath()}: no rope (needs two points).");
+        }
+        foreach (var body in bodies) body.Node.Visible = false;
+        _spawning = true;
+        _host.Request(world =>
+        {
+            var spawned = bodies.Select(b => world.SpawnMeshObject(b.Mesh.Particles, b.Mesh.Constraints, b.Mesh.Faces)).ToArray();
+            var ends = bodies.Zip(spawned).Where(x => x.First.Attach && x.Second.HasValue)
+                .SelectMany(x => world.RopeEnds(x.Second!.Value)).ToArray();
+            if (ends.Length > 0) world.AttachRopeEnds(ends);
+            return spawned;
+        }, spawned =>
+        {
+            _spawning = false;
+            for (var i = 0; i < bodies.Count; i++)
+            {
+                var node = bodies[i].Node;
+                if (!IsInstanceValid(node)) continue;
+                if (spawned[i] is not { } s)
+                {
+                    GD.PushWarning($"{node.GetPath()}: the world is full.");
+                    continue;
+                }
+                if (node is SalinaSolid2D solid)
+                {
+                    solid.Spawned = s;
+                    _colorImage.SetPixel(s.ObjectId, 0, solid.Color);
+                }
+                else if (node is SalinaRope2D rope)
+                {
+                    rope.Spawned = s;
+                    AddRopeRenderer(rope, s);
+                }
+            }
+            _colors!.Update(_colorImage);
+        });
     }
 
     private void Collect(Node node, List<Collider> colliders, Transform2D toWorld)
@@ -94,9 +129,31 @@ public partial class SalinaWorld2D : Node2D
         foreach (var child in node.GetChildren())
         {
             if (child is SalinaSolid2D solid) _solids.Add(solid);
+            else if (child is SalinaRope2D rope) _ropes.Add(rope);
             else if (child is SalinaCollider2D collider) collider.Collect(colliders, toWorld, PixelsPerUnit);
-            if (child is not SalinaSolid2D) Collect(child, colliders, toWorld);
+            if (child is not SalinaSolid2D and not SalinaRope2D) Collect(child, colliders, toWorld);
         }
+    }
+
+    /// <summary>A strip of quads, one per segment, placed by rope.gdshader from the position texture.</summary>
+    private void AddRopeRenderer(SalinaRope2D rope, SpawnedMesh spawned)
+    {
+        if (spawned.ParticleCount < 2) return;
+        var arrays = new Godot.Collections.Array();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = new Vector2[(spawned.ParticleCount - 1) * 6];
+        var mesh = new ArrayMesh();
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        var material = new ShaderMaterial { Shader = RopeShader };
+        material.SetShaderParameter("positions", _host!.Positions);
+        material.SetShaderParameter("first", spawned.ParticleOffset);
+        material.SetShaderParameter("pixels_per_unit", PixelsPerUnit);
+        material.SetShaderParameter("width", rope.Width);
+        material.SetShaderParameter("color", rope.DefaultColor);
+        var renderer = new MeshInstance2D { Name = $"Rope {rope.Name}", Mesh = mesh, Material = material, ZIndex = rope.ZIndex };
+        AddChild(renderer, false, InternalMode.Back);
+        RenderingServer.CanvasItemSetCustomRect(renderer.GetCanvasItem(), true, new Rect2(-1e6f, -1e6f, 2e6f, 2e6f));
+        _ropeRenderers.Add(renderer);
     }
 
     /// <summary>A global canvas point in simulation space.</summary>

@@ -4,8 +4,9 @@ Otwórz `PolygonDemo.tscn`, wybierz `Solid`, zmień obrys narzędziami Polygon2D
 
 Węzły są w `addons/salina/`:
 
-- `SalinaWorld2D` to świat. Przy starcie gry buduje wszystkie `SalinaSolid2D` i `SalinaCollider2D` ze swojego poddrzewa, liczy krok na takcie fizyki i rysuje wszystkie żywe ścianki jednym elementem kanwy (`faces.gdshader`), w kolorach brył. Bryła ugina się, pęka i rozpada się na ekranie tak, jak na GPU. Przestrzeń symulacji to przestrzeń węzła jako (x, −y) / `PixelsPerUnit`, czyli y w górę i grawitacja ujemna. W Inspectorze ustawisz granice świata, grawitację, podkroki, iteracje, pękanie i materiały.
+- `SalinaWorld2D` to świat. Przy starcie gry buduje wszystkie `SalinaSolid2D`, `SalinaRope2D` i `SalinaCollider2D` ze swojego poddrzewa, liczy krok na takcie fizyki i rysuje wszystkie żywe ścianki jednym elementem kanwy (`faces.gdshader`), w kolorach brył. Bryła ugina się, pęka i rozpada się na ekranie tak, jak na GPU. Przestrzeń symulacji to przestrzeń węzła jako (x, −y) / `PixelsPerUnit`, czyli y w górę i grawitacja ujemna. W Inspectorze ustawisz granice świata, grawitację, podkroki, iteracje, pękanie i materiały.
 - `SalinaSolid2D` to Polygon2D, z którego `SolidMesh` buduje bryłę: materiał, statyczność, pełna bryła albo sam obrys, promień cząstek i odstęp między nimi (w jednostkach świata), próg pękania, sztywność, zginanie i temperatura. Dzieci typu Polygon2D są dziurami. W grze sam wielokąt się chowa, bo bryłę rysuje świat.
+- `SalinaRope2D` to Line2D, z którego `SolidMesh.BuildRope` buduje linę albo drut (`Bending`): materiał, promień i odstęp węzłów, sztywność, temperatura. Końce z `AttachEnds` przywiązują się do najbliższej cząstki innej bryły w zasięgu max(8 promieni, 1.5 j.), a `PinStart` i `PinEnd` przybijają je w miejscu. W grze linę rysuje świat z pozycji cząstek (`rope.gdshader`), szeroką na `Width` i w kolorze `DefaultColor`.
 - `SalinaCollider2D` to StaticBody2D, którego prostokąty i okręgi `CollisionShape2D` stają się koliderami świata.
 - `SalinaMaterial` to zasób (`.tres`) ze strojeniem jednego typu materiału. Świat bierze je z listy `Materials`, a resztę typów zostawia z domyślnymi wartościami Saliny. Przycisk „Load defaults of Type” wczytuje domyślne wartości wybranego typu.
 
@@ -45,7 +46,7 @@ godot-mono --path packages/toy-g res://RuntimeTest.tscn
 godot-mono --path packages/toy-g res://PolygonDemo.tscn -- --screenshot=/tmp/shot.png,120
 ```
 
-Smoke test `PolygonDemo` sprawdza nowe węzły: spawn, dziurę bez cząstek, lądowanie na prostokącie i na okręgu, przypięcie cząstki i kolor ścianek na ekranie. `--screenshot` zapisuje obraz gry po podanej liczbie klatek.
+Smoke test `PolygonDemo` sprawdza nowe węzły: spawn, dziurę bez cząstek, lądowanie na prostokącie i na okręgu, przypięcie cząstki, kolor ścianek i liny na ekranie oraz linę przywiązaną do ciężarka. `--screenshot` zapisuje obraz gry po podanej liczbie klatek.
 
 `RuntimeTest.tscn` sprawdza sam runtime GPU bez fizyki. Porównuje radix sort wycinków bufora z sortem na CPU, sprawdza kolejność kopii, czyszczenia i aktualizacji w jednym nagraniu oraz sloty i epoki `ReadbackRing`.
 
@@ -101,5 +102,7 @@ Przy starcie sceny świat pobiera do 256 aktywnych kształtów. W każdym podkro
 ## Budowa bryły
 
 `SalinaSolid2D` przelicza obrys i dziury na przestrzeń symulacji, a `SolidMesh.Build` buduje z nich siatkę jak loader sandboxa: obrys co `Spacing`, siatkę wnętrza, triangulację Delaunaya, masę z pola materiału oraz więzy krawędzi, przekątnych, pól i opcjonalnie zginania. Sztywność wynika z materiału (`complianceScale`) i z mnożnika `Stiffness`. Zmiany parametrów działają od następnego startu świata.
+
+Świat spawnuje wszystkie bryły i liny jednym poleceniem na wątku renderowania, najpierw bryły, potem liny, i od razu wiąże końce lin (`XpbdWorld.AttachRopeEnds`, jak przebieg `attachChainEndpoints` loadera). Lina dźwiga tylko lekkie ciała. Ciężarek o masie cząstki ~10× większej niż cząstka liny rozciąga 13 ogniw ~2.7×, bo 16 iteracji Jacobiego nie przenosi jego ciężaru wzdłuż łańcucha. To cecha solvera, te same shadery liczą sandbox w przeglądarce. W `PolygonDemo` ciężarek jest więc ze styropianu.
 
 Kod gry i sterowanie symulacją działają w C#. Bun służy wyłącznie do przygotowania shaderów i kodeków przed uruchomieniem.

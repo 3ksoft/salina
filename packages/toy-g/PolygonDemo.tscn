@@ -1,9 +1,10 @@
-[gd_scene load_steps=22 format=3]
+[gd_scene load_steps=23 format=3]
 
 [ext_resource type="Script" path="res://addons/salina/SalinaWorld2D.cs" id="1"]
 [ext_resource type="Script" path="res://addons/salina/SalinaSolid2D.cs" id="2"]
 [ext_resource type="Script" path="res://PolygonDemo.cs" id="3"]
 [ext_resource type="Script" path="res://addons/salina/SalinaCollider2D.cs" id="4"]
+[ext_resource type="Script" path="res://addons/salina/SalinaRope2D.cs" id="5"]
 [ext_resource type="Resource" path="res://materials/bosho/rock.tres" id="10"]
 [ext_resource type="Resource" path="res://materials/bosho/metal.tres" id="11"]
 [ext_resource type="Resource" path="res://materials/bosho/wood.tres" id="12"]
@@ -66,6 +67,21 @@ polygon = PackedVector2Array(-60, -8, 60, -8, 60, 8, -60, 8)
 script = ExtResource("2")
 MaterialType = 4
 Radius = 0.08
+Spacing = 0.15
+
+[node name="Swing" type="Line2D" parent="."]
+points = PackedVector2Array(780, 30, 900, 30)
+width = 6.0
+default_color = Color(0.9, 0.45, 0.55, 1)
+script = ExtResource("5")
+PinStart = true
+
+[node name="Weight" type="Polygon2D" parent="."]
+position = Vector2(930, 30)
+color = Color(0.75, 0.55, 0.35, 1)
+polygon = PackedVector2Array(-15, -15, 15, -15, 15, 15, -15, 15)
+script = ExtResource("2")
+MaterialType = 7
 Spacing = 0.15
 
 [node name="Handles" type="Node2D" parent="."]
