@@ -21,11 +21,14 @@ const SUITES: Record<string, string> = {
   engine: path.join(REPO, "packages/engine/src/testing/physics.suite.ts"),
   sandbox: path.join(SANDBOX_SRC, "testing/sandbox.suite.ts"),
   bench: path.join(REPO, "packages/engine/src/testing/bench.suite.ts"),
+  // Zrzuty zgodności dla hosta C# w Godocie (packages/toy-g/ParityTest.tscn) — tylko na żądanie.
+  godot: path.join(REPO, "packages/godot/parity/dump.suite.ts"),
 };
+const ON_DEMAND = new Set(["bench", "godot"]);
 
 const filters: string[] = [];
 // Ławka mierzy, nie ocenia — bez --suite bench nie leci.
-let suiteNames = Object.keys(SUITES).filter((name) => name !== "bench");
+let suiteNames = Object.keys(SUITES).filter((name) => !ON_DEMAND.has(name));
 for (let i = 2; i < process.argv.length; i++) {
   const arg = process.argv[i]!;
   if (arg === "--suite") {
@@ -66,7 +69,8 @@ const sandboxAlias: Bun.BunPlugin = {
   },
 };
 
-const env = { ...gpuEnv(), SALINA_TEST_FILTER: filters.join("\n") };
+// SALINA_REPO: zbundlowana suite leży w cache, więc ścieżek w repo nie policzy od siebie (zrzuty suite godot).
+const env = { ...gpuEnv(), SALINA_TEST_FILTER: filters.join("\n"), SALINA_REPO: REPO };
 const nodeBin = process.env.NODE_BIN ?? "node";
 let failed = false;
 

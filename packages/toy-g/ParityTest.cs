@@ -1,0 +1,151 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using Godot;
+using Salina.GodotRuntime;
+using Salina.Gpu;
+
+/// <summary>
+/// Compares XpbdWorld with Physics.ts. Run `bun run test --suite godot` first: it writes, for each scenario,
+/// the GPU state before the first step and the particles after some steps to generated/parity/. This scene
+/// loads the same state, steps it in C# and compares positions at the same checkpoints.
+/// godot-mono --path packages/toy-g res://ParityTest.tscn
+/// </summary>
+public partial class ParityTest : Node
+{
+    private sealed record Meta(float Dt, int[] Checkpoints, int ParticleCount, int ConstraintCount, int FaceCount,
+        float MpmCellSize, string XpbdGridStrategy, FocusMeta? Focus);
+    private sealed record FocusMeta(int ObjectId, float TimeScale);
+
+    /// <summary>Largest allowed position difference (wu) at a checkpoint, by step count.</summary>
+    private static float Tolerance(int step) => step <= 1 ? 1e-4f : step <= 10 ? 1e-3f : 2e-2f;
+
+    private readonly List<string> _failures = new();
+    private readonly List<string> _report = new();
+    private int _pending;
+
+    public override void _Ready() => RenderingServer.CallOnRenderThread(Callable.From(Run));
+
+    // Render thread.
+    private void Run()
+    {
+        try
+        {
+            var root = ProjectSettings.GlobalizePath("res://generated/parity");
+            if (!Directory.Exists(root)) throw new InvalidOperationException("No dumps. Run bun run test --suite godot.");
+            var scenarios = Directory.GetDirectories(root).Order().ToArray();
+            if (scenarios.Length == 0) throw new InvalidOperationException("No dumps. Run bun run test --suite godot.");
+            foreach (var dir in scenarios) RunScenario(dir);
+        }
+        catch (Exception error)
+        {
+            _failures.Add(error.ToString());
+        }
+        if (_pending == 0) Finish();
+    }
+
+    private void RunScenario(string dir)
+    {
+        var name = Path.GetFileName(dir);
+        var meta = JsonSerializer.Deserialize<Meta>(File.ReadAllText(Path.Combine(dir, "meta.json")),
+            new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        var simulationBytes = File.ReadAllBytes(Path.Combine(dir, "simulation.bin"));
+        var particleBytes = File.ReadAllBytes(Path.Combine(dir, "particles.bin"));
+        var constraintBytes = File.ReadAllBytes(Path.Combine(dir, "constraints.bin"));
+        var faceBytes = File.ReadAllBytes(Path.Combine(dir, "faces.bin"));
+        var simulation = SimulationCodec.Read(simulationBytes);
+        var particles = Decode(particleBytes, ParticleCodec.Stride, b => ParticleCodec.Read(b));
+        var constraints = Decode(constraintBytes, ConstraintCodec.Stride, b => ConstraintCodec.Read(b));
+        var faces = Decode(faceBytes, MeshFaceCodec.Stride, b => MeshFaceCodec.Read(b));
+
+        // The C# codecs must give back the bytes the TypeScript wrote.
+        RoundTrip(name, "simulation", simulationBytes, b => SimulationCodec.Write(b, simulation));
+        RoundTrip(name, "particles", particleBytes,
+            b => { for (var i = 0; i < particles.Length; i++) ParticleCodec.Write(b[(i * ParticleCodec.Stride)..], particles[i]); });
+        RoundTrip(name, "constraints", constraintBytes,
+            b => { for (var i = 0; i < constraints.Length; i++) ConstraintCodec.Write(b[(i * ConstraintCodec.Stride)..], constraints[i]); });
+
+        var world = new XpbdWorld(simulation)
+        {
+            MpmCellSize = meta.MpmCellSize,
+            GridStrategy = meta.XpbdGridStrategy == "radix" ? XpbdGridStrategy.Radix : XpbdGridStrategy.Counting,
+            Focus = meta.Focus is { } focus ? (focus.ObjectId, focus.TimeScale) : null,
+        };
+        world.Load(particles, constraints, faces);
+        world.LoadAccumulators(File.ReadAllBytes(Path.Combine(dir, "acc.bin")));
+        var done = 0;
+        var remaining = meta.Checkpoints.Length;
+        foreach (var checkpoint in meta.Checkpoints)
+        {
+            for (; done < checkpoint; done++) world.Step(meta.Dt);
+            var expected = Decode(File.ReadAllBytes(Path.Combine(dir, $"after_{checkpoint}.bin")), ParticleCodec.Stride,
+                b => ParticleCodec.Read(b));
+            var step = checkpoint;
+            _pending++;
+            world.ReadParticles(actual =>
+            {
+                Compare(name, step, expected, actual);
+                if (--remaining == 0) world.Dispose();
+                if (--_pending == 0) Finish();
+            });
+        }
+    }
+
+    private void Compare(string name, int step, Particle[] expected, Particle[] actual)
+    {
+        if (expected.Length != actual.Length)
+        {
+            _failures.Add($"{name} step {step}: {actual.Length} particles, expected {expected.Length}");
+            return;
+        }
+        var worst = 0f;
+        var worstIndex = -1;
+        var sum = 0f;
+        var temp = 0f;
+        for (var i = 0; i < expected.Length; i++)
+        {
+            var d = (actual[i].Pos - expected[i].Pos).Length();
+            if (!float.IsFinite(d)) d = float.PositiveInfinity;
+            sum += d;
+            if (d > worst || worstIndex < 0) (worst, worstIndex) = (d, i);
+            temp = Math.Max(temp, Math.Abs(actual[i].Temp - expected[i].Temp));
+        }
+        var line = $"{name} step {step}: max Δpos {worst:E2} (particle {worstIndex}), mean {sum / expected.Length:E2}, max Δtemp {temp:E2}";
+        if (!(temp <= 1e-2f)) _failures.Add($"{line}: temperature differs");
+        _report.Add(line);
+        if (worst > Tolerance(step))
+            _failures.Add($"{line} > {Tolerance(step):E0}; TS {expected[worstIndex].Pos}, C# {actual[worstIndex].Pos}");
+    }
+
+    private void RoundTrip(string name, string what, byte[] original, SpanAction write)
+    {
+        var bytes = new byte[original.Length];
+        write(bytes);
+        for (var i = 0; i < bytes.Length; i++)
+        {
+            if (bytes[i] == original[i]) continue;
+            _failures.Add($"{name}: {what} re-encoded by C# differs at byte {i} ({bytes[i]} vs {original[i]})");
+            return;
+        }
+    }
+
+    private delegate void SpanAction(Span<byte> bytes);
+
+    private static T[] Decode<T>(byte[] bytes, int stride, Func<byte[], T> read)
+    {
+        var items = new T[bytes.Length / stride];
+        for (var i = 0; i < items.Length; i++) items[i] = read(bytes[(i * stride)..((i + 1) * stride)]);
+        return items;
+    }
+
+    private void Finish()
+    {
+        foreach (var line in _report) GD.Print(line);
+        foreach (var failure in _failures) GD.PushError($"Salina parity: {failure}");
+        if (_failures.Count == 0) GD.Print("Salina parity test passed.");
+        var code = _failures.Count == 0 ? 0 : 1;
+        Callable.From(() => GetTree().Quit(code)).CallDeferred();
+    }
+}
