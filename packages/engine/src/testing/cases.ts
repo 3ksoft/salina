@@ -4038,6 +4038,51 @@ export const ALL_TESTS: UnitTest[] = [
     assert(drop < 0.02, `skrzynka odpadła od półki: przesunięcie ${drop.toFixed(3)} wu`);
   }),
 
+  test("5.84 rozszczepianie wierzchołków nie zrywa stawów między częściami jednego obiektu (joint, ragdoll toya)", async (p) => {
+    // Ragdoll toya: części bez wspólnych wierzchołków w JEDNYM MeshObject (jedna grupa kolizji), spięte szpilką
+    // (distance o długości 0) i stawem kąta. Części to osobne komponenty ścianek, więc więz między nimi wygląda dla
+    // rewriteSplitConstraints jak przekątna przez pęknięcie. Flaga joint mówi, że tak ma być od spawnu.
+    setParams(p, { damping: 1, substeps: 4, worldBounds: [-30, -30, 30, 30] });
+    const glass = mkGridMesh([-3, 0], 2, 2, 0.25, { radius: 0.05, mass: 0.05 });
+    for (const c of glass.constraints) (c as S.DistanceConstraint).breakThreshold = 0.5;
+    spawnMesh(p, glass.particles, glass.constraints, glass.faces);
+    // Ramię (statyczne) i przedramię jak deski 2×1; lewa kolumna przedramienia pokrywa się z prawą ramienia.
+    const arm = mkGridMesh([0, 0], 2, 1, 0.25, { radius: 0.05, mass: 0.05, isStatic: true });
+    const fore = mkGridMesh([0.5, 0], 2, 1, 0.25, { radius: 0.05, mass: 0.05 });
+    const n = arm.particles.length;
+    const shift = <T extends object>(c: T): T => {
+      const out = { ...c } as Record<string, unknown>;
+      for (const k of ["idxA", "idxB", "idxC"]) if (typeof out[k] === "number") out[k] = (out[k] as number) + n;
+      return out as T;
+    };
+    const at = (mesh: { particles: S.Particle[] }, x: number, y: number, base = 0) =>
+      base + mesh.particles.findIndex((q) => Math.hypot(q.pos[0] - x, q.pos[1] - y) < 1e-6);
+    const joints: S.Constraint[] = [
+      mkDistance(at(arm, 0.5, 0), at(fore, 0.5, 0, n), 0, { isJoint: 1 }),
+      mkDistance(at(arm, 0.5, 0.25), at(fore, 0.5, 0.25, n), 0, { isJoint: 1 }),
+      mkAngle(at(arm, 0.25, 0), at(arm, 0.5, 0), at(fore, 1, 0, n), Math.PI, { minAngle: -0.1, maxAngle: 0.1, isJoint: 1 }),
+    ];
+    const start = p.particleCount;
+    const first = p.constraintCount + arm.constraints.length + fore.constraints.length;
+    spawnMesh(
+      p,
+      [...arm.particles, ...fore.particles],
+      [...arm.constraints, ...fore.constraints.map(shift), ...joints],
+      [...arm.faces, ...fore.faces.map(shift)],
+    );
+    for (let k = 0; k < 4; k++) {
+      stepN(p, 16);
+      await p.readParticlesBack();
+    }
+    const cs = await p.readConstraintsBack(p.constraintCount);
+    const kept = joints.map((_, k) => cs[first + k] as S.DistanceConstraint | S.AngleConstraint);
+    assert(kept.every((c) => !c.broken), `stawy zerwane: broken=[${kept.map((c) => c.broken).join(", ")}]`);
+    const rb = await p.readParticlesBack();
+    const tip = at(fore, 1, 0, start + n);
+    const drop = Math.abs(rb[tip]!.pos[1]);
+    assert(drop < 0.02, `przedramię opadło: koniec ${drop.toFixed(3)} wu niżej`);
+  }),
+
   test("5.54 tablice materiałów w kolejności enumów (sól, solanka, sypka sól); sól degraduje się do sypkiej soli", async (p) => {
     // Shader czyta materials[MpmType] i xpbd_materials[SolidType]. Nowe nazwy przesuwają indeksy
     // (enum sortowany alfabetycznie) — każdy materiał musi czytać swoje parametry.

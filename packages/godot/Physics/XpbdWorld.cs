@@ -503,7 +503,7 @@ public sealed class XpbdWorld : IDisposable
             {
                 IdxA = (uint)end.Particle, IdxB = (uint)best, CollidesWithMpm = true,
                 RestValue = (float)bestDistance, OriginalRest = (float)bestDistance,
-                Compliance = (float)SolidMesh.ConstraintBaseCompliance,
+                Compliance = (float)SolidMesh.ConstraintBaseCompliance, IsJoint = 1,
             }));
         }
         AddConstraints(CollectionsMarshal.AsSpan(constraints));

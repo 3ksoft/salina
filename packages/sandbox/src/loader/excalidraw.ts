@@ -318,6 +318,7 @@ export function attachChainEndpoints(
 
     constraints.push({
       kind: "distance_constraint",
+      isJoint: 1,
       minRatio: 0,
       maxRatio: 0,
       idxA: endpoint.chainIdx,

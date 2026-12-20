@@ -157,6 +157,11 @@ export const $ = scope({
     // bez trójkątów (np. kontur terenu) może ją podać sam. resolvePenetrations wypycha z bryły
     // tylko przez krawędzie o znanej stronie.
     solidSide: "u8 = 0",
+    // Złącze: końce celowo w różnych komponentach ścianek (szpilka ragdolla między częściami jednego obiektu).
+    // Rozszczepianie wierzchołków zostawia je na ich indeksach. Bez flagi więz spoza krawędzi ścianek, którego
+    // końce leżą w różnych komponentach, to przekątna przez pęknięcie i pęka. Więzy między obiektami są
+    // traktowane jak złącza i bez niej. u8, bo boolean zająłby całe słowo i powiększył unię.
+    isJoint: "u8 = 0",
     // Luz: dopuszczalny zakres długości jako wielokrotność restValue. 0 = brak granicy z tej
     // strony; oba 0 = zwykły więz dwustronny. Lina to maxRatio = 1: nie rozciąga się, ale
     // może zwisać. Wewnątrz zakresu solver nie koryguje i zeruje λ.
@@ -221,6 +226,8 @@ export const $ = scope({
     // względem celu obracanego z motorRate rad/s (gra obraca cel — obrót nie jest hamowany).
     motorDamping: "f32 = 0",
     motorRate: "f32 = 0",
+    // Jak DistanceConstraint.isJoint: staw między komponentami jednego obiektu (ragdoll) przeżywa rozszczepianie.
+    isJoint: "u8 = 0",
   },
 
   Constraint:

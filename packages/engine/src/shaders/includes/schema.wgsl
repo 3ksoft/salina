@@ -323,6 +323,7 @@ struct DistanceConstraint {
 	maxRatio: f32,
 	damping: f32,
 	solidSide: u32,
+	isJoint: u32,
 	kind: DistanceConstraintKind,
 };
 
@@ -402,6 +403,7 @@ struct AngleConstraint {
 	motorDamping: f32,
 	motorRate: f32,
 	kind: AngleConstraintKind,
+	isJoint: u32,
 };
 
 

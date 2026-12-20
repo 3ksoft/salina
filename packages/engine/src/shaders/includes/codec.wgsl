@@ -230,7 +230,8 @@ fn unpack_words_to_distance_constraint(raw: array<u32, 17>) -> DistanceConstrain
 	out.maxRatio = bitcast<f32>(raw[14u]);
 	out.damping = bitcast<f32>(raw[15u]);
 	out.solidSide = u32(extractBits(raw[16u], 0u, 8u));
-	out.kind = DistanceConstraintKind(extractBits(raw[16u], 8u, 8u));
+	out.isJoint = u32(extractBits(raw[16u], 8u, 8u));
+	out.kind = DistanceConstraintKind(extractBits(raw[16u], 16u, 8u));
 	return out;
 }
 
@@ -258,7 +259,8 @@ fn pack_distance_constraint_to_words(unpacked: DistanceConstraint) -> array<u32,
 	out[14u] = bitcast<u32>(unpacked.maxRatio);
 	out[15u] = bitcast<u32>(unpacked.damping);
 	out[16u] = insertBits(out[16u], u32(unpacked.solidSide), 0u, 8u);
-	out[16u] = insertBits(out[16u], u32(unpacked.kind), 8u, 8u);
+	out[16u] = insertBits(out[16u], u32(unpacked.isJoint), 8u, 8u);
+	out[16u] = insertBits(out[16u], u32(unpacked.kind), 16u, 8u);
 	return out;
 }
 
@@ -406,6 +408,7 @@ fn unpack_words_to_angle_constraint(raw: array<u32, 17>) -> AngleConstraint {
 	out.motorDamping = bitcast<f32>(raw[14u]);
 	out.motorRate = bitcast<f32>(raw[15u]);
 	out.kind = AngleConstraintKind(extractBits(raw[16u], 0u, 8u));
+	out.isJoint = u32(extractBits(raw[16u], 8u, 8u));
 	return out;
 }
 
@@ -433,6 +436,7 @@ fn pack_angle_constraint_to_words(unpacked: AngleConstraint) -> array<u32, 17> {
 	out[14u] = bitcast<u32>(unpacked.motorDamping);
 	out[15u] = bitcast<u32>(unpacked.motorRate);
 	out[16u] = insertBits(out[16u], u32(unpacked.kind), 0u, 8u);
+	out[16u] = insertBits(out[16u], u32(unpacked.isJoint), 8u, 8u);
 	return out;
 }
 

@@ -240,6 +240,14 @@ Poprawki:
   brał je za przekątne siatki, których końce trafiły do różnych komponentów. Teraz więz między różnymi obiektami
   zostaje na swoich indeksach. Przekątne i stawy wewnątrz jednego obiektu działają jak dotąd. Gry, które łączyły
   bryły takimi więzami, zobaczą, że złącza trzymają. Test 5.83.
+- To samo w obrębie jednego obiektu: szpilki i stawy ragdolla toya (części bez wspólnych wierzchołków w jednym
+  `MeshObject`) pękały co 16 klatek, gdy w świecie była łamliwa bryła. Nowe pole `isJoint` (`u8`, domyślnie 0)
+  w `DistanceConstraint` i `AngleConstraint` oznacza więz, którego końce celowo leżą w różnych komponentach ścianek.
+  Rozszczepianie zostawia taki więz na jego indeksach. Bez flagi więz spoza krawędzi ścianek z końcami w różnych
+  komponentach to przekątna przez pęknięcie i dalej pęka. Unia więzów bez zmian (pole w wolnym bajcie ostatniego
+  słowa). Typ wymaga pola: literały bez rzutowania `as S.Constraint` potrzebują `isJoint: 0` (mniam `ringBody.ts`,
+  bosho-trash `labGrip.ts` uzupełnione, niezacommitowane). Brak pola w runtime daje 0. Ragdoll toya, wiązanie
+  końców liny w loaderze i złącza Godota (`Joints`, `AttachRopeEnds`) ustawiają 1. Test 5.84.
 
 ## 0.2.0 — 2026-10-27
 

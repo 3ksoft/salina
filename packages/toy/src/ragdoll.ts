@@ -212,8 +212,9 @@ export function buildRagdoll(opts: {
   const offset = {} as Record<PartName, number>;
   const partMass = {} as Record<PartName, number>;
 
-  const distance = (a: number, b: number, isBoundary: boolean, rest: number, compliance: number, bt: number) =>
+  const distance = (a: number, b: number, isBoundary: boolean, rest: number, compliance: number, bt: number, isJoint = 0) =>
     constraints.push({
+      isJoint,
       kind: "distance_constraint",
       minRatio: 0,
       maxRatio: 0,
@@ -302,7 +303,9 @@ export function buildRagdoll(opts: {
 
   const idx = ([part, v]: Ref) => offset[part] + v;
   const pins = PINS.map(([p, q]) => [idx(p), idx(q)] as [number, number]);
-  for (const [a, b] of pins) distance(a, b, false, 0, R.jointCompliance, 0);
+  // Szpilki i stawy łączą osobne komponenty ścianek: isJoint, inaczej rozszczepianie wierzchołków (gdy w świecie jest
+  // cokolwiek łamliwego) bierze je za przekątne przez pęknięcie i zrywa (test 5.84).
+  for (const [a, b] of pins) distance(a, b, false, 0, R.jointCompliance, 0, 1);
 
   const joints: RagdollJoint[] = [];
   for (const j of JOINTS) {
@@ -328,6 +331,7 @@ export function buildRagdoll(opts: {
       motorCompliance: R.toneSag / Math.max(gravityTorque, 1e-6),
       motorLambda: 0,
       compliance: R.jointCompliance,
+      isJoint: 1,
       broken: false,
       lambda: 0,
     } as S.Constraint);

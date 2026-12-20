@@ -93,7 +93,8 @@ fn matchingTriangleFace(slot: u32, a: u32, b: u32, c: u32) -> u32 {
 // Złącze między bryłami (Physics.addConstraints): końce w różnych obiektach. Przekątne i stawy siatki leżą w jednym
 // obiekcie (jeden spawn), więc tylko one idą za rozszczepieniem. Złącze zostaje na swoich indeksach — kopia z
 // rozszczepienia trafia do innego komponentu, oryginał zostaje w podstawowym. Wcześniej wyglądało jak przekątna
-// między komponentami i pękało przy pierwszym przebiegu, bez zdarzenia (test 5.83).
+// między komponentami i pękało przy pierwszym przebiegu, bez zdarzenia (test 5.83). Złącze między częściami
+// jednego obiektu (ragdoll) niesie flagę isJoint (test 5.84).
 fn betweenObjects(a: u32, b: u32) -> bool {
     return unpack_particle(particles[a]).objectId != unpack_particle(particles[b]).objectId;
 }
@@ -106,7 +107,7 @@ fn rewriteSplitConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
     let tag = get_constraint_tag(raw);
     if (tag == ConstraintTag_DistanceConstraint) {
         var edge = unpack_constraint_as_distance_constraint(raw);
-        if (edge.isRope != 0u || betweenObjects(edge.idxA, edge.idxB)) { return; }
+        if (edge.isRope != 0u || edge.isJoint != 0u || betweenObjects(edge.idxA, edge.idxB)) { return; }
         let faceIdx = aliveFaceOnEdge(findRewriteEdge(edge.idxA, edge.idxB));
         if (faceIdx != 0xffffffffu) {
             edge.idxA = rewrittenFromFace(faceIdx, edge.idxA);
@@ -169,7 +170,8 @@ fn rewriteSplitConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
     } else if (tag == ConstraintTag_AngleConstraint) {
         // Staw jak bending: trzy wierzchołki muszą trafić do jednego komponentu, inaczej pęka.
         var joint = unpack_constraint_as_angle_constraint(raw);
-        if (joint.broken != 0u || betweenObjects(joint.idxA, joint.idxB) || betweenObjects(joint.idxB, joint.idxC)) { return; }
+        if (joint.broken != 0u || joint.isJoint != 0u ||
+            betweenObjects(joint.idxA, joint.idxB) || betweenObjects(joint.idxB, joint.idxC)) { return; }
         var component = atomicLoad(&mesh_topology.primaryComponent[joint.idxA]);
         var a = componentVertex(joint.idxA, component);
         var b = componentVertex(joint.idxB, component);

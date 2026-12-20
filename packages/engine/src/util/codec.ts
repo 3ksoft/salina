@@ -1383,6 +1383,7 @@ export function deserializeDistanceConstraint(view: DataView, offset: number, ou
 			maxRatio: view.getFloat32(offset + 56, true),
 			damping: view.getFloat32(offset + 60, true),
 			solidSide: view.getUint8(offset + 64),
+			isJoint: view.getUint8(offset + 65),
 			kind: "distance_constraint",
 		} as any;
 	}
@@ -1403,6 +1404,7 @@ export function deserializeDistanceConstraint(view: DataView, offset: number, ou
 	outObj.maxRatio = view.getFloat32(offset + 56, true);
 	outObj.damping = view.getFloat32(offset + 60, true);
 	outObj.solidSide = view.getUint8(offset + 64);
+	outObj.isJoint = view.getUint8(offset + 65);
 	outObj.kind = "distance_constraint";
 	return outObj;
 }
@@ -1425,7 +1427,8 @@ export function serializeDistanceConstraint(val: DistanceConstraint, view: DataV
 	view.setFloat32(offset + 56, val.maxRatio, true);
 	view.setFloat32(offset + 60, val.damping, true);
 	view.setUint8(offset + 64, val.solidSide);
-	view.setUint8(offset + 65, 0);
+	view.setUint8(offset + 65, val.isJoint);
+	view.setUint8(offset + 66, 0);
 }
 
 export function patchDistanceConstraint(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -1486,8 +1489,11 @@ export function patchDistanceConstraint(path: (string | number)[], pathIdx: numb
 		case "solidSide":
 			view.setUint8(offset + 64, val);
 			break;
+		case "isJoint":
+			view.setUint8(offset + 65, val);
+			break;
 		case "kind":
-			view.setUint8(offset + 65, 0);
+			view.setUint8(offset + 66, 0);
 			break;
 		default: break;
 	}
@@ -1781,6 +1787,7 @@ export function deserializeAngleConstraint(view: DataView, offset: number, outOb
 			motorDamping: view.getFloat32(offset + 56, true),
 			motorRate: view.getFloat32(offset + 60, true),
 			kind: "angle_constraint",
+			isJoint: view.getUint8(offset + 65),
 		} as any;
 	}
 	outObj.idxA = view.getUint32(offset, true);
@@ -1800,6 +1807,7 @@ export function deserializeAngleConstraint(view: DataView, offset: number, outOb
 	outObj.motorDamping = view.getFloat32(offset + 56, true);
 	outObj.motorRate = view.getFloat32(offset + 60, true);
 	outObj.kind = "angle_constraint";
+	outObj.isJoint = view.getUint8(offset + 65);
 	return outObj;
 }
 
@@ -1821,6 +1829,7 @@ export function serializeAngleConstraint(val: AngleConstraint, view: DataView, o
 	view.setFloat32(offset + 56, val.motorDamping, true);
 	view.setFloat32(offset + 60, val.motorRate, true);
 	view.setUint8(offset + 64, 0);
+	view.setUint8(offset + 65, val.isJoint);
 }
 
 export function patchAngleConstraint(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -1880,6 +1889,9 @@ export function patchAngleConstraint(path: (string | number)[], pathIdx: number,
 			break;
 		case "kind":
 			view.setUint8(offset + 64, 0);
+			break;
+		case "isJoint":
+			view.setUint8(offset + 65, val);
 			break;
 		default: break;
 	}

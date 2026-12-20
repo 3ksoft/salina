@@ -81,6 +81,8 @@ export interface DistanceOpts {
   isRope?: boolean;
   /** Tłumienie XPBD względnego ruchu końców wzdłuż więzu. */
   damping?: number;
+  /** Złącze między komponentami jednego obiektu: rozszczepianie go nie zrywa (1). */
+  isJoint?: number;
 }
 
 export function mkDistance(
@@ -98,6 +100,7 @@ export function mkDistance(
     isRope: o.isRope ?? false,
     oneSided: o.oneSided ?? false,
     solidSide: o.solidSide ?? 0,
+    isJoint: o.isJoint ?? 0,
     minRatio: o.minRatio ?? 0,
     maxRatio: o.maxRatio ?? 0,
     restValue,
@@ -166,6 +169,8 @@ export interface AngleOpts {
   worldAxis?: boolean;
   /** Tłumienie silnika (moment na rad/s). */
   motorDamping?: number;
+  /** Staw między komponentami jednego obiektu: rozszczepianie go nie zrywa (1). */
+  isJoint?: number;
 }
 
 /** Staw A → B (wierzchołek) → C o spoczynkowym kącie `restAngle` (radiany, jak jointAngle). */
@@ -191,6 +196,7 @@ export function mkAngle(
     worldAxis: o.worldAxis ?? false,
     motorDamping: o.motorDamping ?? 0,
     motorRate: 0,
+    isJoint: o.isJoint ?? 0,
     compliance: o.compliance ?? 1e-6,
     broken: false,
     lambda: 0,

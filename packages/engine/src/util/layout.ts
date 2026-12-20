@@ -121,7 +121,8 @@ export const LAYOUT = {
     maxRatio: { offset: 56, size: 4 },
     damping: { offset: 60, size: 4 },
     solidSide: { offset: 64, size: 1 },
-    kind: { offset: 65, size: 1 },
+    isJoint: { offset: 65, size: 1 },
+    kind: { offset: 66, size: 1 },
   },
   BendingConstraint: {
     idxA: { offset: 0, size: 4 },
@@ -178,6 +179,7 @@ export const LAYOUT = {
     motorDamping: { offset: 56, size: 4 },
     motorRate: { offset: 60, size: 4 },
     kind: { offset: 64, size: 1 },
+    isJoint: { offset: 65, size: 1 },
   },
   Absorber: {
     size: { offset: 0, size: 16 },

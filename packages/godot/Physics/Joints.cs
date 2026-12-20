@@ -181,7 +181,7 @@ public static class Joints
         Constraint.FromDistanceConstraint(new DistanceConstraint
         {
             IdxA = (uint)a, IdxB = (uint)b, RestValue = rest, OriginalRest = rest, Compliance = compliance,
-            Damping = damping, BreakThreshold = breakThreshold, CollidesWithMpm = false,
+            Damping = damping, BreakThreshold = breakThreshold, CollidesWithMpm = false, IsJoint = 1,
         });
 
     private static Constraint Anchor(int particle, Vector2 pos, float compliance) =>
@@ -198,7 +198,7 @@ public static class Joints
         {
             IdxA = (uint)at.A, IdxB = (uint)at.B, IdxC = (uint)at.C, RestValue = rest, OriginalRest = rest,
             MinAngle = limit.Min, MaxAngle = limit.Max, Compliance = compliance, WorldAxis = worldAxis,
-            MotorCompliance = 0.002f,
+            MotorCompliance = 0.002f, IsJoint = 1,
         });
     }
 }

@@ -185,6 +185,7 @@ export function buildOutlineLoop(polygon: Vec2[], opts: SolidMeshOptions): Built
       const rest = Math.hypot(a.x - b.x, a.y - b.y);
       constraints.push({
         kind: "distance_constraint",
+        isJoint: 0,
         minRatio: 0,
         maxRatio: 0,
         idxA: i,
@@ -281,6 +282,7 @@ export function buildRopeMesh(points: [number, number][], opts: RopeMeshOptions)
     // Baza; GPU domnaża complianceScale materiału. XPBD niestabilny przy compliance 0.
     constraints.push({
       kind: "distance_constraint",
+      isJoint: 0,
       minRatio: 0,
       maxRatio: 0,
       // Segment liny uczestniczy w kolizjach punkt–segment. Shader pomija własne końce oraz
@@ -394,6 +396,7 @@ export function buildTriangleMesh(points: Vec2[], indices: ArrayLike<number>, op
     const rest = Math.hypot(dx, dy);
     constraints.push({
       kind: "distance_constraint",
+      isJoint: 0,
       minRatio: 0,
       maxRatio: 0,
       idxA: am,

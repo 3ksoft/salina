@@ -77,6 +77,7 @@ export function buildBoxMesh(opts: BoxMeshOpts): S.MeshObject {
     const rest = Math.hypot(pa.pos[0] - pb.pos[0], pa.pos[1] - pb.pos[1]);
     constraints.push({
       kind: "distance_constraint",
+      isJoint: 0,
       minRatio: 0,
       maxRatio: 0,
       idxA: a,
