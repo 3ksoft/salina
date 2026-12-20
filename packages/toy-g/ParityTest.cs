@@ -110,8 +110,18 @@ public partial class ParityTest : Node
             world.Load(particles, constraints, faces);
             world.LoadAccumulators(File.ReadAllBytes(Path.Combine(dir, "acc.bin")));
         }
+        var mpmPath = Path.Combine(dir, "mpm.bin");
+        if (File.Exists(mpmPath))
+        {
+            var mpmBytes = File.ReadAllBytes(mpmPath);
+            var mpm = Decode(mpmBytes, MpmParticleCodec.Stride, b => MpmParticleCodec.Read(b));
+            RoundTrip(name, "MPM particles", mpmBytes,
+                b => { for (var i = 0; i < mpm.Length; i++) MpmParticleCodec.Write(b[(i * MpmParticleCodec.Stride)..], mpm[i]); });
+            world.SpawnMpm(mpm);
+        }
         var done = 0;
-        var remaining = meta.Checkpoints.Length + (meta.Final is null ? 0 : 1);
+        var remaining = meta.Checkpoints.Length + (meta.Final is null ? 0 : 1) +
+            meta.Checkpoints.Count(c => File.Exists(Path.Combine(dir, $"after_{c}_mpm.bin")));
         void Release()
         {
             if (--remaining == 0) world.Dispose();
@@ -133,6 +143,15 @@ public partial class ParityTest : Node
             world.ReadParticles(actual =>
             {
                 Compare(name, step, expected, actual);
+                Release();
+            });
+            var mpmAfter = Path.Combine(dir, $"after_{checkpoint}_mpm.bin");
+            if (!File.Exists(mpmAfter)) continue;
+            var expectedMpm = Decode(File.ReadAllBytes(mpmAfter), MpmParticleCodec.Stride, b => MpmParticleCodec.Read(b));
+            _pending++;
+            world.ReadMpmParticles(actual =>
+            {
+                CompareMpm(name, step, expectedMpm, actual);
                 Release();
             });
         }
@@ -367,6 +386,57 @@ public partial class ParityTest : Node
         if (worst > Tolerance(step))
             _failures.Add($"{line} > {Tolerance(step):E0}; TS {expected[worstIndex].Pos}, C# {actual[worstIndex].Pos}");
     }
+
+    /// <summary>
+    /// MPM particles at a checkpoint. Positions go through fixed-point atomics and match bit for bit for the first
+    /// <see cref="MpmExactSteps"/> steps (with surface evaporation, which hashes positions). J differs in the last
+    /// bits from the start (the kernels with atomic pointer helpers come from a different Tint, TODO.md) and a fluid
+    /// amplifies that: after those steps single particles drift apart, so only the mean and the material counts count.
+    /// </summary>
+    private void CompareMpm(string name, int step, MpmParticle[] expected, MpmParticle[] actual)
+    {
+        if (expected.Length != actual.Length)
+        {
+            _failures.Add($"{name} step {step}: {actual.Length} MPM particles, expected {expected.Length}");
+            return;
+        }
+        var exact = step <= MpmExactSteps;
+        var worst = 0f;
+        var worstIndex = -1;
+        var sum = 0f;
+        var j = 0f;
+        for (var i = 0; i < expected.Length; i++)
+        {
+            var d = (actual[i].Pos - expected[i].Pos).Length();
+            if (!float.IsFinite(d)) d = float.PositiveInfinity;
+            sum += d;
+            if (d > worst || worstIndex < 0) (worst, worstIndex) = (d, i);
+            j = Math.Max(j, Math.Abs(actual[i].J - expected[i].J));
+            if (exact && (actual[i].Material != expected[i].Material || actual[i].Mass != expected[i].Mass))
+                _failures.Add($"{name} step {step}: MPM particle {i} changed material or mass; TS {expected[i]}, C# {actual[i]}");
+        }
+        var mean = sum / expected.Length;
+        var line = $"{name} step {step}: MPM max Δpos {worst:E2} (particle {worstIndex}), mean {mean:E2}, max ΔJ {j:E2}";
+        _report.Add(line);
+        if (exact)
+        {
+            if (worst > 0)
+                _failures.Add($"{line}: expected bit-exact positions; TS {expected[worstIndex].Pos}, C# {actual[worstIndex].Pos}");
+            return;
+        }
+        if (mean > MpmMeanTolerance) _failures.Add($"{line}: mean > {MpmMeanTolerance:E0}");
+        // Evaporation draws from positions: once they drift, a few different particles turn to steam.
+        foreach (var material in expected.Select(q => q.Material).Concat(actual.Select(q => q.Material)).Distinct())
+        {
+            int Count(MpmParticle[] list) => list.Count(q => q.Material == material && q.Mass > 0);
+            var (ts, cs) = (Count(expected), Count(actual));
+            _report.Add($"{name} step {step}: {material} TS {ts}, C# {cs}");
+            if (Math.Abs(ts - cs) > Math.Max(2, ts / 50)) _failures.Add($"{name} step {step}: {material} TS {ts}, C# {cs}");
+        }
+    }
+
+    private const int MpmExactSteps = 30;
+    private const float MpmMeanTolerance = 5e-3f;
 
     private void RoundTrip(string name, string what, byte[] original, SpanAction write)
     {

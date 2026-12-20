@@ -23,6 +23,7 @@ public sealed class XpbdHost : IDisposable
     private int _particleCount;
     private int _constraintCount;
     private int _faceCount;
+    private int _mpmParticleCount;
 
     /// <param name="create">Makes the world, on the render thread.</param>
     public XpbdHost(Func<XpbdWorld> create)
@@ -47,6 +48,23 @@ public sealed class XpbdHost : IDisposable
     public int ParticleCount => Volatile.Read(ref _particleCount);
     public int ConstraintCount => Volatile.Read(ref _constraintCount);
     public int FaceCount => Volatile.Read(ref _faceCount);
+    /// <summary>MPM slots in use (dead ones included), see <see cref="XpbdWorld.MpmParticleCount"/>.</summary>
+    public int MpmParticleCount => Volatile.Read(ref _mpmParticleCount);
+
+    /// <summary>Adds MPM particles (fluids, grains, gases) before the next step, see <see cref="XpbdWorld.SpawnMpm"/>.</summary>
+    public void SpawnMpm(MpmParticle[] particles)
+    {
+        var copy = (MpmParticle[])particles.Clone();
+        Enqueue(() =>
+        {
+            _world!.SpawnMpm(copy);
+            Volatile.Write(ref _mpmParticleCount, _world.MpmParticleCount);
+        });
+    }
+
+    /// <summary>The MPM slots after the commands so far, in <see cref="Poll"/>; also frees dead slots for spawns.</summary>
+    public void ReadMpmParticles(Action<MpmParticle[]> receive) =>
+        Enqueue(() => _world!.ReadMpmParticles(particles => _results.Enqueue(() => receive(particles))));
 
     /// <summary>Runs <paramref name="command"/> on the render thread, after the commands before it.</summary>
     public void Enqueue(Action<XpbdWorld> command) => Enqueue(() => command(_world!));
@@ -91,6 +109,7 @@ public sealed class XpbdHost : IDisposable
         Volatile.Write(ref _particleCount, world.ParticleCount);
         Volatile.Write(ref _constraintCount, world.ConstraintCount);
         Volatile.Write(ref _faceCount, world.FaceCount);
+        Volatile.Write(ref _mpmParticleCount, world.MpmParticleCount);
     }
 
     private void Enqueue(Action command)

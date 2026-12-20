@@ -23,10 +23,11 @@ public readonly record struct SpawnedMesh(int ObjectId, int ParticleOffset, int 
 public readonly record struct SubstepInfo(int Substep, int Substeps, bool World, float Dt);
 
 /// <summary>
-/// XPBD world on the GPU: the step loop of engine/src/physics/Physics.ts for solids, ropes and joints, in
-/// the same pass order. Covers zones (forces, heaters), colliders, solid–solid collisions, heat conduction,
-/// anchors, focus, fracture with vertex splits and broken-constraint events. Not yet: MPM and air (so no grains
-/// from dead faces), the orphan scan and compaction, object reports, sensors and audio. Render thread only.
+/// XPBD and MPM world on the GPU: the step loop of engine/src/physics/Physics.ts for solids, ropes, joints and
+/// MPM particles (fluids, grains, gases), in the same pass order. Covers zones (forces, heaters), colliders,
+/// solid–solid and MPM↔solid collisions, heat conduction, anchors, focus, fracture with vertex splits and
+/// broken-constraint events. Not yet: air, grains from dead faces, salt from dried brine and combustion events (the
+/// burns readback), the orphan scan and compaction, object reports, sensors and audio. Render thread only.
 /// </summary>
 public sealed class XpbdWorld : IDisposable
 {
@@ -97,6 +98,20 @@ public sealed class XpbdWorld : IDisposable
     private (int ObjectId, float TimeScale)? _activeFocus;
     private bool _disposed;
 
+    private RadixSort? _mpmSort;
+    /// <summary>The MPM grid holds the last substep's nodes: cleared once when MPM stops.</summary>
+    private bool _mpmGridDirty;
+    /// <summary>MPM grid resolution of the last state upload (dispatch sizes and the grid clear).</summary>
+    private int _mpmGridRes = 256;
+    /// <summary>Once the buffer is full and no dead slot is known, spawns overwrite from here (the oldest).</summary>
+    private int _mpmWriteCursor;
+    /// <summary>Dead MPM slots (mass 0) from the last readback: spawns take them first.</summary>
+    private List<int> _mpmFreeSlots = [];
+    private uint _mpmSpawnSerial;
+    private uint _mpmFreeSerial;
+    /// <summary>The spawn that last wrote each slot: a readback older than it does not know the slot is taken.</summary>
+    private readonly uint[] _mpmSlotSerial = new uint[ENGINE.MPM_MAX_PARTICLES];
+
     public XpbdWorld(Simulation simulation, string assets = "res://generated")
     {
         _runtime = new GpuRuntime(assets);
@@ -110,6 +125,8 @@ public sealed class XpbdWorld : IDisposable
             manifest.CheckLayout("simulation", SimulationCodec.Stride);
             manifest.CheckLayout("xpbd_acc", XpbdAccumulatorsCodec.Stride);
             manifest.CheckLayout("xpbd_alloc", XpbdAllocatorCodec.Stride);
+            manifest.CheckLayout("mpm_particles", MpmParticleCodec.Stride, ENGINE.MPM_MAX_PARTICLES);
+            manifest.CheckLayout("mpm_grid", MpmGridNodeCodec.Stride, ENGINE.MPM_GRID_SIZE);
             _recorder = new CommandRecorder(_runtime);
             _groups = new GroupMasks((offset, bytes) => _recorder.Update("xpbd_acc", (uint)offset, bytes));
             _simulation = simulation;
@@ -143,6 +160,8 @@ public sealed class XpbdWorld : IDisposable
         "snapshotStructuralDegree", "peelDanglingMeshConstraints", "markDeadFaces", "tearCrossedConstraints",
         "initFaceComponents", "unionFaceComponents", "compressFaceComponents", "initVertexSplit",
         "findPrimaryFaceComponents", "claimVertexSplits", "planVertexSplit", "rewriteSplitConstraints", "applyVertexSplit",
+        "buildMpmSortKeys", "finalizeMpmSortRanges", "mpmP2g", "mpmGridSolve", "mpmG2p", "mpmDeclump",
+        "solveMpmXpbdCollisions", "prepareTransfers", "applyZonesMpm",
     ];
 
     public GpuRuntime Runtime => _runtime;
@@ -157,6 +176,15 @@ public sealed class XpbdWorld : IDisposable
 
     /// <summary>MPM cell size (wu); sets the MPM domain written to every state. PhysicsConfig.mpmCellSize.</summary>
     public float MpmCellSize { get; set; } = 0.25f;
+
+    /// <summary>
+    /// Spacing (wu) of grains the shaders make (brine drying to salt). 0: a third of <see cref="MpmCellSize"/>.
+    /// PhysicsConfig.degradeGrainSpacing.
+    /// </summary>
+    public float GrainSpacing { get; set; }
+
+    /// <summary>MPM slots in use: live particles and dead ones (mass 0) below the highest slot written.</summary>
+    public int MpmParticleCount { get; private set; }
     public XpbdGridStrategy GridStrategy { get; set; } = XpbdGridStrategy.Counting;
 
     /// <summary>
@@ -715,6 +743,94 @@ public sealed class XpbdWorld : IDisposable
         }), "queue constraint readback");
     }
 
+    /// <summary>
+    /// Adds MPM particles (fluids, grains, gases); those with mass 0 are skipped. They go into dead slots known from
+    /// the last <see cref="ReadMpmParticles"/>, then past the end; with the buffer full and no dead slot known they
+    /// overwrite the oldest. A batch larger than the buffer keeps its newest part. Physics.spawnMpm.
+    /// </summary>
+    public void SpawnMpm(ReadOnlySpan<MpmParticle> items)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var active = new List<MpmParticle>(items.Length);
+        foreach (ref readonly var item in items)
+            if (item.Mass > 0) active.Add(item);
+        if (active.Count == 0) return;
+        var batch = CollectionsMarshal.AsSpan(active);
+        if (batch.Length > ENGINE.MPM_MAX_PARTICLES) batch = batch[^ENGINE.MPM_MAX_PARTICLES..];
+        var bytes = Encode<MpmParticle>(batch, MpmParticleCodec.Stride, MpmParticleCodec.Write);
+        var slots = TakeMpmSlots(batch.Length);
+        var serial = ++_mpmSpawnSerial;
+        // One write per run of consecutive slots.
+        var run = 0;
+        for (var k = 1; k <= slots.Count; k++)
+        {
+            _mpmSlotSerial[slots[k - 1]] = serial;
+            if (k < slots.Count && slots[k] == slots[k - 1] + 1) continue;
+            _recorder.Update("mpm_particles", (uint)(slots[run] * MpmParticleCodec.Stride),
+                bytes.AsSpan(run * MpmParticleCodec.Stride, (k - run) * MpmParticleCodec.Stride));
+            run = k;
+        }
+    }
+
+    private List<int> TakeMpmSlots(int n)
+    {
+        var from = Math.Max(0, _mpmFreeSlots.Count - n);
+        var slots = _mpmFreeSlots.GetRange(from, _mpmFreeSlots.Count - from);
+        _mpmFreeSlots.RemoveRange(from, slots.Count);
+        while (slots.Count < n && MpmParticleCount < ENGINE.MPM_MAX_PARTICLES) slots.Add(MpmParticleCount++);
+        while (slots.Count < n)
+        {
+            slots.Add(_mpmWriteCursor);
+            _mpmWriteCursor = (_mpmWriteCursor + 1) % ENGINE.MPM_MAX_PARTICLES;
+        }
+        return slots;
+    }
+
+    /// <summary>Removes every MPM particle (the buffer is zeroed, readbacks in flight forget their free slots).</summary>
+    public void ClearMpm()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _recorder.Clear("mpm_particles");
+        MpmParticleCount = 0;
+        _mpmWriteCursor = 0;
+        _mpmFreeSlots = [];
+        _mpmFreeSerial = ++_mpmSpawnSerial;
+        Array.Clear(_mpmSlotSerial);
+    }
+
+    /// <summary>
+    /// The MPM slots (dead ones with mass 0) after the recorded work, a few frames later, on the render thread.
+    /// Also tells spawns which slots are free. Physics.readMpmParticlesBack.
+    /// </summary>
+    public void ReadMpmParticles(Action<MpmParticle[]> receive)
+    {
+        _recorder.Flush();
+        // The count when the copy is queued: spawns while it is in flight raise MpmParticleCount past it.
+        var count = MpmParticleCount;
+        if (count == 0)
+        {
+            receive([]);
+            return;
+        }
+        var serial = _mpmSpawnSerial;
+        CommandRecorder.Check(_runtime.ReadAsync(_runtime.Buffer("mpm_particles"), 0, (uint)(count * MpmParticleCodec.Stride), bytes =>
+        {
+            var particles = new MpmParticle[count];
+            var free = new List<int>();
+            for (var i = 0; i < count; i++)
+            {
+                particles[i] = MpmParticleCodec.Read(bytes.AsSpan(i * MpmParticleCodec.Stride));
+                if (particles[i].Mass <= 0 && _mpmSlotSerial[i] <= serial) free.Add(i);
+            }
+            if (serial >= _mpmFreeSerial)
+            {
+                _mpmFreeSlots = free;
+                _mpmFreeSerial = serial;
+            }
+            receive(particles);
+        }), "queue MPM particle readback");
+    }
+
     /// <summary>The colliders the world started with (Simulation.colliders), as they are now.</summary>
     public ReadOnlySpan<Collider> Colliders => _simulation.Colliders.AsSpan(0, (int)_simulation.ColliderCount);
 
@@ -941,6 +1057,13 @@ public sealed class XpbdWorld : IDisposable
             p.Dt = subDt;
             _simulationDirty = true;
         }
+        // Grains from transitions in the shaders (brine → salt) are as large as grains from broken solids.
+        var grain = GrainSpacing > 0 ? GrainSpacing : MpmCellSize / 3;
+        if (p.MpmGrainSpacing != grain)
+        {
+            p.MpmGrainSpacing = grain;
+            _simulationDirty = true;
+        }
         if (SyncCollisionGrid()) _simulationDirty = true;
         SyncFocus();
         if (!_simulationDirty) return;
@@ -1009,6 +1132,7 @@ public sealed class XpbdWorld : IDisposable
             if (s == 0) UploadForces();
             PlaceMovingColliders(s, substeps);
             EncodeConstraintGrid();
+            if (world) EncodeMpmStep();
             EncodeIntegration(spinZones, world);
             var fracture = world && Fracture;
             EncodeConstraints(fracture);
@@ -1030,6 +1154,39 @@ public sealed class XpbdWorld : IDisposable
         var sort = _runtime.Buffer("spatial_sort");
         _constraintSort.Sort(_recorder, sort, 0, sort, SortValuesOffset, ConstraintCount, KeyBitsFor(_collisionGridCells));
         Run("finalizeConstraintGrid");
+    }
+
+    /// <summary>
+    /// One MPM substep: particles sorted by grid cell, P2G, grid solve, G2P, declumping, MPM↔XPBD collisions (their
+    /// reaction goes into xpbd_acc.forces, which integrate reads next), pumps and zones. No air field yet.
+    /// </summary>
+    private void EncodeMpmStep()
+    {
+        if (MpmParticleCount == 0 && _simulation.TransferCount == 0)
+        {
+            // Once MPM stops, the grid is zeroed once.
+            if (_mpmGridDirty) _recorder.Clear("mpm_grid");
+            _mpmGridDirty = false;
+            return;
+        }
+        Run("buildMpmSortKeys");
+        _mpmSort ??= new RadixSort(_runtime, ENGINE.MPM_MAX_PARTICLES, "MPM sort");
+        var sort = _runtime.Buffer("spatial_sort");
+        _mpmSort.Sort(_recorder, sort, 0, sort, SortValuesOffset, MpmParticleCount, KeyBitsFor(_mpmGridRes * _mpmGridRes));
+        // Cell ranges after the keys and values: MPM_GRID_SIZE + 1 starts and the particle order.
+        _recorder.Clear(sort, 2 * SortValuesOffset, (ENGINE.MPM_GRID_SIZE + ENGINE.MPM_MAX_PARTICLES + 1) * sizeof(uint));
+        Run("finalizeMpmSortRanges");
+        // Only the used part of the grid (the resolution follows MpmCellSize; the buffer holds 512²).
+        _recorder.Clear(_runtime.Buffer("mpm_grid"), 0, (uint)(MpmGridNodeCodec.Stride * _mpmGridRes * _mpmGridRes));
+        Run("mpmP2g");
+        Run("mpmGridSolve");
+        Run("mpmG2p");
+        if (_simulation.Params.MpmDeclumpSpacing > 0) Run("mpmDeclump");
+        Run("solveMpmXpbdCollisions");
+        // Pumps: budget, a blocked outlet (the grid after this substep's P2G) and the inlet cell map.
+        if (_simulation.TransferCount > 0) Run("prepareTransfers");
+        Run("applyZonesMpm");
+        _mpmGridDirty = true;
     }
 
     private void EncodeIntegration(bool spinZones, bool world)
@@ -1129,6 +1286,7 @@ public sealed class XpbdWorld : IDisposable
     {
         ref readonly var p = ref _simulation.Params;
         var (res, dx, origin) = MpmDomain();
+        _mpmGridRes = res;
         var maxZoneTear = 0f;
         foreach (var f in _simulation.Forces)
             if (f.Tag == GameObjectTag.Force && f.Force.Enabled && f.Force.AffectXpbd && f.Force.Tear > maxZoneTear)
@@ -1142,7 +1300,7 @@ public sealed class XpbdWorld : IDisposable
             MpmInvDx = 1 / dx,
             MpmGridRes = (uint)res,
             MpmGridCellSize = dx,
-            MpmParticleCount = 0,
+            MpmParticleCount = (uint)MpmParticleCount,
             CollectSpatialStats = 0,
             Tick = _frameCount,
             MaxZoneTear = maxZoneTear,
@@ -1254,7 +1412,10 @@ public sealed class XpbdWorld : IDisposable
         "clearStructuralDegree" or "snapshotStructuralDegree" => program.WorkgroupsFor(ParticleCount),
         // Only the used part of the collision grid (nobody reads the rest of the capacity).
         "clearGrid" or "clearConstraintGrid" => program.WorkgroupsFor(_collisionGridCells),
-        "scanGridSnap" => 1,
+        "buildMpmSortKeys" or "finalizeMpmSortRanges" or "mpmP2g" or "mpmG2p" or "mpmDeclump" or
+            "solveMpmXpbdCollisions" or "applyZonesMpm" => program.WorkgroupsFor(MpmParticleCount),
+        "mpmGridSolve" => program.WorkgroupsFor(_mpmGridRes * _mpmGridRes),
+        "scanGridSnap" or "prepareTransfers" => 1,
         _ => throw new InvalidOperationException($"No workgroup count for {program.Name}."),
     };
 

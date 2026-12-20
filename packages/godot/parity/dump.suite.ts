@@ -7,7 +7,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { registerSuite } from "../../engine/src/testing/node";
 import { test, type UnitTest } from "../../engine/src/testing/harness";
-import { mkAnchor, mkAngle, mkArea, mkDistance, mkGridMesh, mkParticle, setForce, setGlobalForce, spawnMesh } from "../../engine/src/testing/helpers";
+import { mkAnchor, mkAngle, mkArea, mkDistance, mkGridMesh, mkMpmParticle, mkParticle, setForce, setGlobalForce, spawnMesh } from "../../engine/src/testing/helpers";
 import { readBuffer } from "../../engine/src/physics/readback";
 import { emptyCollider } from "../../engine/src/physics/simulation";
 import { withConstraintDefaults } from "../../engine/src/physics/mesh";
@@ -29,7 +29,8 @@ async function read(p: Physics, device: GPUDevice, buffer: GPUBuffer, size: numb
 }
 
 /** Zapisuje stan przed pierwszym krokiem, liczy kroki i zapisuje cząstki w punktach kontrolnych. */
-async function dump(name: string, p: Physics, device: GPUDevice, extra: Record<string, unknown> = {}) {
+async function dump(name: string, p: Physics, device: GPUDevice, extra: Record<string, unknown> = {},
+  checkpoints = CHECKPOINTS) {
   const dir = path.join(OUT, name);
   await mkdir(dir, { recursive: true });
   const b = p.buffers;
@@ -40,9 +41,11 @@ async function dump(name: string, p: Physics, device: GPUDevice, extra: Record<s
   await writeFile(path.join(dir, "constraints.bin"), await read(p, device, b.constraintsBuffer, p.constraintCount * S.SIZEOF_Constraint, "constraints"));
   await writeFile(path.join(dir, "faces.bin"), await read(p, device, b.meshFacesBuffer, p.meshFaceCount * S.SIZEOF_MeshFace, "faces"));
   await writeFile(path.join(dir, "acc.bin"), await read(p, device, b.xpbdAccBuffer, S.SIZEOF_XpbdAccumulators, "xpbd_acc"));
+  const mpmBytes = () => read(p, device, b.mpmParticlesBuffer, p.mpmParticleCount * S.SIZEOF_MpmParticle, "mpm");
+  if (p.mpmParticleCount > 0) await writeFile(path.join(dir, "mpm.bin"), await mpmBytes());
   const meta = {
     dt: DT,
-    checkpoints: CHECKPOINTS,
+    checkpoints,
     particleCount: p.particleCount,
     constraintCount: p.constraintCount,
     faceCount: p.meshFaceCount,
@@ -54,12 +57,36 @@ async function dump(name: string, p: Physics, device: GPUDevice, extra: Record<s
   };
   await writeFile(path.join(dir, "meta.json"), JSON.stringify(meta, null, 2) + "\n");
   let done = 0;
-  for (const checkpoint of CHECKPOINTS) {
+  for (const checkpoint of checkpoints) {
     for (; done < checkpoint; done++) p.step(DT, false);
     await device.queue.onSubmittedWorkDone();
     await writeFile(path.join(dir, `after_${checkpoint}.bin`),
       await read(p, device, b.particlesBuffer, p.particleCount * S.SIZEOF_Particle, `after ${checkpoint}`));
+    if (p.mpmParticleCount > 0) await writeFile(path.join(dir, `after_${checkpoint}_mpm.bin`), await mpmBytes());
   }
+}
+
+/**
+ * MPM with XPBD: a water column and a gravel pile on a collider floor, a wooden box dropped into the water and a static
+ * wall the water runs into (MPM↔XPBD collisions both ways, the reaction on the box through xpbd_acc.forces).
+ */
+function water(p: Physics) {
+  p.disableFractureMachinery = true;
+  setForce(p, 0, { force: [0, -9.81], size: [1e4, 1e4, 0, 0], affectMpm: true, affectXpbd: true });
+  p.setColliders([{ ...emptyCollider(), shape: "box", size: [8, 0.5, 0, 0], pos: [0, 0], enabled: true, friction: 0.5 }]);
+  const wall = mkGridMesh([3, 0.6], 1, 6, 0.4, { radius: 0.15, isStatic: true });
+  spawnMesh(p, wall.particles, wall.constraints, wall.faces);
+  const box = mkGridMesh([-1.2, 2.6], 3, 3, 0.3, { radius: 0.12, material: "wood" });
+  spawnMesh(p, box.particles, box.constraints, box.faces);
+  const f = Math.fround;
+  const spacing = 0.12;
+  const particles: S.MpmParticle[] = [];
+  for (let i = 0; i < 24; i++) for (let j = 0; j < 14; j++)
+    particles.push(mkMpmParticle([f(-2.4 + i * spacing), f(0.6 + j * spacing)], { mass: spacing * spacing, radius: 0.06, material: "water" }));
+  for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++)
+    particles.push(mkMpmParticle([f(1.5 + i * spacing), f(0.6 + j * spacing)],
+      { mass: 1.6 * spacing * spacing, radius: 0.06, material: "gravel", solidFraction: 1 }));
+  p.spawnMpm(particles);
 }
 
 /** Grawitacja, podłoga z kolidera, dwie bryły z siatki spadające na siebie i na podłogę, lina na kotwicy, wir. */
@@ -458,6 +485,11 @@ const tests: UnitTest[] = [
   test("godot parity: joints, zones, focus", async (p, device) => {
     const focus = joints(p);
     await dump("joints", p, device, { focus });
+  }),
+  test("godot parity: water, gravel and a floating box (MPM)", async (p, device) => {
+    water(p);
+    // Bit-exact up to step 30 (ParityTest.MpmExactSteps), then only statistics.
+    await dump("water", p, device, {}, [1, 10, 20, 30, 60]);
   }),
   test("godot parity: boxes (counting)", async (p, device) => {
     boxes(p, "counting");
