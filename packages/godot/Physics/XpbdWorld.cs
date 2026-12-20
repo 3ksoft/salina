@@ -413,6 +413,30 @@ public sealed class XpbdWorld : IDisposable
     }
 
     /// <summary>
+    /// Drives an angle constraint's motor: <paramref name="rate"/> rad/s (the target turns with it; a spin motor turns
+    /// its own target), at most <paramref name="torque"/>, toward <paramref name="target"/> when given (rad, the
+    /// joint's angle, a servo). Writes only these fields on the GPU: a spin motor's target moves there every substep
+    /// and the CPU copy of it is stale.
+    /// </summary>
+    public void SetAngleMotor(int index, float rate, float torque, float? target = null)
+    {
+        if ((uint)index >= (uint)ConstraintCount) return;
+        var c = _constraints[index];
+        if (c.Tag != ConstraintTag.AngleConstraint) return;
+        c.AngleConstraint.MotorRate = rate;
+        c.AngleConstraint.MotorTorque = torque;
+        if (target is { } rest) c.AngleConstraint.RestValue = rest;
+        _constraints[index] = c;
+        Span<byte> bytes = stackalloc byte[ConstraintCodec.Stride];
+        ConstraintCodec.Write(bytes, c);
+        var at = (uint)(index * ConstraintCodec.Stride);
+        // The variant follows the 8-byte tag; in AngleConstraint restValue is at 24 and motorTorque … motorRate at 40..64.
+        const int payload = 8;
+        _recorder.Update("constraints", at + payload + 40, bytes[(payload + 40)..(payload + 64)]);
+        if (target != null) _recorder.Update("constraints", at + payload + 24, bytes[(payload + 24)..(payload + 28)]);
+    }
+
+    /// <summary>
     /// Overwrites particle records from <paramref name="offset"/> (a reset). ObjectId and CollisionGroupId are
     /// written as given. Rebuilds constraint_order, since IsStatic may change.
     /// </summary>

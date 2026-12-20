@@ -2735,6 +2735,7 @@ namespace Salina.Gpu
 		public float MotorDamping;
 		public float MotorRate;
 		public byte IsJoint;
+		public byte MotorSpin;
 	}
 
 	public static partial class AngleConstraintCodec
@@ -2763,6 +2764,7 @@ namespace Salina.Gpu
 			public const int MotorDamping = 56;
 			public const int MotorRate = 60;
 			public const int IsJoint = 65;
+			public const int MotorSpin = 66;
 		}
 
 		public static AngleConstraint Read(ReadOnlySpan<byte> src)
@@ -2786,6 +2788,7 @@ namespace Salina.Gpu
 			value.MotorDamping = BP.ReadSingleLittleEndian(src.Slice(56));
 			value.MotorRate = BP.ReadSingleLittleEndian(src.Slice(60));
 			value.IsJoint = src[65];
+			value.MotorSpin = src[66];
 			return value;
 		}
 
@@ -2811,6 +2814,7 @@ namespace Salina.Gpu
 			BP.WriteSingleLittleEndian(dst.Slice(56), value.MotorDamping);
 			BP.WriteSingleLittleEndian(dst.Slice(60), value.MotorRate);
 			dst[65] = (byte)(value.IsJoint);
+			dst[66] = (byte)(value.MotorSpin);
 		}
 
 		/// <summary>Reads record <paramref name="index"/> of an array buffer (stride <see cref="Stride"/>).</summary>
@@ -3028,6 +3032,18 @@ namespace Salina.Gpu
 		{
 			if (dst.Length < Size) throw new ArgumentException($"AngleConstraint.IsJoint: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
 			dst[65] = (byte)(value);
+		}
+
+		public static byte ReadMotorSpin(ReadOnlySpan<byte> src)
+		{
+			if (src.Length < Size) throw new ArgumentException($"AngleConstraint.MotorSpin: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
+			return src[66];
+		}
+
+		public static void WriteMotorSpin(Span<byte> dst, byte value)
+		{
+			if (dst.Length < Size) throw new ArgumentException($"AngleConstraint.MotorSpin: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
+			dst[66] = (byte)(value);
 		}
 
 	}

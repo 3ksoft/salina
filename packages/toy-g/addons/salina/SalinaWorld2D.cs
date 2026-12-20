@@ -435,6 +435,13 @@ public partial class SalinaWorld2D : Node2D
         _host?.Enqueue(world => world.PinParticle(index, target));
     }
 
+    /// <summary>Sends a built pin's motor (speed, target, torque) to the running world.</summary>
+    public void UpdateMotor(SalinaJoint2D joint)
+    {
+        if (joint.Built is not { Motor: >= 0 } built || joint.MotorOptions() is not { } motor) return;
+        _host?.Enqueue(world => Joints.SetMotor(world, built, motor));
+    }
+
     /// <summary>Steps <paramref name="steps"/> frames now (on top of the physics tick) and reads the particles back.</summary>
     public async System.Threading.Tasks.Task StepAndRead(int steps)
     {

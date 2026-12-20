@@ -169,6 +169,10 @@ export interface AngleOpts {
   worldAxis?: boolean;
   /** Tłumienie silnika (moment na rad/s). */
   motorDamping?: number;
+  /** Tempo obracania celu (rad/s). */
+  motorRate?: number;
+  /** Silnik obrotowy: GPU sam przesuwa cel o motorRate od kąta stawu (1). */
+  motorSpin?: number;
   /** Staw między komponentami jednego obiektu: rozszczepianie go nie zrywa (1). */
   isJoint?: number;
 }
@@ -195,7 +199,8 @@ export function mkAngle(
     motorLambda: 0,
     worldAxis: o.worldAxis ?? false,
     motorDamping: o.motorDamping ?? 0,
-    motorRate: 0,
+    motorRate: o.motorRate ?? 0,
+    motorSpin: o.motorSpin ?? 0,
     isJoint: o.isJoint ?? 0,
     compliance: o.compliance ?? 1e-6,
     broken: false,

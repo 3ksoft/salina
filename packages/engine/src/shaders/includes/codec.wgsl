@@ -409,6 +409,7 @@ fn unpack_words_to_angle_constraint(raw: array<u32, 17>) -> AngleConstraint {
 	out.motorRate = bitcast<f32>(raw[15u]);
 	out.kind = AngleConstraintKind(extractBits(raw[16u], 0u, 8u));
 	out.isJoint = u32(extractBits(raw[16u], 8u, 8u));
+	out.motorSpin = u32(extractBits(raw[16u], 16u, 8u));
 	return out;
 }
 
@@ -437,6 +438,7 @@ fn pack_angle_constraint_to_words(unpacked: AngleConstraint) -> array<u32, 17> {
 	out[15u] = bitcast<u32>(unpacked.motorRate);
 	out[16u] = insertBits(out[16u], u32(unpacked.kind), 0u, 8u);
 	out[16u] = insertBits(out[16u], u32(unpacked.isJoint), 8u, 8u);
+	out[16u] = insertBits(out[16u], u32(unpacked.motorSpin), 16u, 8u);
 	return out;
 }
 

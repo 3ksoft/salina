@@ -1789,6 +1789,7 @@ export function deserializeAngleConstraint(view: DataView, offset: number, outOb
 			motorRate: view.getFloat32(offset + 60, true),
 			kind: "angle_constraint",
 			isJoint: view.getUint8(offset + 65),
+			motorSpin: view.getUint8(offset + 66),
 		} as any;
 	}
 	outObj.idxA = view.getUint32(offset, true);
@@ -1809,6 +1810,7 @@ export function deserializeAngleConstraint(view: DataView, offset: number, outOb
 	outObj.motorRate = view.getFloat32(offset + 60, true);
 	outObj.kind = "angle_constraint";
 	outObj.isJoint = view.getUint8(offset + 65);
+	outObj.motorSpin = view.getUint8(offset + 66);
 	return outObj;
 }
 
@@ -1831,6 +1833,7 @@ export function serializeAngleConstraint(val: AngleConstraint, view: DataView, o
 	view.setFloat32(offset + 60, val.motorRate, true);
 	view.setUint8(offset + 64, 0);
 	view.setUint8(offset + 65, val.isJoint);
+	view.setUint8(offset + 66, val.motorSpin);
 }
 
 export function patchAngleConstraint(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -1893,6 +1896,9 @@ export function patchAngleConstraint(path: (string | number)[], pathIdx: number,
 			break;
 		case "isJoint":
 			view.setUint8(offset + 65, val);
+			break;
+		case "motorSpin":
+			view.setUint8(offset + 66, val);
 			break;
 		default: break;
 	}

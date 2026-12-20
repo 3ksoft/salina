@@ -16,6 +16,27 @@ public enum JointKind
     Spring,
 }
 
+public enum MotorMode
+{
+    Off,
+    /// <summary>Turns at <see cref="JointMotor.Speed"/> (a wheel, a fan); a stalled one keeps pushing.</summary>
+    Spin,
+    /// <summary>Holds the angle <see cref="JointMotor.Target"/>, relative to the joint as built.</summary>
+    Servo,
+}
+
+/// <summary>A pin's motor, in simulation space: rad/s and rad counter-clockwise, torque in the solver's units (mass ·
+/// wu² / s²; Jacobi averaging leaves some of it out).</summary>
+public sealed record JointMotor
+{
+    public MotorMode Mode { get; init; }
+    public float Speed { get; init; }
+    public float Target { get; init; }
+    public float MaxTorque { get; init; } = 100;
+    /// <summary>Brakes turning other than at <see cref="Speed"/> (torque per rad/s).</summary>
+    public float Damping { get; init; }
+}
+
 /// <summary>A joint for <see cref="Joints.Build"/>, in simulation space (y up, angles counter-clockwise).</summary>
 public sealed record JointOptions
 {
@@ -38,6 +59,8 @@ public sealed record JointOptions
     /// </summary>
     public (float Min, float Max)? AngleLimit { get; init; }
     public float AngleCompliance { get; init; } = 1e-6f;
+    /// <summary>Pin only: a motor turning B relative to A (A relative to the world without B).</summary>
+    public JointMotor? Motor { get; init; }
     /// <summary>The joined bodies (and a hinge's axis) pass through each other.</summary>
     public bool DisableCollision { get; init; } = true;
 }
@@ -45,9 +68,11 @@ public sealed record JointOptions
 /// <summary>
 /// Where a joint went in the world: its constraints and, for a pin or a spring to the world, its axis. A spring also
 /// names the particle nearest to each of its ends (<see cref="EndA"/>, <see cref="EndB"/>), for drawing it; −1 for
-/// other joints.
+/// other joints. A pin with a motor names its angle constraints, <see cref="MotorCount"/> from <see cref="Motor"/>
+/// (one per far particle of A, sharing the torque; <see cref="Joints.SetMotor"/> changes them).
 /// </summary>
-public readonly record struct BuiltJoint(int FirstConstraint, int ConstraintCount, SpawnedMesh? Axis, int EndA = -1, int EndB = -1);
+public readonly record struct BuiltJoint(int FirstConstraint, int ConstraintCount, SpawnedMesh? Axis, int EndA = -1, int EndB = -1,
+    int Motor = -1, int MotorCount = 0);
 
 /// <summary>
 /// Joints between spawned bodies from the constraints Salina already solves. A joint never hangs on one particle of
@@ -72,6 +97,7 @@ public static class Joints
         var constraints = new List<Constraint>();
         SpawnedMesh? axis = null;
         var (endA, endB) = (-1, -1);
+        var (motor, motorCount) = (-1, 0);
         switch (options.Kind)
         {
             case JointKind.Pin:
@@ -84,13 +110,34 @@ public static class Joints
                 foreach (var i in clusterA.Concat(clusterB))
                     constraints.Add(Distance(i, center, Vector2.Distance(Pos(i), Pos(center)), options.Compliance, 0,
                         options.BreakThreshold));
+                // Long arms: the far end of A against the far end of B, or A's against the world's x axis.
+                var arms = b is { } lb
+                    ? (Farthest(world, a, options.Anchor), center, Farthest(world, lb, options.Anchor))
+                    : (center, center, Farthest(world, a, options.Anchor));
                 if (options.AngleLimit is { } limit)
+                    constraints.Add(Angle(world, arms, b == null, limit, options.AngleCompliance));
+                if (options.Motor is { Mode: not MotorMode.Off } m)
                 {
-                    // Long arms: the far end of A against the far end of B, or A's against the world's x axis.
-                    var armA = Farthest(world, a, options.Anchor);
-                    constraints.Add(b is { } lb
-                        ? Angle(world, (armA, center, Farthest(world, lb, options.Anchor)), false, limit, options.AngleCompliance)
-                        : Angle(world, (center, center, armA), true, limit, options.AngleCompliance));
+                    // Own constraints without a limit (limits count from the motor's target and would turn with it),
+                    // one per far particle of A (paired with B's), sharing the torque: one light particle dragging
+                    // the body through its edges lags, overshoots and is braked alone.
+                    var farA = FarParticles(world, a, options.Anchor);
+                    var farB = b is { } mb ? FarParticles(world, mb, options.Anchor) : [];
+                    motor = constraints.Count;
+                    for (var k = 0; k < farA.Length; k++)
+                    {
+                        var at = b != null ? (farA[k], center, farB[k % farB.Length]) : (center, center, farA[k]);
+                        var c = Angle(world, at, b == null, (-MathF.PI, MathF.PI), options.AngleCompliance);
+                        ref var jc = ref c.AngleConstraint;
+                        // OriginalRest keeps the angle as built: a servo's target counts from it.
+                        if (m.Mode == MotorMode.Servo) jc.RestValue = Wrap(jc.OriginalRest + m.Target);
+                        jc.MotorTorque = m.MaxTorque / farA.Length;
+                        jc.MotorRate = m.Mode == MotorMode.Spin ? m.Speed : 0;
+                        jc.MotorSpin = (byte)(m.Mode == MotorMode.Spin ? 1 : 0);
+                        jc.MotorDamping = m.Damping / farA.Length;
+                        constraints.Add(c);
+                    }
+                    motorCount = farA.Length;
                 }
                 break;
             }
@@ -141,8 +188,32 @@ public static class Joints
                 if (b is { } ob) world.Groups.SetCollide(ob.ObjectId, x.ObjectId, false);
             }
         }
-        return new BuiltJoint(first, constraints.Count, axis, endA, endB);
+        return new BuiltJoint(first, constraints.Count, axis, endA, endB, motor < 0 ? -1 : first + motor, motorCount);
     }
+
+    /// <summary>An angle in (−π, π].</summary>
+    public static float Wrap(float angle) => angle - MathF.Tau * MathF.Round(angle / MathF.Tau);
+
+    /// <summary>
+    /// Changes a built pin's motor while the world runs: speed for a spin motor, target (relative to the joint as
+    /// built) for a servo, and the torque. The mode stays as built.
+    /// </summary>
+    public static void SetMotor(XpbdWorld world, BuiltJoint joint, JointMotor motor)
+    {
+        for (var i = joint.Motor; joint.Motor >= 0 && i < joint.Motor + joint.MotorCount; i++)
+        {
+            var c = world.GetConstraint(i).AngleConstraint;
+            var torque = motor.MaxTorque / joint.MotorCount;
+            if (c.MotorSpin != 0) world.SetAngleMotor(i, motor.Speed, torque);
+            else world.SetAngleMotor(i, 0, torque, Wrap(c.OriginalRest + motor.Target));
+        }
+    }
+
+    /// <summary>The body's particles farthest from <paramref name="at"/>, farthest first, at most
+    /// <see cref="MaxCluster"/>: where a motor grips it.</summary>
+    private static int[] FarParticles(XpbdWorld world, SpawnedMesh body, Vector2 at) =>
+        Enumerable.Range(body.ParticleOffset, body.ParticleCount)
+            .OrderByDescending(i => Vector2.DistanceSquared(world.GetParticle(i).Pos, at)).Take(MaxCluster).ToArray();
 
     /// <summary>
     /// The body's particles that carry a joint at <paramref name="at"/>: the nearest one, then those within 1.6 of

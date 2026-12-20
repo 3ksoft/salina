@@ -38,6 +38,36 @@ public partial class SalinaJoint2D : Node2D
     [Export(PropertyHint.Range, "-180,180,0.1,radians_as_degrees")]
     public float UpperAngle { get; set; } = Mathf.Pi / 4;
 
+    [ExportGroup("Motor")]
+    /// <summary>Pin: Spin turns B relative to A (A relative to the world without B) at <see cref="MotorSpeed"/>; Servo
+    /// holds the angle <see cref="MotorTarget"/>. Set when the world starts; speed, target and torque can change while
+    /// it runs.</summary>
+    [Export] public MotorMode Motor { get; set; }
+    /// <summary>Degrees per second, clockwise positive (as rotation in Godot).</summary>
+    [Export(PropertyHint.Range, "-3600,3600,1,or_greater,or_less,radians_as_degrees")]
+    public float MotorSpeed
+    {
+        get => _motorSpeed;
+        set { _motorSpeed = value; SendMotor(); }
+    }
+    /// <summary>Servo: the angle to hold, relative to the joint as placed, clockwise positive.</summary>
+    [Export(PropertyHint.Range, "-180,180,0.1,radians_as_degrees")]
+    public float MotorTarget
+    {
+        get => _motorTarget;
+        set { _motorTarget = value; SendMotor(); }
+    }
+    /// <summary>The most torque the motor gives (mass · wu² / s²).</summary>
+    [Export(PropertyHint.Range, "0,10000,1,or_greater")]
+    public float MotorTorque
+    {
+        get => _motorTorque;
+        set { _motorTorque = value; SendMotor(); }
+    }
+    /// <summary>Brakes turning other than at the motor's speed (torque per rad/s); keeps a servo from swinging.</summary>
+    [Export(PropertyHint.Range, "0,1000,0.1,or_greater")]
+    public float MotorDamping { get; set; } = 1;
+
     [ExportGroup("Spring")]
     /// <summary>Spring end: this many pixels along this node's y axis.</summary>
     [Export(PropertyHint.Range, "1,1000,1,or_greater,suffix:px")]
@@ -92,6 +122,9 @@ public partial class SalinaJoint2D : Node2D
     private int _coils = 8;
     private float _wireWidth = 2;
     private Color _springColor = new(0.75f, 0.78f, 0.82f);
+    private float _motorSpeed;
+    private float _motorTarget;
+    private float _motorTorque = 100;
     /// <summary>Straight wire at each end of the coil (pixels), as in spring.gdshader.</summary>
     internal const float SpringStub = 8;
 
@@ -112,8 +145,22 @@ public partial class SalinaJoint2D : Node2D
             RestLength = RestLength / pixelsPerUnit, BreakThreshold = BreakThreshold,
             // Simulation angles are counter-clockwise (y up): Godot's clockwise limits swap and flip.
             AngleLimit = AngularLimit ? (-UpperAngle, -LowerAngle) : null,
+            Motor = MotorOptions(),
             DisableCollision = DisableCollision,
         };
+    }
+
+    /// <summary>The motor in simulation space (counter-clockwise), or null when off or not a pin.</summary>
+    internal JointMotor? MotorOptions() => Kind == JointKind.Pin && Motor != MotorMode.Off
+        ? new JointMotor { Mode = Motor, Speed = -MotorSpeed, Target = -MotorTarget, MaxTorque = MotorTorque, Damping = MotorDamping }
+        : null;
+
+    private void SendMotor()
+    {
+        if (Built == null || Engine.IsEditorHint()) return;
+        Node? world = GetParent();
+        while (world != null && world is not SalinaWorld2D) world = world.GetParent();
+        (world as SalinaWorld2D)?.UpdateMotor(this);
     }
 
     public override void _Ready()

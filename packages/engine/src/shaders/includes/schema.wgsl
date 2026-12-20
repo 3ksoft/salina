@@ -404,6 +404,7 @@ struct AngleConstraint {
 	motorRate: f32,
 	kind: AngleConstraintKind,
 	isJoint: u32,
+	motorSpin: u32,
 };
 
 

@@ -5,7 +5,7 @@ using Godot;
 
 /// <summary>
 /// SalinaJoint2D demo (see <see cref="SalinaDemo"/>): a plank pinned to the world, one with an angle limit, a door
-/// hinged to a static beam, a box welded to a shelf and a box on a spring. The smoke test checks each joint holds.
+/// hinged to a static beam, a box welded to a shelf, a box on a spring, a fan on a spin motor and an arm on a servo. The smoke test checks each joint holds and the motors turn, also after a change while running.
 /// </summary>
 public partial class JointsDemo : SalinaDemo
 {
@@ -13,7 +13,7 @@ public partial class JointsDemo : SalinaDemo
 	{
 		SalinaSolid2D Solid(string name) => World.GetNode<SalinaSolid2D>(name);
 		SalinaJoint2D Joint(string name) => World.GetNode<SalinaJoint2D>(name);
-		foreach (var name in new[] { "PendulumPin", "FlapPin", "Hinge", "Weld", "Spring" })
+		foreach (var name in new[] { "PendulumPin", "FlapPin", "Hinge", "Weld", "Spring", "FanMotor", "ArmServo" })
 			if (Joint(name).Built is not { ConstraintCount: > 0 }) throw new InvalidOperationException($"{name} was not built.");
 
 		await World.StepAndRead(1);
@@ -35,6 +35,18 @@ public partial class JointsDemo : SalinaDemo
 		var doorArm = Points(Solid("Door"))[door.Near].DistanceTo(doorAxis);
 		var box = Centroid(Points(Solid("Box")));
 		var springEnd = World.ToLocal(Joint("Spring").GlobalEnd);
+		var fan = Ends("Fan", "FanMotor").End;
+		var arm = Ends("Arm", "ArmServo").End;
+		// Screen angles of the fan's and the arm's far ends around their axes: clockwise positive, as in Godot.
+		float Turn(string body, string joint, int end) => (Points(Solid(body))[end] - Axis(joint)).Angle();
+		var fanLast = Turn("Fan", "FanMotor", fan);
+		float fanTurned = 0;
+		void TrackFan()
+		{
+			var now = Turn("Fan", "FanMotor", fan);
+			fanTurned += Mathf.Wrap(now - fanLast, -Mathf.Pi, Mathf.Pi);
+			fanLast = now;
+		}
 
 		// 5 s. The pendulum and the door swing from horizontal (little damping, so they swing back up), the flap
 		// falls to its 30° limit, the box stays on the shelf and the bob hangs on the spring.
@@ -53,17 +65,35 @@ public partial class JointsDemo : SalinaDemo
 			var f = Points(Solid("Flap"));
 			flapAngle = Math.Max(flapAngle, Mathf.RadToDeg((f[flap.End] - Axis("FlapPin")).Angle()));
 			boxDrift = Math.Max(boxDrift, Centroid(Points(Solid("Box"))).DistanceTo(box));
+			TrackFan();
 		}
+		// The fan turns clockwise at its speed; the servo holds the arm at its target. Then both change while running.
+		var fanSpeed = Mathf.RadToDeg(fanTurned) / 5;
+		var armAngle = Mathf.RadToDeg(Turn("Arm", "ArmServo", arm));
+		fanTurned = 0;
+		Joint("FanMotor").MotorSpeed = -Joint("FanMotor").MotorSpeed;
+		Joint("ArmServo").MotorTarget = Mathf.DegToRad(30);
+		for (var frame = 0; frame < 12; frame++)
+		{
+			await World.StepAndRead(10);
+			TrackFan();
+		}
+		var fanReversed = Mathf.RadToDeg(fanTurned) / 2;
+		var armMoved = Mathf.RadToDeg(Turn("Arm", "ArmServo", arm));
 		var bob = Points(Solid("Bob"));
 		var springLength = bob.Min(p => p.DistanceTo(springEnd));
 		await ExpectSpring(Joint("Spring"));
 		var report = $"pendulum axis drift {pendulumDrift:F2} px, lowest {pendulumLow:F0} px; flap max {flapAngle:F1}°; " +
-			$"door axis drift {doorDrift:F2} px, lowest {doorLow:F0} px; box drift {boxDrift:F2} px; spring {springLength:F1} px";
+			$"door axis drift {doorDrift:F2} px, lowest {doorLow:F0} px; box drift {boxDrift:F2} px; spring {springLength:F1} px; " +
+			$"fan {fanSpeed:F0}°/s, then {fanReversed:F0}°/s; arm {armAngle:F1}°, then {armMoved:F1}°";
 		if (!(pendulumDrift < 1.5f && pendulumLow > 90)) throw new InvalidOperationException($"Pin to the world failed: {report}");
 		if (!(flapAngle > 20 && flapAngle < 38)) throw new InvalidOperationException($"Angle limit failed: {report}");
 		if (!(doorDrift < 2 && doorLow > 90)) throw new InvalidOperationException($"Hinge failed: {report}");
 		if (!(boxDrift < 6)) throw new InvalidOperationException($"Weld failed: {report}");
 		if (!(springLength > 90 && springLength < 140)) throw new InvalidOperationException($"Spring failed: {report}");
+		if (!(Math.Abs(fanSpeed / 90 - 1) < 0.15f && Math.Abs(fanReversed / -90 - 1) < 0.25f))
+			throw new InvalidOperationException($"Spin motor failed: {report}");
+		if (!(Math.Abs(armAngle + 45) < 6 && Math.Abs(armMoved - 30) < 6)) throw new InvalidOperationException($"Servo failed: {report}");
 		GD.Print($"Salina joints smoke test passed: {report}.");
 	}
 

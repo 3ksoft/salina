@@ -180,6 +180,7 @@ export const LAYOUT = {
     motorRate: { offset: 60, size: 4 },
     kind: { offset: 64, size: 1 },
     isJoint: { offset: 65, size: 1 },
+    motorSpin: { offset: 66, size: 1 },
   },
   Absorber: {
     size: { offset: 0, size: 16 },

@@ -5625,6 +5625,55 @@ export const ALL_TESTS: UnitTest[] = [
     assert(settled < 0.03, `tłumiony powinien stanąć na celu, odchyłka ${settled.toFixed(3)}`);
   }),
 
+  test("10.4f silnik obrotowy (motorSpin) kręci pręt z motorRate; zablokowany pcha w swoją stronę, nie zawraca", async (p) => {
+    // Lekkie tłumienie globalne wygasza wahadło, a swobodnemu prętowi nie przeszkadza (silnik trzyma tempo).
+    setParams(p, { constraintIterations: 8, substeps: 4, damping: 0.99 });
+    const r = { radius: 0.1 };
+    const rate = 2;
+    // Pręt 0–1 swobodny bez grawitacji, silnik w lewo (+rate). Pręt 2–3 wisi pionowo na kotwicy
+    // za koniec 2 w polu g = 9.81, cel = jego kąt (świeży staw), silnik w prawo (−rate) o momencie
+    // 4 < m·g·L: nie podniesie pręta, ale trzyma go odchylonego w prawo. Bez motorSpin cel by stał
+    // i pręt wisiałby pionowo; cel obracany z CPU nawinąłby się za ±π i silnik by zawrócił.
+    spawnMesh(
+      p,
+      [mkParticle([-0.5, 0], r), mkParticle([0.5, 0], r), mkParticle([10, 0], r), mkParticle([10, -1], r)],
+      [
+        mkDistance(0, 1, 1), mkAngle(0, 0, 1, 0, { worldAxis: true, motorTorque: 50, motorDamping: 2, motorRate: rate, motorSpin: 1 }),
+        mkDistance(2, 3, 1), mkAnchor(2, [10, 0]),
+        mkAngle(2, 2, 3, -Math.PI / 2, { worldAxis: true, motorTorque: 4, motorRate: -rate, motorSpin: 1 }),
+      ],
+    );
+    setForce(p, 0, { force: [0, -9.81], pos: [10.5, 0], size: [3, 3, 0, 0], affectXpbd: true });
+    const ang = (q: readonly { pos: number[] }[], a: number) => Math.atan2(q[a + 1]!.pos[1]! - q[a]!.pos[1]!, q[a + 1]!.pos[0]! - q[a]!.pos[0]!);
+    const wrap = (x: number) => x - 2 * Math.PI * Math.round(x / (2 * Math.PI));
+    stepN(p, 160);
+    let rb = await p.readParticlesBack();
+    let last = ang(rb, 0);
+    let turned = 0;
+    const hanging = -Math.PI / 2 - Math.asin(4 / 9.81);
+    let lo = Infinity;
+    let hi = -Infinity;
+    const samples = 20;
+    for (let k = 0; k < samples; k++) {
+      stepN(p, 5);
+      rb = await p.readParticlesBack();
+      assertFinite(rb, "10.4f");
+      const now = ang(rb, 0);
+      turned += wrap(now - last);
+      last = now;
+      lo = Math.min(lo, ang(rb, 2));
+      hi = Math.max(hi, ang(rb, 2));
+    }
+    const expected = rate * samples * 5 * 0.016;
+    assertApprox(turned / expected, 1, 0.1, `obrót swobodnego pręta ${turned.toFixed(2)} rad, oczekiwane ${expected.toFixed(2)}`);
+    assertApprox(distance2(rb[0].pos, rb[1].pos), 1, 0.02, "pręt trzyma długość podczas obrotu");
+    // Odchylenie w prawo, stałe i nie większe niż przy pełnym momencie (asin(4/g) ≈ 0.42 rad). Mniejsze
+    // jest w porządku: Jacobi dzieli korektę C między jej więzy, efektywny moment wychodzi ~1.7.
+    const swing = -Math.PI / 2 - (lo + hi) / 2;
+    assert(swing > 0.1 && hi - lo < 0.02 && lo > hanging - 0.05,
+      `zablokowany silnik: pręt powinien stać odchylony w prawo (do ${hanging.toFixed(2)} rad), kąty ${lo.toFixed(3)}..${hi.toFixed(3)}`);
+  }),
+
   test("10.4e sonda kontaktu: kanał w Particle.flags raportuje kontakt samej cząstki obok raportu grupy", async (p) => {
     setParams(p, { damping: 1, substeps: 4, collisionIterations: 3, worldBounds: [-10, -10, 10, 10] });
     setGlobalForce(p, [0, -9.81]);

@@ -79,6 +79,15 @@ Poprawka, którą widać w grach:
 
 Nowe (bez zmian dla gier, które ich nie włączą):
 
+- Silnik obrotowy stawu: `AngleConstraint.motorSpin` (u8, domyślnie 0). Przy 1 GPU co podkrok przesuwa cel
+  (`restValue`) o `motorRate·dt` od rzeczywistego kąta stawu, z wyprzedzeniem najwyżej π/2 (`countConstraintRefs`).
+  Gra ustawia tylko `motorRate` i `motorTorque` i nie musi obracać celu co klatkę. Zablokowany silnik pcha
+  w swoją stronę z momentem ≤ `motorTorque`, zamiast nawinąć cel za ±π i zawrócić. Limity `minAngle`/`maxAngle` liczą
+  się od celu, więc jadą razem z nim, a limit obrotu daje osobny staw. Gdy silnik działa, nie zapisuj całego rekordu
+  z CPU: stara kopia `restValue` szarpnie stawem wstecz (do π/2). Pisz tylko pola silnika. Rozmiar `Constraint` bez
+  zmian (pole w paddingu). Gry, które składają `AngleConstraint` z `as S.Constraint`, dostają 0. Test 10.4f.
+  Uwaga do momentu: uśrednianie Jacobiego dzieli korektę cząstki przez liczbę jej więzów, więc efektywny moment silnika
+  na cząstce siatki jest kilka razy mniejszy od `motorTorque`.
 - Ruchomy kolider: `Collider.vel` (wu/s) to prędkość kolidera przesuwanego przez grę. Tarcie XPBD (`solveColliders`)
   liczy poślizg względem niej, więc platforma niesie to, co na niej leży, a MPM (`colliderVelocity`) widzi ruchomą
   ścianę. Pole nie przesuwa kolidera: `pos` ustawia gra, najlepiej w każdym podkroku (`onSubstep`), bo skok raz na

@@ -54,6 +54,23 @@ fn countConstraintRefs(@builtin(global_invocation_id) id: vec3<u32>) {
         if (jc.broken != 0u) { return; }
         constraints_set_angle_constraint_lambda(i, 0.0);
         constraints_set_angle_constraint_motorLambda(i, 0.0);
+        // Silnik obrotowy: cel jedzie z motorRate od rzeczywistego kąta (pozycje po integrate),
+        // z wyprzedzeniem ≤ π/2 — zablokowany pcha momentem ≤ motorTorque i nie zawraca.
+        if (jc.motorSpin != 0u && jc.motorTorque > 0.0) {
+            let pA = unpack_particle(particles[jc.idxA]).pos;
+            let pB = unpack_particle(particles[jc.idxB]).pos;
+            let pC = unpack_particle(particles[jc.idxC]).pos;
+            let d0 = pA - pB;
+            let d1 = pC - pB;
+            var angle = atan2(d1.y, d1.x);
+            if (jc.worldAxis == 0u) { angle = atan2(d0.x * d1.y - d0.y * d1.x, dot(d0, d1)); }
+            let PI = 3.14159265359;
+            var lead = jc.restValue + jc.motorRate * simulation.params.dt - angle;
+            lead = lead - 2.0 * PI * round(lead / (2.0 * PI));
+            var rest = angle + clamp(lead, -0.5 * PI, 0.5 * PI);
+            rest = rest - 2.0 * PI * round(rest / (2.0 * PI));
+            constraints_set_angle_constraint_restValue(i, rest);
+        }
         // worldAxis: A nieużywane (idxA = idxB) — bez drugiego wpisu B w stopniu Jacobiego.
         if (jc.worldAxis == 0u) { atomicAdd(&xpbd_acc.deltas[jc.idxA].x, 1u); }
         atomicAdd(&xpbd_acc.deltas[jc.idxB].x, 1u);

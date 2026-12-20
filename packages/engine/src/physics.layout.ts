@@ -91,7 +91,7 @@ export type PhysicsBufferName = keyof typeof PHYSICS_BUFFERS;
  */
 export const PHYSICS_PROGRAMS = {
   integrate: ["simulation", "state_raw", "spatials", "particles", "particles_snap", "xpbd_acc", "audioSignals"],
-  countConstraintRefs: ["constraints", "xpbd_acc", "structural_degree"],
+  countConstraintRefs: ["simulation", "state_raw", "particles", "constraints", "xpbd_acc", "structural_degree"],
   solveConstraints: ["simulation", "state_raw", "spatials", "particles", "constraints", "constraint_order", "xpbd_acc", "constraintBreaks"],
   applyJacobi: ["simulation", "state_raw", "particles", "xpbd_acc"],
   applyZonesXpbd: ["simulation", "state_raw", "spatials", "particles", "xpbd_acc"],

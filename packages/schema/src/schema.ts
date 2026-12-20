@@ -228,6 +228,13 @@ export const $ = scope({
     motorRate: "f32 = 0",
     // Jak DistanceConstraint.isJoint: staw między komponentami jednego obiektu (ragdoll) przeżywa rozszczepianie.
     isJoint: "u8 = 0",
+    // 1 = silnik obrotowy (koło, wiatrak): GPU co podkrok przesuwa cel (restValue) o motorRate·dt
+    // od RZECZYWISTEGO kąta stawu, z wyprzedzeniem ≤ π/2. Gra ustawia tylko motorRate i motorTorque;
+    // zablokowany silnik pcha z momentem ≤ motorTorque, zamiast nawinąć cel za ±π i zawrócić.
+    // Limity minAngle/maxAngle liczą się od restValue, więc jadą z celem — limit obrotu daje
+    // osobny staw. Zapis całego rekordu z CPU nadpisuje restValue starą kopią (szarpnięcie
+    // wstecz ≤ π/2) — pisz tylko pola silnika.
+    motorSpin: "u8 = 0",
   },
 
   Constraint:
