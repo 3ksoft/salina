@@ -32,12 +32,15 @@ public partial class SalinaWorld2D : Node2D
 
     private static readonly Shader FacesShader = GD.Load<Shader>("res://addons/salina/faces.gdshader");
     private static readonly Shader RopeShader = GD.Load<Shader>("res://addons/salina/rope.gdshader");
+    private static readonly Shader SpringShader = GD.Load<Shader>("res://addons/salina/spring.gdshader");
     private readonly List<SalinaSolid2D> _solids = new();
     private readonly List<SalinaRope2D> _ropes = new();
     private readonly List<SalinaJoint2D> _joints = new();
     private readonly List<SalinaCollider2D> _colliders = new();
     private readonly List<TileMapLayer> _tileLayers = new();
-    private readonly List<MeshInstance2D> _ropeRenderers = new();
+    private readonly List<MeshInstance2D> _renderers = new();
+    /// <summary>Drawn springs: their constraints, how many of them broke, the renderer (hidden once all broke).</summary>
+    private readonly List<(int First, int Count, HashSet<int> Broken, MeshInstance2D Renderer)> _springs = new();
     private bool _spawning;
     private readonly Image _colorImage = Image.CreateEmpty(256, 1, false, Image.Format.Rgba8);
     private ImageTexture? _colors;
@@ -68,8 +71,9 @@ public partial class SalinaWorld2D : Node2D
         _joints.Clear();
         _colliders.Clear();
         _tileLayers.Clear();
-        foreach (var renderer in _ropeRenderers) renderer.QueueFree();
-        _ropeRenderers.Clear();
+        foreach (var renderer in _renderers) renderer.QueueFree();
+        _renderers.Clear();
+        _springs.Clear();
         Particles = [];
         _colorImage.Fill(Colors.Transparent);
         var colliders = new List<Collider>();
@@ -77,7 +81,11 @@ public partial class SalinaWorld2D : Node2D
         Collect(this, colliders, toWorld);
         var simulation = CreateSimulation(colliders);
         _host = new XpbdHost(() => new XpbdWorld(simulation) { Fracture = Fracture });
-        _host.ConstraintsBroken += ids => EmitSignal(SignalName.ConstraintsBroken, ids);
+        _host.ConstraintsBroken += ids =>
+        {
+            HideBrokenSprings(ids);
+            EmitSignal(SignalName.ConstraintsBroken, ids);
+        };
         EnsureRenderer();
 
         // Bodies in scene order, then tile terrain; ropes after them, so their ends find bodies and terrain when attaching.
@@ -129,7 +137,8 @@ public partial class SalinaWorld2D : Node2D
             {
                 if (!IsInstanceValid(joints[i].Node)) continue;
                 joints[i].Node.Built = built[i];
-                if (built[i] == null) GD.PushWarning($"{joints[i].Node.GetPath()}: no joint (a body has too few particles).");
+                if (built[i] is { } b) AddSpringRenderer(joints[i].Node, b);
+                else GD.PushWarning($"{joints[i].Node.GetPath()}: no joint (a body has too few particles).");
             }
             for (var i = 0; i < bodies.Count; i++)
             {
@@ -176,21 +185,54 @@ public partial class SalinaWorld2D : Node2D
     private void AddRopeRenderer(SalinaRope2D rope, SpawnedMesh spawned)
     {
         if (spawned.ParticleCount < 2) return;
-        var arrays = new Godot.Collections.Array();
-        arrays.Resize((int)Mesh.ArrayType.Max);
-        arrays[(int)Mesh.ArrayType.Vertex] = new Vector2[(spawned.ParticleCount - 1) * 6];
-        var mesh = new ArrayMesh();
-        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
         var material = new ShaderMaterial { Shader = RopeShader };
-        material.SetShaderParameter("positions", _host!.Positions);
         material.SetShaderParameter("first", spawned.ParticleOffset);
-        material.SetShaderParameter("pixels_per_unit", PixelsPerUnit);
         material.SetShaderParameter("width", rope.Width);
         material.SetShaderParameter("color", rope.DefaultColor);
-        var renderer = new MeshInstance2D { Name = $"Rope {rope.Name}", Mesh = mesh, Material = material, ZIndex = rope.ZIndex };
+        AddRenderer($"Rope {rope.Name}", (spawned.ParticleCount - 1) * 6, material, rope.ZIndex);
+    }
+
+    /// <summary>One quad between the spring's end particles, coiled by spring.gdshader.</summary>
+    private void AddSpringRenderer(SalinaJoint2D joint, BuiltJoint built)
+    {
+        if (joint.Kind != JointKind.Spring || !joint.DrawSpring || built.EndA < 0 || built.EndB < 0) return;
+        var material = new ShaderMaterial { Shader = SpringShader };
+        material.SetShaderParameter("end_a", built.EndA);
+        material.SetShaderParameter("end_b", built.EndB);
+        material.SetShaderParameter("width", joint.CoilWidth);
+        material.SetShaderParameter("line_width", joint.WireWidth);
+        material.SetShaderParameter("coils", (float)joint.Coils);
+        material.SetShaderParameter("stub", SalinaJoint2D.SpringStub);
+        material.SetShaderParameter("color", joint.SpringColor);
+        var renderer = AddRenderer($"Spring {joint.Name}", 6, material, joint.ZIndex);
+        _springs.Add((built.FirstConstraint, built.ConstraintCount, new HashSet<int>(), renderer));
+    }
+
+    /// <summary>A mesh of <paramref name="vertices"/> placeholder vertices: the shader places them from the positions.</summary>
+    private MeshInstance2D AddRenderer(string name, int vertices, ShaderMaterial material, int zIndex)
+    {
+        var arrays = new Godot.Collections.Array();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = new Vector2[vertices];
+        var mesh = new ArrayMesh();
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        material.SetShaderParameter("positions", _host!.Positions);
+        material.SetShaderParameter("pixels_per_unit", PixelsPerUnit);
+        var renderer = new MeshInstance2D { Name = name, Mesh = mesh, Material = material, ZIndex = zIndex };
         AddChild(renderer, false, InternalMode.Back);
         RenderingServer.CanvasItemSetCustomRect(renderer.GetCanvasItem(), true, new Rect2(-1e6f, -1e6f, 2e6f, 2e6f));
-        _ropeRenderers.Add(renderer);
+        _renderers.Add(renderer);
+        return renderer;
+    }
+
+    private void HideBrokenSprings(int[] constraints)
+    {
+        foreach (var (first, count, broken, renderer) in _springs)
+        {
+            foreach (var id in constraints)
+                if (id >= first && id < first + count) broken.Add(id);
+            if (broken.Count == count) renderer.Visible = false;
+        }
     }
 
     /// <summary>A global canvas point in simulation space.</summary>

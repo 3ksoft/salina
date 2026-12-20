@@ -54,9 +54,46 @@ public partial class SalinaJoint2D : Node2D
     public float SpringStiffness { get; set; } = 20;
     [Export(PropertyHint.Range, "0,100,0.01,or_greater")]
     public float SpringDamping { get; set; } = 1;
+    /// <summary>The running game draws the spring as a coil between its ends; off: nothing is drawn.</summary>
+    [Export] public bool DrawSpring
+    {
+        get => _drawSpring;
+        set { _drawSpring = value; QueueRedraw(); }
+    }
+    /// <summary>Coil diameter (pixels).</summary>
+    [Export(PropertyHint.Range, "2,100,0.5,or_greater,suffix:px")]
+    public float CoilWidth
+    {
+        get => _coilWidth;
+        set { _coilWidth = value; QueueRedraw(); }
+    }
+    [Export(PropertyHint.Range, "1,40,1,or_greater")]
+    public int Coils
+    {
+        get => _coils;
+        set { _coils = value; QueueRedraw(); }
+    }
+    [Export(PropertyHint.Range, "0.5,10,0.5,or_greater,suffix:px")]
+    public float WireWidth
+    {
+        get => _wireWidth;
+        set { _wireWidth = value; QueueRedraw(); }
+    }
+    [Export] public Color SpringColor
+    {
+        get => _springColor;
+        set { _springColor = value; QueueRedraw(); }
+    }
 
     private JointKind _kind = JointKind.Pin;
     private float _length = 50;
+    private bool _drawSpring = true;
+    private float _coilWidth = 12;
+    private int _coils = 8;
+    private float _wireWidth = 2;
+    private Color _springColor = new(0.75f, 0.78f, 0.82f);
+    /// <summary>Straight wire at each end of the coil (pixels), as in spring.gdshader.</summary>
+    internal const float SpringStub = 8;
 
     /// <summary>Where the joint went in the world (its constraints and axis particle), once built.</summary>
     public BuiltJoint? Built { get; internal set; }
@@ -89,11 +126,27 @@ public partial class SalinaJoint2D : Node2D
         var color = new Color(0.95f, 0.75f, 0.3f);
         if (Kind == JointKind.Spring)
         {
-            DrawLine(Vector2.Zero, new Vector2(0, Length), color, 2);
+            if (DrawSpring) DrawPolyline(Coil(Length), SpringColor, WireWidth, true);
+            else DrawLine(Vector2.Zero, new Vector2(0, Length), color, 2);
             DrawCircle(new Vector2(0, Length), 4, color);
         }
         DrawArc(Vector2.Zero, 6, 0, Mathf.Tau, 16, color, 2);
         if (Kind == JointKind.Weld) DrawLine(new Vector2(-6, -6), new Vector2(6, 6), color, 2);
+    }
+
+    /// <summary>The coil along this node's y axis, as the game draws it (spring.gdshader).</summary>
+    private Vector2[] Coil(float length)
+    {
+        var stub = Math.Min(SpringStub, length * 0.25f);
+        var coil = length - 2 * stub;
+        var amplitude = CoilWidth / 2 - WireWidth / 2;
+        var points = new System.Collections.Generic.List<Vector2> { Vector2.Zero, new(0, stub) };
+        // Corners of the triangle wave: a quarter turn out, then half turns across.
+        for (var k = 0; coil > 0 && k < 2 * Coils; k++)
+            points.Add(new Vector2((k % 2 == 0 ? -1 : 1) * amplitude, stub + coil * (0.25f + 0.5f * k) / Coils));
+        points.Add(new Vector2(0, length - stub));
+        points.Add(new Vector2(0, length));
+        return [.. points];
     }
 
     public override string[] _GetConfigurationWarnings()

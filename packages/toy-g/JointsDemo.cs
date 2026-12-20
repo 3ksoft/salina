@@ -56,6 +56,7 @@ public partial class JointsDemo : SalinaDemo
 		}
 		var bob = Points(Solid("Bob"));
 		var springLength = bob.Min(p => p.DistanceTo(springEnd));
+		await ExpectSpring(Joint("Spring"));
 		var report = $"pendulum axis drift {pendulumDrift:F2} px, lowest {pendulumLow:F0} px; flap max {flapAngle:F1}°; " +
 			$"door axis drift {doorDrift:F2} px, lowest {doorLow:F0} px; box drift {boxDrift:F2} px; spring {springLength:F1} px";
 		if (!(pendulumDrift < 1.5f && pendulumLow > 90)) throw new InvalidOperationException($"Pin to the world failed: {report}");
@@ -64,5 +65,30 @@ public partial class JointsDemo : SalinaDemo
 		if (!(boxDrift < 6)) throw new InvalidOperationException($"Weld failed: {report}");
 		if (!(springLength > 90 && springLength < 140)) throw new InvalidOperationException($"Spring failed: {report}");
 		GD.Print($"Salina joints smoke test passed: {report}.");
+	}
+
+	/// <summary>The coil is on screen between the spring's end particles: every cross-section of it has wire.</summary>
+	private async Task ExpectSpring(SalinaJoint2D joint)
+	{
+		var built = joint.Built!.Value;
+		Vector2 a = World.FromSim(World.Particles[built.EndA].Pos), b = World.FromSim(World.Particles[built.EndB].Pos);
+		await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+		using var image = GetViewport().GetTexture().GetImage();
+		var toScreen = World.GetGlobalTransformWithCanvas();
+		var axis = (b - a).Normalized();
+		var across = new Vector2(-axis.Y, axis.X);
+		var color = joint.SpringColor;
+		bool Wire(Vector2 at)
+		{
+			var pixel = image.GetPixelv((Vector2I)(toScreen * at).Round());
+			return Math.Abs(pixel.R - color.R) < 0.15f && Math.Abs(pixel.G - color.G) < 0.15f && Math.Abs(pixel.B - color.B) < 0.15f;
+		}
+		for (var k = 1; k < 20; k++)
+		{
+			var at = a.Lerp(b, k / 20f);
+			var reach = (int)Math.Ceiling(joint.CoilWidth / 2) + 1;
+			if (!Enumerable.Range(-reach, 2 * reach + 1).Any(d => Wire(at + across * d)))
+				throw new InvalidOperationException($"Spring: no wire across {at} between {a} and {b}.");
+		}
 	}
 }

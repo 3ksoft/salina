@@ -42,8 +42,12 @@ public sealed record JointOptions
     public bool DisableCollision { get; init; } = true;
 }
 
-/// <summary>Where a joint went in the world: its constraints and, for a pin or a spring to the world, its axis.</summary>
-public readonly record struct BuiltJoint(int FirstConstraint, int ConstraintCount, SpawnedMesh? Axis);
+/// <summary>
+/// Where a joint went in the world: its constraints and, for a pin or a spring to the world, its axis. A spring also
+/// names the particle nearest to each of its ends (<see cref="EndA"/>, <see cref="EndB"/>), for drawing it; −1 for
+/// other joints.
+/// </summary>
+public readonly record struct BuiltJoint(int FirstConstraint, int ConstraintCount, SpawnedMesh? Axis, int EndA = -1, int EndB = -1);
 
 /// <summary>
 /// Joints between spawned bodies from the constraints Salina already solves. A joint never hangs on one particle of
@@ -67,6 +71,7 @@ public static class Joints
         if (clusterA.Length == 0) return null;
         var constraints = new List<Constraint>();
         SpawnedMesh? axis = null;
+        var (endA, endB) = (-1, -1);
         switch (options.Kind)
         {
             case JointKind.Pin:
@@ -113,6 +118,7 @@ public static class Joints
                     clusterB = [end.ParticleOffset];
                 }
                 if (clusterB.Length == 0) return null;
+                (endA, endB) = (clusterA[0], clusterB[0]);
                 // Parallel springs: each is n·m times softer, together as stiff as one.
                 var count = clusterA.Length * clusterB.Length;
                 var built = Vector2.Distance(Centroid(world, clusterA), Centroid(world, clusterB));
@@ -135,7 +141,7 @@ public static class Joints
                 if (b is { } ob) world.Groups.SetCollide(ob.ObjectId, x.ObjectId, false);
             }
         }
-        return new BuiltJoint(first, constraints.Count, axis);
+        return new BuiltJoint(first, constraints.Count, axis, endA, endB);
     }
 
     /// <summary>
