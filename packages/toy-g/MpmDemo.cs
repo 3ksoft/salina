@@ -1,50 +1,29 @@
 using System;
-using System.Collections.Generic;
 using System.Threading.Tasks;
 using Godot;
 using Salina.Gpu;
-using Salina.GodotRuntime;
 
 public partial class MpmDemo : SalinaDemo
 {
-	private XpbdHost? _seeded;
-
-	public override void _Process(double delta)
+	public override void _Ready()
 	{
-		if (World.Host is { } host && host != _seeded) Seed(host);
-	}
-
-	private void Seed(XpbdHost host)
-	{
-		_seeded = host;
-		var particles = new List<MpmParticle>();
-		void Block(MpmType type, float x, float y, int columns, int rows, float spacing, float density)
-		{
-			for (int i = 0; i < columns; i++)
-			for (int j = 0; j < rows; j++)
-			{
-				particles.Add(new MpmParticle
-				{
-					Pos = new(x + spacing * i, -y - spacing * j),
-					F0 = new(1, 0), F1 = new(0, 1), J = 1,
-					Vel = type == MpmType.Water ? new(1, 0) : new(0, 0),
-					Material = type, Radius = 0.06f, Mass = density * spacing * spacing,
-					SolidFraction = type == MpmType.Gravel ? 1 : 0,
-					Temp = type == MpmType.Steam ? 115 : 20,
-				});
-			}
-		}
-		Block(MpmType.Water, 0.4f, 4, 49, 39, 0.12f, 1);
-		Block(MpmType.Steam, 7, 3, 14, 8, 0.18f, 0.05f);
-		Block(MpmType.Gravel, 11, 3, 27, 24, 0.12f, 1.6f);
-		host.SpawnMpm(particles.ToArray());
+		base._Ready();
+		// Check the initial fill before the first physics tick (RunSmokeTest is deferred).
+		if (Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--smoke-test")) World.Paused = true;
 	}
 
 	protected override async Task SmokeTest()
 	{
 		var host = World.Host!;
-		if (_seeded != host) Seed(host);
+		var initial = new TaskCompletionSource<MpmParticle[]>();
+		host.ReadMpmParticles(initial.SetResult);
 		await Frames(5);
+		var particles = await initial.Task.WaitAsync(TimeSpan.FromSeconds(5));
+		if (particles.Length != 49 * 39 + 14 * 8 + 27 * 24)
+			throw new InvalidOperationException($"Unexpected polygon fill ({particles.Length} particles).");
+		if (particles[0].Material != MpmType.Water || particles[49 * 39].Material != MpmType.Steam ||
+			particles[^1].Material != MpmType.Gravel || Math.Abs(particles[0].Pos.Y + 4) > 0.001f)
+			throw new InvalidOperationException($"Unexpected fill: {particles[0]}, {particles[49 * 39].Material}, {particles[^1].Material}");
 		var textures = host.Mpm;
 		static Color Pixel(Texture2Drd texture, int x, int y)
 		{
@@ -82,7 +61,7 @@ public partial class MpmDemo : SalinaDemo
 			throw new InvalidOperationException("Cleared MPM left a stale image.");
 		// Drive the host directly for one smaller frame, then hand it back to SalinaWorld2D.
 		World.SetProcess(false);
-		Seed(host);
+		host.SpawnMpm(particles);
 		host.RenderMpm(new(480, 270), new Transform2D(new(2f / 16, 0), new(0, 2f / 9), new(-1, 1)));
 		await Frames(3);
 		host.Poll();

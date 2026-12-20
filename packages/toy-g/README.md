@@ -32,7 +32,9 @@ Węzły są w `addons/salina/`:
 
 ## Woda, para i żwir
 
-Uruchom `MpmDemo.tscn` klawiszem F6. Drewniana skrzynka wpada do wody, a po prawej osypuje się żwir. Spacja odtwarza scenę. W `MpmDemo.cs` funkcja `Seed` pokazuje, jak dodać cząstki przez `World.Host.SpawnMpm`. Pozycje podajemy w jednostkach symulacji z osią Y skierowaną w górę.
+Uruchom `MpmDemo.tscn` klawiszem F6. Drewniana skrzynka wpada do wody, a po prawej osypuje się żwir. Spacja odtwarza scenę. W edytorze wybierz `Water`, `Steam` lub `Gravel` i zmień obrys narzędziami Polygon2D.
+
+Dodaj `SalinaMpm2D` w poddrzewie świata i narysuj prosty wielokąt, także wklęsły. Przy starcie i resecie świat wypełnia obrys w granicach `Bounds`, do wspólnego limitu 16 384 cząstek. `Material Type` określa materiał, `Temperature` temperaturę w °C, a `Velocity` prędkość w jednostkach symulacji na sekundę (Y w górę). `Spacing` i `Particle Radius` są w jednostkach symulacji. Masa to gęstość materiału razy kwadrat odstępu. Kolor wielokąta służy do podglądu w edytorze.
 
 `SalinaWorld2D` tworzy warstwę MPM przy pierwszych cząstkach. Rysuje ją pod bryłami XPBD z `ZIndex = -1`. Zmiany kamery działają także przy `Paused = true`. `XpbdHost.Mpm` udostępnia pięć tekstur `Texture2Drd`. Ich RID-y mogą się zmienić po zmianie rozdzielczości.
 

@@ -36,6 +36,7 @@ public partial class SalinaWorld2D : Node2D
     private static readonly Shader SpringShader = GD.Load<Shader>("res://addons/salina/spring.gdshader");
     private static readonly Shader TexturedFacesShader = GD.Load<Shader>("res://addons/salina/faces_textured.gdshader");
     private readonly List<SalinaSolid2D> _solids = new();
+    private readonly List<SalinaMpm2D> _fills = new();
     private readonly List<SalinaRope2D> _ropes = new();
     private readonly List<SalinaJoint2D> _joints = new();
     private readonly List<SalinaCollider2D> _colliders = new();
@@ -81,6 +82,7 @@ public partial class SalinaWorld2D : Node2D
         _mpmLayer = null;
         _host?.Dispose();
         _solids.Clear();
+        _fills.Clear();
         _ropes.Clear();
         _joints.Clear();
         _colliders.Clear();
@@ -98,6 +100,13 @@ public partial class SalinaWorld2D : Node2D
         Collect(this, colliders, toWorld);
         var simulation = CreateSimulation(colliders);
         _host = new XpbdHost(() => new XpbdWorld(simulation) { Fracture = Fracture });
+        var mpm = new List<MpmParticle>();
+        foreach (var fill in _fills)
+        {
+            fill.Fill(mpm, this, simulation.Materials);
+            fill.Visible = false;
+        }
+        if (mpm.Count > 0) _host.SpawnMpm(mpm.ToArray());
         _host.ConstraintsBroken += ids =>
         {
             BrokenCount += ids.Length;
@@ -190,7 +199,9 @@ public partial class SalinaWorld2D : Node2D
     {
         foreach (var child in node.GetChildren())
         {
-            if (child is SalinaSolid2D solid) _solids.Add(solid);
+            if (child is SalinaWorld2D) continue;
+            if (child is SalinaMpm2D fill) _fills.Add(fill);
+            else if (child is SalinaSolid2D solid) _solids.Add(solid);
             else if (child is SalinaRope2D rope) _ropes.Add(rope);
             else if (child is SalinaJoint2D joint) _joints.Add(joint);
             else if (child is TileMapLayer tiles) _tileLayers.Add(tiles);
