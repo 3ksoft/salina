@@ -73,6 +73,35 @@ public partial class MpmDemo : SalinaDemo
 		if (textures.Image.GetWidth() != 960 || Pixel(textures.Image, 180, 330).B < 0.8f)
 			throw new InvalidOperationException("MPM did not return to viewport size.");
 		GD.Print("MPM composition, camera, clear, respawn and resize passed.");
+		await TestEmitter();
+	}
+
+	private async Task TestEmitter()
+	{
+		var host = World.Host!;
+		var inlet = World.GetNode<SalinaEmitter2D>("Inlet");
+		inlet.Rate = Engine.PhysicsTicksPerSecond * 0.5f;
+		inlet.Radius = 0;
+		inlet.Position = new(420, 120);
+		inlet.Rotation = Mathf.Pi / 2;
+		inlet.Velocity = new(3, 0);
+		host.ClearMpm();
+		await World.StepAndRead(1);
+		if (host.MpmParticleCount != 0) throw new InvalidOperationException("Fractional tick emitted too early.");
+		inlet.Enabled = false;
+		await World.StepAndRead(4);
+		if (host.MpmParticleCount != 0) throw new InvalidOperationException("Disabled emitter added particles.");
+		inlet.Enabled = true;
+		World.StepOnce();
+		var result = new TaskCompletionSource<MpmParticle[]>();
+		host.ReadMpmParticles(result.SetResult);
+		var emitted = await result.Task.WaitAsync(TimeSpan.FromSeconds(5));
+		if (emitted.Length != 1 || emitted[0].Material != MpmType.Water ||
+			Math.Abs(emitted[0].Pos.X - 7) > 0.01f || !(emitted[0].Pos.Y < -2 && emitted[0].Pos.Y > -2.1f))
+			throw new InvalidOperationException("Emitter lost its credit or ignored its transform.");
+		await World.StepAndRead(6);
+		if (host.MpmParticleCount != 4) throw new InvalidOperationException("Incorrect emission over six steps.");
+		GD.Print("MPM emitter timing, pause, enable and transform passed.");
 	}
 
 	private async Task Frames(int count)

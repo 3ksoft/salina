@@ -105,6 +105,7 @@ func _process(_delta: float) -> void:
 		return
 	_shot_frames += 1
 	if _shot_frames == 120:
+		EditorInterface.set_main_screen_editor("2D")
 		# Without the signal: the check does not change the saved toggle.
 		_toggle.set_pressed_no_signal(true)
 		_refresh()

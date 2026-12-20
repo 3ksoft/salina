@@ -36,6 +36,13 @@ Uruchom `MpmDemo.tscn` klawiszem F6. Drewniana skrzynka wpada do wody, a po praw
 
 Dodaj `SalinaMpm2D` w poddrzewie świata i narysuj prosty wielokąt, także wklęsły. Przy starcie i resecie świat wypełnia obrys w granicach `Bounds`, do wspólnego limitu 16 384 cząstek. `Material Type` określa materiał, `Temperature` temperaturę w °C, a `Velocity` prędkość w jednostkach symulacji na sekundę (Y w górę). `Spacing` i `Particle Radius` są w jednostkach symulacji. Masa to gęstość materiału razy kwadrat odstępu. Kolor wielokąta służy do podglądu w edytorze.
 
+Do ciągłego dopływu materiału dodaj `SalinaEmitter2D` w poddrzewie świata. Przykładem jest `Inlet` w `MpmDemo`. Okrąg pokazuje obszar emisji, a strzałka odpowiada drodze przez ćwierć sekundy przy prędkości początkowej. Obróć węzeł, żeby skierować strumień. Położenie i obrót można animować w grze.
+
+- `Rate` określa liczbę cząstek na sekundę symulacji. Ułamki przechodzą na kolejne kroki. `Enabled` pozwala zatrzymać i wznowić emisję. Pauza świata wstrzymuje dopływ, a pojedynczy krok go uwzględnia.
+- `Radius` to promień źródła w jednostkach symulacji. Zero oznacza punkt. `Particle Radius` to promień cząstki. Jak w sandboxie masa emitowanej cząstki wynosi gęstość razy kwadrat jej promienia.
+- `Velocity` jest lokalna względem obrotu emitera, z dodatnim Y w górę. Skala węzła nie zmienia szybkości ani promienia.
+- Po zapełnieniu bufora kolejne cząstki mogą zastępować najstarsze. Restart odtwarza wypełnienia i zeruje licznik emisji.
+
 `SalinaWorld2D` tworzy warstwę MPM przy pierwszych cząstkach. Rysuje ją pod bryłami XPBD z `ZIndex = -1`. Zmiany kamery działają także przy `Paused = true`. `XpbdHost.Mpm` udostępnia pięć tekstur `Texture2Drd`. Ich RID-y mogą się zmienić po zmianie rozdzielczości.
 
 | Tekstura | Zawartość |

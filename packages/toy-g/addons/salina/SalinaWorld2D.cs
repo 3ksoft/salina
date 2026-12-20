@@ -37,6 +37,9 @@ public partial class SalinaWorld2D : Node2D
     private static readonly Shader TexturedFacesShader = GD.Load<Shader>("res://addons/salina/faces_textured.gdshader");
     private readonly List<SalinaSolid2D> _solids = new();
     private readonly List<SalinaMpm2D> _fills = new();
+    private readonly List<SalinaEmitter2D> _emitters = new();
+    private readonly List<MpmParticle> _emission = new();
+    private MpmMaterial[] _mpmMaterials = [];
     private readonly List<SalinaRope2D> _ropes = new();
     private readonly List<SalinaJoint2D> _joints = new();
     private readonly List<SalinaCollider2D> _colliders = new();
@@ -83,6 +86,7 @@ public partial class SalinaWorld2D : Node2D
         _host?.Dispose();
         _solids.Clear();
         _fills.Clear();
+        _emitters.Clear();
         _ropes.Clear();
         _joints.Clear();
         _colliders.Clear();
@@ -99,6 +103,7 @@ public partial class SalinaWorld2D : Node2D
         var toWorld = GlobalTransform.AffineInverse();
         Collect(this, colliders, toWorld);
         var simulation = CreateSimulation(colliders);
+        _mpmMaterials = simulation.Materials;
         _host = new XpbdHost(() => new XpbdWorld(simulation) { Fracture = Fracture });
         var mpm = new List<MpmParticle>();
         foreach (var fill in _fills)
@@ -201,6 +206,11 @@ public partial class SalinaWorld2D : Node2D
         {
             if (child is SalinaWorld2D) continue;
             if (child is SalinaMpm2D fill) _fills.Add(fill);
+            else if (child is SalinaEmitter2D emitter)
+            {
+                emitter.ResetEmission();
+                _emitters.Add(emitter);
+            }
             else if (child is SalinaSolid2D solid) _solids.Add(solid);
             else if (child is SalinaRope2D rope) _ropes.Add(rope);
             else if (child is SalinaJoint2D joint) _joints.Add(joint);
@@ -424,12 +434,24 @@ public partial class SalinaWorld2D : Node2D
     }
 
     /// <summary>One physics tick now (with the colliders where they are), also while <see cref="Paused"/>.</summary>
-    public void StepOnce()
+    public void StepOnce() => Advance(1);
+
+    private void Advance(int steps)
     {
         if (_host == null) return;
         FollowColliders();
-        _host.Step(1f / Engine.PhysicsTicksPerSecond);
-        StepCount++;
+        double dt = 1.0 / Engine.PhysicsTicksPerSecond;
+        if (_emitters.Count == 0) _host.Step((float)dt, steps);
+        else for (int i = 0; i < steps; i++)
+        {
+            _emission.Clear();
+            foreach (var emitter in _emitters)
+                if (IsInstanceValid(emitter) && emitter.IsInsideTree())
+                    emitter.Emit(_emission, this, _mpmMaterials, dt);
+            if (_emission.Count > 0) _host.SpawnMpm(_emission.ToArray());
+            _host.Step((float)dt);
+        }
+        StepCount += steps;
     }
 
     /// <summary>Reads every constraint back (for debug views); <paramref name="done"/> gets them a few frames later.</summary>
@@ -486,9 +508,7 @@ public partial class SalinaWorld2D : Node2D
     public async System.Threading.Tasks.Task StepAndRead(int steps)
     {
         if (_host == null) throw new InvalidOperationException("The world is not running.");
-        FollowColliders();
-        _host.Step(1f / Engine.PhysicsTicksPerSecond, steps);
-        StepCount += steps;
+        Advance(steps);
         var done = false;
         ReadParticles(() => done = true);
         for (var frame = 0; !done; frame++)
