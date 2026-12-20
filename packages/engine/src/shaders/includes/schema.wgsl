@@ -767,6 +767,7 @@ struct BreakSensor {
 	enabled: u32,
 	objectId: u32,
 	threshold: f32,
+	removed: u32,
 	state: f32,
 	count: u32,
 	triggered: u32,

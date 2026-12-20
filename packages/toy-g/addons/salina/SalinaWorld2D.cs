@@ -60,6 +60,12 @@ public partial class SalinaWorld2D : Node2D
     /// 1.4 · spacing (XpbdWorld.GrainSpacing, Physics.degradeGrainSpacing).</summary>
     [Export(PropertyHint.Range, "0.02,0.5,0.005,or_greater")]
     public float GrainSpacing { get; set; } = 0.085f;
+    /// <summary>Every 15 steps particles orphaned by fracture are removed and the cut pieces of a mesh get their own
+    /// collision groups, so they collide with each other (XpbdWorld.CompactOrphans). Indices change then: see
+    /// <see cref="SignalName.XpbdCompacted"/>.</summary>
+    [Export] public bool CompactOrphans { get; set; } = true;
+    /// <summary>A static mesh piece cut off from the larger part falls (XpbdWorld.ReleaseStaticFragments).</summary>
+    [Export] public bool ReleaseStaticFragments { get; set; } = true;
 
     [ExportGroup("Reports and sound")]
     /// <summary>Every step ends with a report of every body (centre, velocity, bounds, stretch, area, inverted faces)
@@ -86,6 +92,15 @@ public partial class SalinaWorld2D : Node2D
     /// <summary>MPM fuel burnt out at <paramref name="position"/> (this node's pixels), a few frames after the step;
     /// <paramref name="material"/> is the MpmType of the fuel. Only with <see cref="ReportCombustion"/>.</summary>
     [Signal] public delegate void FuelBurntEventHandler(Vector2 position, float mass, int material);
+    /// <summary>
+    /// XPBD was compacted (orphans removed, bodies or pieces degraded): particle, constraint and face indices changed.
+    /// Spawned ranges, joints and <see cref="Particles"/> are already remapped; <see cref="Compacted"/> has the map.
+    /// </summary>
+    [Signal] public delegate void XpbdCompactedEventHandler();
+    /// <summary>The map of the last compaction (old → new indices), right before <see cref="SignalName.XpbdCompacted"/>.</summary>
+    public event Action<CompactionMap>? Compacted;
+    /// <summary>Compactions since the world started.</summary>
+    public int CompactionCount { get; private set; }
 
     private static readonly Shader FacesShader = GD.Load<Shader>("res://addons/salina/faces.gdshader");
     private static readonly Shader RopeShader = GD.Load<Shader>("res://addons/salina/rope.gdshader");
@@ -107,7 +122,12 @@ public partial class SalinaWorld2D : Node2D
     private GameObject[] _sentAbsorbers = [];
     private Transfer[] _sentTransfers = [];
     private (bool, float, float, float, float, float) _sentThermo;
-    private (bool Grains, float Fill, float Spacing) _sentDebris;
+    private (bool Grains, float Fill, float Spacing, bool Orphans, bool Release) _sentDebris;
+    /// <summary>Textured bodies: their renderer and corner UVs of their current faces (remapped on compaction).</summary>
+    private readonly Dictionary<SalinaSolid2D, (MeshInstance2D Renderer, float[] Uvs)> _textured = new();
+    private readonly Dictionary<SalinaRope2D, MeshInstance2D> _ropeRenderers = new();
+    /// <summary>Bodies compaction removed, with the objectId they had (sensor targets).</summary>
+    private readonly Dictionary<Node2D, int> _gone = new();
     private bool _combustionHooked;
     private readonly List<SalinaSensor2D> _sensorNodes = new();
     private Sensor[] _sentSensors = [];
@@ -167,10 +187,14 @@ public partial class SalinaWorld2D : Node2D
         foreach (var renderer in _renderers) renderer.QueueFree();
         _renderers.Clear();
         _springs.Clear();
+        _textured.Clear();
+        _ropeRenderers.Clear();
+        _gone.Clear();
         _bodies.Clear();
         Particles = [];
         StepCount = 0;
         BrokenCount = 0;
+        CompactionCount = 0;
         _colorImage.Fill(Colors.Transparent);
         var colliders = new List<Collider>();
         var toWorld = GlobalTransform.AffineInverse();
@@ -207,6 +231,7 @@ public partial class SalinaWorld2D : Node2D
             HideBrokenSprings(ids);
             EmitSignal(SignalName.ConstraintsBroken, ids);
         };
+        _host.Compacted += OnCompacted;
         EnsureRenderer();
 
         // Bodies in scene order, then tile terrain; ropes after them, so their ends find bodies and terrain when attaching.
@@ -323,7 +348,7 @@ public partial class SalinaWorld2D : Node2D
         material.SetShaderParameter("first", spawned.ParticleOffset);
         material.SetShaderParameter("width", rope.Width);
         material.SetShaderParameter("color", rope.DefaultColor);
-        AddRenderer($"Rope {rope.Name}", (spawned.ParticleCount - 1) * 6, material, rope.ZIndex);
+        _ropeRenderers[rope] = AddRenderer($"Rope {rope.Name}", (spawned.ParticleCount - 1) * 6, material, rope.ZIndex);
     }
 
     /// <summary>
@@ -332,10 +357,8 @@ public partial class SalinaWorld2D : Node2D
     /// </summary>
     private void AddTexturedRenderer(SalinaSolid2D solid, SpawnedMesh spawned, BuiltMesh mesh, Vector2[] particleUvs)
     {
-        var corners = spawned.FaceCount * 3;
-        var width = Math.Min(corners, 4096);
-        var height = (corners + width - 1) / width;
-        var data = new float[width * height * 2];
+        // Two floats per face corner, three corners per face.
+        var uvs = new float[spawned.FaceCount * 6];
         for (var f = 0; f < spawned.FaceCount; f++)
         {
             var face = MeshPrep.CounterClockwise(mesh.Faces[f], mesh.Particles);
@@ -343,21 +366,31 @@ public partial class SalinaWorld2D : Node2D
             for (var k = 0; k < 3; k++)
             {
                 var uv = particleUvs[at[k]];
-                data[(f * 3 + k) * 2] = uv.X;
-                data[(f * 3 + k) * 2 + 1] = uv.Y;
+                uvs[(f * 3 + k) * 2] = uv.X;
+                uvs[(f * 3 + k) * 2 + 1] = uv.Y;
             }
         }
-        var bytes = new byte[data.Length * sizeof(float)];
-        Buffer.BlockCopy(data, 0, bytes, 0, bytes.Length);
         var material = new ShaderMaterial { Shader = TexturedFacesShader };
         material.SetShaderParameter("faces", _host!.Faces);
-        material.SetShaderParameter("uvs", ImageTexture.CreateFromImage(Image.CreateFromData(width, height, false, Image.Format.Rgf, bytes)));
+        material.SetShaderParameter("uvs", UvTexture(uvs));
         material.SetShaderParameter("first_face", spawned.FaceOffset);
         material.SetShaderParameter("modulate", solid.Color);
-        var renderer = AddRenderer($"Solid {solid.Name}", corners, material, solid.ZIndex);
+        var renderer = AddRenderer($"Solid {solid.Name}", spawned.FaceCount * 3, material, solid.ZIndex);
         renderer.Texture = solid.Texture;
         renderer.TextureFilter = solid.TextureFilter;
         renderer.TextureRepeat = solid.TextureRepeat;
+        _textured[solid] = (renderer, uvs);
+    }
+
+    /// <summary>Face corner UVs (two floats each) as an RGF texture, 4096 corners a row.</summary>
+    private static ImageTexture UvTexture(float[] uvs)
+    {
+        var corners = Math.Max(1, uvs.Length / 2);
+        var width = Math.Min(corners, 4096);
+        var height = (corners + width - 1) / width;
+        var bytes = new byte[width * height * 2 * sizeof(float)];
+        Buffer.BlockCopy(uvs, 0, bytes, 0, uvs.Length * sizeof(float));
+        return ImageTexture.CreateFromImage(Image.CreateFromData(width, height, false, Image.Format.Rgf, bytes));
     }
 
     /// <summary>One quad between the spring's end particles, coiled by spring.gdshader.</summary>
@@ -379,18 +412,114 @@ public partial class SalinaWorld2D : Node2D
     /// <summary>A mesh of <paramref name="vertices"/> placeholder vertices: the shader places them from the positions.</summary>
     private MeshInstance2D AddRenderer(string name, int vertices, ShaderMaterial material, int zIndex)
     {
-        var arrays = new Godot.Collections.Array();
-        arrays.Resize((int)Mesh.ArrayType.Max);
-        arrays[(int)Mesh.ArrayType.Vertex] = new Vector2[vertices];
-        var mesh = new ArrayMesh();
-        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
         material.SetShaderParameter("positions", _host!.Positions);
         material.SetShaderParameter("pixels_per_unit", PixelsPerUnit);
-        var renderer = new MeshInstance2D { Name = name, Mesh = mesh, Material = material, ZIndex = zIndex };
+        var renderer = new MeshInstance2D { Name = name, Mesh = PlaceholderMesh(vertices), Material = material, ZIndex = zIndex };
         AddChild(renderer, false, InternalMode.Back);
         RenderingServer.CanvasItemSetCustomRect(renderer.GetCanvasItem(), true, new Rect2(-1e6f, -1e6f, 2e6f, 2e6f));
         _renderers.Add(renderer);
         return renderer;
+    }
+
+    /// <summary>A surface of <paramref name="vertices"/> placeholder vertices; none for zero.</summary>
+    private static ArrayMesh PlaceholderMesh(int vertices)
+    {
+        var mesh = new ArrayMesh();
+        if (vertices <= 0) return mesh;
+        var arrays = new Godot.Collections.Array();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = new Vector2[vertices];
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        return mesh;
+    }
+
+    /// <summary>
+    /// XPBD was compacted: spawned ranges, joints, springs, rope and textured renderers and the last particle readback
+    /// follow the new indices. A body with nothing left is forgotten (its objectId may come back for a new one).
+    /// </summary>
+    private void OnCompacted(CompactionMap map)
+    {
+        CompactionCount++;
+        foreach (var solid in _solids)
+        {
+            if (!IsInstanceValid(solid) || solid.Spawned is not { } before) continue;
+            solid.Spawned = map.Remap(before);
+            if (_textured.TryGetValue(solid, out var view)) RemapTextured(solid, before, view, map);
+            if (solid.Spawned == null) Gone(solid, before.ObjectId);
+        }
+        foreach (var rope in _ropes)
+        {
+            if (!IsInstanceValid(rope) || rope.Spawned is not { } before) continue;
+            rope.Spawned = map.Remap(before);
+            if (rope.Spawned == null) Gone(rope, before.ObjectId);
+            if (!_ropeRenderers.TryGetValue(rope, out var renderer)) continue;
+            var count = rope.Spawned?.ParticleCount ?? 0;
+            renderer.Visible = count >= 2;
+            if (count < 2) continue;
+            ((ShaderMaterial)renderer.Material).SetShaderParameter("first", rope.Spawned!.Value.ParticleOffset);
+            if (count != before.ParticleCount) renderer.Mesh = PlaceholderMesh((count - 1) * 6);
+        }
+        foreach (var joint in _joints)
+        {
+            if (!IsInstanceValid(joint) || joint.Built is not { } b) continue;
+            var (first, count) = CompactionMap.Range(map.Constraints, b.FirstConstraint, b.ConstraintCount);
+            var (motor, motors) = b.Motor >= 0 ? CompactionMap.Range(map.Constraints, b.Motor, b.MotorCount) : (-1, 0);
+            joint.Built = count == 0 ? null : b with
+            {
+                FirstConstraint = first, ConstraintCount = count, Axis = b.Axis is { } axis ? map.Remap(axis) : null,
+                EndA = map.Particle(b.EndA), EndB = map.Particle(b.EndB), Motor = motors > 0 ? motor : -1, MotorCount = motors,
+            };
+        }
+        for (var i = 0; i < _springs.Count; i++)
+        {
+            var (first, count, _, renderer) = _springs[i];
+            // Broken constraints are gone: the survivors are the unbroken ones.
+            var (newFirst, survivors) = CompactionMap.Range(map.Constraints, first, count);
+            _springs[i] = (newFirst, survivors, new HashSet<int>(), renderer);
+            var material = (ShaderMaterial)renderer.Material;
+            int endA = map.Particle(material.GetShaderParameter("end_a").AsInt32()), endB = map.Particle(material.GetShaderParameter("end_b").AsInt32());
+            renderer.Visible = renderer.Visible && survivors > 0 && endA >= 0 && endB >= 0;
+            material.SetShaderParameter("end_a", Math.Max(0, endA));
+            material.SetShaderParameter("end_b", Math.Max(0, endB));
+        }
+        if (Particles.Length > 0)
+        {
+            var moved = new Particle[map.Particles.Count == 0 ? 0 : map.Particles.Max() + 1];
+            for (var i = 0; i < Math.Min(Particles.Length, map.Particles.Count); i++)
+                if (map.Particles[i] >= 0) moved[map.Particles[i]] = Particles[i];
+            Particles = moved;
+        }
+        Compacted?.Invoke(map);
+        EmitSignal(SignalName.XpbdCompacted);
+    }
+
+    /// <summary>A body with nothing left: its objectId is free for new bodies, sensors on it keep it meanwhile.</summary>
+    private void Gone(Node2D body, int objectId)
+    {
+        _bodies.Remove(objectId);
+        _gone[body] = objectId;
+    }
+
+    /// <summary>A textured body's corner UVs for its surviving faces, which stay in order.</summary>
+    private void RemapTextured(SalinaSolid2D solid, SpawnedMesh before, (MeshInstance2D Renderer, float[] Uvs) view, CompactionMap map)
+    {
+        var uvs = new List<float>(view.Uvs.Length);
+        for (var f = 0; f < before.FaceCount; f++)
+            if (map.Face(before.FaceOffset + f) >= 0 && (f + 1) * 6 <= view.Uvs.Length)
+                uvs.AddRange(view.Uvs.AsSpan(f * 6, 6).ToArray());
+        var faces = uvs.Count / 6;
+        var material = (ShaderMaterial)view.Renderer.Material;
+        view.Renderer.Visible = faces > 0;
+        if (faces > 0)
+        {
+            material.SetShaderParameter("first_face", solid.Spawned!.Value.FaceOffset);
+            if (faces != before.FaceCount)
+            {
+                material.SetShaderParameter("uvs", UvTexture(uvs.ToArray()));
+                view.Renderer.Mesh = PlaceholderMesh(faces * 3);
+            }
+        }
+        _textured[solid] = (view.Renderer, uvs.ToArray());
     }
 
     private void HideBrokenSprings(int[] constraints)
@@ -523,14 +652,23 @@ public partial class SalinaWorld2D : Node2D
         return (forces, heaters, absorbers, transfers.ToArray());
     }
 
-    /// <summary>The objectId a spawned solid or rope got; 0 while it has not spawned, −1 for no target.</summary>
-    private static int TargetObjectId(Node2D? target) => target switch
+    /// <summary>
+    /// The objectId a spawned solid or rope got; 0 while it has not spawned, −1 for no target. A body compaction removed
+    /// keeps its id until a new body takes it: a break sensor on it reads all broken, a region sensor nothing inside.
+    /// </summary>
+    private int TargetObjectId(Node2D? target)
     {
-        null => -1,
-        SalinaSolid2D solid => solid.Spawned?.ObjectId ?? 0,
-        SalinaRope2D rope => rope.Spawned?.ObjectId ?? 0,
-        _ => 0,
-    };
+        var spawned = target switch
+        {
+            null => null,
+            SalinaSolid2D solid => solid.Spawned,
+            SalinaRope2D rope => rope.Spawned,
+            _ => null,
+        };
+        if (target == null) return -1;
+        if (spawned is { } s) return s.ObjectId;
+        return _gone.TryGetValue(target, out var id) && !_bodies.ContainsKey(id) ? id : 0;
+    }
 
     /// <summary>Zones and heat settings that changed since the last tick into the world (changed slots only).</summary>
     private void SyncZones()
@@ -567,10 +705,11 @@ public partial class SalinaWorld2D : Node2D
         }
     }
 
-    private (bool Grains, float Fill, float Spacing) DebrisSettings() => (FractureGrains, FractureGrainFill, GrainSpacing);
+    private (bool Grains, float Fill, float Spacing, bool Orphans, bool Release) DebrisSettings() =>
+        (FractureGrains, FractureGrainFill, GrainSpacing, CompactOrphans, ReleaseStaticFragments);
 
-    private static void ApplyDebris(XpbdWorld world, (bool Grains, float Fill, float Spacing) debris) =>
-        (world.FractureGrains, world.FractureGrainFill, world.GrainSpacing) = debris;
+    private static void ApplyDebris(XpbdWorld world, (bool Grains, float Fill, float Spacing, bool Orphans, bool Release) debris) =>
+        (world.FractureGrains, world.FractureGrainFill, world.GrainSpacing, world.CompactOrphans, world.ReleaseStaticFragments) = debris;
 
     /// <summary>Debris settings and the combustion report that changed since the last tick into the world.</summary>
     private void SyncDebris()
@@ -806,6 +945,43 @@ public partial class SalinaWorld2D : Node2D
     {
         SimVector? target = point is { } q ? new SimVector(q.X / PixelsPerUnit, -q.Y / PixelsPerUnit) : null;
         _host?.Enqueue(world => world.PinParticle(index, target));
+    }
+
+    /// <summary>
+    /// Turns a spawned solid or rope into MPM (its contents or its material's debris) before the next step, or removes it
+    /// with <paramref name="toMpm"/> false. <paramref name="done"/> gets whether anything changed, after
+    /// <see cref="SignalName.XpbdCompacted"/>. False at once for a body that has not spawned or is gone.
+    /// </summary>
+    public void Degrade(Node2D body, bool toMpm = true, Action<bool>? done = null)
+    {
+        var id = body switch
+        {
+            SalinaSolid2D solid => solid.Spawned?.ObjectId ?? 0,
+            SalinaRope2D rope => rope.Spawned?.ObjectId ?? 0,
+            _ => 0,
+        };
+        if (_host == null || id <= 0)
+        {
+            done?.Invoke(false);
+            return;
+        }
+        _host.DegradeObjects([id], toMpm, done);
+    }
+
+    /// <summary>
+    /// Pieces of bodies (connected over unbroken constraints, none with a static particle) that
+    /// <paramref name="pick"/> takes vanish, or turn into MPM with <paramref name="toMpm"/>. The fragment's centre is in
+    /// simulation space (<see cref="FromSim"/>); <paramref name="pick"/> runs on the render thread. See
+    /// <see cref="XpbdWorld.DegradeFragments"/>.
+    /// </summary>
+    public void DegradeFragments(Func<Fragment, bool> pick, bool toMpm = false, Action<bool>? done = null)
+    {
+        if (_host == null)
+        {
+            done?.Invoke(false);
+            return;
+        }
+        _host.DegradeFragments(pick, toMpm, done);
     }
 
     /// <summary>Sends a built pin's motor (speed, target, torque) to the running world.</summary>

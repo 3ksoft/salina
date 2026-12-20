@@ -231,6 +231,10 @@ Nowe (bez zmian dla gier, które ich nie włączą):
   z wydatku po charakterystyce (zdławiony miech wdmuchuje mniej). Test 12.16.
 - Niedotleniony ogień dymi czadem: `air.burnStarved` to produkty spalania przy zużyciu `air.chokeAt` w węźle paliwa,
   między świeżym powietrzem (`air.burnGas`) a nim liniowo. Domyślnie takie same jak `burnGas`. Test 12.15.
+- `BreakSensor.removed` (domyślnie 0): kruszalne więzy celu usunięte przez kompaktowanie, które sensor liczy jako
+  zerwane. Wypełnia host (na razie tylko host Godota, `XpbdWorld.Compaction.cs`). Bez niego odczyt sensora pęknięć
+  spada po kompaktowaniu, bo zerwane więzy znikają z bufora. `Physics.ts` ma ten błąd nadal (pole zostaje 0).
+  Układ `Sensor` bez zmian (112 B).
 
 Poprawki:
 

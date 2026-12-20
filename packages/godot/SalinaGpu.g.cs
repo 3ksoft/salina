@@ -8104,6 +8104,7 @@ namespace Salina.Gpu
 		public bool Enabled;
 		public uint ObjectId;
 		public float Threshold;
+		public uint Removed;
 		public float State;
 		public uint Count;
 		public bool Triggered;
@@ -8111,19 +8112,20 @@ namespace Salina.Gpu
 
 	public static partial class BreakSensorCodec
 	{
-		public const int Size = 28;
+		public const int Size = 32;
 		public const int Align = 4;
 		/// <summary>Distance between consecutive records in an array buffer.</summary>
-		public const int Stride = 28;
+		public const int Stride = 32;
 
 		public static class Offsets
 		{
 			public const int Enabled = 0;
 			public const int ObjectId = 4;
 			public const int Threshold = 8;
-			public const int State = 12;
-			public const int Count = 16;
-			public const int Triggered = 20;
+			public const int Removed = 12;
+			public const int State = 16;
+			public const int Count = 20;
+			public const int Triggered = 24;
 		}
 
 		public static BreakSensor Read(ReadOnlySpan<byte> src)
@@ -8133,9 +8135,10 @@ namespace Salina.Gpu
 			value.Enabled = (BP.ReadUInt32LittleEndian(src) != 0);
 			value.ObjectId = BP.ReadUInt32LittleEndian(src.Slice(4));
 			value.Threshold = BP.ReadSingleLittleEndian(src.Slice(8));
-			value.State = BP.ReadSingleLittleEndian(src.Slice(12));
-			value.Count = BP.ReadUInt32LittleEndian(src.Slice(16));
-			value.Triggered = (BP.ReadUInt32LittleEndian(src.Slice(20)) != 0);
+			value.Removed = BP.ReadUInt32LittleEndian(src.Slice(12));
+			value.State = BP.ReadSingleLittleEndian(src.Slice(16));
+			value.Count = BP.ReadUInt32LittleEndian(src.Slice(20));
+			value.Triggered = (BP.ReadUInt32LittleEndian(src.Slice(24)) != 0);
 			return value;
 		}
 
@@ -8147,9 +8150,10 @@ namespace Salina.Gpu
 			BP.WriteUInt32LittleEndian(dst, (uint)(value.Enabled ? 1u : 0u));
 			BP.WriteUInt32LittleEndian(dst.Slice(4), (uint)(value.ObjectId));
 			BP.WriteSingleLittleEndian(dst.Slice(8), value.Threshold);
-			BP.WriteSingleLittleEndian(dst.Slice(12), value.State);
-			BP.WriteUInt32LittleEndian(dst.Slice(16), (uint)(value.Count));
-			BP.WriteUInt32LittleEndian(dst.Slice(20), (uint)(value.Triggered ? 1u : 0u));
+			BP.WriteUInt32LittleEndian(dst.Slice(12), (uint)(value.Removed));
+			BP.WriteSingleLittleEndian(dst.Slice(16), value.State);
+			BP.WriteUInt32LittleEndian(dst.Slice(20), (uint)(value.Count));
+			BP.WriteUInt32LittleEndian(dst.Slice(24), (uint)(value.Triggered ? 1u : 0u));
 		}
 
 		/// <summary>Reads record <paramref name="index"/> of an array buffer (stride <see cref="Stride"/>).</summary>
@@ -8201,40 +8205,52 @@ namespace Salina.Gpu
 			BP.WriteSingleLittleEndian(dst.Slice(8), value);
 		}
 
+		public static uint ReadRemoved(ReadOnlySpan<byte> src)
+		{
+			if (src.Length < Size) throw new ArgumentException($"BreakSensor.Removed: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
+			return BP.ReadUInt32LittleEndian(src.Slice(12));
+		}
+
+		public static void WriteRemoved(Span<byte> dst, uint value)
+		{
+			if (dst.Length < Size) throw new ArgumentException($"BreakSensor.Removed: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
+			BP.WriteUInt32LittleEndian(dst.Slice(12), (uint)(value));
+		}
+
 		public static float ReadState(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"BreakSensor.State: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(12));
+			return BP.ReadSingleLittleEndian(src.Slice(16));
 		}
 
 		public static void WriteState(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"BreakSensor.State: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(12), value);
+			BP.WriteSingleLittleEndian(dst.Slice(16), value);
 		}
 
 		public static uint ReadCount(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"BreakSensor.Count: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadUInt32LittleEndian(src.Slice(16));
+			return BP.ReadUInt32LittleEndian(src.Slice(20));
 		}
 
 		public static void WriteCount(Span<byte> dst, uint value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"BreakSensor.Count: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(16), (uint)(value));
+			BP.WriteUInt32LittleEndian(dst.Slice(20), (uint)(value));
 		}
 
 		public static bool ReadTriggered(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"BreakSensor.Triggered: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return (BP.ReadUInt32LittleEndian(src.Slice(20)) != 0);
+			return (BP.ReadUInt32LittleEndian(src.Slice(24)) != 0);
 		}
 
 		public static void WriteTriggered(Span<byte> dst, bool value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"BreakSensor.Triggered: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(20), (uint)(value ? 1u : 0u));
+			BP.WriteUInt32LittleEndian(dst.Slice(24), (uint)(value ? 1u : 0u));
 		}
 
 	}

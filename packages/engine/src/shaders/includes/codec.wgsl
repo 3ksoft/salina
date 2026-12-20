@@ -1227,36 +1227,38 @@ fn pack_region_sensor(unpacked: RegionSensor) -> array<u32, 16> {
 	return pack_region_sensor_to_words(unpacked);
 }
 
-fn unpack_words_to_break_sensor(raw: array<u32, 7>) -> BreakSensor {
+fn unpack_words_to_break_sensor(raw: array<u32, 8>) -> BreakSensor {
 	var out: BreakSensor;
 	out.enabled = bitcast<u32>(raw[0u]);
 	out.objectId = bitcast<u32>(raw[1u]);
 	out.threshold = bitcast<f32>(raw[2u]);
-	out.state = bitcast<f32>(raw[3u]);
-	out.count = bitcast<u32>(raw[4u]);
-	out.triggered = bitcast<u32>(raw[5u]);
-	out.kind = BreakSensorKind(extractBits(raw[6u], 0u, 8u));
+	out.removed = bitcast<u32>(raw[3u]);
+	out.state = bitcast<f32>(raw[4u]);
+	out.count = bitcast<u32>(raw[5u]);
+	out.triggered = bitcast<u32>(raw[6u]);
+	out.kind = BreakSensorKind(extractBits(raw[7u], 0u, 8u));
 	return out;
 }
 
-fn unpack_break_sensor(raw: array<u32, 7>) -> BreakSensor {
+fn unpack_break_sensor(raw: array<u32, 8>) -> BreakSensor {
 	return unpack_words_to_break_sensor(raw);
 }
 
-fn pack_break_sensor_to_words(unpacked: BreakSensor) -> array<u32, 7> {
-	var out: array<u32, 7>;
-	for (var w = 0u; w < 7u; w++) { out[w] = 0u; }
+fn pack_break_sensor_to_words(unpacked: BreakSensor) -> array<u32, 8> {
+	var out: array<u32, 8>;
+	for (var w = 0u; w < 8u; w++) { out[w] = 0u; }
 	out[0u] = bitcast<u32>(unpacked.enabled);
 	out[1u] = bitcast<u32>(unpacked.objectId);
 	out[2u] = bitcast<u32>(unpacked.threshold);
-	out[3u] = bitcast<u32>(unpacked.state);
-	out[4u] = bitcast<u32>(unpacked.count);
-	out[5u] = bitcast<u32>(unpacked.triggered);
-	out[6u] = insertBits(out[6u], u32(unpacked.kind), 0u, 8u);
+	out[3u] = bitcast<u32>(unpacked.removed);
+	out[4u] = bitcast<u32>(unpacked.state);
+	out[5u] = bitcast<u32>(unpacked.count);
+	out[6u] = bitcast<u32>(unpacked.triggered);
+	out[7u] = insertBits(out[7u], u32(unpacked.kind), 0u, 8u);
 	return out;
 }
 
-fn pack_break_sensor(unpacked: BreakSensor) -> array<u32, 7> {
+fn pack_break_sensor(unpacked: BreakSensor) -> array<u32, 8> {
 	return pack_break_sensor_to_words(unpacked);
 }
 
@@ -1317,8 +1319,8 @@ fn pack_sensor_from_absorb_sensor(unpacked: AbsorbSensor) -> array<u32, 28> {
 }
 
 fn unpack_sensor_as_break_sensor(val: array<u32, 28>) -> BreakSensor {
-	var tmp: array<u32, 7>;
-	for (var w = 0u; w < 7u; w++) {
+	var tmp: array<u32, 8>;
+	for (var w = 0u; w < 8u; w++) {
 		tmp[w] = val[w + 4u];
 	}
 	return unpack_words_to_break_sensor(tmp);
@@ -1328,7 +1330,7 @@ fn pack_sensor_from_break_sensor(unpacked: BreakSensor) -> array<u32, 28> {
 	var out: array<u32, 28>;
 	for (var w = 0u; w < 28u; w++) { out[w] = 0u; }
 	let tmp = pack_break_sensor_to_words(unpacked);
-	for (var w = 0u; w < 7u; w++) {
+	for (var w = 0u; w < 8u; w++) {
 		out[w + 4u] = tmp[w];
 	}
 	out[0u] = insertBits(out[0u], 2u, 0u, 8u);

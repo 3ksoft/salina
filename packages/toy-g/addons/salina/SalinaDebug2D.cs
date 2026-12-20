@@ -76,6 +76,12 @@ public partial class SalinaDebug2D : Node2D
         }
         _stats.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.TopRight, Control.LayoutPresetMode.KeepSize, 8);
         _world.ConstraintsBroken += _ => _dirty = true;
+        // A held particle keeps being held under its new index.
+        _world.Compacted += map =>
+        {
+            if (_held >= 0) _held = map.Particle(_held);
+            _dirty = true;
+        };
     }
 
     public override void _UnhandledInput(InputEvent input)

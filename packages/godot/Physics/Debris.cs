@@ -102,6 +102,44 @@ public static class Debris
         }
     }
 
+    /// <summary>The MPM material a particle's contents spill as (spill flags), or null (Physics particleSpill).</summary>
+    public static MpmType? Spill(uint flags)
+    {
+        var v = (flags & ENGINE.PARTICLE_SPILL_MASK) >> ENGINE.PARTICLE_SPILL_SHIFT;
+        return v > 0 && v - 1 < MpmTypeCount ? (MpmType)(v - 1) : null;
+    }
+
+    /// <summary>
+    /// A solid particle turned into MPM (Physics.degradeXpbdWhere): its contents or the debris of its material, with its
+    /// velocity (from the last step, <paramref name="dt"/>) and temperature. Spacing 0: one grain of the particle's
+    /// mass and radius; otherwise a jittered k×k lattice over the particle's area (mass / solid density), each grain
+    /// density · spacing² heavy with radius 1.4 · spacing. Nothing for NO_DEBRIS particles.
+    /// </summary>
+    public static void ParticleGrains(List<MpmParticle> into, in Particle p, in Simulation simulation, float spacing,
+        float dt, IReadOnlyDictionary<SolidType, MpmType> overrides, Random random)
+    {
+        if ((p.Flags & ENGINE.PARTICLE_FLAG_NO_DEBRIS) != 0) return;
+        var material = Spill(p.Flags) ?? (overrides.TryGetValue(p.Material, out var own) ? own : DefaultMaterial(p.Material));
+        var vel = (p.Pos - p.PrevPos) / MathF.Max(dt, 1e-6f);
+        var sp = spacing;
+        if (sp <= 0)
+        {
+            into.Add(Grain(material, p.Pos, vel, p.Mass, p.Radius, p.Temp, 1));
+            return;
+        }
+        // Masses were built from the default densities (SolidMesh), so the area is too.
+        var area = p.Mass / MathF.Max(SalinaDefaults.SolidMaterial(p.Material).Density, 1e-6f);
+        var k = Math.Max(1, (int)MathF.Floor(MathF.Sqrt(area) / sp + 0.5f));
+        var mass = simulation.Materials[(int)material].Density * sp * sp;
+        for (var a = 0; a < k; a++)
+        for (var b = 0; b < k; b++)
+        {
+            var x = p.Pos.X + (a - (k - 1) / 2f) * sp + (random.NextSingle() - 0.5f) * sp * 0.25f;
+            var y = p.Pos.Y + (b - (k - 1) / 2f) * sp + (random.NextSingle() - 0.5f) * sp * 0.25f;
+            into.Add(Grain(material, new Vector2(x, y), vel, mass, 1.4f * sp, p.Temp, 1));
+        }
+    }
+
     /// <summary>
     /// Grains on the triangle of a dead face (Physics.faceGrains): its area at spawn (restArea) × <paramref name="fill"/>
     /// / spacing² of them (the fraction by chance), with its velocity. A face stretched before dying spills what it had,

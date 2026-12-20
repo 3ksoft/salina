@@ -85,6 +85,8 @@ public partial class ParityTest : Node
             Fracture = meta.Fracture ?? false,
             // Grains from dead faces are random (as in TS): the dump turns them off.
             FractureGrains = false,
+            // The dump compares the layout step by step: no orphan compaction (it renumbers on its own schedule).
+            CompactOrphans = false,
             TearOnCrossing = meta.TearOnCrossing ?? true,
             // TS waits for the allocator readback after a vertex split before the next step (dump.suite.ts).
             SynchronousSplitReadback = meta.Fracture == true,

@@ -78,6 +78,11 @@ fn processSensors(@builtin(global_invocation_id) id: vec3<u32>) {
                 total += 1u;
                 inside += info.y;
             }
+            // Więzy usunięte przez kompaktowanie liczą się jako zerwane (raz, w wątku 0).
+            if (lane == 0u && bs.enabled != 0u) {
+                total += bs.removed;
+                inside += bs.removed;
+            }
         }
     }
     atomicAdd(&wg_inside, inside);

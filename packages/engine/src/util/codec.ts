@@ -260,7 +260,7 @@ export const AIR_PASS_ORIGIN_LEN = 2;
 export const SIZEOF_RegionSensor = 64;
 export const REGION_SENSOR_SIZE_LEN = 4;
 export const REGION_SENSOR_POS_LEN = 2;
-export const SIZEOF_BreakSensor = 28;
+export const SIZEOF_BreakSensor = 32;
 export const SIZEOF_AbsorbSensor = 92;
 export const ABSORB_SENSOR_COUNTS_LEN = 19;
 export const SIZEOF_Sensor = 112;
@@ -4094,18 +4094,20 @@ export function deserializeBreakSensor(view: DataView, offset: number, outObj?: 
 			enabled: (view.getUint8(offset) !== 0),
 			objectId: view.getUint32(offset + 4, true),
 			threshold: view.getFloat32(offset + 8, true),
-			state: view.getFloat32(offset + 12, true),
-			count: view.getUint32(offset + 16, true),
-			triggered: (view.getUint8(offset + 20) !== 0),
+			removed: view.getUint32(offset + 12, true),
+			state: view.getFloat32(offset + 16, true),
+			count: view.getUint32(offset + 20, true),
+			triggered: (view.getUint8(offset + 24) !== 0),
 			kind: "break_sensor",
 		} as any;
 	}
 	outObj.enabled = (view.getUint8(offset) !== 0);
 	outObj.objectId = view.getUint32(offset + 4, true);
 	outObj.threshold = view.getFloat32(offset + 8, true);
-	outObj.state = view.getFloat32(offset + 12, true);
-	outObj.count = view.getUint32(offset + 16, true);
-	outObj.triggered = (view.getUint8(offset + 20) !== 0);
+	outObj.removed = view.getUint32(offset + 12, true);
+	outObj.state = view.getFloat32(offset + 16, true);
+	outObj.count = view.getUint32(offset + 20, true);
+	outObj.triggered = (view.getUint8(offset + 24) !== 0);
 	outObj.kind = "break_sensor";
 	return outObj;
 }
@@ -4114,10 +4116,11 @@ export function serializeBreakSensor(val: BreakSensor, view: DataView, offset: n
 	view.setUint8(offset, (val.enabled ? 1 : 0));
 	view.setUint32(offset + 4, val.objectId, true);
 	view.setFloat32(offset + 8, val.threshold, true);
-	view.setFloat32(offset + 12, val.state, true);
-	view.setUint32(offset + 16, val.count, true);
-	view.setUint8(offset + 20, (val.triggered ? 1 : 0));
-	view.setUint8(offset + 24, 0);
+	view.setUint32(offset + 12, val.removed, true);
+	view.setFloat32(offset + 16, val.state, true);
+	view.setUint32(offset + 20, val.count, true);
+	view.setUint8(offset + 24, (val.triggered ? 1 : 0));
+	view.setUint8(offset + 28, 0);
 }
 
 export function patchBreakSensor(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -4136,17 +4139,20 @@ export function patchBreakSensor(path: (string | number)[], pathIdx: number, val
 		case "threshold":
 			view.setFloat32(offset + 8, val, true);
 			break;
+		case "removed":
+			view.setUint32(offset + 12, val, true);
+			break;
 		case "state":
-			view.setFloat32(offset + 12, val, true);
+			view.setFloat32(offset + 16, val, true);
 			break;
 		case "count":
-			view.setUint32(offset + 16, val, true);
+			view.setUint32(offset + 20, val, true);
 			break;
 		case "triggered":
-			view.setUint8(offset + 20, (val ? 1 : 0));
+			view.setUint8(offset + 24, (val ? 1 : 0));
 			break;
 		case "kind":
-			view.setUint8(offset + 24, 0);
+			view.setUint8(offset + 28, 0);
 			break;
 		default: break;
 	}

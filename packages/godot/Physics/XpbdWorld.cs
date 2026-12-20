@@ -29,10 +29,10 @@ public readonly record struct SubstepInfo(int Substep, int Substeps, bool World,
 /// XPBD and MPM world on the GPU: the step loop of engine/src/physics/Physics.ts for solids, ropes, joints and
 /// MPM particles (fluids, grains, gases), in the same pass order. Covers zones (forces, heaters), colliders,
 /// solid–solid and MPM↔solid collisions, heat conduction, reactions, anchors, focus, fracture with vertex splits,
-/// grains from dead faces, salt from dried brine, broken-constraint and combustion events. Not yet: air, the orphan
-/// scan and compaction (degradeXpbd*), object reports, sensors and audio. Render thread only.
+/// grains from dead faces, salt from dried brine, broken-constraint and combustion events, sensors, object reports and
+/// audio, the orphan scan and compaction (XpbdWorld.Compaction.cs). Not yet: air. Render thread only.
 /// </summary>
-public sealed class XpbdWorld : IDisposable
+public sealed partial class XpbdWorld : IDisposable
 {
     /// <summary>JACOBI_ANCHOR_PASS in constants.wgsl: bit of SimulationState.phase for the anchor pass.</summary>
     private const uint JacobiAnchorPass = 0x40000000;
@@ -338,6 +338,13 @@ public sealed class XpbdWorld : IDisposable
         _faceRing?.Invalidate();
         _burnRing?.Invalidate();
         _pendingDebris.Clear();
+        // Orphans and pieces of the old world (a scan in flight is dropped by the epoch).
+        _orphans = null;
+        _fragmentChecks = 0;
+        _fragmentCandidates = [];
+        _removedBreakables.Clear();
+        _removedBreakablesAll = 0;
+        RefreshBreakSensors();
         // Reports by objectId and sounds by group describe the old world.
         _objectRing?.Invalidate();
         _audioRing?.Invalidate();
@@ -431,7 +438,11 @@ public sealed class XpbdWorld : IDisposable
         if (useProvided) _nextObjectId = id == 255 ? 1 : id + 1;
         // An id from the pool may remember the previous body: the new one starts with the group's default state.
         // A loader id stays (it adds to an existing body, e.g. terrain chunks).
-        else _groups.Reset(id);
+        else
+        {
+            _groups.Reset(id);
+            ForgetRemovedBreakables(id);
+        }
 
         var added = new Particle[active.Count];
         var loaderUvs = true;
@@ -993,7 +1004,7 @@ public sealed class XpbdWorld : IDisposable
         if (sensors.Length > ENGINE.MAX_SENSORS)
             throw new ArgumentOutOfRangeException(nameof(sensors), $"{sensors.Length} sensors exceed {ENGINE.MAX_SENSORS}.");
         _sensors = sensors.ToArray();
-        for (var i = 0; i < _sensors.Length; i++) _sensors[i] = WithoutReadings(_sensors[i]);
+        for (var i = 0; i < _sensors.Length; i++) _sensors[i] = WithRemoved(WithoutReadings(_sensors[i]));
         _sensorRing?.Invalidate();
         // The whole buffer: the slots past the set are none.
         var bytes = new byte[ENGINE.MAX_SENSORS * SensorCodec.Stride];
@@ -1011,7 +1022,7 @@ public sealed class XpbdWorld : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         if ((uint)index >= (uint)_sensors.Length) throw new ArgumentOutOfRangeException(nameof(index));
         if (sensor.Tag != _sensors[index].Tag) throw new ArgumentException("A sensor keeps its kind; use SetSensors.", nameof(sensor));
-        var fresh = WithoutReadings(sensor);
+        var fresh = WithRemoved(WithoutReadings(sensor));
         // The readings the CPU knows stay until the next ones arrive.
         switch (fresh.Tag)
         {
@@ -1149,6 +1160,7 @@ public sealed class XpbdWorld : IDisposable
         ref var p = ref _simulation.Params;
         var substeps = (int)Math.Max(1u, p.Substeps);
         var subDt = dt / substeps;
+        RemoveOrphans();
         SpawnPendingDebris();
         PlanColliderMoves(dt);
         UploadStepInputs(subDt);
@@ -1159,6 +1171,7 @@ public sealed class XpbdWorld : IDisposable
         _recorder.Flush();
         foreach (var take in takes) take();
         if (split) SyncSplitAllocator();
+        if (FaceCount > 0 && _frameCount % 15 == 0) ScanOrphans();
     }
 
     /// <summary>The step's collider moves: targets and velocities into Simulation, the way from each start into
@@ -1369,6 +1382,10 @@ public sealed class XpbdWorld : IDisposable
         var (faces, overflow) = Debris.DecodeFaceDeaths(raw);
         FaceDeathOverflow += overflow;
         if (faces.Count == 0) return;
+        // The mesh may fall into pieces: the next orphan scans split them into their own collision groups.
+        _fragmentChecks = 3;
+        foreach (var face in faces)
+            if (face.Group > 0) _fragmentCandidates.Add((int)face.Group);
         var spacing = GrainSpacing > 0 ? GrainSpacing : MpmCellSize / 3;
         var grains = new List<MpmParticle>();
         foreach (var face in faces)

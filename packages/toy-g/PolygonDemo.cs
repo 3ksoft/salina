@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Godot;
 using Salina.GodotRuntime;
@@ -69,8 +70,15 @@ public partial class PolygonDemo : SalinaDemo
 		var pane = World.GetNode<SalinaSolid2D>("Pane");
 		if (World.Materials.Length != 15 || World.Materials.Any(m => m == null))
 			throw new InvalidOperationException($"Expected the 15 bosho-trash materials, got {World.Materials.Length}.");
-		var broken = new System.Collections.Generic.HashSet<int>();
-		World.ConstraintsBroken += ids => broken.UnionWith(ids);
+		// Counted per body when the event comes: indices are in the layout of that moment (compaction renumbers them).
+		var broken = new System.Collections.Generic.Dictionary<SalinaSolid2D, int>();
+		World.ConstraintsBroken += ids =>
+		{
+			foreach (var body in new[] { solid, pane })
+				if (body.Spawned is { } s)
+					broken[body] = broken.GetValueOrDefault(body) +
+						ids.Count(i => i >= s.ConstraintOffset && i < s.ConstraintOffset + s.ConstraintCount);
+		};
 		await World.StepAndRead(1);
 		var start = Points(solid);
 		var spacing = solid.Spacing * World.PixelsPerUnit;
@@ -114,8 +122,7 @@ public partial class PolygonDemo : SalinaDemo
 			throw new InvalidOperationException($"Pebble inside the ball: {closest} from its center");
 		await ExpectColor(Interior(landed, spacing), solid.Color, "Solid after landing");
 		// Bosho-trash glass breaks at 6 % strain and shatters on the floor; bosho rock holds up to 50 %.
-		int BrokenIn(SalinaSolid2D body) => body.Spawned is { } s
-			? broken.Count(i => i >= s.ConstraintOffset && i < s.ConstraintOffset + s.ConstraintCount) : 0;
+		int BrokenIn(SalinaSolid2D body) => broken.GetValueOrDefault(body);
 		if (BrokenIn(pane) == 0) throw new InvalidOperationException("The glass pane survived the fall.");
 		if (BrokenIn(solid) != 0) throw new InvalidOperationException($"The rock broke: {BrokenIn(solid)} constraints.");
 		// The rope's end tied itself to the weight, so it swings below the pinned start instead of falling. The

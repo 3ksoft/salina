@@ -572,6 +572,9 @@ export const $ = scope({
     // 0 = wszystkie kruszalne więzy świata; >0 = więzy obiektu (po objectId cząstki idxA).
     objectId: "u32 = 0",
     threshold: "f32 = 0.5",
+    // Kruszalne więzy celu, które kompaktowanie usunęło (zerwane albo z usuniętą cząstką). Wypełnia host; liczą się
+    // jako zerwane, inaczej po kompaktowaniu odczyt spadałby, bo zerwanych więzów nie ma już w buforze.
+    removed: "u32 = 0",
     // Odczyty: ułamek zerwanych więzów distance/bending/area, ile zerwanych, próg.
     state: "f32 = 0",
     count: "u32 = 0",

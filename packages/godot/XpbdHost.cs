@@ -34,6 +34,7 @@ public sealed class XpbdHost : IDisposable
         {
             _world = create();
             _world.ConstraintsBroken = ids => _results.Enqueue(() => ConstraintsBroken?.Invoke(ids));
+            _world.Compacted = map => _results.Enqueue(() => Compacted?.Invoke(map));
             _positions = RecordTexture.Positions(_world.Runtime, Positions);
             _faces = RecordTexture.Faces(_world.Runtime, Faces);
             Publish();
@@ -46,6 +47,32 @@ public sealed class XpbdHost : IDisposable
     public Texture2Drd Faces { get; } = new();
     /// <summary>Constraints broken in a step (indices), a few frames later, in <see cref="Poll"/>.</summary>
     public event Action<int[]>? ConstraintsBroken;
+    /// <summary>
+    /// XPBD was compacted (orphan scan, Degrade*): old → new indices, in <see cref="Poll"/>. Spawned ranges and indices
+    /// held on the scene thread are stale until then; commands sent before it still use the old ones.
+    /// </summary>
+    public event Action<CompactionMap>? Compacted;
+
+    /// <summary>Whole bodies into MPM (or gone), see <see cref="XpbdWorld.DegradeObjects"/>; <paramref name="done"/>
+    /// in <see cref="Poll"/>.</summary>
+    public void DegradeObjects(int[] objectIds, bool toMpm = true, Action<bool>? done = null)
+    {
+        var ids = (int[])objectIds.Clone();
+        Degrade(world => world.DegradeObjects(ids, toMpm), done);
+    }
+
+    /// <summary>Pieces of bodies into MPM (or gone), see <see cref="XpbdWorld.DegradeFragments"/>. <paramref name="pick"/>
+    /// runs on the render thread.</summary>
+    public void DegradeFragments(Func<Fragment, bool> pick, bool toMpm = false, Action<bool>? done = null) =>
+        Degrade(world => world.DegradeFragments(pick, toMpm), done);
+
+    private void Degrade(Func<XpbdWorld, bool> degrade, Action<bool>? done) => Enqueue(() =>
+    {
+        var changed = degrade(_world!);
+        // Paused worlds draw the compacted layout too.
+        if (changed) Publish();
+        if (done != null) _results.Enqueue(() => done(changed));
+    });
 
     /// <summary>
     /// A world callback as a scene-thread event: the first handler sets the callback on the world (which turns its
