@@ -672,6 +672,25 @@ public sealed class XpbdWorld : IDisposable
         }), "queue particle readback");
     }
 
+    /// <summary>The constraints (lengths, damage, broken flags) after the recorded work, a few frames later, on the
+    /// render thread. For debug views.</summary>
+    public void ReadConstraints(Action<Constraint[]> receive)
+    {
+        _recorder.Flush();
+        var count = ConstraintCount;
+        if (count == 0)
+        {
+            receive([]);
+            return;
+        }
+        CommandRecorder.Check(_runtime.ReadAsync(_runtime.Buffer("constraints"), 0, (uint)(count * ConstraintCodec.Stride), bytes =>
+        {
+            var constraints = new Constraint[count];
+            for (var i = 0; i < count; i++) constraints[i] = ConstraintCodec.Read(bytes.AsSpan(i * ConstraintCodec.Stride));
+            receive(constraints);
+        }), "queue constraint readback");
+    }
+
     /// <summary>The colliders the world started with (Simulation.colliders), as they are now.</summary>
     public ReadOnlySpan<Collider> Colliders => _simulation.Colliders.AsSpan(0, (int)_simulation.ColliderCount);
 

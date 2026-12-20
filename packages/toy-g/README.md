@@ -1,6 +1,6 @@
 # Salina w Godocie
 
-Otwórz `PolygonDemo.tscn`, wybierz `Solid`, zmień obrys narzędziami Polygon2D i uruchom scenę klawiszem F6. Chwyć bryłę lewym przyciskiem myszy (najbliższą cząstkę) i przeciągnij. Spacja buduje świat od nowa.
+Otwórz `PolygonDemo.tscn`, wybierz `Solid`, zmień obrys narzędziami Polygon2D i uruchom scenę klawiszem F6. Chwyć bryłę lewym przyciskiem myszy (najbliższą cząstkę) i przeciągnij. Spacja buduje świat od nowa, a F3 pokazuje statystyki i resztę klawiszy (patrz `SalinaDebug2D`).
 
 Węzły są w `addons/salina/`:
 
@@ -10,6 +10,16 @@ Węzły są w `addons/salina/`:
 - `SalinaJoint2D` łączy dwie bryły lub liny (`Body A`, `Body B`) w swoim położeniu, a bez `Body B` łączy A ze światem. `Pin` to zawias z opcjonalnym limitem kąta (stopnie zgodnie z ruchem wskazówek, jak obrót w Godocie), `Weld` to sztywny spaw, a `Spring` to tłumiona sprężyna do końca leżącego `Length` pikseli w dół osi y węzła, jak w DampedSpringJoint2D. `Disable Collision` wyłącza kontakt między łączonymi bryłami. Złącza buduje `Joints.Build` (patrz niżej). Sprężynę w grze świat rysuje jako zwoje między cząstkami jej końców (`spring.gdshader`): średnica `CoilWidth`, liczba zwojów `Coils`, grubość drutu `WireWidth`, kolor `SpringColor`. Zwojów jest zawsze tyle samo, więc rozciągnięta sprężyna się rozrzedza. Gdy pękną wszystkie jej więzy, znika. `DrawSpring` wyłącza rysowanie. Edytor rysuje ten sam kształt.
 - `SalinaCollider2D` to AnimatableBody2D, którego prostokąty i okręgi `CollisionShape2D` stają się koliderami świata. Można go animować jak każdy AnimatableBody2D (AnimationPlayer, skrypt). Świat co takt fizyki wysyła przesunięte kształty do `XpbdWorld.MoveCollider`, który przesuwa je po podkrokach i podaje ich prędkość (`Collider.vel`), więc platforma niesie tarciem to, co na niej leży. Obrót też działa, ale nie niesie. Zmiana rozmiaru kształtu nie jest śledzona.
 - `TileMapLayer` w poddrzewie świata staje się terenem. Wielokąty kolizji z warstwy fizyki 0 wszystkich kafelków (z odbiciami i transpozycją z mapy) scalają się w kontury (`TileOutline`), z których `SolidMesh.BuildBoundary` buduje statyczne pętle jednostronnych krawędzi brzegowych. Tarcie cząstek pochodzi z `PhysicsMaterial` warstwy fizyki 0, jeśli TileSet go ma. Warstwa nadal rysuje się sama.
+- `SalinaDebug2D`, wstawiony gdziekolwiek pod światem, to narzędzia do uruchomionej gry. Klawisze można zmienić w Inspectorze:
+  - P: pauza.
+  - N: krok w pauzie (`SalinaWorld2D.StepOnce`).
+  - Spacja: reset, czyli świat budowany od nowa ze sceny.
+  - Lewy przycisk myszy: przeciąganie najbliższej cząstki (`Drag`).
+  - L: lupa. Opisuje cząstkę pod kursorem: bryłę (`SalinaWorld2D.BodyOf`), materiał, masę, prędkość, temperaturę, uszkodzenie, wilgotność i korozję.
+  - O: overlay. Przełącza się po kolei: cząstki kolorowane prędkością, temperaturą, uszkodzeniem albo bryłą, potem więzy odległości kolorowane napięciem (czerwone przy progu pękania, a bez progu przy 10%).
+  - F3: panel statystyk z krokiem, fps, liczbą cząstek, więzów, ścianek i zerwanych więzów oraz listą klawiszy.
+
+  Lupa i overlay biorą dane z odczytu GPU co `RefreshFrames` klatek, więc spóźniają się o kilka klatek. W pauzie odczyt jest robiony tylko po kroku albo po zmianie trybu.
 - `SalinaMaterial` to zasób (`.tres`) ze strojeniem jednego typu materiału. Świat bierze je z listy `Materials`, a resztę typów zostawia z domyślnymi wartościami Saliny. Przycisk „Load defaults of Type” wczytuje domyślne wartości wybranego typu.
 
 ## Edytor
@@ -64,7 +74,7 @@ godot-mono --path packages/toy-g -e res://LevelDemo.tscn -- --salina-editor-shot
 
 `--salina-editor-shot` otwiera edytor, włącza podgląd siatki (bez zapisywania przełącznika), zapisuje obraz okna edytora i kończy proces.
 
-Smoke test `PolygonDemo` sprawdza nowe węzły: spawn, dziurę bez cząstek, lądowanie na prostokącie i na okręgu, przypięcie cząstki, kolor ścianek i liny na ekranie oraz linę przywiązaną do ciężarka. Smoke test `JointsDemo` sprawdza każde złącze: oś zawiasu stoi w miejscu, a deska się wokół niej obraca, limit zatrzymuje klapę przy 30°, przyspawana skrzynka nie odpada od półki, a ciężarek wisi na sprężynie, której zwoje widać na ekranie w każdym przekroju. Smoke test `LevelDemo` sprawdza teren z kafelków i windę: liczbę konturów (podłoga z pagórkiem i półką, pierścień i jego dziura), skrzynkę na podłodze i jej teksturę (czerwona lewa i niebieska prawa połowa na ekranie, UV z interpolacji równe domyślnym), kulki staczające się z rampy i z rampy odbitej w mapie oraz skrzynkę, którą winda z AnimationPlayera wiezie razem ze sobą. Dema dziedziczą po `SalinaDemo` (przeciąganie, Spacja, `--smoke-test`, `--screenshot`). `--screenshot` zapisuje obraz gry po podanej liczbie klatek.
+Smoke test `PolygonDemo` sprawdza nowe węzły: spawn, dziurę bez cząstek, lądowanie na prostokącie i na okręgu, przypięcie cząstki, kolor ścianek i liny na ekranie oraz linę przywiązaną do ciężarka. Smoke test `JointsDemo` sprawdza każde złącze: oś zawiasu stoi w miejscu, a deska się wokół niej obraca, limit zatrzymuje klapę przy 30°, przyspawana skrzynka nie odpada od półki, a ciężarek wisi na sprężynie, której zwoje widać na ekranie w każdym przekroju. Smoke test `LevelDemo` sprawdza teren z kafelków i windę: liczbę konturów (podłoga z pagórkiem i półką, pierścień i jego dziura), skrzynkę na podłodze i jej teksturę (czerwona lewa i niebieska prawa połowa na ekranie, UV z interpolacji równe domyślnym), kulki staczające się z rampy i z rampy odbitej w mapie oraz skrzynkę, którą winda z AnimationPlayera wiezie razem ze sobą. Dema dziedziczą po `SalinaDemo` (`--smoke-test`, `--screenshot`). Narzędzia daje im węzeł `SalinaDebug2D`. Po smoke teście każdego dema `SalinaDemo` sprawdza je w pauzie: jeden krok, każdy tryb overlayu z nowego odczytu i lupę, która nazywa bryłę cząstki. `--screenshot` zapisuje obraz gry po podanej liczbie klatek.
 
 `PerfTest.tscn` to zgrubne porównanie szybkości z `Physics.ts` na tym samym GPU. Najpierw `bun run test --suite perf` buduje scenę z `bench 0` (bryły na podłodze z terenu, 10 lin) w trzech rozmiarach: około 2.4, 9 i 20 tysięcy cząstek. Każdą zapisuje do `generated/perf/` razem z czasem TS. Potem `PerfTest.tscn` wczytuje te same światy i mierzy je tak samo: 60 kroków rozgrzewki, trzy serie po 120 kroków nagrywanych bez czekania, na końcu serii czekanie na GPU (`XpbdWorld.WaitForGpu`). Wypisuje medianę ms na krok i czas samego nagrywania po obu stronach. Godot jest bez trybu headless, więc scena otwiera okno.
 

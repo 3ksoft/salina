@@ -21,6 +21,7 @@ public sealed class XpbdHost : IDisposable
     private Exception? _failure;
     private volatile bool _disposed;
     private int _particleCount;
+    private int _constraintCount;
     private int _faceCount;
 
     /// <param name="create">Makes the world, on the render thread.</param>
@@ -44,6 +45,7 @@ public sealed class XpbdHost : IDisposable
     public event Action<int[]>? ConstraintsBroken;
     /// <summary>Counts after the last published step, as the render thread last saw them.</summary>
     public int ParticleCount => Volatile.Read(ref _particleCount);
+    public int ConstraintCount => Volatile.Read(ref _constraintCount);
     public int FaceCount => Volatile.Read(ref _faceCount);
 
     /// <summary>Runs <paramref name="command"/> on the render thread, after the commands before it.</summary>
@@ -69,6 +71,10 @@ public sealed class XpbdHost : IDisposable
     public void ReadParticles(Action<Particle[]> receive) =>
         Enqueue(() => _world!.ReadParticles(particles => _results.Enqueue(() => receive(particles))));
 
+    /// <summary>The constraints after the commands so far, in <see cref="Poll"/>.</summary>
+    public void ReadConstraints(Action<Constraint[]> receive) =>
+        Enqueue(() => _world!.ReadConstraints(constraints => _results.Enqueue(() => receive(constraints))));
+
     /// <summary>Delivers results on the calling (scene) thread; rethrows a failed command.</summary>
     public void Poll()
     {
@@ -83,6 +89,7 @@ public sealed class XpbdHost : IDisposable
         _positions!.Publish(Math.Max(1, world.ParticleCount));
         _faces!.Publish(world.FaceCount);
         Volatile.Write(ref _particleCount, world.ParticleCount);
+        Volatile.Write(ref _constraintCount, world.ConstraintCount);
         Volatile.Write(ref _faceCount, world.FaceCount);
     }
 

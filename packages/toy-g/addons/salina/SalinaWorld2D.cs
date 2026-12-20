@@ -57,6 +57,15 @@ public partial class SalinaWorld2D : Node2D
     public bool Started => _host != null && !_spawning;
     /// <summary>Particles from the last <see cref="ReadParticles"/>.</summary>
     public Particle[] Particles { get; private set; } = [];
+    /// <summary>Steps sent to the GPU since the world started.</summary>
+    public long StepCount { get; private set; }
+    /// <summary>Constraints broken since the world started (from <see cref="ConstraintsBroken"/>).</summary>
+    public int BrokenCount { get; private set; }
+    private readonly Dictionary<int, Node2D> _bodies = new();
+
+    /// <summary>The solid, rope or tile layer that spawned as object <paramref name="objectId"/>; null for joint axes and
+    /// unknown ids.</summary>
+    public Node2D? BodyOf(int objectId) => _bodies.TryGetValue(objectId, out var body) && IsInstanceValid(body) ? body : null;
 
     public override void _Ready()
     {
@@ -76,7 +85,10 @@ public partial class SalinaWorld2D : Node2D
         foreach (var renderer in _renderers) renderer.QueueFree();
         _renderers.Clear();
         _springs.Clear();
+        _bodies.Clear();
         Particles = [];
+        StepCount = 0;
+        BrokenCount = 0;
         _colorImage.Fill(Colors.Transparent);
         var colliders = new List<Collider>();
         var toWorld = GlobalTransform.AffineInverse();
@@ -85,6 +97,7 @@ public partial class SalinaWorld2D : Node2D
         _host = new XpbdHost(() => new XpbdWorld(simulation) { Fracture = Fracture });
         _host.ConstraintsBroken += ids =>
         {
+            BrokenCount += ids.Length;
             HideBrokenSprings(ids);
             EmitSignal(SignalName.ConstraintsBroken, ids);
         };
@@ -151,6 +164,7 @@ public partial class SalinaWorld2D : Node2D
                     GD.PushWarning($"{node.GetPath()}: the world is full.");
                     continue;
                 }
+                _bodies[s.ObjectId] = node;
                 if (node is SalinaSolid2D solid)
                 {
                     solid.Spawned = s;
@@ -366,9 +380,20 @@ public partial class SalinaWorld2D : Node2D
     public override void _PhysicsProcess(double delta)
     {
         if (_host == null || Paused) return;
+        StepOnce();
+    }
+
+    /// <summary>One physics tick now (with the colliders where they are), also while <see cref="Paused"/>.</summary>
+    public void StepOnce()
+    {
+        if (_host == null) return;
         FollowColliders();
         _host.Step(1f / Engine.PhysicsTicksPerSecond);
+        StepCount++;
     }
+
+    /// <summary>Reads every constraint back (for debug views); <paramref name="done"/> gets them a few frames later.</summary>
+    public void ReadConstraints(Action<Constraint[]> done) => _host?.ReadConstraints(done);
 
     /// <summary>Animated colliders (AnimationPlayer, scripts) into the next step.</summary>
     private void FollowColliders()
@@ -416,6 +441,7 @@ public partial class SalinaWorld2D : Node2D
         if (_host == null) throw new InvalidOperationException("The world is not running.");
         FollowColliders();
         _host.Step(1f / Engine.PhysicsTicksPerSecond, steps);
+        StepCount += steps;
         var done = false;
         ReadParticles(() => done = true);
         for (var frame = 0; !done; frame++)

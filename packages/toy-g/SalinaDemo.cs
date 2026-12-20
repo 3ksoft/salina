@@ -5,15 +5,13 @@ using Godot;
 using Salina.GodotRuntime;
 
 /// <summary>
-/// The common part of the SalinaWorld2D demos, a child of the world: drag bodies by their nearest particle, Space
-/// rebuilds the world, --smoke-test runs <see cref="SmokeTest"/> on the paused world and quits, and
-/// --screenshot=&lt;png&gt;[,&lt;frames&gt;] saves the game after that many frames (default 120) and quits.
+/// The common part of the SalinaWorld2D demos, a child of the world (dragging, reset and the other tools are the
+/// scene's SalinaDebug2D): --smoke-test runs <see cref="SmokeTest"/> on the paused world, then checks the tools, and
+/// quits; --screenshot=&lt;png&gt;[,&lt;frames&gt;] saves the game after that many frames (default 120) and quits.
 /// </summary>
 public partial class SalinaDemo : Node2D
 {
 	protected SalinaWorld2D World = null!;
-	private int _held = -1;
-	private bool _picking;
 
 	public override void _Ready()
 	{
@@ -43,6 +41,7 @@ public partial class SalinaDemo : Node2D
 				await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
 			}
 			await SmokeTest();
+			await CheckTools();
 			GetTree().Quit();
 		}
 		catch (Exception error)
@@ -60,36 +59,35 @@ public partial class SalinaDemo : Node2D
 		GetTree().Quit();
 	}
 
-	public override void _UnhandledInput(InputEvent input)
+	/// <summary>
+	/// The scene's SalinaDebug2D on the paused world: a single step, every overlay built from a fresh readback, and the
+	/// loupe naming the body of a particle.
+	/// </summary>
+	private async Task CheckTools()
 	{
-		if (input.IsActionPressed("ui_accept"))
+		var tools = World.FindChildren("*", "", true, false).OfType<SalinaDebug2D>().FirstOrDefault()
+			?? throw new InvalidOperationException("The demo has no SalinaDebug2D: " +
+				string.Join(", ", World.GetChildren().Select(c => $"{c.Name}:{c.GetType().Name}:{c.GetScript()}")));
+		var steps = World.StepCount;
+		World.StepOnce();
+		if (World.StepCount != steps + 1) throw new InvalidOperationException("StepOnce did not step.");
+		foreach (var mode in Enum.GetValues<SalinaDebug2D.OverlayMode>())
 		{
-			_held = -1;
-			World.Start();
+			tools.Overlay = mode;
+			await tools.RefreshAsync();
+			if ((mode == SalinaDebug2D.OverlayMode.Off) != (tools.OverlayItems == 0))
+				throw new InvalidOperationException($"Overlay {mode} drew {tools.OverlayItems} items.");
 		}
-		if (input is not InputEventMouseButton { ButtonIndex: MouseButton.Left } button) return;
-		Release();
-		if (!button.Pressed || _picking) return;
-		// Pick from fresh positions: the readback lands a few frames later.
-		_picking = true;
-		World.ReadParticles(() =>
-		{
-			_picking = false;
-			if (Input.IsMouseButtonPressed(MouseButton.Left)) _held = World.ParticleAt(World.GetLocalMousePosition());
-		});
-	}
-
-	private void Release()
-	{
-		if (_held >= 0) World.Pin(_held, null);
-		_held = -1;
-	}
-
-	public override void _PhysicsProcess(double delta)
-	{
-		if (_held < 0) return;
-		if (!Input.IsMouseButtonPressed(MouseButton.Left)) Release();
-		else World.Pin(_held, World.GetLocalMousePosition().Clamp(Vector2.Zero, GetViewportRect().Size));
+		tools.Overlay = SalinaDebug2D.OverlayMode.Off;
+		var solid = World.FindChildren("*", "", true, false).OfType<SalinaSolid2D>().First(s => s.Spawned != null);
+		var particle = solid.Spawned!.Value.ParticleOffset;
+		var at = World.FromSim(World.Particles[particle].Pos);
+		var nearest = tools.NearestParticle(at);
+		if (nearest < 0 || World.FromSim(World.Particles[nearest].Pos).DistanceTo(at) > 1e-3f)
+			throw new InvalidOperationException($"The loupe at particle {particle} found {nearest}.");
+		var described = tools.Describe(particle);
+		if (!described.Contains(solid.Name)) throw new InvalidOperationException($"The loupe at {solid.Name} says: {described}");
+		GD.Print($"Salina tools passed: step, {Enum.GetValues<SalinaDebug2D.OverlayMode>().Length} overlays, loupe on {solid.Name}.");
 	}
 
 	/// <summary>Positions (the world's pixels) of a body's particles from the last readback.</summary>

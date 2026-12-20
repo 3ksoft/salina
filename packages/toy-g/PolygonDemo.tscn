@@ -1,6 +1,7 @@
-[gd_scene load_steps=23 format=3]
+[gd_scene load_steps=24 format=3]
 
 [ext_resource type="Script" path="res://addons/salina/SalinaWorld2D.cs" id="1"]
+[ext_resource type="Script" path="res://addons/salina/SalinaDebug2D.cs" id="debug"]
 [ext_resource type="Script" path="res://addons/salina/SalinaSolid2D.cs" id="2"]
 [ext_resource type="Script" path="res://PolygonDemo.cs" id="3"]
 [ext_resource type="Script" path="res://addons/salina/SalinaCollider2D.cs" id="4"]
@@ -91,5 +92,8 @@ script = ExtResource("3")
 [node name="Controls" type="Label" parent="."]
 offset_left = 24.0
 offset_top = 18.0
-text = "Salina XPBD  ·  Drag the bodies  ·  Space  restart"
+text = "Salina XPBD  ·  Drag the bodies  ·  Space  restart  ·  F3  tools"
 mouse_filter = 2
+
+[node name="Debug" type="Node2D" parent="."]
+script = ExtResource("debug")
