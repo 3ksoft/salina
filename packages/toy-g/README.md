@@ -7,10 +7,20 @@ Węzły są w `addons/salina/`:
 - `SalinaWorld2D` to świat. Przy starcie gry buduje wszystkie `SalinaSolid2D`, `SalinaRope2D`, `SalinaJoint2D`, `SalinaCollider2D` i `TileMapLayer` ze swojego poddrzewa, liczy krok na takcie fizyki i rysuje wszystkie żywe ścianki jednym elementem kanwy (`faces.gdshader`), w kolorach brył. Bryła ugina się, pęka i rozpada się na ekranie tak, jak na GPU. Przestrzeń symulacji to przestrzeń węzła jako (x, −y) / `PixelsPerUnit`, czyli y w górę i grawitacja ujemna. W Inspectorze ustawisz granice świata, grawitację, podkroki, iteracje, pękanie i materiały.
 - `SalinaSolid2D` to Polygon2D, z którego `SolidMesh` buduje bryłę: materiał, statyczność, pełna bryła albo sam obrys, promień cząstek i odstęp między nimi (w jednostkach świata), próg pękania, sztywność, zginanie i temperatura. Dzieci typu Polygon2D są dziurami. W grze sam wielokąt się chowa, bo bryłę rysuje świat.
 - `SalinaRope2D` to Line2D, z którego `SolidMesh.BuildRope` buduje linę albo drut (`Bending`): materiał, promień i odstęp węzłów, sztywność, temperatura. Końce z `AttachEnds` przywiązują się do najbliższej cząstki innej bryły w zasięgu max(8 promieni, 1.5 j.), a `PinStart` i `PinEnd` przybijają je w miejscu. W grze linę rysuje świat z pozycji cząstek (`rope.gdshader`), szeroką na `Width` i w kolorze `DefaultColor`.
-- `SalinaJoint2D` łączy dwie bryły lub liny (`Body A`, `Body B`) w swoim położeniu, a bez `Body B` łączy A ze światem. `Pin` to zawias z opcjonalnym limitem kąta (stopnie zgodnie z ruchem wskazówek, jak obrót w Godocie), `Weld` to sztywny spaw, a `Spring` to tłumiona sprężyna do końca leżącego `Length` pikseli w dół osi y węzła, jak w DampedSpringJoint2D. `Disable Collision` wyłącza kontakt między łączonymi bryłami. Złącza buduje `Joints.Build` (patrz niżej).
+- `SalinaJoint2D` łączy dwie bryły lub liny (`Body A`, `Body B`) w swoim położeniu, a bez `Body B` łączy A ze światem. `Pin` to zawias z opcjonalnym limitem kąta (stopnie zgodnie z ruchem wskazówek, jak obrót w Godocie), `Weld` to sztywny spaw, a `Spring` to tłumiona sprężyna do końca leżącego `Length` pikseli w dół osi y węzła, jak w DampedSpringJoint2D. `Disable Collision` wyłącza kontakt między łączonymi bryłami. Złącza buduje `Joints.Build` (patrz niżej). Sprężynę w grze świat rysuje jako zwoje między cząstkami jej końców (`spring.gdshader`): średnica `CoilWidth`, liczba zwojów `Coils`, grubość drutu `WireWidth`, kolor `SpringColor`. Zwojów jest zawsze tyle samo, więc rozciągnięta sprężyna się rozrzedza. Gdy pękną wszystkie jej więzy, znika. `DrawSpring` wyłącza rysowanie. Edytor rysuje ten sam kształt.
 - `SalinaCollider2D` to AnimatableBody2D, którego prostokąty i okręgi `CollisionShape2D` stają się koliderami świata. Można go animować jak każdy AnimatableBody2D (AnimationPlayer, skrypt). Świat co takt fizyki wysyła przesunięte kształty do `XpbdWorld.MoveCollider`, który przesuwa je po podkrokach i podaje ich prędkość (`Collider.vel`), więc platforma niesie tarciem to, co na niej leży. Obrót też działa, ale nie niesie. Zmiana rozmiaru kształtu nie jest śledzona.
 - `TileMapLayer` w poddrzewie świata staje się terenem. Wielokąty kolizji z warstwy fizyki 0 wszystkich kafelków (z odbiciami i transpozycją z mapy) scalają się w kontury (`TileOutline`), z których `SolidMesh.BuildBoundary` buduje statyczne pętle jednostronnych krawędzi brzegowych. Tarcie cząstek pochodzi z `PhysicsMaterial` warstwy fizyki 0, jeśli TileSet go ma. Warstwa nadal rysuje się sama.
 - `SalinaMaterial` to zasób (`.tres`) ze strojeniem jednego typu materiału. Świat bierze je z listy `Materials`, a resztę typów zostawia z domyślnymi wartościami Saliny. Przycisk „Load defaults of Type” wczytuje domyślne wartości wybranego typu.
+
+## Edytor
+
+Wtyczka `addons/salina/plugin.cfg` (włączona w `project.godot`) dodaje do paska edytora 2D przełącznik „Salina mesh” i licznik budżetu.
+- **Przełącznik** rysuje nad sceną to, co zbuduje świat w grze. Bryły, liny i teren z kafelków pokazują ścianki, krawędzie brzegowe i cząstki w ich prawdziwym promieniu, a cząstki statyczne są pomarańczowe. Podgląd przebudowuje się po każdej zmianie w historii undo, więc widać, jak `Spacing` i `Radius` zmieniają siatkę. Stan przełącznika zapisuje się w metadanych projektu edytora.
+- **Licznik** podaje liczbę cząstek, więzów i brył największego świata w scenie, na tle limitów świata. Po przekroczeniu robi się czerwony.
+
+`SalinaSolid2D` ostrzega w drzewie sceny, gdy nie leży pod światem albo gdy z jego wielokąta nie da się zbudować bryły. Węzły Saliny są `[Tool]`, bo edytor buduje z nich siatki tym samym kodem co gra (`SalinaWorld2D.RefreshPreview`, rysuje `SalinaMeshPreview`).
+
+Wtyczka jest w GDScript (`salina_plugin.gd`). Klasa dziedzicząca po `EditorPlugin` w assembly gry wymaga `GodotSharpEditor`, którego uruchomiona gra nie ładuje. Wtedy nie ładuje się żaden skrypt z assembly i gra staje.
 
 Ścianki sięgają do środków cząstek, więc bryła na ekranie jest o promień cząstki mniejsza od tej, która się zderza. Martwe ścianki znikają, więc roztrzaskane szkło znika w całości, dopóki nie ma ziaren MPM.
 
@@ -48,9 +58,12 @@ godot-mono --path packages/toy-g res://JointsDemo.tscn -- --smoke-test
 godot-mono --path packages/toy-g res://LevelDemo.tscn -- --smoke-test
 godot-mono --path packages/toy-g res://RuntimeTest.tscn
 godot-mono --path packages/toy-g res://PolygonDemo.tscn -- --screenshot=/tmp/shot.png,120
+godot-mono --path packages/toy-g -e res://LevelDemo.tscn -- --salina-editor-shot=/tmp/editor.png
 ```
 
-Smoke test `PolygonDemo` sprawdza nowe węzły: spawn, dziurę bez cząstek, lądowanie na prostokącie i na okręgu, przypięcie cząstki, kolor ścianek i liny na ekranie oraz linę przywiązaną do ciężarka. Smoke test `JointsDemo` sprawdza każde złącze: oś zawiasu stoi w miejscu, a deska się wokół niej obraca, limit zatrzymuje klapę przy 30°, przyspawana skrzynka nie odpada od półki, a ciężarek wisi na sprężynie. Smoke test `LevelDemo` sprawdza teren z kafelków i windę: liczbę konturów (podłoga z pagórkiem i półką, pierścień i jego dziura), skrzynkę na podłodze, kulki staczające się z rampy i z rampy odbitej w mapie oraz skrzynkę, którą winda z AnimationPlayera wiezie razem ze sobą. Dema dziedziczą po `SalinaDemo` (przeciąganie, Spacja, `--smoke-test`, `--screenshot`). `--screenshot` zapisuje obraz gry po podanej liczbie klatek.
+`--salina-editor-shot` otwiera edytor, włącza podgląd siatki (bez zapisywania przełącznika), zapisuje obraz okna edytora i kończy proces.
+
+Smoke test `PolygonDemo` sprawdza nowe węzły: spawn, dziurę bez cząstek, lądowanie na prostokącie i na okręgu, przypięcie cząstki, kolor ścianek i liny na ekranie oraz linę przywiązaną do ciężarka. Smoke test `JointsDemo` sprawdza każde złącze: oś zawiasu stoi w miejscu, a deska się wokół niej obraca, limit zatrzymuje klapę przy 30°, przyspawana skrzynka nie odpada od półki, a ciężarek wisi na sprężynie, której zwoje widać na ekranie w każdym przekroju. Smoke test `LevelDemo` sprawdza teren z kafelków i windę: liczbę konturów (podłoga z pagórkiem i półką, pierścień i jego dziura), skrzynkę na podłodze, kulki staczające się z rampy i z rampy odbitej w mapie oraz skrzynkę, którą winda z AnimationPlayera wiezie razem ze sobą. Dema dziedziczą po `SalinaDemo` (przeciąganie, Spacja, `--smoke-test`, `--screenshot`). `--screenshot` zapisuje obraz gry po podanej liczbie klatek.
 
 `RuntimeTest.tscn` sprawdza sam runtime GPU bez fizyki. Porównuje radix sort wycinków bufora z sortem na CPU, sprawdza kolejność kopii, czyszczenia i aktualizacji w jednym nagraniu oraz sloty i epoki `ReadbackRing`.
 
@@ -102,7 +115,7 @@ Podkrok `XpbdWorld` liczy siatkę więzów, strefy, całkowanie, iteracje Jacobi
 
 Dodaj `SalinaCollider2D` w dowolnym miejscu pod `SalinaWorld2D`. Pod nim utwórz jeden lub więcej węzłów `CollisionShape2D` z zasobem `RectangleShape2D` albo `CircleShape2D`. Ustaw rozmiar i położenie w edytorze. Koło wymaga jednakowej skali na obu osiach. Parametr `Friction` określa tarcie przeszkody. Przykład znajdziesz w `PolygonDemo.tscn` pod `Obstacles`.
 
-Przy starcie sceny świat pobiera do 256 aktywnych kształtów. W każdym podkroku shader Saliny `solveColliders` rozwiązuje kontakt cząstek z tymi przeszkodami, z promieniem cząstki. Bryły zderzają się też ze sobą. Ruch przeszkód w trakcie gry i platformy jednostronne pozostają na później.
+Przy starcie sceny świat pobiera do 256 aktywnych kształtów. W każdym podkroku shader Saliny `solveColliders` rozwiązuje kontakt cząstek z tymi przeszkodami, z promieniem cząstki. Bryły zderzają się też ze sobą. Ruch przeszkód opisuje `SalinaCollider2D` wyżej. Platformy jednostronne (`Collider.oneWay`) nie mają jeszcze odpowiednika w węźle.
 
 ## Budowa bryły
 
@@ -118,6 +131,6 @@ Przy starcie sceny świat pobiera do 256 aktywnych kształtów. W każdym podkro
 - `Weld` wiąże każdą cząstkę skupiska A z każdą cząstką skupiska B, a bez `Body B` kotwiczy skupisko A w miejscu.
 - `Spring` łączy skupiska równoległymi sprężynami, z których każda jest n·m razy bardziej podatna, więc razem są jak jedna. Bez `Body B` drugi koniec to statyczna cząstka w punkcie końca.
 
-Cząstki osi i końca nie mają ścianek, więc nic ich nie rysuje. Zajmują po jednym identyfikatorze obiektu z 255.
+Cząstki osi i końca nie mają ścianek, więc rysuje się co najwyżej sprężyna, która do nich sięga. Zajmują po jednym identyfikatorze obiektu z 255.
 
 Kod gry i sterowanie symulacją działają w C#. Bun służy wyłącznie do przygotowania shaderów i kodeków przed uruchomieniem.

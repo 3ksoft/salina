@@ -8,7 +8,7 @@ using Salina.GodotRuntime;
 /// nearest body within reach (as the Excalidraw loader does) or stay pinned where drawn. In the running game the world
 /// draws it from the particles, <see cref="Line2D.Width"/> wide in <see cref="Line2D.DefaultColor"/>, and this line hides.
 /// </summary>
-[GlobalClass]
+[Tool, GlobalClass]
 public partial class SalinaRope2D : Line2D
 {
     [ExportGroup("Salina")]

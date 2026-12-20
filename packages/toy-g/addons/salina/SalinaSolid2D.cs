@@ -9,7 +9,7 @@ using Salina.GodotRuntime;
 /// In the running game the world draws the body from its live faces (so it bends, cracks and splits) in this node's
 /// color, and this polygon hides. Units: the world's pixels per unit; radius and spacing are in world units.
 /// </summary>
-[GlobalClass]
+[Tool, GlobalClass]
 public partial class SalinaSolid2D : Polygon2D
 {
     [ExportGroup("Salina")]
@@ -51,5 +51,15 @@ public partial class SalinaSolid2D : Polygon2D
             BreakThreshold = BreakThreshold, Stiffness = Stiffness, BendingConstraints = Bending,
             CrossBrace = CrossBrace, Temp = Temperature, Holes = holes.Count > 0 ? holes : null,
         });
+    }
+
+    public override string[] _GetConfigurationWarnings()
+    {
+        var world = GetParent();
+        while (world != null && world is not SalinaWorld2D) world = world.GetParent();
+        if (world is not SalinaWorld2D w) return ["A Salina body must be under a SalinaWorld2D."];
+        return Build(w.ToSim) == null
+            ? ["No body: needs a simple polygon of at least three points, larger than the spacing."]
+            : [];
     }
 }

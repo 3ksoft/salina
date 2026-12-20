@@ -10,8 +10,9 @@ using SimVector = System.Numerics.Vector2;
 /// A Salina XPBD world over this node. When the scene runs it builds every SalinaSolid2D, SalinaRope2D, SalinaJoint2D,
 /// SalinaCollider2D (followed when animated) and TileMapLayer (static terrain) in its subtree, steps on the physics tick and draws all live mesh faces in one canvas item, colored like the
 /// solids. Simulation space is this node's space as (x, −y) / <see cref="PixelsPerUnit"/>: y up, gravity negative.
+/// In the editor, with the Salina plugin's mesh preview on, it draws the particles and faces each body will get.
 /// </summary>
-[GlobalClass]
+[Tool, GlobalClass]
 public partial class SalinaWorld2D : Node2D
 {
     [Export(PropertyHint.Range, "1,500,1")] public float PixelsPerUnit { get; set; } = 60;
@@ -390,5 +391,68 @@ public partial class SalinaWorld2D : Node2D
     {
         _host?.Dispose();
         _host = null;
+    }
+
+    // --- Editor preview ---
+
+    private const string PreviewName = "SalinaPreview";
+
+    /// <summary>The most a world holds: particles, constraints, bodies (object ids are a byte; joint axes take them
+    /// too). For the editor plugin (salina_plugin.gd).</summary>
+    public Vector3I Limits => new(ENGINE.MAX_PARTICLES, ENGINE.MAX_CONSTRAINTS, 255);
+
+    /// <summary>
+    /// Editor only: builds every body of this world as the running game would and, when <paramref name="draw"/>,
+    /// draws their particles (at their radius), faces and boundary edges above the scene; otherwise removes the drawing.
+    /// Returns the totals either way: bodies, particles, constraints, faces. Called by the editor plugin
+    /// (salina_plugin.gd), so Variant types only.
+    /// </summary>
+    public Vector4I RefreshPreview(bool draw)
+    {
+        // Found by name, not kept in a field: it outlives a reload of the C# assembly in the editor.
+        var preview = GetNodeOrNull<SalinaMeshPreview>(PreviewName);
+        var meshes = new List<(BuiltMesh Mesh, float Radius)>();
+        var totals = Vector4I.Zero;
+        void Add(BuiltMesh mesh, float radius)
+        {
+            meshes.Add((mesh, radius));
+            totals += new Vector4I(1, mesh.Particles.Count(p => p.Mass > 0), mesh.Constraints.Length, mesh.Faces.Length);
+        }
+        foreach (var node in Descendants(this))
+        {
+            if (node is SalinaSolid2D solid)
+            {
+                if (solid.Build(ToSim) is { } mesh) Add(mesh, solid.Radius);
+                solid.UpdateConfigurationWarnings();
+            }
+            else if (node is SalinaRope2D rope && rope.Build(ToSim) is { } ropeMesh) Add(ropeMesh, rope.Radius);
+            else if (node is TileMapLayer layer && SalinaTiles.Build(layer, ToSim) is { } terrain) Add(terrain, SalinaTiles.Radius);
+        }
+        if (!draw)
+        {
+            if (preview != null)
+            {
+                RemoveChild(preview);
+                preview.QueueFree();
+            }
+            return totals;
+        }
+        if (preview == null)
+        {
+            // Above everything, not saved with the scene (internal and without an owner).
+            preview = new SalinaMeshPreview { Name = PreviewName, ZIndex = (int)RenderingServer.CanvasItemZMax, ZAsRelative = false };
+            AddChild(preview, false, InternalMode.Back);
+        }
+        preview.SetMeshes(meshes, PixelsPerUnit);
+        return totals;
+    }
+
+    private static IEnumerable<Node> Descendants(Node node)
+    {
+        foreach (var child in node.GetChildren())
+        {
+            yield return child;
+            foreach (var d in Descendants(child)) yield return d;
+        }
     }
 }
