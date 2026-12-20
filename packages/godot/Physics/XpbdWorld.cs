@@ -71,6 +71,13 @@ public sealed class XpbdWorld : IDisposable
     private readonly HashSet<int> _contactChannels = [];
     private int _nextObjectId = 1;
     private readonly Dictionary<int, Vector2> _forces = [];
+    /// <summary>Where <see cref="MoveCollider"/> sends each collider by the end of the next step.</summary>
+    private readonly Dictionary<int, (Vector2 Pos, float Rotation)> _colliderTargets = [];
+    /// <summary>The moves of the current step, placed again before every substep.</summary>
+    private readonly List<(int Slot, Vector2 From, float FromRotation, Collider To)> _colliderPath = [];
+    /// <summary>Colliders whose velocity is not zero: one not moved in a step stops.</summary>
+    private readonly HashSet<int> _movingColliders = [];
+    private readonly byte[] _colliderBytes = new byte[ColliderCodec.Size];
     private bool _meshTopologyDirty = true;
     private bool _hasBreakableMeshConstraints;
     private int _faceComponentPhase;
@@ -654,6 +661,21 @@ public sealed class XpbdWorld : IDisposable
         }), "queue particle readback");
     }
 
+    /// <summary>The colliders the world started with (Simulation.colliders), as they are now.</summary>
+    public ReadOnlySpan<Collider> Colliders => _simulation.Colliders.AsSpan(0, (int)_simulation.ColliderCount);
+
+    /// <summary>
+    /// Moves collider <paramref name="slot"/> to <paramref name="pos"/> and <paramref name="rotation"/> during the next
+    /// step. Every substep places it a substep further along the way, so it pushes bodies as smoothly as it moves, and
+    /// its velocity (Collider.vel) lets friction carry what lies on it. Rotation carries nothing. A collider not moved
+    /// in a step stands still again (velocity 0). Not in Physics.ts: a TS game does the same in onSubstep.
+    /// </summary>
+    public void MoveCollider(int slot, Vector2 pos, float rotation)
+    {
+        if ((uint)slot >= _simulation.ColliderCount) throw new ArgumentOutOfRangeException(nameof(slot));
+        _colliderTargets[slot] = (pos, rotation);
+    }
+
     /// <summary>One frame of <paramref name="dt"/> seconds in params.substeps substeps. Physics.step without pause.</summary>
     public void Step(float dt)
     {
@@ -661,6 +683,7 @@ public sealed class XpbdWorld : IDisposable
         ref var p = ref _simulation.Params;
         var substeps = (int)Math.Max(1u, p.Substeps);
         var subDt = dt / substeps;
+        PlanColliderMoves(dt);
         UploadStepInputs(subDt);
         PrepareStepBuffers();
         var split = EncodeSimulation(substeps, subDt);
@@ -672,6 +695,55 @@ public sealed class XpbdWorld : IDisposable
                 if (raw != null) ConstraintsBroken?.Invoke(DecodeBreaks(raw));
             });
         if (split) SyncSplitAllocator();
+    }
+
+    /// <summary>The step's collider moves: targets and velocities into Simulation, the way from each start into
+    /// <see cref="_colliderPath"/>. Colliders that moved before and not now stop.</summary>
+    private void PlanColliderMoves(float dt)
+    {
+        _colliderPath.Clear();
+        foreach (var slot in _movingColliders.Where(s => !_colliderTargets.ContainsKey(s)).ToArray())
+        {
+            _simulation.Colliders[slot].Vel = Vector2.Zero;
+            _movingColliders.Remove(slot);
+            _simulationDirty = true;
+        }
+        foreach (var (slot, target) in _colliderTargets)
+        {
+            ref var c = ref _simulation.Colliders[slot];
+            var (from, fromRotation) = (c.Pos, c.Rotation);
+            // The short way round: an animation from 350° to 10° turns 20°, not 340°.
+            var turn = MathF.IEEERemainder(target.Rotation - fromRotation, MathF.Tau);
+            c.Vel = dt > 0 ? (target.Pos - from) / dt : Vector2.Zero;
+            c.Pos = target.Pos;
+            c.Rotation = fromRotation + turn;
+            _simulationDirty = true;
+            if (c.Vel == Vector2.Zero && turn == 0)
+            {
+                _movingColliders.Remove(slot);
+                continue;
+            }
+            _movingColliders.Add(slot);
+            _colliderPath.Add((slot, from, fromRotation, c));
+        }
+        _colliderTargets.Clear();
+    }
+
+    /// <summary>Places the moving colliders a fraction (s + 1) / substeps along their way, before substep s.</summary>
+    private void PlaceMovingColliders(int substep, int substeps)
+    {
+        var t = (substep + 1f) / substeps;
+        foreach (var (slot, from, fromRotation, to) in _colliderPath)
+        {
+            var c = to;
+            c.Pos = Vector2.Lerp(from, to.Pos, t);
+            c.Rotation = fromRotation + (to.Rotation - fromRotation) * t;
+            ColliderCodec.Write(_colliderBytes, c);
+            // pos, vel and rotation are adjacent: one write.
+            const int first = ColliderCodec.Offsets.Pos, last = ColliderCodec.Offsets.Rotation + 4;
+            _recorder.Update("simulation", (uint)(SimulationCodec.Offsets.Colliders + slot * ColliderCodec.Stride + first),
+                _colliderBytes.AsSpan(first, last - first));
+        }
     }
 
     /// <summary>Mesh topology (edges, face neighbours, boundaries) rebuilt after spawns and vertex splits.</summary>
@@ -881,6 +953,7 @@ public sealed class XpbdWorld : IDisposable
             // applyZonesXpbd adds forces that integrate reads (and zeroes).
             _recorder.Clear(_runtime.Buffer("xpbd_acc"), 0, (uint)AccPersistentOffset);
             if (s == 0) UploadForces();
+            PlaceMovingColliders(s, substeps);
             EncodeConstraintGrid();
             EncodeIntegration(spinZones, world);
             var fracture = world && Fracture;

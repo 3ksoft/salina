@@ -7,8 +7,8 @@ using Salina.GodotRuntime;
 using SimVector = System.Numerics.Vector2;
 
 /// <summary>
-/// A Salina XPBD world over this node. When the scene runs it builds every SalinaSolid2D and SalinaCollider2D in
-/// its subtree, steps on the physics tick and draws all live mesh faces in one canvas item, colored like the
+/// A Salina XPBD world over this node. When the scene runs it builds every SalinaSolid2D, SalinaRope2D, SalinaJoint2D,
+/// SalinaCollider2D (followed when animated) and TileMapLayer (static terrain) in its subtree, steps on the physics tick and draws all live mesh faces in one canvas item, colored like the
 /// solids. Simulation space is this node's space as (x, −y) / <see cref="PixelsPerUnit"/>: y up, gravity negative.
 /// </summary>
 [GlobalClass]
@@ -35,6 +35,8 @@ public partial class SalinaWorld2D : Node2D
     private readonly List<SalinaSolid2D> _solids = new();
     private readonly List<SalinaRope2D> _ropes = new();
     private readonly List<SalinaJoint2D> _joints = new();
+    private readonly List<SalinaCollider2D> _colliders = new();
+    private readonly List<TileMapLayer> _tileLayers = new();
     private readonly List<MeshInstance2D> _ropeRenderers = new();
     private bool _spawning;
     private readonly Image _colorImage = Image.CreateEmpty(256, 1, false, Image.Format.Rgba8);
@@ -64,6 +66,8 @@ public partial class SalinaWorld2D : Node2D
         _solids.Clear();
         _ropes.Clear();
         _joints.Clear();
+        _colliders.Clear();
+        _tileLayers.Clear();
         foreach (var renderer in _ropeRenderers) renderer.QueueFree();
         _ropeRenderers.Clear();
         Particles = [];
@@ -76,7 +80,7 @@ public partial class SalinaWorld2D : Node2D
         _host.ConstraintsBroken += ids => EmitSignal(SignalName.ConstraintsBroken, ids);
         EnsureRenderer();
 
-        // Bodies in scene order; ropes after them, so their ends find the bodies when attaching.
+        // Bodies in scene order, then tile terrain; ropes after them, so their ends find bodies and terrain when attaching.
         var bodies = new List<(Node2D Node, BuiltMesh Mesh, bool Attach)>();
         foreach (var solid in _solids)
         {
@@ -84,13 +88,17 @@ public partial class SalinaWorld2D : Node2D
             if (solid.Build(ToSim) is { } mesh) bodies.Add((solid, mesh, false));
             else GD.PushWarning($"{solid.GetPath()}: no body (needs a simple polygon of at least three points, larger than the spacing).");
         }
+        foreach (var layer in _tileLayers)
+            if (SalinaTiles.Build(layer, ToSim) is { } terrain) bodies.Add((layer, terrain, false));
         foreach (var rope in _ropes)
         {
             rope.Spawned = null;
             if (rope.Build(ToSim) is { } mesh) bodies.Add((rope, mesh, rope.AttachEnds));
             else GD.PushWarning($"{rope.GetPath()}: no rope (needs two points).");
         }
-        foreach (var body in bodies) body.Node.Visible = false;
+        // Solids and ropes are drawn from the particles; a tile layer keeps drawing itself.
+        foreach (var body in bodies)
+            if (body.Node is not TileMapLayer) body.Node.Visible = false;
         // Joints by body index (−1 for B: the world).
         var joints = new List<(SalinaJoint2D Node, int A, int B, JointOptions Options)>();
         foreach (var joint in _joints)
@@ -154,7 +162,12 @@ public partial class SalinaWorld2D : Node2D
             if (child is SalinaSolid2D solid) _solids.Add(solid);
             else if (child is SalinaRope2D rope) _ropes.Add(rope);
             else if (child is SalinaJoint2D joint) _joints.Add(joint);
-            else if (child is SalinaCollider2D collider) collider.Collect(colliders, toWorld, PixelsPerUnit);
+            else if (child is TileMapLayer tiles) _tileLayers.Add(tiles);
+            else if (child is SalinaCollider2D collider)
+            {
+                collider.Collect(colliders, toWorld, PixelsPerUnit);
+                _colliders.Add(collider);
+            }
             Collect(child, colliders, toWorld);
         }
     }
@@ -272,7 +285,16 @@ public partial class SalinaWorld2D : Node2D
     public override void _PhysicsProcess(double delta)
     {
         if (_host == null || Paused) return;
+        FollowColliders();
         _host.Step(1f / Engine.PhysicsTicksPerSecond);
+    }
+
+    /// <summary>Animated colliders (AnimationPlayer, scripts) into the next step.</summary>
+    private void FollowColliders()
+    {
+        var toWorld = GlobalTransform.AffineInverse();
+        foreach (var collider in _colliders)
+            if (IsInstanceValid(collider)) collider.Follow(_host!, toWorld, PixelsPerUnit, SimulationCodec.Lengths.Colliders);
     }
 
     /// <summary>Reads every particle back; <see cref="Particles"/> holds them when <paramref name="done"/> runs.</summary>
@@ -311,6 +333,7 @@ public partial class SalinaWorld2D : Node2D
     public async System.Threading.Tasks.Task StepAndRead(int steps)
     {
         if (_host == null) throw new InvalidOperationException("The world is not running.");
+        FollowColliders();
         _host.Step(1f / Engine.PhysicsTicksPerSecond, steps);
         var done = false;
         ReadParticles(() => done = true);

@@ -30,6 +30,42 @@ public static class MeshParity
     }
 
     /// <summary>
+    /// TileOutline on unit tiles (y up): an L of three squares with a half tile against one of them (the shared edge
+    /// splits at the half tile's corner), a ramp triangle, a ring of eight squares around a hole, and two squares touching
+    /// at a corner (two loops, not a figure eight). Signed areas say solid on the left: outers positive, the hole negative.
+    /// Then the terrain built from it: one-sided boundary edges, solid side 1, corners kept.
+    /// </summary>
+    public static void TileOutlineCheck(List<string> report, List<string> failures)
+    {
+        static Point2[] Square(double x, double y, double w = 1, double h = 1) => [new(x, y), new(x + w, y), new(x + w, y + h), new(x, y + h)];
+        var tiles = new List<Point2[]>
+        {
+            Square(0, 0), Square(1, 0), Square(1, 1), Square(0, 1, 0.5, 0.5), // L + half tile: one polygon, area 3.25
+            new Point2[] { new(2, 0), new(3, 0), new(2, 1) }, // ramp down from the L's right side: area 0.5, merges with it
+        };
+        for (var x = 10; x < 13; x++)
+        for (var y = 0; y < 3; y++)
+            if (x != 11 || y != 1) tiles.Add(Square(x, y)); // ring: outer 9, hole 1
+        tiles.Add(Square(20, 0));
+        tiles.Add(Square(21, 1)); // touching (20, 0)'s corner
+        var loops = TileOutline.Merge(tiles);
+        var areas = loops.Select(PolygonMath.Area).OrderBy(a => a).ToArray();
+        var line = $"tile outline: {loops.Count} loops, signed areas {string.Join(", ", areas.Select(a => a.ToString("F2")))}";
+        report.Add(line);
+        double[] expected = [-1, 1, 1, 3.75, 9];
+        if (areas.Length != expected.Length || areas.Zip(expected).Any(p => Math.Abs(p.First - p.Second) > 1e-6))
+            failures.Add($"{line}: expected {string.Join(", ", expected)}");
+        // A unit square of terrain at spacing 0.3: four corners, each side in ceil(1 / 0.3) = 4 steps.
+        var terrain = SolidMesh.BuildBoundary([Square(0, 0)], new SolidMeshOptions { PolyDensity = 0.3f, Radius = 0.05f });
+        var edges = terrain?.Constraints.Select(c => c.DistanceConstraint).ToArray() ?? [];
+        var corners = new[] { new Point2(0, 0), new(1, 0), new(1, 1), new(0, 1) }
+            .All(q => terrain!.Particles.Any(p => Math.Abs(p.Pos.X - q.X) < 1e-6 && Math.Abs(p.Pos.Y - q.Y) < 1e-6));
+        if (terrain is null || terrain.Particles.Length != 16 || edges.Length != 16 || !corners ||
+            !edges.All(e => e.IsBoundary && e.OneSided && e.SolidSide == 1) || !terrain.Particles.All(p => p.IsStatic))
+            failures.Add($"terrain boundary: {terrain?.Particles.Length} particles, {edges.Length} edges, corners kept {corners}");
+    }
+
+    /// <summary>
     /// ImageOutline on a drawn image: an opaque disc (r 40) with a transparent hole (r 15), a cyan (chroma key)
     /// wedge cut out of the disc and a small island; then a solid with the hole built from it.
     /// </summary>

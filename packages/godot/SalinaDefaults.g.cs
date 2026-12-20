@@ -9,20 +9,21 @@ namespace Salina.Gpu;
 public static class SalinaDefaults
 {
 	private const string Deflated =
-		"7dw9iFxVFMDxtyIWS9QVl4Vt4oCwKIgWL1125t43M8EptlEDKqSIzTQ2KzaSFfIQtguaKjBjEwhESBELm9iNW22x2wnBzkVIo8WCH6Aoes895867Mxmza2GV" +
-		"/4HJZN6893v3nnvueVNtURAEQRAEQRAEQRAEQRAEQRAEQRAEQRAEQRAEQRAEQRCPUTj5ZwkPDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8P" +
-		"Dw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw/v//QKPDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8" +
-		"PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8vJO9w4ODbw4PtvbCexXeu/r/rb0nw3crdu47f191X/951f320sfh7we2qqK4KS8n7+PRqFMUtV++" +
-		"/+Lm7c/754viWlc+q73VDv93+ncHvR+P1jvhWDh/4nZW77bnxxXGIMe8vgbBWevJ+c3xiXzn9J7TcOF7G1fLy/1evvRsp1h5+oLcb2f1VRevr89f0NNrudYv" +
-		"2dzmX2LZALKIc8ii5XVOdXyV5Ydufo0GR1fCdzd6RfF9yM2tkJebfji8Hca+Ho5f9janEGv9ojjuzl69XZ1khRxEqyzf8prT01nj0bvB2u6W5VeyfnGqP73x" +
-		"keRo897ZXSfruKhmmvFqPBFeZVnauGr/2d6vm+Y5G0+WwnPxnOFwKHVguWxVw+GDTqrH3ApzzCy57yTL/0DOcWKpp5bkolnDLVfUF/upDrVuWpIn115+O7Mu" +
-		"9eQeaj2wHF6u8r+Tqfk6yqwi7JNXpBZdvM809jOrGVfI89wc1/qzc6ytnvMaOzedo9aLWiEXc9YffR2P7LO4L72td2a9Fs/RMTX3yC2dh9aXrd10jjpvqalm" +
-		"DWS8hwdn3KI6SfUltZ7qS45JfeysPuMfUV+d+fpS67jSWo0R83VSrc7vV7F0/jLHibe+5C2/VquTh+YT1qj973OcHdfO6qful7++3Xxh9/3/NC5dx6OZmhgc" +
-		"Lcded/f19+Zqwnutr41H1MTsHpL6ST13kaXXqJXX/SJL6kTyFfbKieN6eA9tdz9o35nWxJv3zjpxd39cijVx/9aKP01NLOqFuofW3cUfds34oneaXqg13jyf" +
-		"rGdVOvfa677QfZ7tdZev5Xj0u7dnij1/xPBp7zidw6Ar/UV6me6d1EtrOyfeJ9Wg1+eZ7EW5VtdQ8j4efeesv7b1uxu91B/keaDP5Zh7r2tUp/lN+7Lsy2Yc" +
-		"Uhdf9vRafa7J3NMzXY+fsRweV3ZN7KHyzJutaX2X+tdakfF5r33guvWoupI1D70jHH/Kpz7Z5La2z9ecrt3A+k7LchPXKPXFTln+nI2j6cHNb4/jSq7RupW5" +
-		"+Cr1N8mb9KSUj5QTrS3vm/FcCZ/3q6ZH1D71IbtXPDY7jjwv3kuf0HzUlo99q8PrVmu615Mxn4+yfN561WiBkfbaxMk+y8Yxtz7yeS3MpdW130pVM49pjbdl" +
-		"rKk2tDd+0st6h9M95L2N21k/tXqJvaZtv3Okzjs65uE0p6Fvh8/P2Ti817XV/SKmPVfibyRbo/bsfpFeLn3mjlxf6dhlv0wqHa/kZ8NqfcOnZ1XzG2m2B/8D";
+		"7dw9iFxVFMDxtyIWS9QVl4VtkgFhURAtXrrszL1vZoNTbKMGVEgRm2lsVmwkK+QR2C5oqsCMTSCQQIpY2MRu3GqL3U4Idi5CGi0W/ABF0XvuOXfencmYXUEb" +
+		"/R+YTObNe79377nnnjfVFgVBEARBEARBEARBEARBEARBEARBEARBEARBEARBEATxPwwn/yzg4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh" +
+		"4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh/WvePzguPDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8" +
+		"PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDy8/6R3sL//5cH+5m54r8J7V/+/uftk+G7Jzn37jyvui9+uuJ9f/Cj83cBWVRQ35eXkfTQcdoqi" +
+		"9osPXli//enGuaK41pXPam+2w/+d/r1B70fD1U44Fs4fu+3le+3ZcYUxyDGvr35wVnpyfnN8LN85veckXPjextXycr+XLj7bKZaePi/3215+xcXr63Pn9fRa" +
+		"rvULNrfZl1g2gCziHLJoeZ1THV9l+YGbXaP+4eXw3Y1eUXwTcnMr5OWmHwxuh7GvhuOXvM0pxMpGURx1p6/eqo6zQg6iVZZves3pyazR8J1gbXXL8nNZvzjV" +
+		"71//UHK0fv/0jpN1nFczzXg1ngivsixtXLX/ZPendfOcjSdL4dl4zmAwkDqwXLaqweBhJ9VjboU5Zpbcd5zlvy/nOLHUU0ty0azhpivqCxupDrVuWpIn1158" +
+		"K7Mu9uQeaj20HF6q8r+Pqfk6zKwi7JOXpRZdvM8k9jKrGVfI88wcVzam51hbPec1dnYyR60XtUIuZqxfN3Q8ss/ivvS23pn1ajxHx9TcI7d0HlpftnaTOeq8" +
+		"paaaNZDxHuyfcvPqJNWX1HqqLzkm9bG9/Ix/TH11ZutLraNKazVGzNdxtTq7X8XS+cscx976krf8Wq2OH5lPWKP2X89xelzbyx+7H3//av3Mznt/a1y6jodT" +
+		"NdE/XIy97t5r787UhPdaX2uPqYnpPST1k3ruPEuvUSuv+3mW1InkK+yVY8f16B7a6r7fvjupiTfun3bi7ny3EGviwa0lf5KamNcLdQ+tugvf7phxp3eSXqg1" +
+		"3jyfrGdVOvfa677QfZ7tdZev5Wj4i7dnij1/xPBp7zidQ78r/UV6me6d1EtrOyfeJ9Wg1+eZ7EW5VtdQ8j4afu2sv7b1uxu91B/keaDP5Zh7r2tUp/lN+rLs" +
+		"y2YcUhef9fRafa7J3NMzXY+fshweVXZN7KHyzJuuaX2X+tdakfF5r33guvWoupI1D70jHH/Kpz7Z5La2z9ecrl3f+k7LchPXKPXFTln+kI2j6cHNb4+jSq7R" +
+		"upW5+Cr1N8mb9KSUj5QTrS3vm/FcDp/3qqZH1D71IbtXPDY9jjwv3kuf0HzUlo89q8PrVmu615Mxm4+yfN561XCOkfba2Mk+y8Yxsz7yeSXMpdW130pVM49J" +
+		"jbdlrKk2tDde7WW9w+ke8t7G7ayfWr3EXtO23zlS5x0d82CS09C3w+fnbBze69rqfhHTnivxN5KtUXt6v0gvlz5zV66vdOyyX8aVjlfys2a1vubTs6r5jTTd" +
+		"g/8E";
 
 	private static readonly byte[] Bytes = Inflate();
 	private static readonly Simulation Default = SimulationCodec.Read(Bytes);

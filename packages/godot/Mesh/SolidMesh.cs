@@ -193,6 +193,47 @@ public static class SolidMesh
     }
 
     /// <summary>
+    /// Static terrain from closed loops with the solid on their left (outer outlines counter-clockwise, holes
+    /// clockwise, as <see cref="TileOutline.Merge"/> gives them): particles on every corner and along the edges at most
+    /// <see cref="SolidMeshOptions.PolyDensity"/> apart, joined by one-sided boundary edges that push out of the solid
+    /// also what got behind them. Corners stay sharp (no resampling). No faces: nothing to draw or break. Null for no loop.
+    /// </summary>
+    public static BuiltMesh? BuildBoundary(IReadOnlyList<IReadOnlyList<Point2>> loops, SolidMeshOptions options)
+    {
+        var particles = new List<Particle>();
+        var constraints = new List<Constraint>();
+        var mass = ParticleMass(options.Material, options.Radius);
+        var spacing = Math.Max(options.PolyDensity, 1e-3);
+        foreach (var loop in loops)
+        {
+            if (loop.Count < 3) continue;
+            var first = particles.Count;
+            for (var i = 0; i < loop.Count; i++)
+            {
+                var (a, b) = (loop[i], loop[(i + 1) % loop.Count]);
+                var steps = Math.Max(1, (int)Math.Ceiling(double.Hypot(b.X - a.X, b.Y - a.Y) / spacing));
+                for (var k = 0; k < steps; k++)
+                {
+                    var t = (double)k / steps;
+                    particles.Add(MakeParticle(new Point2(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t), mass, options.Material,
+                        options.Radius, isStatic: true, options.ObjectId, options.Temp));
+                }
+            }
+            var n = particles.Count - first;
+            for (var i = 0; i < n; i++)
+            {
+                int a = first + i, b = first + (i + 1) % n;
+                var edge = Distance(a, b, Vector2.Distance(particles[a].Pos, particles[b].Pos), isBoundary: true,
+                    options.CollidesWithMpm, ConstraintBaseCompliance, breakThreshold: 0).DistanceConstraint;
+                edge.OneSided = true;
+                edge.SolidSide = 1;
+                constraints.Add(Constraint.FromDistanceConstraint(edge));
+            }
+        }
+        return particles.Count == 0 ? null : new BuiltMesh([.. particles], [.. constraints], []);
+    }
+
+    /// <summary>
     /// A body from a ready triangulation (any winding): lumped vertex masses from triangle areas, distance constraints
     /// on edges (outline edges structural and boundary, long inner ones shear), optional bending along the outline,
     /// cross-braces across inner edges, area constraints and faces. Null for no triangles.

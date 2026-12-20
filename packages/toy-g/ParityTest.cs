@@ -42,6 +42,7 @@ public partial class ParityTest : Node
         {
             MeshParity.Run(ProjectSettings.GlobalizePath("res://generated/mesh-parity"), _report, _failures);
             MeshParity.ImageCheck(_report, _failures);
+            MeshParity.TileOutlineCheck(_report, _failures);
             var root = ProjectSettings.GlobalizePath("res://generated/parity");
             if (!Directory.Exists(root)) throw new InvalidOperationException("No dumps. Run bun run test --suite godot.");
             var scenarios = Directory.GetDirectories(root).Order().ToArray();
