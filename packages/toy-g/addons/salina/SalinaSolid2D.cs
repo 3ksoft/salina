@@ -53,6 +53,49 @@ public partial class SalinaSolid2D : Polygon2D
         });
     }
 
+    /// <summary>
+    /// The texture coordinates (0..1) this Polygon2D gives each particle of <paramref name="mesh"/> as built, null
+    /// without a texture: the polygon's <see cref="Polygon2D.UV"/> interpolated over its triangles when it has one per
+    /// point, else the particle's own position; then the texture offset, rotation and scale, over the texture size.
+    /// <paramref name="toGlobal"/> maps simulation points to global canvas points.
+    /// </summary>
+    internal Vector2[]? TextureUvs(BuiltMesh mesh, System.Func<System.Numerics.Vector2, Vector2> toGlobal)
+    {
+        if (Texture is not { } texture) return null;
+        var toLocal = GlobalTransform.AffineInverse();
+        // As Polygon2D draws: Transform2D(rotation, offset).scaled(scale), points with the offset added.
+        var texture2d = new Transform2D(TextureRotation, TextureOffset).Scaled(TextureScale);
+        var size = texture.GetSize();
+        var points = Polygon.Select(p => p + Offset).ToArray();
+        var custom = UV.Length == points.Length ? Geometry2D.TriangulatePolygon(points) : null;
+        return mesh.Particles.Select(p =>
+        {
+            var local = toLocal * toGlobal(p.Pos);
+            var source = custom is { Length: >= 3 } triangles ? Interpolate(points, triangles, UV, local) : local;
+            return texture2d * source / size;
+        }).ToArray();
+    }
+
+    /// <summary>The per-point <paramref name="values"/> at <paramref name="at"/>, barycentric in the triangle that holds
+    /// it (or comes nearest: particles on the outline may sit just outside).</summary>
+    private static Vector2 Interpolate(Vector2[] points, int[] triangles, Vector2[] values, Vector2 at)
+    {
+        var best = (Inside: float.NegativeInfinity, Value: Vector2.Zero);
+        for (var t = 0; t + 2 < triangles.Length; t += 3)
+        {
+            int a = triangles[t], b = triangles[t + 1], c = triangles[t + 2];
+            var (pa, pb, pc) = (points[a], points[b], points[c]);
+            var area = (pb - pa).Cross(pc - pa);
+            if (Mathf.Abs(area) < 1e-9f) continue;
+            var wb = (at - pa).Cross(pc - pa) / area;
+            var wc = (pb - pa).Cross(at - pa) / area;
+            var wa = 1 - wb - wc;
+            var inside = Mathf.Min(wa, Mathf.Min(wb, wc));
+            if (inside > best.Inside) best = (inside, values[a] * wa + values[b] * wb + values[c] * wc);
+        }
+        return best.Value;
+    }
+
     public override string[] _GetConfigurationWarnings()
     {
         var world = GetParent();

@@ -34,6 +34,7 @@ public partial class SalinaWorld2D : Node2D
     private static readonly Shader FacesShader = GD.Load<Shader>("res://addons/salina/faces.gdshader");
     private static readonly Shader RopeShader = GD.Load<Shader>("res://addons/salina/rope.gdshader");
     private static readonly Shader SpringShader = GD.Load<Shader>("res://addons/salina/spring.gdshader");
+    private static readonly Shader TexturedFacesShader = GD.Load<Shader>("res://addons/salina/faces_textured.gdshader");
     private readonly List<SalinaSolid2D> _solids = new();
     private readonly List<SalinaRope2D> _ropes = new();
     private readonly List<SalinaJoint2D> _joints = new();
@@ -153,7 +154,10 @@ public partial class SalinaWorld2D : Node2D
                 if (node is SalinaSolid2D solid)
                 {
                     solid.Spawned = s;
-                    _colorImage.SetPixel(s.ObjectId, 0, solid.Color);
+                    // A textured body draws itself; the shared renderer skips it (transparent color).
+                    if (s.FaceCount > 0 && solid.TextureUvs(bodies[i].Mesh, p => ToGlobal(FromSim(p))) is { } uvs)
+                        AddTexturedRenderer(solid, s, bodies[i].Mesh, uvs);
+                    else _colorImage.SetPixel(s.ObjectId, 0, solid.Color);
                 }
                 else if (node is SalinaRope2D rope)
                 {
@@ -191,6 +195,40 @@ public partial class SalinaWorld2D : Node2D
         material.SetShaderParameter("width", rope.Width);
         material.SetShaderParameter("color", rope.DefaultColor);
         AddRenderer($"Rope {rope.Name}", (spawned.ParticleCount - 1) * 6, material, rope.ZIndex);
+    }
+
+    /// <summary>
+    /// The body's faces with its texture (faces_textured.gdshader): UVs per face corner, in the corner order the world
+    /// spawned them in (MeshPrep.CounterClockwise), filtered, repeated and tinted like the SalinaSolid2D.
+    /// </summary>
+    private void AddTexturedRenderer(SalinaSolid2D solid, SpawnedMesh spawned, BuiltMesh mesh, Vector2[] particleUvs)
+    {
+        var corners = spawned.FaceCount * 3;
+        var width = Math.Min(corners, 4096);
+        var height = (corners + width - 1) / width;
+        var data = new float[width * height * 2];
+        for (var f = 0; f < spawned.FaceCount; f++)
+        {
+            var face = MeshPrep.CounterClockwise(mesh.Faces[f], mesh.Particles);
+            ReadOnlySpan<uint> at = [face.IdxA, face.IdxB, face.IdxC];
+            for (var k = 0; k < 3; k++)
+            {
+                var uv = particleUvs[at[k]];
+                data[(f * 3 + k) * 2] = uv.X;
+                data[(f * 3 + k) * 2 + 1] = uv.Y;
+            }
+        }
+        var bytes = new byte[data.Length * sizeof(float)];
+        Buffer.BlockCopy(data, 0, bytes, 0, bytes.Length);
+        var material = new ShaderMaterial { Shader = TexturedFacesShader };
+        material.SetShaderParameter("faces", _host!.Faces);
+        material.SetShaderParameter("uvs", ImageTexture.CreateFromImage(Image.CreateFromData(width, height, false, Image.Format.Rgf, bytes)));
+        material.SetShaderParameter("first_face", spawned.FaceOffset);
+        material.SetShaderParameter("modulate", solid.Color);
+        var renderer = AddRenderer($"Solid {solid.Name}", corners, material, solid.ZIndex);
+        renderer.Texture = solid.Texture;
+        renderer.TextureFilter = solid.TextureFilter;
+        renderer.TextureRepeat = solid.TextureRepeat;
     }
 
     /// <summary>One quad between the spring's end particles, coiled by spring.gdshader.</summary>
