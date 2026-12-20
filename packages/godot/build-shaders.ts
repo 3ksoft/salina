@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { physicsArtifact } from "../engine/src/physics.artifact.generated";
+import { renderArtifact } from "../renderer/src/render.artifact.generated";
 import { ENGINE } from "../schema/src/engine";
 import { SimulationParamsDefaults } from "../schema/src/schema";
 import { deflateRawSync } from "node:zlib";
@@ -141,6 +142,46 @@ async function compileNaga(name: string, wgsl: string, nameOf: (group: number, b
 type TintBinding = { group: number; binding: number; resource_type: string };
 type TintEntryPoint = { name: string; stage: string; workgroup_size: number[]; bindings: TintBinding[] };
 
+async function buildMpmRenderer() {
+  const { programs } = JSON.parse(renderArtifact) as { programs: {
+    label: string; source: string;
+    manifest: { vertex: { entryPoint: string }; fragment: { entryPoint: string }; bindings: Binding[] };
+  }[] };
+  const passes = [];
+  for (const name of ["mpmSplat", "fluidBlur", "gasBlur", "grainBlur", "motionBlur",
+    "gasComposite", "fluidComposite", "mpmParticles"]) {
+    const program = programs.find(p => p.label === name);
+    if (!program) throw new Error(`Missing render program ${name}`);
+    const { manifest, source } = program;
+    const bindings = new Map<string, Pick<Binding, "name" | "group" | "binding">>();
+    await writeFile(join(scratch, `${name}.wgsl`), source);
+    const info = JSON.parse(run(["tint_info", "--json", `${name}.wgsl`])) as { entry_points: TintEntryPoint[] };
+    for (const stage of ["vertex", "fragment"] as const) {
+      const entry = manifest[stage].entryPoint;
+      const point = info.entry_points.find(e => e.name === entry);
+      if (!point) throw new Error(`Missing ${entry} in ${name}`);
+      for (const { group, binding } of point.bindings) {
+        const spec = manifest.bindings.find(b => b.group === group && b.binding === binding);
+        if (!spec) throw new Error(`Unknown binding ${group}:${binding} in ${name}`);
+        bindings.set(spec.name, { name: spec.name, group, binding });
+      }
+      // Naga's SPIR-V backend flips clip Y for Vulkan, including fullscreen triangles.
+      const wgsl = source.replace(`fn ${entry}(`, "fn main(");
+      await writeFile(join(scratch, `${name}.wgsl`), wgsl);
+      const spv = join(output, `${name}.${stage}.spv`);
+      run(["naga", "--compact", "--entry-point", "main", "--spirv-version", "1.3", `${name}.wgsl`, spv]);
+      // Godot 4.8 rewrites a branch-local store in the grain vertex shader into a use
+      // outside its block (VUID 08737). Give it SSA for this stage. Avoid loop phis in blur.
+      if (name === "mpmParticles" && stage === "vertex")
+        run(["spirv-opt", "--ssa-rewrite", spv, "-o", spv]);
+      run(["spirv-val", "--target-env", "vulkan1.1", spv]);
+    }
+    passes.push({ name, bindings: [...bindings.values()] });
+  }
+  await writeFile(join(output, "render.json"), JSON.stringify(passes, null, 2) + "\n");
+  console.log(`Generated ${passes.length} Salina MPM render pipelines`);
+}
+
 /** Tint, WGSL → SPIR-V directly; tint_info lists the bindings the entry point uses. */
 async function compileTint(name: string, wgsl: string, nameOf: (group: number, binding: number) => string | undefined) {
   await writeFile(join(scratch, `${name}.wgsl`), wgsl);
@@ -203,6 +244,7 @@ try {
     return { name: buffer.label, stride: type.paddedSize, count: buffer.count };
   });
   await mkdir(output, { recursive: true });
+  await buildMpmRenderer();
   // Records into textures for CanvasItem shaders (RecordTexture): not artifact programs.
   for (const name of ["positions", "faces"])
     run(["glslangValidator", "-V", "--target-env", "vulkan1.1", join(import.meta.dir, `${name}.comp`),

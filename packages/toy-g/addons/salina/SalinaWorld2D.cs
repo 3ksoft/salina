@@ -50,6 +50,7 @@ public partial class SalinaWorld2D : Node2D
     private ShaderMaterial? _material;
     private int _meshFaces;
     private XpbdHost? _host;
+    private Sprite2D? _mpmLayer;
 
     /// <summary>The world on the render thread, null until the scene runs.</summary>
     public XpbdHost? Host => _host;
@@ -76,6 +77,8 @@ public partial class SalinaWorld2D : Node2D
     /// <summary>Builds the world from the scene as it is now; drops a running one.</summary>
     public void Start()
     {
+        _mpmLayer?.QueueFree();
+        _mpmLayer = null;
         _host?.Dispose();
         _solids.Clear();
         _ropes.Clear();
@@ -320,7 +323,7 @@ public partial class SalinaWorld2D : Node2D
             Tag = GameObjectTag.Force,
             Force = new Force
             {
-                Enabled = true, AffectXpbd = true, Field = ForceField.Gravity, Force_ = new(Gravity.X, Gravity.Y),
+                Enabled = true, AffectXpbd = true, AffectMpm = true, Field = ForceField.Gravity, Force_ = new(Gravity.X, Gravity.Y),
                 Shape = SdfShape.Box, Pos = center,
                 Size = new((p.WorldBounds.Z - p.WorldBounds.X) / 2 + 1, (p.WorldBounds.W - p.WorldBounds.Y) / 2 + 1, 0, 0),
             },
@@ -375,6 +378,32 @@ public partial class SalinaWorld2D : Node2D
         if (_host == null) return;
         _host.Poll();
         GrowMesh(_host.FaceCount);
+        DrawMpm(_host);
+    }
+
+    private void DrawMpm(XpbdHost host)
+    {
+        if (host.MpmParticleCount == 0 && _mpmLayer?.Visible != true) return;
+        var viewport = GetViewport();
+        var size = (Vector2I)viewport.GetTexture().GetSize();
+        var extent = viewport.GetVisibleRect().Size;
+        if (size.X <= 0 || size.Y <= 0 || extent.X <= 0 || extent.Y <= 0) return;
+        if (_mpmLayer == null)
+        {
+            _mpmLayer = new Sprite2D
+            {
+                Name = "MPM", Centered = false, Texture = host.Mpm.Image, ZIndex = -1,
+                Material = new CanvasItemMaterial { BlendMode = CanvasItemMaterial.BlendModeEnum.PremultAlpha },
+            };
+            AddChild(_mpmLayer);
+        }
+        var worldToView = GetGlobalTransformWithCanvas();
+        var viewToClip = new Transform2D(new(2 / extent.X, 0), new(0, -2 / extent.Y), new(-1, 1));
+        var simToWorld = Transform2D.Identity.Scaled(new(PixelsPerUnit, -PixelsPerUnit));
+        host.RenderMpm(size, viewToClip * worldToView * simToWorld);
+        // The camera is already in the projection. Cancel it when drawing the fullscreen sprite.
+        _mpmLayer.Transform = worldToView.AffineInverse() * Transform2D.Identity.Scaled(extent / size);
+        _mpmLayer.Visible = host.MpmParticleCount > 0;
     }
 
     public override void _PhysicsProcess(double delta)

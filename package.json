@@ -10,7 +10,7 @@
     "schema": "bun --filter @sandblaster/schema build",
     "artifact": "bun --filter @sandblaster/engine build:artifact && bun --filter @sandblaster/renderer build:artifact",
     "build": "bun run schema && bun run artifact",
-    "build:godot": "bun run schema && bun --filter @sandblaster/engine build:artifact && bun packages/godot/build-shaders.ts",
+    "build:godot": "bun run schema && bun --filter @sandblaster/engine build:artifact && bun --filter @sandblaster/renderer build:artifact && bun packages/godot/build-shaders.ts",
     "check": "bun --filter @sandblaster/engine check:abi && bun --filter @sandblaster/engine check:shaders && bun --filter @sandblaster/renderer check:shaders",
     "dev": "bun --filter @sandblaster/sandbox dev",
     "test": "bun packages/engine/scripts/test.ts",

@@ -30,6 +30,20 @@ Węzły są w `addons/salina/`:
   Lupa i overlay biorą dane z odczytu GPU co `RefreshFrames` klatek, więc spóźniają się o kilka klatek. W pauzie odczyt jest robiony tylko po kroku albo po zmianie trybu.
 - `SalinaMaterial` to zasób (`.tres`) ze strojeniem jednego typu materiału. Świat bierze je z listy `Materials`, a resztę typów zostawia z domyślnymi wartościami Saliny. Przycisk „Load defaults of Type” wczytuje domyślne wartości wybranego typu.
 
+## Woda, para i żwir
+
+Uruchom `MpmDemo.tscn` klawiszem F6. Drewniana skrzynka wpada do wody, a po prawej osypuje się żwir. Spacja odtwarza scenę. W `MpmDemo.cs` funkcja `Seed` pokazuje, jak dodać cząstki przez `World.Host.SpawnMpm`. Pozycje podajemy w jednostkach symulacji z osią Y skierowaną w górę.
+
+`SalinaWorld2D` tworzy warstwę MPM przy pierwszych cząstkach. Rysuje ją pod bryłami XPBD z `ZIndex = -1`. Zmiany kamery działają także przy `Paused = true`. `XpbdHost.Mpm` udostępnia pięć tekstur `Texture2Drd`. Ich RID-y mogą się zmienić po zmianie rozdzielczości.
+
+| Tekstura | Zawartość |
+|---|---|
+| `Image` | Obraz w rozmiarze viewportu z premultiplikowaną alfą, kolejno gaz, płyn i ziarna |
+| `FluidField`, `GasField`, `GrainField` | Wygładzone pola RGBA16F w połowie rozdzielczości na każdej osi. RGB to suma kolorów ważonych gęstością, A to suma wag |
+| `MotionField` | Ruch płynu w tej samej siatce. RG to ważona suma wektorów prędkości, B to ważona suma ich długości, A to suma wag |
+
+Osiem programów z artefaktu renderera czyta bufor `mpm_particles` symulacji i tekstury na głównym urządzeniu Godota. `mpmSplat` zapisuje cztery pola w jednym przebiegu, następnie każde pole jest wygładzane. Kompozycja gazu i płynu oraz rysowanie ziaren trafiają do wspólnego obrazu. Odczyt pikseli na CPU służy wyłącznie testom.
+
 ## Edytor
 
 Wtyczka `addons/salina/plugin.cfg` (włączona w `project.godot`) dodaje do paska edytora 2D przełącznik „Salina mesh” i licznik budżetu.
@@ -48,7 +62,7 @@ W `materials/bosho/` są presety wszystkich 15 materiałów brył z bosho-trash.
 
 Domyślna scena `Main.tscn` uruchamia linę XPBD. Strzałki lewo i prawo popychają koniec liny, a Spacja przywraca pozycję początkową.
 
-Wymagane są Godot 4.8 .NET, SDK .NET 10, Bun, Vulkan oraz kompilatory `naga`, `glslangValidator` i `tint` (z `tint_info`) w `PATH`. Tint to CLI z eliemichel/dawn-prebuilt (`tint/7213`). Build sprawdzono z Naga 31.0.1 (`cargo install naga-cli --version 31.0.1 --locked`) i glslang 16.6.
+Wymagane są Godot 4.8 .NET, SDK .NET 10, Bun, Vulkan oraz `naga`, `glslangValidator`, `spirv-opt`, `spirv-val` i `tint` (z `tint_info`) w `PATH`. Tint to CLI z eliemichel/dawn-prebuilt (`tint/7213`). Shadery graficzne kompiluje Naga wprost do SPIR-V. Dla etapu vertex programu `mpmParticles` skrypt wykonuje dodatkowo `spirv-opt --ssa-rewrite`, żeby uniknąć błędu walidacji Vulkan po załadowaniu przez Godota 4.8.
 
 Na NixOS `nix develop` z katalogu głównego repozytorium udostępnia Godota 4.8 .NET, SDK .NET 10, Bun, glslang 16.4, naga 29.0.1 (z `wgpu-utils`) i Tinta (`nix build .#tint`, binarka z dawn-prebuilt po autoPatchelf), z którymi build i smoke testy przechodzą. Nixpkgs ma tylko Godota 4.7.2, więc flake pakuje oficjalną binarkę 4.8 z GitHuba (`nix build .#godot-mono`). Przy zmianie wersji podmień `godotVersion` i `hash` w `flake.nix`, a w `ToyG.csproj` wersję `Godot.NET.Sdk`.
 
@@ -72,6 +86,7 @@ W edytorze można też otworzyć `packages/toy-g/project.godot` po wygenerowaniu
 ```sh
 godot-mono --path packages/toy-g -- --smoke-test
 godot-mono --path packages/toy-g res://PolygonDemo.tscn -- --smoke-test
+godot-mono --path packages/toy-g res://MpmDemo.tscn -- --smoke-test
 godot-mono --path packages/toy-g res://JointsDemo.tscn -- --smoke-test
 godot-mono --path packages/toy-g res://LevelDemo.tscn -- --smoke-test
 godot-mono --path packages/toy-g res://RuntimeTest.tscn
@@ -102,7 +117,7 @@ Host fizyki jest w `packages/godot/Salina.Godot.csproj`, a `ToyG.csproj` dołąc
 Fizyka jest w `Physics/`:
 
 - `XpbdWorld` to pętla kroku XPBD z `Physics.ts` w tej samej kolejności przebiegów: strefy, kolidery, kolizje brył, przewodzenie ciepła, kotwice i focus. Świat zmienia się w trakcie gry przez `SpawnMeshObject`, `AddConstraints`, `RemoveConstraint`, `SetAnchorPos`, `PinParticle`, `AddForce`, `MoveCollider` i `ReserveContactGroups`. `MoveCollider` nie ma odpowiednika w `Physics.ts` (gra TS robi to samo w `onSubstep`).
-- MPM (ciecze, sypkie, gazy) liczy się w tym samym podkroku co w `Physics.ts`. Kolejno idą sortowanie po komórkach, P2G, siatka, G2P, rozpychanie zbitych cząstek, kolizje MPM↔XPBD (reakcja wraca do brył), pompy i strefy. Cząstki dodaje `SpawnMpm`, który najpierw zajmuje martwe sloty znane z ostatniego `ReadMpmParticles`. `ClearMpm` czyści cały bufor. W `XpbdHost` są te same `SpawnMpm` i `ReadMpmParticles`. Nie ma jeszcze rysowania MPM, powietrza ani zdarzeń spalania, a sól z wyschniętej solanki zostaje tylko jako pierwsze ziarno.
+- MPM (ciecze, sypkie, gazy) liczy się w tym samym podkroku co w `Physics.ts`. Kolejno idą sortowanie po komórkach, P2G, siatka, G2P, rozpychanie zbitych cząstek, kolizje MPM↔XPBD (reakcja wraca do brył), pompy i strefy. Cząstki dodaje `SpawnMpm`, który najpierw zajmuje martwe sloty znane z ostatniego `ReadMpmParticles`. `ClearMpm` czyści cały bufor. Te trzy operacje udostępnia też `XpbdHost`. Brakuje jeszcze pola powietrza i zdarzeń spalania, a sól z wyschniętej solanki zostaje tylko jako pierwsze ziarno.
 - Pękanie (`XpbdWorld.Fracture`, domyślnie włączone) działa jak w `Physics.ts`. Więzy pękają od przeciążenia, a krawędzie od przecięcia (`TearOnCrossing`). Wiszące krawędzie się odrywają, a ścianki z pękniętym bokiem giną. Co 16 klatek wierzchołki między rozłączonymi grupami ścianek rozszczepiają się na nowe cząstki. Liczby cząstek i więzów po rozszczepieniu wracają odczytem asynchronicznym, a `SynchronousSplitReadback` czeka na nie w tej samej klatce. `ConstraintsBroken` podaje indeksy więzów pękniętych w kroku, kilka klatek później. Z martwych ścianek nie powstają jeszcze ziarna MPM, nie ma też przenoszenia osieroconych cząstek do MPM (`scanAndConvertOrphanParticles`).
 - `GroupMasks` (`XpbdWorld.Groups`) to port `groupMasks.ts`: kolizje między grupami, duch, przelatywanie przez półki, raport kontaktów, napęd stopy i sprzężenie z MPM.
 - `MeshPrep` to port `mesh.ts`. Spawn używa go do UV, nawinięcia ścianek, pola spoczynkowego i strony bryły krawędzi brzegowych.

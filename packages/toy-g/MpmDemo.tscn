@@ -1,0 +1,30 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://addons/salina/SalinaWorld2D.cs" id="1"]
+[ext_resource type="Script" path="res://addons/salina/SalinaSolid2D.cs" id="2"]
+[ext_resource type="Script" path="res://MpmDemo.cs" id="3"]
+[ext_resource type="Script" path="res://addons/salina/SalinaDebug2D.cs" id="4"]
+
+[node name="World" type="Node2D"]
+script = ExtResource("1")
+Fracture = false
+
+[node name="Crate" type="Polygon2D" parent="."]
+position = Vector2(225, 125)
+rotation = 0.18
+color = Color(0.95, 0.59, 0.22, 1)
+polygon = PackedVector2Array(-50, -42, 50, -42, 50, 42, -50, 42)
+script = ExtResource("2")
+MaterialType = 2
+
+[node name="Materials" type="Node2D" parent="."]
+script = ExtResource("3")
+
+[node name="Controls" type="Label" parent="."]
+offset_left = 24.0
+offset_top = 18.0
+text = "Salina MPM   ·   Water / Steam / Gravel     ·     Space  restart     ·     F3  tools"
+mouse_filter = 2
+
+[node name="Debug" type="Node2D" parent="."]
+script = ExtResource("4")

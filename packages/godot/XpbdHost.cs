@@ -18,6 +18,8 @@ public sealed class XpbdHost : IDisposable
     private XpbdWorld? _world;
     private RecordTexture? _positions;
     private RecordTexture? _faces;
+    private MpmRenderer? _mpmRenderer;
+    public MpmTextures Mpm { get; } = new();
     private Exception? _failure;
     private volatile bool _disposed;
     private int _particleCount;
@@ -65,6 +67,21 @@ public sealed class XpbdHost : IDisposable
     /// <summary>The MPM slots after the commands so far, in <see cref="Poll"/>; also frees dead slots for spawns.</summary>
     public void ReadMpmParticles(Action<MpmParticle[]> receive) =>
         Enqueue(() => _world!.ReadMpmParticles(particles => _results.Enqueue(() => receive(particles))));
+
+    public void ClearMpm() => Enqueue(world =>
+    {
+        world.ClearMpm();
+        Volatile.Write(ref _mpmParticleCount, 0);
+    });
+
+    /// <summary>Render independently of stepping, including camera changes while paused.</summary>
+    public void RenderMpm(Vector2I size, Transform2D simToClip) => Enqueue(world =>
+    {
+        if (size.X <= 0 || size.Y <= 0) return;
+        world.Recorder.Flush();
+        _mpmRenderer ??= new MpmRenderer(world.Runtime, Mpm);
+        _mpmRenderer.Render(size, simToClip, world.MpmParticleCount);
+    });
 
     /// <summary>Runs <paramref name="command"/> on the render thread, after the commands before it.</summary>
     public void Enqueue(Action<XpbdWorld> command) => Enqueue(() => command(_world!));
@@ -139,6 +156,7 @@ public sealed class XpbdHost : IDisposable
         _disposed = true;
         RenderingServer.CallOnRenderThread(Callable.From(() =>
         {
+            _mpmRenderer?.Dispose();
             _positions?.Dispose();
             _faces?.Dispose();
             _world?.Dispose();
