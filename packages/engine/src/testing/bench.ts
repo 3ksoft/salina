@@ -121,6 +121,7 @@ function collider(pos: V2, hx: number, hy: number, rotation = 0): S.Collider {
     friction: 0.5,
     surfaceSpeed: 0,
     onlyGroup: 0,
+    vel: [0, 0],
   } as S.Collider;
 }
 const boxPoly = (pos: V2, hx: number, hy: number, deg: number): V2[] =>

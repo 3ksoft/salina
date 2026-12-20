@@ -86,6 +86,7 @@ const collider =(pos: [number, number], hx: number, hy: number, o: Partial<S.Col
   friction: 0.5,
   surfaceSpeed: 0,
   onlyGroup: 0,
+  vel: [0, 0],
   ...o,
 });
 
@@ -3209,6 +3210,28 @@ export const ALL_TESTS: UnitTest[] = [
     assertFinite(rb, "5.24");
     assertApprox(velOf(rb[0]!, subDt)[0], 1.5, 0.1, "tarcie wiezie z prędkością pasa");
     assertApprox(velOf(rb[1]!, subDt)[0], 0.5, 0.1, "napęd −1 na pasie 1.5 → 0.5 względem ziemi");
+  }),
+
+  test("5.24b ruchomy kolider (Collider.vel od gry) niesie tarciem to, co na nim leży; bez vel cząstka zostaje", async (p) => {
+    const subDt = 0.016 / 4;
+    setParams(p, { damping: 1, substeps: 4, collisionIterations: 3, worldBounds: [-30, -30, 30, 30] });
+    setGlobalForce(p, [0, -9.81]);
+    // Dwie platformy jadą w prawo 1 wu/s, przestawiane co klatkę (Godot: AnimatableBody2D). Lewa podaje vel.
+    spawnMesh(p, [mkParticle([-8, 0.2], { radius: 0.2, friction: 0.5 })]);
+    spawnMesh(p, [mkParticle([4, 0.2], { radius: 0.2, friction: 0.5 })]);
+    for (let k = 1; k <= 60; k++) {
+      const x = k * 0.016;
+      p.setColliders([
+        collider([-8 + x, -0.25], 2, 0.25, { vel: [1, 0] }),
+        collider([4 + x, -0.25], 2, 0.25),
+      ]);
+      stepN(p, 1);
+    }
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.24b");
+    assertApprox(velOf(rb[0]!, subDt)[0], 1, 0.1, "platforma z vel wiezie cząstkę");
+    assertApprox(rb[0]!.pos[0], -8 + 0.96, 0.1, "cząstka przejechała z platformą");
+    assert(Math.abs(velOf(rb[1]!, subDt)[0]) < 0.3, `bez vel platforma ślizga się pod cząstką: v=${velOf(rb[1]!, subDt)[0].toFixed(2)}`);
   }),
 
   test("5.25 martwa bryła (masa 0) nie jest ścianą: woda przelatuje przez bryłę zabitą w miejscu", async (p, device) => {

@@ -424,6 +424,12 @@ export const $ = scope({
     // w lewo) — pas taśmociągu. Tarcie i napęd w kontakcie (setGroupTraction) liczą poślizg
     // względem niej. Tylko cząstki XPBD.
     surfaceSpeed: "f32 = 0",
+    // Prędkość kolidera (wu/s), który gra przesuwa: tarcie XPBD liczy poślizg względem niej, więc ruchoma platforma
+    // niesie bryły, a MPM (siatka, G2P, kontakt z XPBD) widzi ruchomą ścianę. Samo pole nie przesuwa kolidera — pos
+    // ustawia gra, najlepiej w każdym podkroku (onSubstep), bo skok raz na klatkę wypycha bryłę w jednym podkroku.
+    // Obrót platformy nie niesie (bez prędkości kątowej). Przypięty kolider (attachA) liczy prędkość z cząstek.
+    // Mieści się w paddingu (Collider 80 B bez zmian).
+    vel: ["vec2f", "=", () => [0, 0]],
   },
 
   // Przeniesienie (pompa): cząstkę MPM, która wejdzie we wlot (kształt SDF w pos), GPU przestawia

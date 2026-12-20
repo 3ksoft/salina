@@ -886,18 +886,19 @@ fn unpack_words_to_collider(raw: array<u32, 20>) -> Collider {
 	var out: Collider;
 	out.size = vec4<f32>(bitcast<f32>(raw[0u + 0u]), bitcast<f32>(raw[0u + 1u]), bitcast<f32>(raw[0u + 2u]), bitcast<f32>(raw[0u + 3u]));
 	out.pos = vec2<f32>(bitcast<f32>(raw[4u + 0u]), bitcast<f32>(raw[4u + 1u]));
-	out.rotation = bitcast<f32>(raw[6u]);
-	out.enabled = bitcast<u32>(raw[7u]);
-	out.oneWay = bitcast<u32>(raw[8u]);
-	out.passMpm = bitcast<u32>(raw[9u]);
-	out.passMask = bitcast<u32>(raw[10u]);
-	out.passXpbd = bitcast<u32>(raw[11u]);
-	out.onlyGroup = bitcast<u32>(raw[12u]);
-	out.attachA = bitcast<u32>(raw[13u]);
-	out.attachB = bitcast<u32>(raw[14u]);
-	out.friction = bitcast<f32>(raw[15u]);
-	out.surfaceSpeed = bitcast<f32>(raw[16u]);
-	out.shape = SdfShape(extractBits(raw[17u], 0u, 8u));
+	out.vel = vec2<f32>(bitcast<f32>(raw[6u + 0u]), bitcast<f32>(raw[6u + 1u]));
+	out.rotation = bitcast<f32>(raw[8u]);
+	out.enabled = bitcast<u32>(raw[9u]);
+	out.oneWay = bitcast<u32>(raw[10u]);
+	out.passMpm = bitcast<u32>(raw[11u]);
+	out.passMask = bitcast<u32>(raw[12u]);
+	out.passXpbd = bitcast<u32>(raw[13u]);
+	out.onlyGroup = bitcast<u32>(raw[14u]);
+	out.attachA = bitcast<u32>(raw[15u]);
+	out.attachB = bitcast<u32>(raw[16u]);
+	out.friction = bitcast<f32>(raw[17u]);
+	out.surfaceSpeed = bitcast<f32>(raw[18u]);
+	out.shape = SdfShape(extractBits(raw[19u], 0u, 8u));
 	return out;
 }
 
@@ -914,18 +915,20 @@ fn pack_collider_to_words(unpacked: Collider) -> array<u32, 20> {
 		out[0u + 3u] = bitcast<u32>(unpacked.size.w);
 			out[4u + 0u] = bitcast<u32>(unpacked.pos.x);
 		out[4u + 1u] = bitcast<u32>(unpacked.pos.y);
-			out[6u] = bitcast<u32>(unpacked.rotation);
-	out[7u] = bitcast<u32>(unpacked.enabled);
-	out[8u] = bitcast<u32>(unpacked.oneWay);
-	out[9u] = bitcast<u32>(unpacked.passMpm);
-	out[10u] = bitcast<u32>(unpacked.passMask);
-	out[11u] = bitcast<u32>(unpacked.passXpbd);
-	out[12u] = bitcast<u32>(unpacked.onlyGroup);
-	out[13u] = bitcast<u32>(unpacked.attachA);
-	out[14u] = bitcast<u32>(unpacked.attachB);
-	out[15u] = bitcast<u32>(unpacked.friction);
-	out[16u] = bitcast<u32>(unpacked.surfaceSpeed);
-	out[17u] = insertBits(out[17u], u32(unpacked.shape), 0u, 8u);
+			out[6u + 0u] = bitcast<u32>(unpacked.vel.x);
+		out[6u + 1u] = bitcast<u32>(unpacked.vel.y);
+			out[8u] = bitcast<u32>(unpacked.rotation);
+	out[9u] = bitcast<u32>(unpacked.enabled);
+	out[10u] = bitcast<u32>(unpacked.oneWay);
+	out[11u] = bitcast<u32>(unpacked.passMpm);
+	out[12u] = bitcast<u32>(unpacked.passMask);
+	out[13u] = bitcast<u32>(unpacked.passXpbd);
+	out[14u] = bitcast<u32>(unpacked.onlyGroup);
+	out[15u] = bitcast<u32>(unpacked.attachA);
+	out[16u] = bitcast<u32>(unpacked.attachB);
+	out[17u] = bitcast<u32>(unpacked.friction);
+	out[18u] = bitcast<u32>(unpacked.surfaceSpeed);
+	out[19u] = insertBits(out[19u], u32(unpacked.shape), 0u, 8u);
 	return out;
 }
 

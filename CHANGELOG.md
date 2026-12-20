@@ -79,6 +79,14 @@ Poprawka, którą widać w grach:
 
 Nowe (bez zmian dla gier, które ich nie włączą):
 
+- Ruchomy kolider: `Collider.vel` (wu/s) to prędkość kolidera przesuwanego przez grę. Tarcie XPBD (`solveColliders`)
+  liczy poślizg względem niej, więc platforma niesie to, co na niej leży, a MPM (`colliderVelocity`) widzi ruchomą
+  ścianę. Pole nie przesuwa kolidera: `pos` ustawia gra, najlepiej w każdym podkroku (`onSubstep`), bo skok raz na
+  klatkę wypycha bryłę w jednym podkroku. Obrót nie niesie. Przypięty kolider (`attachA`) w XPBD dalej bez prędkości.
+  Rozmiar bez zmian (80 B, pole w paddingu), ale pola `Collider` w buforze przesunęły się (`vel` za `pos`) — binarne
+  zapisy `Simulation` wymagają odtworzenia. `setColliders` dopełnia brakujące pola wartościami domyślnymi (serializer
+  czytał `vel[0]` z literału gry bez pola). Literały typowane `S.Collider` potrzebują `vel: [0, 0]` (mniam
+  `colliders.ts` uzupełnione, niezacommitowane). Godot: `XpbdWorld.MoveCollider` przesuwa kolider po podkrokach. Test 5.24b.
 - `Force.tear` ma zakres 0–2. Gdy `tear` pomnożone przez lokalny spadek siły wynosi co najmniej 1,
   łamliwe więzy odległości pękają również bez wydłużenia. Wartości do 0,9 działają jak wcześniej.
 - Zamknięty wielokąt oznaczony jako `fluid` lub `gas` w sandboxie wypełnia swój obrys. Gry mogą użyć

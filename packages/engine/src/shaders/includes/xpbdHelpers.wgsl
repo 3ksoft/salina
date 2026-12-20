@@ -17,9 +17,9 @@ fn colliderPlaced(c: Collider) -> Collider {
 }
 
 // Prędkość brzegu kolidera: przypiętego — średnia jego cząstek w tym podkroku (jak brzeg krawędzi
-// XPBD w siatce MPM), zwykłego — zero.
+// XPBD w siatce MPM), zwykłego — vel od gry (0 dla nieruchomego).
 fn colliderVelocity(c: Collider, dt: f32) -> vec2<f32> {
-    if (c.attachA == 0u) { return vec2<f32>(0.0); }
+    if (c.attachA == 0u) { return c.vel; }
     let last = arrayLength(&particles) - 1u;
     let pa = unpack_particle(particles[min(c.attachA - 1u, last)]);
     var v = (pa.pos - pa.prevPos) / max(dt, 1e-6);

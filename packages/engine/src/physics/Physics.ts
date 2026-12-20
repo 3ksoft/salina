@@ -1715,7 +1715,8 @@ export class Physics {
       throw new Error(`setColliders: ${list.length} colliders exceed ENGINE.MAX_COLLIDERS=${ENGINE.MAX_COLLIDERS}.`);
     }
     const slots = this.simulation.colliders;
-    for (let i = 0; i < slots.length; i++) slots[i] = i < list.length ? { ...list[i]! } : emptyCollider();
+    // Pola dopisane później (vel) dostają wartości domyślne: serializer czyta każde pole, a literał gry może go nie mieć.
+    for (let i = 0; i < slots.length; i++) slots[i] = i < list.length ? { ...emptyCollider(), ...list[i]! } : emptyCollider();
     this.simulation.colliderCount = list.length;
     this.markSimulationDirty();
   }

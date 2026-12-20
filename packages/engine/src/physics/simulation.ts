@@ -47,6 +47,7 @@ export const emptyCollider = (): S.Collider => ({
   friction: 0.5,
   surfaceSpeed: 0,
   onlyGroup: 0,
+  vel: [0, 0],
 });
 
 

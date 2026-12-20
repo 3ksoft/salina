@@ -636,6 +636,7 @@ alias GameObject = array<u32, 24>;
 struct Collider {
 	size: vec4<f32>,
 	pos: vec2<f32>,
+	vel: vec2<f32>,
 	rotation: f32,
 	enabled: u32,
 	oneWay: u32,
@@ -652,6 +653,7 @@ struct Collider {
 
 const COLLIDER_SIZE_LEN: u32 = 4u;
 const COLLIDER_POS_LEN: u32 = 2u;
+const COLLIDER_VEL_LEN: u32 = 2u;
 
 struct Transfer {
 	size: vec4<f32>,
