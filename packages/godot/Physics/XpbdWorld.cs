@@ -28,9 +28,9 @@ public readonly record struct SubstepInfo(int Substep, int Substeps, bool World,
 /// <summary>
 /// XPBD and MPM world on the GPU: the step loop of engine/src/physics/Physics.ts for solids, ropes, joints and
 /// MPM particles (fluids, grains, gases), in the same pass order. Covers zones (forces, heaters), colliders,
-/// solid–solid and MPM↔solid collisions, heat conduction, anchors, focus, fracture with vertex splits and
-/// broken-constraint events. Not yet: air, grains from dead faces, salt from dried brine and combustion events (the
-/// burns readback), the orphan scan and compaction, object reports, sensors and audio. Render thread only.
+/// solid–solid and MPM↔solid collisions, heat conduction, reactions, anchors, focus, fracture with vertex splits,
+/// grains from dead faces, salt from dried brine, broken-constraint and combustion events. Not yet: air, the orphan
+/// scan and compaction (degradeXpbd*), object reports, sensors and audio. Render thread only.
 /// </summary>
 public sealed class XpbdWorld : IDisposable
 {
@@ -92,6 +92,13 @@ public sealed class XpbdWorld : IDisposable
     /// <summary>Bumped when the CPU rewrites the layout (Load): allocator readbacks from before are stale.</summary>
     private int _layoutEpoch;
     private ReadbackRing? _breakRing;
+    private ReadbackRing? _burnRing;
+    private ReadbackRing? _faceRing;
+    private readonly Random _random = new();
+    /// <summary>Grain batches from readbacks, waiting for the next step (<see cref="SpawnPendingDebris"/>).</summary>
+    private readonly List<List<MpmParticle>> _pendingDebris = [];
+    /// <summary>Substep of the last step: dead faces of it move by Dx, Dy per substep.</summary>
+    private float _lastSubDt = 1f / 240;
     private bool _constraintOrderDirty = true;
     private int _mainConstraintCount;
     private int _anchorConstraintCount;
@@ -201,9 +208,35 @@ public sealed class XpbdWorld : IDisposable
 
     /// <summary>
     /// Fracture: dangling constraints peeled, faces die when their edges break, bodies split along dead faces (vertex
-    /// splits every 16 frames). Off is Physics.disableFractureMachinery. Dead faces do not turn into MPM grains yet.
+    /// splits every 16 frames). Off is Physics.disableFractureMachinery.
     /// </summary>
     public bool Fracture { get; set; } = true;
+
+    /// <summary>
+    /// A dead face spills MPM grains on its triangle, as many as its area at spawn holds (<see cref="FractureGrainFill"/>,
+    /// grain spacing as <see cref="GrainSpacing"/>), with its velocity: the body's contents (particle spill flags), the
+    /// fuel of a burnt face or the debris of its material (<see cref="FractureMaterials"/>). Physics.fractureGrains.
+    /// </summary>
+    public bool FractureGrains { get; set; } = true;
+
+    /// <summary>Part of a dead face's area that spills as grains (Physics.fractureGrainFill).</summary>
+    public float FractureGrainFill { get; set; } = 0.92f;
+
+    /// <summary>Debris material by solid material, over <see cref="Debris.DefaultMaterial"/> (Physics.fractureMaterials).</summary>
+    public Dictionary<SolidType, MpmType> FractureMaterials { get; } = [];
+
+    /// <summary>Dead faces past the ring's capacity in a step: they spilled nothing (Physics.faceDeathOverflow).</summary>
+    public long FaceDeathOverflow { get; private set; }
+
+    /// <summary>
+    /// MPM fuel that burnt out in a step, a few frames later on the render thread (Physics.combustionEvents). Null: no
+    /// events; the ring is still read while dried brine leaves more than one salt grain (Params.mpmBrineGrains &gt; 1).
+    /// Runs in a readback callback, like <see cref="ConstraintsBroken"/>: no GPU writes there (see GpuRuntime.ReadAsync).
+    /// </summary>
+    public Action<CombustionEvent[]>? CombustionEvents { get; set; }
+
+    /// <summary>Burnt fuel and dried brine past the ring's capacity in a step (Physics.combustionOverflow).</summary>
+    public long CombustionOverflow { get; private set; }
 
     /// <summary>A breakable mesh constraint crossed by another body's boundary breaks (Physics.tearOnCrossing).</summary>
     public bool TearOnCrossing { get; set; } = true;
@@ -251,6 +284,12 @@ public sealed class XpbdWorld : IDisposable
         _layoutEpoch++;
         _splitSeqKnown = _splitSeq;
         _breakRing?.Invalidate();
+        // Faces and burns of the old world spill nothing into the new one.
+        _faceRing?.Invalidate();
+        _burnRing?.Invalidate();
+        _pendingDebris.Clear();
+        _recorder.Clear("faceDeaths");
+        _recorder.Clear("spatials", SpatialsCodec.Offsets.Burns, MpmBurnsCodec.Size);
         _recorder.Flush();
     }
 
@@ -794,6 +833,7 @@ public sealed class XpbdWorld : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         _recorder.Clear("mpm_particles");
+        _pendingDebris.Clear();
         MpmParticleCount = 0;
         _mpmWriteCursor = 0;
         _mpmFreeSlots = [];
@@ -910,16 +950,28 @@ public sealed class XpbdWorld : IDisposable
         ref var p = ref _simulation.Params;
         var substeps = (int)Math.Max(1u, p.Substeps);
         var subDt = dt / substeps;
+        SpawnPendingDebris();
         PlanColliderMoves(dt);
         UploadStepInputs(subDt);
         PrepareStepBuffers();
         var split = EncodeSimulation(substeps, subDt);
-        var breaks = EncodeReadbacks();
+        _lastSubDt = subDt;
+        var (breaks, burns, faces) = EncodeReadbacks();
         _recorder.Flush();
-        if (breaks is { } slot)
-            _breakRing!.Take(_recorder, slot, raw =>
+        if (breaks != null)
+            _breakRing!.Take(_recorder, breaks, raw =>
             {
                 if (raw != null) ConstraintsBroken?.Invoke(DecodeBreaks(raw));
+            });
+        if (burns != null)
+            _burnRing!.Take(_recorder, burns, raw =>
+            {
+                if (raw != null && !_disposed) IngestBurns(raw);
+            });
+        if (faces != null)
+            _faceRing!.Take(_recorder, faces, raw =>
+            {
+                if (raw != null && !_disposed) IngestFaceDeaths(raw);
             });
         if (split) SyncSplitAllocator();
     }
@@ -1015,22 +1067,84 @@ public sealed class XpbdWorld : IDisposable
         return split;
     }
 
-    /// <summary>Broken-constraint list of the step into a ring slot (then cleared); dead faces cleared (no grains yet).</summary>
-    private ReadbackRing.Slot? EncodeReadbacks()
+    /// <summary>
+    /// The step's event lists into ring slots, each cleared after its copy: broken constraints, burnt fuel and dried
+    /// brine (Spatials.burns), dead faces. Without a free slot a list keeps collecting into the next copy.
+    /// </summary>
+    private (ReadbackRing.Slot? Breaks, ReadbackRing.Slot? Burns, ReadbackRing.Slot? Faces) EncodeReadbacks()
     {
-        ReadbackRing.Slot? slot = null;
+        ReadbackRing.Slot? breaks = null, burns = null, faces = null;
         if (ConstraintsBroken != null)
         {
             _breakRing ??= new ReadbackRing(_runtime, "constraint breaks", ConstraintBreaksCodec.Size, 4);
-            slot = _breakRing.Acquire();
-            if (slot != null)
+            breaks = _breakRing.Acquire();
+            if (breaks != null)
             {
-                _recorder.Copy(_runtime.Buffer("constraintBreaks"), 0, slot.Buffer, 0, ConstraintBreaksCodec.Size);
+                _recorder.Copy(_runtime.Buffer("constraintBreaks"), 0, breaks.Buffer, 0, ConstraintBreaksCodec.Size);
                 _recorder.Clear("constraintBreaks", 0, ConstraintBreaksCodec.Size);
             }
         }
-        if (_hasBreakableMeshConstraints && Fracture) _recorder.Clear("faceDeaths");
-        return slot;
+        // One ring carries both: brine leaving more than one salt grain needs it without combustion events too.
+        if (CombustionEvents != null || _simulation.Params.MpmBrineGrains > 1)
+        {
+            _burnRing ??= new ReadbackRing(_runtime, "burns", MpmBurnsCodec.Size, 3);
+            burns = _burnRing.Acquire();
+            if (burns != null)
+            {
+                _recorder.Copy(_runtime.Buffer("spatials"), SpatialsCodec.Offsets.Burns, burns.Buffer, 0, MpmBurnsCodec.Size);
+                _recorder.Clear("spatials", SpatialsCodec.Offsets.Burns, MpmBurnsCodec.Size);
+            }
+        }
+        if (_hasBreakableMeshConstraints && Fracture)
+        {
+            if (FractureGrains)
+            {
+                _faceRing ??= new ReadbackRing(_runtime, "face deaths", FaceDeathsCodec.Size, 3);
+                faces = _faceRing.Acquire();
+                if (faces != null) _recorder.Copy(_runtime.Buffer("faceDeaths"), 0, faces.Buffer, 0, FaceDeathsCodec.Size);
+            }
+            // Without grains the ring is only cleared: turned on later, it does not spill old faces.
+            if (faces != null || !FractureGrains) _recorder.Clear("faceDeaths");
+        }
+        return (breaks, burns, faces);
+    }
+
+    private void IngestBurns(byte[] raw)
+    {
+        var (events, brine, overflow) = Debris.DecodeBurns(raw);
+        CombustionOverflow += overflow;
+        if (brine.Count > 0)
+        {
+            var grains = new List<MpmParticle>();
+            Debris.BrineGrains(grains, brine, _simulation, _random);
+            if (grains.Count > 0) _pendingDebris.Add(grains);
+        }
+        if (events.Count > 0) CombustionEvents?.Invoke(events.ToArray());
+    }
+
+    private void IngestFaceDeaths(byte[] raw)
+    {
+        var (faces, overflow) = Debris.DecodeFaceDeaths(raw);
+        FaceDeathOverflow += overflow;
+        if (faces.Count == 0) return;
+        var spacing = GrainSpacing > 0 ? GrainSpacing : MpmCellSize / 3;
+        var grains = new List<MpmParticle>();
+        foreach (var face in faces)
+            Debris.FaceGrains(grains, face, _simulation, spacing, FractureGrainFill, _lastSubDt, FractureMaterials, _random);
+        if (grains.Count > 0) _pendingDebris.Add(grains);
+    }
+
+    /// <summary>
+    /// Debris from readbacks, spawned at the start of the next step. Not in the readback callback: Godot delivers it as
+    /// a frame begins, and a buffer update made there never reaches the GPU. A batch goes only into free room: it never
+    /// overwrites live particles, as a spawn on a full buffer would; one that does not fit is dropped (as Physics.ts).
+    /// </summary>
+    private void SpawnPendingDebris()
+    {
+        foreach (var grains in _pendingDebris)
+            if (MpmParticleCount - _mpmFreeSlots.Count + grains.Count <= ENGINE.MPM_MAX_PARTICLES)
+                SpawnMpm(CollectionsMarshal.AsSpan(grains));
+        _pendingDebris.Clear();
     }
 
     private int[] DecodeBreaks(byte[] raw)

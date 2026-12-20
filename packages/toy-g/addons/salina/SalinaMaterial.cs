@@ -29,6 +29,10 @@ public partial class SalinaMaterial : Resource
     [Export] public float DamageRecoveryRate { get; set; } = Rock.DamageRecoveryRate;
     [Export] public float FracturePropagationRate { get; set; } = Rock.FracturePropagationRate;
     [Export] public float DamagePropagation { get; set; } = Rock.DamagePropagation;
+    /// <summary>MPM grains a dead face of this material spills (XpbdWorld.FractureMaterials); Default: Salina's choice
+    /// (rock → gravel, glass → shards, wood → splinters, ice → water…). A body's own contents win.</summary>
+    [Export(PropertyHint.Enum, SalinaZone2D.MpmMaterialOrDefaultHint)]
+    public int Debris { get; set; }
 
     [ExportGroup("Plasticity")]
     [Export] public float YieldThreshold { get; set; } = Rock.YieldThreshold;

@@ -114,4 +114,44 @@ public partial class SalinaDemo : Node2D
 		if (!(Math.Abs(pixel.R - color.R) < 0.1f && Math.Abs(pixel.G - color.G) < 0.1f && Math.Abs(pixel.B - color.B) < 0.1f))
 			throw new InvalidOperationException($"{what}: pixel at {at} is {pixel}, expected {color}");
 	}
+
+	/// <summary>
+	/// One tick a frame, as in a running game, so per-step readbacks (events, grains from dead faces) keep up with the
+	/// steps; then a few frames for the last ones. StepAndRead(n) runs n steps in one go: past a ring's few slots their
+	/// events wait on the GPU for the next step.
+	/// </summary>
+	protected async Task StepFrames(int steps)
+	{
+		for (var i = 0; i < steps + 4; i++)
+		{
+			if (i < steps) World.StepOnce();
+			await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+		}
+	}
+
+	/// <summary><paramref name="query"/> on the render thread, after the commands so far.</summary>
+	protected Task<T> Query<T>(Func<XpbdWorld, T> query)
+	{
+		var result = new TaskCompletionSource<T>();
+		World.Host!.Request(query, result.SetResult);
+		return Poll(result.Task);
+	}
+
+	protected Task<Salina.Gpu.MpmParticle[]> ReadMpm()
+	{
+		var result = new TaskCompletionSource<Salina.Gpu.MpmParticle[]>();
+		World.Host!.ReadMpmParticles(result.SetResult);
+		return Poll(result.Task);
+	}
+
+	/// <summary>Results come in SalinaWorld2D._Process (host.Poll): wait frames until this one did.</summary>
+	protected async Task<T> Poll<T>(Task<T> task)
+	{
+		for (var frame = 0; !task.IsCompleted; frame++)
+		{
+			if (frame == 300) throw new TimeoutException("Salina request timed out.");
+			await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+		}
+		return await task;
+	}
 }

@@ -396,7 +396,8 @@ async function scripted(name: string, p: Physics, device: GPUDevice,
   await mkdir(dir, { recursive: true });
   p.disableFractureMachinery = !fracture;
   if (fracture) {
-    // No MPM on the C# side: no grains from dead faces, and no orphan scan (it compacts the layout asynchronously).
+    // No grains from dead faces (random positions; ParityTest turns them off too) and no orphan scan (it compacts the
+    // layout asynchronously; C# has none yet).
     p.fractureGrains = false;
     (p as unknown as { scanAndConvertOrphanParticles: () => void }).scanAndConvertOrphanParticles = () => {};
   }

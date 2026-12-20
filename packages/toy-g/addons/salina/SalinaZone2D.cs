@@ -20,6 +20,8 @@ public abstract partial class SalinaZone2D : Area2D
     public const string MpmMaterialsHint =
         "Acid,Brine,CO,Crumbs,Foam,Glass Shard,Gravel,Gunpowder,Junk,Lava,Methane,Nitrogen,Oil,Oxygen,Salt Grain,Scrap,Splinter,Steam,Water";
     internal const int MpmMaterialsHintCount = 19;
+    /// <summary>Godot enum hint: 0 = Default, i + 1 = MpmType i (as the spill bits of Particle.flags).</summary>
+    public const string MpmMaterialOrDefaultHint = "Default," + MpmMaterialsHint;
 
     [Export] public bool Enabled { get; set; } = true;
 

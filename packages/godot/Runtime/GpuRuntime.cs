@@ -144,7 +144,9 @@ public sealed class GpuRuntime : IDisposable
     /// <summary>
     /// <see cref="RenderingDevice.BufferGetDataAsync"/> through the runtime: <paramref name="receive"/> gets the bytes a
     /// few frames later on the render thread. Dispose waits for reads in flight, because Godot finishes a read into a
-    /// freed buffer by touching freed memory; after Dispose the callbacks are dropped.
+    /// freed buffer by touching freed memory; after Dispose the callbacks are dropped. Godot calls
+    /// <paramref name="receive"/> as a frame begins, and a buffer update made there never reaches the GPU: keep the data
+    /// and write it before the next step (as XpbdWorld does with debris).
     /// </summary>
     public Error ReadAsync(Rid buffer, uint offset, uint size, Action<byte[]> receive)
     {

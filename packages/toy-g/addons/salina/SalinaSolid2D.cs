@@ -32,6 +32,12 @@ public partial class SalinaSolid2D : Polygon2D
     [Export] public bool CrossBrace { get; set; } = true;
     [Export(PropertyHint.Range, "-50,2000,1")]
     public float Temperature { get; set; } = 20;
+    /// <summary>What the body spills where it breaks, instead of its material's debris (a sack of salt, a water
+    /// balloon); Default: the debris. Grains keep the body's temperature.</summary>
+    [Export(PropertyHint.Enum, SalinaZone2D.MpmMaterialOrDefaultHint)]
+    public int Contents { get; set; }
+    /// <summary>Breaking leaves no grains at all (supports, a hollow shell's inside).</summary>
+    [Export] public bool NoDebris { get; set; }
 
     /// <summary>Where the body went in the world, once spawned.</summary>
     public SpawnedMesh? Spawned { get; internal set; }
@@ -45,12 +51,24 @@ public partial class SalinaSolid2D : Polygon2D
         foreach (var child in GetChildren())
             if (child is Polygon2D { Polygon.Length: >= 3 } hole and not SalinaSolid2D)
                 holes.Add(hole.Polygon.Select(p => toSim(hole.GlobalTransform * (p + hole.Offset))).ToArray());
-        return SolidMesh.Build(outline, new SolidMeshOptions
+        var mesh = SolidMesh.Build(outline, new SolidMeshOptions
         {
             Material = MaterialType, IsStatic = IsStatic, Fill = Fill, Radius = Radius, PolyDensity = Spacing,
             BreakThreshold = BreakThreshold, Stiffness = Stiffness, BendingConstraints = Bending,
             CrossBrace = CrossBrace, Temp = Temperature, Holes = holes.Count > 0 ? holes : null,
         });
+        if (mesh != null && (Contents > 0 || NoDebris))
+            for (var i = 0; i < mesh.Particles.Length; i++)
+                mesh.Particles[i].Flags = DebrisFlags(mesh.Particles[i].Flags);
+        return mesh;
+    }
+
+    /// <summary>Particle flags with <see cref="Contents"/> in the spill bits and <see cref="NoDebris"/>.</summary>
+    private uint DebrisFlags(uint flags)
+    {
+        const uint mask = ENGINE.PARTICLE_SPILL_MASK;
+        flags = (flags & ~mask) | (((uint)Contents << ENGINE.PARTICLE_SPILL_SHIFT) & mask);
+        return NoDebris ? flags | ENGINE.PARTICLE_FLAG_NO_DEBRIS : flags;
     }
 
     /// <summary>

@@ -1,0 +1,137 @@
+[gd_scene load_steps=14 format=3]
+
+[ext_resource type="Script" path="res://addons/salina/SalinaWorld2D.cs" id="1"]
+[ext_resource type="Script" path="res://addons/salina/SalinaSolid2D.cs" id="2"]
+[ext_resource type="Script" path="res://DebrisDemo.cs" id="3"]
+[ext_resource type="Script" path="res://addons/salina/SalinaDebug2D.cs" id="4"]
+[ext_resource type="Script" path="res://addons/salina/SalinaMpm2D.cs" id="5"]
+[ext_resource type="Script" path="res://addons/salina/SalinaHeater2D.cs" id="6"]
+[ext_resource type="Script" path="res://addons/salina/SalinaCollider2D.cs" id="7"]
+[ext_resource type="Script" path="res://addons/salina/SalinaMaterial.cs" id="8"]
+
+[sub_resource type="Resource" id="rock"]
+script = ExtResource("8")
+Debris = 4
+
+[sub_resource type="RectangleShape2D" id="wedge"]
+size = Vector2(36, 36)
+
+[sub_resource type="RectangleShape2D" id="wall"]
+size = Vector2(12, 200)
+
+[sub_resource type="RectangleShape2D" id="heater"]
+size = Vector2(190, 40)
+
+[node name="World" type="Node2D"]
+script = ExtResource("1")
+Materials = Array[Resource]([SubResource("rock")])
+SaltPerBrine = 3.0
+ReportCombustion = true
+
+[node name="GlassWedge" type="AnimatableBody2D" parent="."]
+position = Vector2(85, 520)
+rotation = 0.785398
+script = ExtResource("7")
+
+[node name="Shape" type="CollisionShape2D" parent="GlassWedge"]
+shape = SubResource("wedge")
+
+[node name="SackWedge" type="AnimatableBody2D" parent="."]
+position = Vector2(235, 520)
+rotation = 0.785398
+script = ExtResource("7")
+
+[node name="Shape" type="CollisionShape2D" parent="SackWedge"]
+shape = SubResource("wedge")
+
+[node name="PlateWedge" type="AnimatableBody2D" parent="."]
+position = Vector2(385, 520)
+rotation = 0.785398
+script = ExtResource("7")
+
+[node name="Shape" type="CollisionShape2D" parent="PlateWedge"]
+shape = SubResource("wedge")
+
+[node name="Glass" type="Polygon2D" parent="."]
+position = Vector2(30, 80)
+color = Color(0.7, 0.88, 0.95, 0.9)
+polygon = PackedVector2Array(0, 0, 110, 0, 110, 24, 0, 24)
+script = ExtResource("2")
+MaterialType = 4
+BreakThreshold = 0.03
+
+[node name="Sack" type="Polygon2D" parent="."]
+position = Vector2(180, 80)
+color = Color(0.85, 0.78, 0.6, 1)
+polygon = PackedVector2Array(0, 0, 110, 0, 110, 24, 0, 24)
+script = ExtResource("2")
+MaterialType = 12
+BreakThreshold = 0.03
+Contents = 15
+
+[node name="Plate" type="Polygon2D" parent="."]
+position = Vector2(330, 80)
+color = Color(0.55, 0.5, 0.48, 1)
+polygon = PackedVector2Array(0, 0, 110, 0, 110, 24, 0, 24)
+script = ExtResource("2")
+BreakThreshold = 0.03
+
+[node name="Divider" type="AnimatableBody2D" parent="."]
+position = Vector2(490, 440)
+script = ExtResource("7")
+
+[node name="Shape" type="CollisionShape2D" parent="Divider"]
+shape = SubResource("wall")
+
+[node name="PoolDivider" type="AnimatableBody2D" parent="."]
+position = Vector2(725, 440)
+script = ExtResource("7")
+
+[node name="Shape" type="CollisionShape2D" parent="PoolDivider"]
+shape = SubResource("wall")
+
+[node name="Brine" type="Polygon2D" parent="."]
+position = Vector2(515, 440)
+color = Color(0.6, 0.8, 0.9, 0.65)
+polygon = PackedVector2Array(0, 0, 190, 0, 190, 80, 0, 80)
+script = ExtResource("5")
+MaterialType = 1
+
+[node name="BrineHeater" type="Area2D" parent="."]
+position = Vector2(610, 515)
+script = ExtResource("6")
+TargetTemperature = 600.0
+Power = 20.0
+AffectSolids = false
+
+[node name="Shape" type="CollisionShape2D" parent="BrineHeater"]
+shape = SubResource("heater")
+
+[node name="Oil" type="Polygon2D" parent="."]
+position = Vector2(745, 460)
+color = Color(0.35, 0.25, 0.1, 0.8)
+polygon = PackedVector2Array(0, 0, 190, 0, 190, 60, 0, 60)
+script = ExtResource("5")
+MaterialType = 12
+
+[node name="OilHeater" type="Area2D" parent="."]
+position = Vector2(840, 515)
+script = ExtResource("6")
+TargetTemperature = 800.0
+Power = 20.0
+AffectSolids = false
+
+[node name="Shape" type="CollisionShape2D" parent="OilHeater"]
+shape = SubResource("heater")
+
+[node name="Demo" type="Node2D" parent="."]
+script = ExtResource("3")
+
+[node name="Controls" type="Label" parent="."]
+offset_left = 24.0
+offset_top = 18.0
+text = "Salina debris   ·   glass → shards · salt sack → salt · rock (Debris: crumbs) · brine dries to salt · oil burns     ·     Space  restart     ·     F3  tools"
+mouse_filter = 2
+
+[node name="Debug" type="Node2D" parent="."]
+script = ExtResource("4")

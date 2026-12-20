@@ -44,9 +44,28 @@ public partial class SalinaWorld2D : Node2D
     /// <summary>Chance per second that open water turns to warm steam (Params.mpmEvaporationRate); 0 = only boiling.</summary>
     [Export(PropertyHint.Range, "0,10,0.001,or_greater")]
     public float EvaporationRate { get; set; } = DefaultParams.MpmEvaporationRate;
+    /// <summary>Salt grains in one brine particle (Params.mpmBrineGrains): dried brine leaves as many again.</summary>
+    [Export(PropertyHint.Range, "1,10,0.1")]
+    public float SaltPerBrine { get; set; } = DefaultParams.MpmBrineGrains;
+    /// <summary>Emit <see cref="SignalName.FuelBurnt"/> for MPM fuel that burnt out (Physics.combustionEvents).</summary>
+    [Export] public bool ReportCombustion { get; set; }
+
+    [ExportGroup("Debris")]
+    /// <summary>A dead face spills MPM grains of the body's contents or its material's debris (XpbdWorld.FractureGrains).</summary>
+    [Export] public bool FractureGrains { get; set; } = true;
+    /// <summary>Part of a dead face's area that spills as grains (XpbdWorld.FractureGrainFill).</summary>
+    [Export(PropertyHint.Range, "0,2,0.01")]
+    public float FractureGrainFill { get; set; } = 0.92f;
+    /// <summary>Spacing (wu) of grains from dead faces and dried brine; their mass is density · spacing², radius
+    /// 1.4 · spacing (XpbdWorld.GrainSpacing, Physics.degradeGrainSpacing).</summary>
+    [Export(PropertyHint.Range, "0.02,0.5,0.005,or_greater")]
+    public float GrainSpacing { get; set; } = 0.085f;
 
     /// <summary>Constraints broke in a step (their indices in the world), a few frames after it.</summary>
     [Signal] public delegate void ConstraintsBrokenEventHandler(int[] constraints);
+    /// <summary>MPM fuel burnt out at <paramref name="position"/> (this node's pixels), a few frames after the step;
+    /// <paramref name="material"/> is the MpmType of the fuel. Only with <see cref="ReportCombustion"/>.</summary>
+    [Signal] public delegate void FuelBurntEventHandler(Vector2 position, float mass, int material);
 
     private static readonly Shader FacesShader = GD.Load<Shader>("res://addons/salina/faces.gdshader");
     private static readonly Shader RopeShader = GD.Load<Shader>("res://addons/salina/rope.gdshader");
@@ -67,7 +86,9 @@ public partial class SalinaWorld2D : Node2D
     private GameObject[] _sentHeaters = [];
     private GameObject[] _sentAbsorbers = [];
     private Transfer[] _sentTransfers = [];
-    private (bool, float, float, float, float) _sentThermo;
+    private (bool, float, float, float, float, float) _sentThermo;
+    private (bool Grains, float Fill, float Spacing) _sentDebris;
+    private bool _combustionHooked;
     private readonly List<MeshInstance2D> _renderers = new();
     /// <summary>Drawn springs: their constraints, how many of them broke, the renderer (hidden once all broke).</summary>
     private readonly List<(int First, int Count, HashSet<int> Broken, MeshInstance2D Renderer)> _springs = new();
@@ -129,7 +150,18 @@ public partial class SalinaWorld2D : Node2D
         Collect(this, colliders, toWorld);
         var simulation = CreateSimulation(colliders);
         _mpmMaterials = simulation.Materials;
-        _host = new XpbdHost(() => new XpbdWorld(simulation) { Fracture = Fracture });
+        var debris = _sentDebris = DebrisSettings();
+        var debrisMaterials = Materials.Where(m => m is { Debris: > 0 })
+            .Select(m => (m.Type, Material: (MpmType)(m.Debris - 1))).ToArray();
+        _host = new XpbdHost(() =>
+        {
+            var world = new XpbdWorld(simulation) { Fracture = Fracture };
+            ApplyDebris(world, debris);
+            foreach (var (type, material) in debrisMaterials) world.FractureMaterials[type] = material;
+            return world;
+        });
+        _combustionHooked = false;
+        SyncDebris();
         var mpm = new List<MpmParticle>();
         foreach (var fill in _fills)
         {
@@ -391,17 +423,18 @@ public partial class SalinaWorld2D : Node2D
         return new(min.X, -max.Y, max.X, -min.Y);
     }
 
-    private (bool, float, float, float, float) Thermo() =>
-        (Reactions, AmbientTemperature, AmbientCooling, AmbientAir, EvaporationRate);
+    private (bool, float, float, float, float, float) Thermo() =>
+        (Reactions, AmbientTemperature, AmbientCooling, AmbientAir, EvaporationRate, SaltPerBrine);
 
-    private static void ApplyThermo(ref SimulationParams p, (bool, float, float, float, float) thermo)
+    private static void ApplyThermo(ref SimulationParams p, (bool, float, float, float, float, float) thermo)
     {
-        var (reactions, temperature, cooling, air, evaporation) = thermo;
+        var (reactions, temperature, cooling, air, evaporation, salt) = thermo;
         p.EnableReactions = reactions ? 1u : 0u;
         p.MpmAmbientTemp = temperature;
         p.MpmAmbientCooling = cooling;
         p.MpmAmbientAir = air;
         p.MpmEvaporationRate = evaporation;
+        p.MpmBrineGrains = salt;
     }
 
     /// <summary>
@@ -501,6 +534,31 @@ public partial class SalinaWorld2D : Node2D
         }
     }
 
+    private (bool Grains, float Fill, float Spacing) DebrisSettings() => (FractureGrains, FractureGrainFill, GrainSpacing);
+
+    private static void ApplyDebris(XpbdWorld world, (bool Grains, float Fill, float Spacing) debris) =>
+        (world.FractureGrains, world.FractureGrainFill, world.GrainSpacing) = debris;
+
+    /// <summary>Debris settings and the combustion report that changed since the last tick into the world.</summary>
+    private void SyncDebris()
+    {
+        var debris = DebrisSettings();
+        if (debris != _sentDebris)
+        {
+            _sentDebris = debris;
+            _host!.Enqueue(world => ApplyDebris(world, debris));
+        }
+        if (ReportCombustion == _combustionHooked) return;
+        _combustionHooked = ReportCombustion;
+        if (ReportCombustion) _host!.CombustionEvents += OnFuelBurnt;
+        else _host!.CombustionEvents -= OnFuelBurnt;
+    }
+
+    private void OnFuelBurnt(CombustionEvent[] events)
+    {
+        foreach (var e in events) EmitSignal(SignalName.FuelBurnt, FromSim(e.Pos), e.Mass, (int)e.Material);
+    }
+
     private void EnsureRenderer()
     {
         _colors ??= ImageTexture.CreateFromImage(_colorImage);
@@ -583,6 +641,7 @@ public partial class SalinaWorld2D : Node2D
         if (_host == null) return;
         FollowColliders();
         SyncZones();
+        SyncDebris();
         double dt = 1.0 / Engine.PhysicsTicksPerSecond;
         if (_emitters.Count == 0) _host.Step((float)dt, steps);
         else for (int i = 0; i < steps; i++)

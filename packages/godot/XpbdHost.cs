@@ -46,6 +46,27 @@ public sealed class XpbdHost : IDisposable
     public Texture2Drd Faces { get; } = new();
     /// <summary>Constraints broken in a step (indices), a few frames later, in <see cref="Poll"/>.</summary>
     public event Action<int[]>? ConstraintsBroken;
+
+    private Action<CombustionEvent[]>? _combustion;
+    /// <summary>
+    /// MPM fuel that burnt out in a step, a few frames later, in <see cref="Poll"/>. The world reads its burns ring
+    /// only while someone listens (see <see cref="XpbdWorld.CombustionEvents"/>). Scene thread only.
+    /// </summary>
+    public event Action<CombustionEvent[]>? CombustionEvents
+    {
+        add
+        {
+            var first = _combustion == null;
+            _combustion += value;
+            if (first && _combustion != null)
+                Enqueue(world => world.CombustionEvents = events => _results.Enqueue(() => _combustion?.Invoke(events)));
+        }
+        remove
+        {
+            _combustion -= value;
+            if (_combustion == null) Enqueue(world => world.CombustionEvents = null);
+        }
+    }
     /// <summary>Counts after the last published step, as the render thread last saw them.</summary>
     public int ParticleCount => Volatile.Read(ref _particleCount);
     public int ConstraintCount => Volatile.Read(ref _constraintCount);
