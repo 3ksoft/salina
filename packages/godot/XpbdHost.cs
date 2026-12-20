@@ -66,6 +66,17 @@ public sealed class XpbdHost : IDisposable
     public void DegradeFragments(Func<Fragment, bool> pick, bool toMpm = false, Action<bool>? done = null) =>
         Degrade(world => world.DegradeFragments(pick, toMpm), done);
 
+    /// <summary>The world after the commands so far (XPBD and MPM, one stall on the render thread), in <see cref="Poll"/>.</summary>
+    public void Export(Action<WorldSnapshot> receive) => Request(world => world.Export(), receive);
+
+    /// <summary>Replaces the world's XPBD and MPM with a snapshot before the next step and publishes it, so a paused
+    /// world shows it too (see <see cref="XpbdWorld.Import"/>).</summary>
+    public void Import(WorldSnapshot snapshot) => Enqueue(() =>
+    {
+        _world!.Import(snapshot);
+        Publish();
+    });
+
     private void Degrade(Func<XpbdWorld, bool> degrade, Action<bool>? done) => Enqueue(() =>
     {
         var changed = degrade(_world!);

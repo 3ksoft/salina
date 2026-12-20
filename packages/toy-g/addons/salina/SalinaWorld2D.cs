@@ -187,6 +187,7 @@ public partial class SalinaWorld2D : Node2D
         foreach (var renderer in _renderers) renderer.QueueFree();
         _renderers.Clear();
         _springs.Clear();
+        _springJoints.Clear();
         _textured.Clear();
         _ropeRenderers.Clear();
         _gone.Clear();
@@ -407,6 +408,7 @@ public partial class SalinaWorld2D : Node2D
         material.SetShaderParameter("color", joint.SpringColor);
         var renderer = AddRenderer($"Spring {joint.Name}", 6, material, joint.ZIndex);
         _springs.Add((built.FirstConstraint, built.ConstraintCount, new HashSet<int>(), renderer));
+        _springJoints[renderer] = joint;
     }
 
     /// <summary>A mesh of <paramref name="vertices"/> placeholder vertices: the shader places them from the positions.</summary>

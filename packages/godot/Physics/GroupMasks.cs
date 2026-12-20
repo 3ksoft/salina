@@ -172,6 +172,50 @@ public sealed class GroupMasks
         Read(acc, CouplingOffset, _coupling);
     }
 
+    /// <summary>Bytes of <see cref="Save"/>: the six tables back to back.</summary>
+    public static int SavedSize => (XpbdAccumulatorsCodec.Lengths.CollisionFilter + XpbdAccumulatorsCodec.Lengths.CollisionGhost +
+        XpbdAccumulatorsCodec.Lengths.DropThrough + XpbdAccumulatorsCodec.Lengths.ContactReport +
+        XpbdAccumulatorsCodec.Lengths.GroupTraction + XpbdAccumulatorsCodec.Lengths.GroupMpmCoupling) * Word;
+
+    /// <summary>The tables for a saved world (GroupMasks.snapshot): filter, ghost, drop, report, traction, coupling.</summary>
+    public byte[] Save()
+    {
+        var bytes = new byte[SavedSize];
+        var at = 0;
+        void Put<T>(T[] table) where T : unmanaged
+        {
+            MemoryMarshal.AsBytes(table.AsSpan()).CopyTo(bytes.AsSpan(at));
+            at += table.Length * Word;
+        }
+        Put(_filter);
+        Put(_ghost);
+        Put(_drop);
+        Put(_report);
+        Put(_traction);
+        Put(_coupling);
+        return bytes;
+    }
+
+    /// <summary>Tables from <see cref="Save"/> on the CPU and the GPU (GroupMasks.restore).</summary>
+    public void Restore(ReadOnlySpan<byte> saved)
+    {
+        if (saved.Length != SavedSize) throw new ArgumentException($"Group tables are {saved.Length} bytes, expected {SavedSize}.");
+        var data = saved.ToArray();
+        var at = 0;
+        void Take<T>(T[] table, int offset) where T : unmanaged
+        {
+            data.AsSpan(at, table.Length * Word).CopyTo(MemoryMarshal.AsBytes(table.AsSpan()));
+            at += table.Length * Word;
+            WriteWords<T>(offset, table, 0);
+        }
+        Take(_filter, FilterOffset);
+        Take(_ghost, GhostOffset);
+        Take(_drop, DropOffset);
+        Take(_report, ReportOffset);
+        Take(_traction, TractionOffset);
+        Take(_coupling, CouplingOffset);
+    }
+
     /// <summary>Everything default on the CPU only: the caller clears xpbd_acc itself.</summary>
     internal void ClearCpu()
     {
