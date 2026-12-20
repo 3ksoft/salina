@@ -1,0 +1,155 @@
+[gd_scene load_steps=17 format=3]
+
+[ext_resource type="Script" path="res://addons/salina/SalinaWorld2D.cs" id="1"]
+[ext_resource type="Script" path="res://addons/salina/SalinaSolid2D.cs" id="2"]
+[ext_resource type="Script" path="res://SensorsDemo.cs" id="3"]
+[ext_resource type="Script" path="res://addons/salina/SalinaDebug2D.cs" id="4"]
+[ext_resource type="Script" path="res://addons/salina/SalinaMpm2D.cs" id="5"]
+[ext_resource type="Script" path="res://addons/salina/SalinaSensor2D.cs" id="6"]
+[ext_resource type="Script" path="res://addons/salina/SalinaCollider2D.cs" id="7"]
+[ext_resource type="Script" path="res://addons/salina/SalinaDrain2D.cs" id="8"]
+
+[sub_resource type="RectangleShape2D" id="basket_wall"]
+size = Vector2(12, 120)
+
+[sub_resource type="RectangleShape2D" id="basket_floor"]
+size = Vector2(122, 12)
+
+[sub_resource type="RectangleShape2D" id="tank_wall"]
+size = Vector2(12, 260)
+
+[sub_resource type="RectangleShape2D" id="wedge"]
+size = Vector2(36, 36)
+
+[sub_resource type="RectangleShape2D" id="goal"]
+size = Vector2(100, 100)
+
+[sub_resource type="RectangleShape2D" id="level"]
+size = Vector2(186, 60)
+
+[sub_resource type="RectangleShape2D" id="drain"]
+size = Vector2(200, 30)
+
+[node name="World" type="Node2D"]
+script = ExtResource("1")
+ObjectReports = true
+ContactSounds = true
+AudioEnergyReference = 100.0
+
+[node name="BasketLeft" type="AnimatableBody2D" parent="."]
+position = Vector2(95, 480)
+script = ExtResource("7")
+
+[node name="Shape" type="CollisionShape2D" parent="BasketLeft"]
+shape = SubResource("basket_wall")
+
+[node name="BasketRight" type="AnimatableBody2D" parent="."]
+position = Vector2(205, 480)
+script = ExtResource("7")
+
+[node name="Shape" type="CollisionShape2D" parent="BasketRight"]
+shape = SubResource("basket_wall")
+
+[node name="BasketFloor" type="AnimatableBody2D" parent="."]
+position = Vector2(150, 520)
+script = ExtResource("7")
+
+[node name="Shape" type="CollisionShape2D" parent="BasketFloor"]
+shape = SubResource("basket_floor")
+
+[node name="Ball" type="Polygon2D" parent="."]
+position = Vector2(150, 330)
+color = Color(0.95, 0.59, 0.22, 1)
+polygon = PackedVector2Array(30, 0, 21, 21, 0, 30, -21, 21, -30, 0, -21, -21, 0, -30, 21, -21)
+script = ExtResource("2")
+MaterialType = 2
+
+[node name="Goal" type="Area2D" parent="." node_paths=PackedStringArray("Target")]
+position = Vector2(150, 490)
+script = ExtResource("6")
+Target = NodePath("../Ball")
+
+[node name="Shape" type="CollisionShape2D" parent="Goal"]
+shape = SubResource("goal")
+
+[node name="Wedge" type="AnimatableBody2D" parent="."]
+position = Vector2(355, 520)
+rotation = 0.785398
+script = ExtResource("7")
+
+[node name="Shape" type="CollisionShape2D" parent="Wedge"]
+shape = SubResource("wedge")
+
+[node name="Glass" type="Polygon2D" parent="."]
+position = Vector2(300, 80)
+color = Color(0.7, 0.88, 0.95, 0.9)
+polygon = PackedVector2Array(0, 0, 110, 0, 110, 24, 0, 24)
+script = ExtResource("2")
+MaterialType = 4
+BreakThreshold = 0.03
+
+[node name="Cracks" type="Area2D" parent="." node_paths=PackedStringArray("Target")]
+script = ExtResource("6")
+Kind = 1
+Target = NodePath("../Glass")
+Threshold = 0.05
+
+[node name="TankLeft" type="AnimatableBody2D" parent="."]
+position = Vector2(500, 410)
+script = ExtResource("7")
+
+[node name="Shape" type="CollisionShape2D" parent="TankLeft"]
+shape = SubResource("tank_wall")
+
+[node name="TankRight" type="AnimatableBody2D" parent="."]
+position = Vector2(700, 410)
+script = ExtResource("7")
+
+[node name="Shape" type="CollisionShape2D" parent="TankRight"]
+shape = SubResource("tank_wall")
+
+[node name="Water" type="Polygon2D" parent="."]
+position = Vector2(520, 120)
+color = Color(0.39, 0.71, 0.96, 0.65)
+polygon = PackedVector2Array(0, 0, 160, 0, 160, 100, 0, 100)
+script = ExtResource("5")
+
+[node name="Level" type="Area2D" parent="."]
+position = Vector2(600, 505)
+script = ExtResource("6")
+IncludeMpm = true
+Threshold = 0.1
+
+[node name="Shape" type="CollisionShape2D" parent="Level"]
+shape = SubResource("level")
+
+[node name="Spill" type="Polygon2D" parent="."]
+position = Vector2(760, 120)
+color = Color(0.39, 0.71, 0.96, 0.65)
+polygon = PackedVector2Array(0, 0, 150, 0, 150, 80, 0, 80)
+script = ExtResource("5")
+
+[node name="Drain" type="Area2D" parent="."]
+position = Vector2(835, 525)
+script = ExtResource("8")
+Materials = 262144
+Tally = 1
+
+[node name="Shape" type="CollisionShape2D" parent="Drain"]
+shape = SubResource("drain")
+
+[node name="Drained" type="Area2D" parent="."]
+script = ExtResource("6")
+Kind = 2
+
+[node name="Demo" type="Node2D" parent="."]
+script = ExtResource("3")
+
+[node name="Controls" type="Label" parent="."]
+offset_left = 24.0
+offset_top = 18.0
+text = "Salina sensors   ·   ball in the basket · glass cracks · tank level · drained water · object report · contact sounds     ·     Space  restart     ·     F3  tools"
+mouse_filter = 2
+
+[node name="Debug" type="Node2D" parent="."]
+script = ExtResource("4")

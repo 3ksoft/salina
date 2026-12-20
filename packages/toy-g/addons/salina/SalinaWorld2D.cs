@@ -61,8 +61,28 @@ public partial class SalinaWorld2D : Node2D
     [Export(PropertyHint.Range, "0.02,0.5,0.005,or_greater")]
     public float GrainSpacing { get; set; } = 0.085f;
 
+    [ExportGroup("Reports and sound")]
+    /// <summary>Every step ends with a report of every body (centre, velocity, bounds, stretch, area, inverted faces)
+    /// and the group contacts: <see cref="ObjectReport"/> and <see cref="SignalName.ObjectReported"/>.</summary>
+    [Export] public bool ObjectReports { get; set; }
+    /// <summary>Contacts between bodies make <see cref="SignalName.Impact"/>, at most four per third step.</summary>
+    [Export] public bool ContactSounds { get; set; }
+    /// <summary>Σ m·v² of a contact giving ~0.63 loudness (Physics.audioEnergyReference).</summary>
+    [Export(PropertyHint.Range, "1,100000,1,or_greater")] public float AudioEnergyReference { get; set; } = 8000;
+    /// <summary>Loudness (0–1) below which a contact makes no sound (Physics.audioMinEnergy).</summary>
+    [Export(PropertyHint.Range, "0,1,0.005")] public float AudioMinEnergy { get; set; } = 0.02f;
+
     /// <summary>Constraints broke in a step (their indices in the world), a few frames after it.</summary>
     [Signal] public delegate void ConstraintsBrokenEventHandler(int[] constraints);
+    /// <summary>A new <see cref="ObjectReport"/> arrived (with <see cref="ObjectReports"/>).</summary>
+    [Signal] public delegate void ObjectReportedEventHandler();
+    /// <summary>A contact sound at <paramref name="position"/> (this node's pixels), <paramref name="energy"/> 0–1,
+    /// <paramref name="material"/> the SolidType that sounded, <paramref name="group"/> its collision group.</summary>
+    [Signal] public delegate void ImpactEventHandler(Vector2 position, float energy, int material, int group);
+
+    /// <summary>The newest object report (simulation space; <see cref="FromSim"/> maps points), with
+    /// <see cref="ObjectReports"/>; null before the first.</summary>
+    public ObjectReportSnapshot? ObjectReport { get; private set; }
     /// <summary>MPM fuel burnt out at <paramref name="position"/> (this node's pixels), a few frames after the step;
     /// <paramref name="material"/> is the MpmType of the fuel. Only with <see cref="ReportCombustion"/>.</summary>
     [Signal] public delegate void FuelBurntEventHandler(Vector2 position, float mass, int material);
@@ -89,6 +109,12 @@ public partial class SalinaWorld2D : Node2D
     private (bool, float, float, float, float, float) _sentThermo;
     private (bool Grains, float Fill, float Spacing) _sentDebris;
     private bool _combustionHooked;
+    private readonly List<SalinaSensor2D> _sensorNodes = new();
+    private Sensor[] _sentSensors = [];
+    private bool _sensorsHooked;
+    private bool _reportsHooked;
+    private bool _soundsHooked;
+    private (float Reference, float Min) _sentAudio;
     private readonly List<MeshInstance2D> _renderers = new();
     /// <summary>Drawn springs: their constraints, how many of them broke, the renderer (hidden once all broke).</summary>
     private readonly List<(int First, int Count, HashSet<int> Broken, MeshInstance2D Renderer)> _springs = new();
@@ -137,6 +163,7 @@ public partial class SalinaWorld2D : Node2D
         _colliders.Clear();
         _tileLayers.Clear();
         _zones.Clear();
+        _sensorNodes.Clear();
         foreach (var renderer in _renderers) renderer.QueueFree();
         _renderers.Clear();
         _springs.Clear();
@@ -162,6 +189,11 @@ public partial class SalinaWorld2D : Node2D
         });
         _combustionHooked = false;
         SyncDebris();
+        (_sensorsHooked, _reportsHooked, _soundsHooked, _sentAudio, _sentSensors) = (false, false, false, default, []);
+        ObjectReport = null;
+        foreach (var sensor in _sensorNodes) sensor.ResetReadings();
+        SyncSensors(true);
+        SyncReports();
         var mpm = new List<MpmParticle>();
         foreach (var fill in _fills)
         {
@@ -272,6 +304,7 @@ public partial class SalinaWorld2D : Node2D
             else if (child is SalinaRope2D rope) _ropes.Add(rope);
             else if (child is SalinaJoint2D joint) _joints.Add(joint);
             else if (child is TileMapLayer tiles) _tileLayers.Add(tiles);
+            else if (child is SalinaSensor2D sensor) _sensorNodes.Add(sensor);
             else if (child is SalinaZone2D zone) _zones.Add(zone);
             else if (child is SalinaCollider2D collider)
             {
@@ -554,6 +587,80 @@ public partial class SalinaWorld2D : Node2D
         else _host!.CombustionEvents -= OnFuelBurnt;
     }
 
+    /// <summary>
+    /// The sensors from the scene into the world: the whole set when their number changed, else only the slots that
+    /// changed (a moved sensor, a target that spawned), so readings keep coming. Index = slot = sensor node.
+    /// </summary>
+    private void SyncSensors(bool warn)
+    {
+        var toWorld = GlobalTransform.AffineInverse();
+        var sensors = _sensorNodes.Select(s => IsInstanceValid(s) && s.IsInsideTree()
+            ? s.Build(toWorld, PixelsPerUnit, TargetObjectId(s.Target), warn)
+            : Sensor.FromNone()).ToArray();
+        if (sensors.Length > ENGINE.MAX_SENSORS)
+        {
+            if (warn) GD.PushWarning($"{Name}: Salina takes {ENGINE.MAX_SENSORS} sensors; {sensors.Length - ENGINE.MAX_SENSORS} dropped.");
+            sensors = sensors[..ENGINE.MAX_SENSORS];
+        }
+        var host = _host!;
+        if (sensors.Length != _sentSensors.Length || sensors.Where((s, i) => s.Tag != _sentSensors[i].Tag).Any())
+            host.SetSensors(sensors);
+        else
+            for (var i = 0; i < sensors.Length; i++)
+            {
+                if (sensors[i] == _sentSensors[i]) continue;
+                var (slot, sensor) = (i, sensors[i]);
+                host.Enqueue(world => world.UpdateSensor(slot, sensor));
+            }
+        _sentSensors = sensors;
+        if (sensors.Length > 0 && !_sensorsHooked)
+        {
+            _sensorsHooked = true;
+            host.SensorsUpdated += OnSensors;
+        }
+    }
+
+    private void OnSensors(Sensor[] readings)
+    {
+        for (var i = 0; i < readings.Length && i < _sensorNodes.Count; i++)
+            if (IsInstanceValid(_sensorNodes[i])) _sensorNodes[i].Receive(readings[i]);
+    }
+
+    /// <summary>Object reports and contact sounds on or off, and the loudness tuning, into the world.</summary>
+    private void SyncReports()
+    {
+        var host = _host!;
+        if (ObjectReports != _reportsHooked)
+        {
+            _reportsHooked = ObjectReports;
+            if (ObjectReports) host.ObjectReported += OnObjectReport;
+            else host.ObjectReported -= OnObjectReport;
+        }
+        var audio = (AudioEnergyReference, AudioMinEnergy);
+        if (audio != _sentAudio)
+        {
+            _sentAudio = audio;
+            host.Enqueue(world => (world.AudioDecoder.EnergyReference, world.AudioDecoder.MinEnergy) = audio);
+        }
+        if (ContactSounds != _soundsHooked)
+        {
+            _soundsHooked = ContactSounds;
+            if (ContactSounds) host.AudioImpacts += OnImpacts;
+            else host.AudioImpacts -= OnImpacts;
+        }
+    }
+
+    private void OnObjectReport(ObjectReportSnapshot report)
+    {
+        ObjectReport = report;
+        EmitSignal(SignalName.ObjectReported);
+    }
+
+    private void OnImpacts(ContactSound[] impacts)
+    {
+        foreach (var i in impacts) EmitSignal(SignalName.Impact, FromSim(i.Pos), i.Energy, (int)i.Material, i.GroupId);
+    }
+
     private void OnFuelBurnt(CombustionEvent[] events)
     {
         foreach (var e in events) EmitSignal(SignalName.FuelBurnt, FromSim(e.Pos), e.Mass, (int)e.Material);
@@ -642,6 +749,8 @@ public partial class SalinaWorld2D : Node2D
         FollowColliders();
         SyncZones();
         SyncDebris();
+        SyncSensors(false);
+        SyncReports();
         double dt = 1.0 / Engine.PhysicsTicksPerSecond;
         if (_emitters.Count == 0) _host.Step((float)dt, steps);
         else for (int i = 0; i < steps; i++)

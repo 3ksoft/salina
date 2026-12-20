@@ -20,6 +20,9 @@ public partial class SalinaPump2D : SalinaZone2D
     [Export(PropertyHint.Range, "0,2,0.01,or_greater")] public float MaxPacking { get; set; } = 0.9f;
     /// <summary>Only these materials; none checked = all.</summary>
     [Export(PropertyHint.Flags, MpmMaterialsHint)] public int Materials { get; set; }
+    /// <summary>Counter (1–64) that counts every particle pumped, by material, for a SalinaSensor2D of kind Absorb
+    /// with the same tally; 0 = not counted.</summary>
+    [Export(PropertyHint.Range, "0,64,1")] public int Tally { get; set; }
 
     internal Transfer Build(ZoneShape shape, SalinaWorld2D world, Transform2D toWorld)
     {
@@ -27,7 +30,7 @@ public partial class SalinaPump2D : SalinaZone2D
         {
             Enabled = Enabled && Outlet != null && Outlet.IsInsideTree(), Shape = shape.Shape, Size = shape.Size,
             Pos = shape.Pos, Rotation = shape.Rotation, OutletRadius = OutletRadius, Rate = Rate, MaxPacking = MaxPacking,
-            FilterMaterials = (uint)Materials,
+            FilterMaterials = (uint)Materials, Tally = (uint)Tally,
         };
         if (!transfer.Enabled) return transfer;
         var at = world.ToSim(Outlet!.GlobalPosition);

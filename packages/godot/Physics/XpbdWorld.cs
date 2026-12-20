@@ -95,6 +95,12 @@ public sealed class XpbdWorld : IDisposable
     private ReadbackRing? _burnRing;
     private ReadbackRing? _faceRing;
     private readonly Random _random = new();
+    private ReadbackRing? _sensorRing;
+    private ReadbackRing? _objectRing;
+    private ReadbackRing? _audioRing;
+    private Rid _objectReportStaging;
+    private Sensor[] _sensors = [];
+    private Action<ContactSound[]>? _audioImpacts;
     /// <summary>Grain batches from readbacks, waiting for the next step (<see cref="SpawnPendingDebris"/>).</summary>
     private readonly List<List<MpmParticle>> _pendingDebris = [];
     /// <summary>Substep of the last step: dead faces of it move by Dx, Dy per substep.</summary>
@@ -238,6 +244,50 @@ public sealed class XpbdWorld : IDisposable
     /// <summary>Burnt fuel and dried brine past the ring's capacity in a step (Physics.combustionOverflow).</summary>
     public long CombustionOverflow { get; private set; }
 
+    /// <summary>Steps since the world was made (Physics.frameCount).</summary>
+    public long FrameCount => _frameCount;
+
+    /// <summary>
+    /// The sensors as last read (Physics.sensors): the set from <see cref="SetSensors"/>, with state, count, triggered
+    /// and per-material counts from the GPU. Index = slot.
+    /// </summary>
+    public IReadOnlyList<Sensor> Sensors => _sensors;
+
+    /// <summary>
+    /// Fresh sensor readings, every third step a few frames later, on the render thread (Physics.onSensorsUpdated);
+    /// gets a copy of <see cref="Sensors"/>. Runs in a readback callback: no GPU writes there.
+    /// </summary>
+    public Action<Sensor[]>? SensorsUpdated { get; set; }
+
+    /// <summary>
+    /// Object reports (Physics.objectReports): with a handler, each step ends with the reduction of every body's state
+    /// and copies it with the group contact report; the handler gets it a few frames later on the render thread
+    /// (only newer than the last one). Null: no report passes. Runs in a readback callback: no GPU writes there.
+    /// </summary>
+    public Action<ObjectReportSnapshot>? ObjectReported { get; set; }
+
+    /// <summary>The newest object report delivered (Physics.objectReport), or null.</summary>
+    public ObjectReportSnapshot? ObjectReport { get; private set; }
+
+    /// <summary>
+    /// Contact sounds, every third step a few frames later on the render thread (Physics.onAudioImpacts with
+    /// enableAudioSignals): at most four, loudest first, see <see cref="AudioDecoder"/>. Null turns emission off on the
+    /// GPU. Runs in a readback callback: no GPU writes there.
+    /// </summary>
+    public Action<ContactSound[]>? AudioImpacts
+    {
+        get => _audioImpacts;
+        set
+        {
+            var on = value != null;
+            if (on != (_audioImpacts != null)) WriteAudioSignals(on);
+            _audioImpacts = value;
+        }
+    }
+
+    /// <summary>Loudness tuning of <see cref="AudioImpacts"/> (audioEnergyReference, audioMinEnergy).</summary>
+    public AudioImpactDecoder AudioDecoder { get; } = new();
+
     /// <summary>A breakable mesh constraint crossed by another body's boundary breaks (Physics.tearOnCrossing).</summary>
     public bool TearOnCrossing { get; set; } = true;
 
@@ -288,6 +338,10 @@ public sealed class XpbdWorld : IDisposable
         _faceRing?.Invalidate();
         _burnRing?.Invalidate();
         _pendingDebris.Clear();
+        // Reports by objectId and sounds by group describe the old world.
+        _objectRing?.Invalidate();
+        _audioRing?.Invalidate();
+        ObjectReport = null;
         _recorder.Clear("faceDeaths");
         _recorder.Clear("spatials", SpatialsCodec.Offsets.Burns, MpmBurnsCodec.Size);
         _recorder.Flush();
@@ -928,6 +982,151 @@ public sealed class XpbdWorld : IDisposable
         _recorder.Update("simulation", SimulationCodec.Offsets.TransferCount, word);
     }
 
+    /// <summary>
+    /// Replaces the whole sensor set (Physics.setSensors); index = slot = index in <see cref="SensorsUpdated"/>.
+    /// Readings start from zero and readbacks in flight are dropped. At most ENGINE.MAX_SENSORS (throws above, as a
+    /// cut sensor would be a silently dead trigger).
+    /// </summary>
+    public void SetSensors(ReadOnlySpan<Sensor> sensors)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (sensors.Length > ENGINE.MAX_SENSORS)
+            throw new ArgumentOutOfRangeException(nameof(sensors), $"{sensors.Length} sensors exceed {ENGINE.MAX_SENSORS}.");
+        _sensors = sensors.ToArray();
+        for (var i = 0; i < _sensors.Length; i++) _sensors[i] = WithoutReadings(_sensors[i]);
+        _sensorRing?.Invalidate();
+        // The whole buffer: the slots past the set are none.
+        var bytes = new byte[ENGINE.MAX_SENSORS * SensorCodec.Stride];
+        for (var i = 0; i < _sensors.Length; i++) SensorCodec.Write(bytes.AsSpan(i * SensorCodec.Stride), _sensors[i]);
+        _recorder.Update("sensors", 0, bytes);
+    }
+
+    /// <summary>
+    /// Changes sensor <paramref name="index"/> of the set (moved, retargeted, turned off) and writes only its slot. The
+    /// set stays, so readings in flight still arrive and the GPU refreshes this one's from the next step; a moving
+    /// sensor can be updated every tick. Not in Physics.ts (setSensors replaces the whole set there).
+    /// </summary>
+    public void UpdateSensor(int index, in Sensor sensor)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if ((uint)index >= (uint)_sensors.Length) throw new ArgumentOutOfRangeException(nameof(index));
+        if (sensor.Tag != _sensors[index].Tag) throw new ArgumentException("A sensor keeps its kind; use SetSensors.", nameof(sensor));
+        var fresh = WithoutReadings(sensor);
+        // The readings the CPU knows stay until the next ones arrive.
+        switch (fresh.Tag)
+        {
+            case SensorTag.RegionSensor:
+                (fresh.RegionSensor.State, fresh.RegionSensor.Count, fresh.RegionSensor.Triggered) =
+                    (_sensors[index].RegionSensor.State, _sensors[index].RegionSensor.Count, _sensors[index].RegionSensor.Triggered);
+                break;
+            case SensorTag.BreakSensor:
+                (fresh.BreakSensor.State, fresh.BreakSensor.Count, fresh.BreakSensor.Triggered) =
+                    (_sensors[index].BreakSensor.State, _sensors[index].BreakSensor.Count, _sensors[index].BreakSensor.Triggered);
+                break;
+            case SensorTag.AbsorbSensor:
+                (fresh.AbsorbSensor.Count, fresh.AbsorbSensor.Counts) = (_sensors[index].AbsorbSensor.Count, _sensors[index].AbsorbSensor.Counts);
+                break;
+        }
+        _sensors[index] = fresh;
+        Span<byte> bytes = stackalloc byte[SensorCodec.Stride];
+        SensorCodec.Write(bytes, fresh);
+        _recorder.Update("sensors", (uint)(index * SensorCodec.Stride), bytes);
+    }
+
+    private static Sensor WithoutReadings(Sensor s)
+    {
+        switch (s.Tag)
+        {
+            case SensorTag.RegionSensor:
+                (s.RegionSensor.State, s.RegionSensor.Count, s.RegionSensor.Triggered) = (0, 0, false);
+                break;
+            case SensorTag.BreakSensor:
+                (s.BreakSensor.State, s.BreakSensor.Count, s.BreakSensor.Triggered) = (0, 0, false);
+                break;
+            case SensorTag.AbsorbSensor:
+                s.AbsorbSensor.Count = 0;
+                s.AbsorbSensor.Counts = new uint[ENGINE.MPM_MATERIALS];
+                break;
+        }
+        return s;
+    }
+
+    /// <summary>Readings of a sensor copy into the CPU set (Physics.ingestSensors); a set changed meanwhile is skipped.</summary>
+    private void IngestSensors(byte[] raw, int count)
+    {
+        if (count != _sensors.Length) return;
+        for (var i = 0; i < count; i++)
+        {
+            var fresh = SensorCodec.Read(raw.AsSpan(i * SensorCodec.Stride));
+            ref var own = ref _sensors[i];
+            if (own.Tag == SensorTag.None || fresh.Tag != own.Tag) continue;
+            switch (own.Tag)
+            {
+                case SensorTag.RegionSensor:
+                    (own.RegionSensor.State, own.RegionSensor.Count, own.RegionSensor.Triggered) =
+                        (fresh.RegionSensor.State, fresh.RegionSensor.Count, fresh.RegionSensor.Triggered);
+                    break;
+                case SensorTag.BreakSensor:
+                    (own.BreakSensor.State, own.BreakSensor.Count, own.BreakSensor.Triggered) =
+                        (fresh.BreakSensor.State, fresh.BreakSensor.Count, fresh.BreakSensor.Triggered);
+                    break;
+                case SensorTag.AbsorbSensor:
+                    (own.AbsorbSensor.Count, own.AbsorbSensor.Counts) = (fresh.AbsorbSensor.Count, fresh.AbsorbSensor.Counts);
+                    break;
+            }
+        }
+        SensorsUpdated?.Invoke(_sensors.ToArray());
+    }
+
+    /// <summary>The AudioSignals header: emission on or off, an empty list (Physics.writeInitialAudioSignals).</summary>
+    private void WriteAudioSignals(bool enabled)
+    {
+        Span<byte> header = stackalloc byte[8];
+        BinaryPrimitives.WriteUInt32LittleEndian(header, enabled ? 1u : 0u);
+        BinaryPrimitives.WriteUInt32LittleEndian(header[4..], 0);
+        // enabled and cursor are the last two words, in that order.
+        const int enabledOffset = AudioSignalsCodec.Offsets.Enabled;
+        if (AudioSignalsCodec.Offsets.Cursor != enabledOffset + 4) throw new InvalidOperationException("AudioSignals layout changed.");
+        _recorder.Update("audioSignals", enabledOffset, header);
+        _audioRing?.Invalidate();
+        AudioDecoder.Reset();
+    }
+
+    /// <summary>The report passes over a cleared object_report (Physics.encodeObjectReport).</summary>
+    private void EncodeObjectReport()
+    {
+        _recorder.Clear("object_report");
+        Run("reportObjectAnchors");
+        Run("reportObjectParticles");
+        Run("reportObjectFinish");
+        Run("reportObjectEdges");
+        if (FaceCount > 0) Run("reportObjectFaces");
+    }
+
+    /// <summary>Copies the object reports and the group contacts of the step into <paramref name="target"/>.</summary>
+    private void CopyObjectReport(Rid target)
+    {
+        _recorder.Copy(_runtime.Buffer("object_report"), 0, target, 0, ObjectReportsCodec.Size);
+        _recorder.Copy(_runtime.Buffer("xpbd_acc"), ContactsOffset, target, ObjectReportsCodec.Size, ContactsBytes);
+    }
+
+    /// <summary>
+    /// The object report of the current state, now (after the recorded work), without waiting for a step; a few frames
+    /// later on the render thread (Physics.readObjectReport). For tests and tools; games use <see cref="ObjectReported"/>.
+    /// </summary>
+    public void ReadObjectReport(Action<ObjectReportSnapshot> receive)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!_objectReportStaging.IsValid)
+            _objectReportStaging = _runtime.CreateStorageBuffer(ObjectReportSnapshot.Size, "object report readback");
+        EncodeObjectReport();
+        CopyObjectReport(_objectReportStaging);
+        _recorder.Flush();
+        var frame = (long)_frameCount;
+        CommandRecorder.Check(_runtime.ReadAsync(_objectReportStaging, 0, ObjectReportSnapshot.Size,
+            raw => receive(new ObjectReportSnapshot(frame, raw))), "queue object report readback");
+    }
+
     /// <summary>The colliders the world started with (Simulation.colliders), as they are now.</summary>
     public ReadOnlySpan<Collider> Colliders => _simulation.Colliders.AsSpan(0, (int)_simulation.ColliderCount);
 
@@ -956,23 +1155,9 @@ public sealed class XpbdWorld : IDisposable
         PrepareStepBuffers();
         var split = EncodeSimulation(substeps, subDt);
         _lastSubDt = subDt;
-        var (breaks, burns, faces) = EncodeReadbacks();
+        var takes = EncodeReadbacks();
         _recorder.Flush();
-        if (breaks != null)
-            _breakRing!.Take(_recorder, breaks, raw =>
-            {
-                if (raw != null) ConstraintsBroken?.Invoke(DecodeBreaks(raw));
-            });
-        if (burns != null)
-            _burnRing!.Take(_recorder, burns, raw =>
-            {
-                if (raw != null && !_disposed) IngestBurns(raw);
-            });
-        if (faces != null)
-            _faceRing!.Take(_recorder, faces, raw =>
-            {
-                if (raw != null && !_disposed) IngestFaceDeaths(raw);
-            });
+        foreach (var take in takes) take();
         if (split) SyncSplitAllocator();
     }
 
@@ -1068,45 +1253,102 @@ public sealed class XpbdWorld : IDisposable
     }
 
     /// <summary>
-    /// The step's event lists into ring slots, each cleared after its copy: broken constraints, burnt fuel and dried
-    /// brine (Spatials.burns), dead faces. Without a free slot a list keeps collecting into the next copy.
+    /// The end-of-step reports and event lists into ring slots (Physics.encodeReadbacks), in its order: object
+    /// reports with the group contacts, sensors, audio, broken constraints, burnt fuel and dried brine
+    /// (Spatials.burns), dead faces. Event lists are cleared after their copy; without a free slot a list keeps
+    /// collecting into the next copy. Returns the readback requests, to make after the flush.
     /// </summary>
-    private (ReadbackRing.Slot? Breaks, ReadbackRing.Slot? Burns, ReadbackRing.Slot? Faces) EncodeReadbacks()
+    private List<Action> EncodeReadbacks()
     {
-        ReadbackRing.Slot? breaks = null, burns = null, faces = null;
-        if (ConstraintsBroken != null)
-        {
-            _breakRing ??= new ReadbackRing(_runtime, "constraint breaks", ConstraintBreaksCodec.Size, 4);
-            breaks = _breakRing.Acquire();
-            if (breaks != null)
+        var takes = new List<Action>();
+        void Take(ReadbackRing ring, ReadbackRing.Slot slot, Action<byte[]> ingest, uint? size = null) =>
+            takes.Add(() => ring.Take(_recorder, slot, raw =>
             {
-                _recorder.Copy(_runtime.Buffer("constraintBreaks"), 0, breaks.Buffer, 0, ConstraintBreaksCodec.Size);
-                _recorder.Clear("constraintBreaks", 0, ConstraintBreaksCodec.Size);
+                if (raw != null && !_disposed) ingest(raw);
+            }, size));
+
+        // The report from the final positions of the step; the contacts collected over the whole step.
+        if (ObjectReported != null && (_objectRing ??= new ReadbackRing(_runtime, "object reports", ObjectReportSnapshot.Size, 3))
+            .Acquire() is { } objects)
+        {
+            EncodeObjectReport();
+            CopyObjectReport(objects.Buffer);
+            var frame = (long)_frameCount;
+            Take(_objectRing, objects, raw =>
+            {
+                // Callbacks come in order, but an older report never replaces a newer one.
+                if (ObjectReport != null && frame <= ObjectReport.Frame) return;
+                ObjectReport = new ObjectReportSnapshot(frame, raw);
+                ObjectReported?.Invoke(ObjectReport);
+            });
+        }
+
+        // Sensors count after the whole step; read every third step, like audio.
+        var sensorCount = _sensors.Length;
+        if (sensorCount > 0)
+        {
+            Run("processSensors");
+            if (_frameCount % 3 == 0 &&
+                (_sensorRing ??= new ReadbackRing(_runtime, "sensors", (uint)(ENGINE.MAX_SENSORS * SensorCodec.Stride), 2))
+                .Acquire() is { } sensors)
+            {
+                var size = (uint)(sensorCount * SensorCodec.Stride);
+                _recorder.Copy(_runtime.Buffer("sensors"), 0, sensors.Buffer, 0, size);
+                Take(_sensorRing, sensors, raw => IngestSensors(raw, sensorCount), size);
             }
         }
+
+        if (_audioImpacts != null && _frameCount % 3 == 0 &&
+            (_audioRing ??= new ReadbackRing(_runtime, "audio", AudioSignalsCodec.Size, 3)).Acquire() is { } audio)
+        {
+            _recorder.Copy(_runtime.Buffer("audioSignals"), 0, audio.Buffer, 0, AudioSignalsCodec.Size);
+            // The cursor only: the next steps fill the list from slot 0 again.
+            _recorder.Clear("audioSignals", AudioSignalsCodec.Offsets.Cursor, 4);
+            var frame = (long)_frameCount;
+            Take(_audioRing, audio, raw =>
+            {
+                var impacts = AudioDecoder.Decode(raw, frame);
+                if (impacts.Length > 0) _audioImpacts?.Invoke(impacts);
+            });
+        }
+
+        if (ConstraintsBroken != null &&
+            (_breakRing ??= new ReadbackRing(_runtime, "constraint breaks", ConstraintBreaksCodec.Size, 4)).Acquire() is { } breaks)
+        {
+            _recorder.Copy(_runtime.Buffer("constraintBreaks"), 0, breaks.Buffer, 0, ConstraintBreaksCodec.Size);
+            _recorder.Clear("constraintBreaks", 0, ConstraintBreaksCodec.Size);
+            takes.Add(() => _breakRing.Take(_recorder, breaks, raw =>
+            {
+                if (raw != null) ConstraintsBroken?.Invoke(DecodeBreaks(raw));
+            }));
+        }
+
         // One ring carries both: brine leaving more than one salt grain needs it without combustion events too.
-        if (CombustionEvents != null || _simulation.Params.MpmBrineGrains > 1)
+        if ((CombustionEvents != null || _simulation.Params.MpmBrineGrains > 1) &&
+            (_burnRing ??= new ReadbackRing(_runtime, "burns", MpmBurnsCodec.Size, 3)).Acquire() is { } burns)
         {
-            _burnRing ??= new ReadbackRing(_runtime, "burns", MpmBurnsCodec.Size, 3);
-            burns = _burnRing.Acquire();
-            if (burns != null)
-            {
-                _recorder.Copy(_runtime.Buffer("spatials"), SpatialsCodec.Offsets.Burns, burns.Buffer, 0, MpmBurnsCodec.Size);
-                _recorder.Clear("spatials", SpatialsCodec.Offsets.Burns, MpmBurnsCodec.Size);
-            }
+            _recorder.Copy(_runtime.Buffer("spatials"), SpatialsCodec.Offsets.Burns, burns.Buffer, 0, MpmBurnsCodec.Size);
+            _recorder.Clear("spatials", SpatialsCodec.Offsets.Burns, MpmBurnsCodec.Size);
+            Take(_burnRing, burns, IngestBurns);
         }
+
         if (_hasBreakableMeshConstraints && Fracture)
         {
+            ReadbackRing.Slot? faces = null;
             if (FractureGrains)
             {
                 _faceRing ??= new ReadbackRing(_runtime, "face deaths", FaceDeathsCodec.Size, 3);
                 faces = _faceRing.Acquire();
-                if (faces != null) _recorder.Copy(_runtime.Buffer("faceDeaths"), 0, faces.Buffer, 0, FaceDeathsCodec.Size);
+                if (faces != null)
+                {
+                    _recorder.Copy(_runtime.Buffer("faceDeaths"), 0, faces.Buffer, 0, FaceDeathsCodec.Size);
+                    Take(_faceRing, faces, IngestFaceDeaths);
+                }
             }
             // Without grains the ring is only cleared: turned on later, it does not spill old faces.
             if (faces != null || !FractureGrains) _recorder.Clear("faceDeaths");
         }
-        return (breaks, burns, faces);
+        return takes;
     }
 
     private void IngestBurns(byte[] raw)
@@ -1587,6 +1829,12 @@ public sealed class XpbdWorld : IDisposable
             "solveMpmXpbdCollisions" or "applyZonesMpm" => program.WorkgroupsFor(MpmParticleCount),
         "mpmGridSolve" => program.WorkgroupsFor(_mpmGridRes * _mpmGridRes),
         "scanGridSnap" or "prepareTransfers" => 1,
+        "reportObjectAnchors" or "reportObjectParticles" => program.WorkgroupsFor(ParticleCount),
+        "reportObjectFinish" => program.WorkgroupsFor(ObjectReportSnapshot.Objects),
+        "reportObjectEdges" => program.WorkgroupsFor(ConstraintCount),
+        "reportObjectFaces" => program.WorkgroupsFor(FaceCount),
+        // One workgroup per sensor.
+        "processSensors" => (uint)Math.Max(1, _sensors.Length),
         _ => throw new InvalidOperationException($"No workgroup count for {program.Name}."),
     };
 

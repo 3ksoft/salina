@@ -47,25 +47,72 @@ public sealed class XpbdHost : IDisposable
     /// <summary>Constraints broken in a step (indices), a few frames later, in <see cref="Poll"/>.</summary>
     public event Action<int[]>? ConstraintsBroken;
 
-    private Action<CombustionEvent[]>? _combustion;
     /// <summary>
-    /// MPM fuel that burnt out in a step, a few frames later, in <see cref="Poll"/>. The world reads its burns ring
-    /// only while someone listens (see <see cref="XpbdWorld.CombustionEvents"/>). Scene thread only.
+    /// A world callback as a scene-thread event: the first handler sets the callback on the world (which turns its
+    /// readback on), the last one removed clears it. Handlers run in <see cref="Poll"/>. Scene thread only.
     /// </summary>
+    private sealed class Relay<T>(XpbdHost host, Action<XpbdWorld, Action<T>?> set)
+    {
+        private Action<T>? _handlers;
+
+        public void Add(Action<T>? handler)
+        {
+            var first = _handlers == null;
+            _handlers += handler;
+            if (first && _handlers != null)
+                host.Enqueue(world => set(world, value => host._results.Enqueue(() => _handlers?.Invoke(value))));
+        }
+
+        public void Remove(Action<T>? handler)
+        {
+            if (_handlers == null) return;
+            _handlers -= handler;
+            if (_handlers == null) host.Enqueue(world => set(world, null));
+        }
+    }
+
+    private Relay<CombustionEvent[]>? _combustion;
+    private Relay<Sensor[]>? _sensors;
+    private Relay<ObjectReportSnapshot>? _objectReports;
+    private Relay<ContactSound[]>? _audio;
+
+    /// <summary>MPM fuel that burnt out in a step, a few frames later, in <see cref="Poll"/>. The world reads its burns
+    /// ring only while someone listens (see <see cref="XpbdWorld.CombustionEvents"/>). Scene thread only.</summary>
     public event Action<CombustionEvent[]>? CombustionEvents
     {
-        add
-        {
-            var first = _combustion == null;
-            _combustion += value;
-            if (first && _combustion != null)
-                Enqueue(world => world.CombustionEvents = events => _results.Enqueue(() => _combustion?.Invoke(events)));
-        }
-        remove
-        {
-            _combustion -= value;
-            if (_combustion == null) Enqueue(world => world.CombustionEvents = null);
-        }
+        add => (_combustion ??= new(this, (w, a) => w.CombustionEvents = a)).Add(value);
+        remove => _combustion?.Remove(value);
+    }
+
+    /// <summary>Sensor readings (a copy of the set from <see cref="SetSensors"/>), every third step, in
+    /// <see cref="Poll"/> (see <see cref="XpbdWorld.SensorsUpdated"/>).</summary>
+    public event Action<Sensor[]>? SensorsUpdated
+    {
+        add => (_sensors ??= new(this, (w, a) => w.SensorsUpdated = a)).Add(value);
+        remove => _sensors?.Remove(value);
+    }
+
+    /// <summary>Object reports, one per step while someone listens, in <see cref="Poll"/> (see
+    /// <see cref="XpbdWorld.ObjectReported"/>: the report passes run only then).</summary>
+    public event Action<ObjectReportSnapshot>? ObjectReported
+    {
+        add => (_objectReports ??= new(this, (w, a) => w.ObjectReported = a)).Add(value);
+        remove => _objectReports?.Remove(value);
+    }
+
+    /// <summary>Contact sounds, every third step, in <see cref="Poll"/>; the GPU emits them only while someone
+    /// listens (see <see cref="XpbdWorld.AudioImpacts"/>).</summary>
+    public event Action<ContactSound[]>? AudioImpacts
+    {
+        add => (_audio ??= new(this, (w, a) => w.AudioImpacts = a)).Add(value);
+        remove => _audio?.Remove(value);
+    }
+
+    /// <summary>Replaces the sensor set before the next step, see <see cref="XpbdWorld.SetSensors"/>.</summary>
+    public void SetSensors(Sensor[] sensors)
+    {
+        var copy = (Sensor[])sensors.Clone();
+        Enqueue(world => world.SetSensors(copy));
     }
     /// <summary>Counts after the last published step, as the render thread last saw them.</summary>
     public int ParticleCount => Volatile.Read(ref _particleCount);
