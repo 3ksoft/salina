@@ -48,9 +48,9 @@ W `materials/bosho/` są presety wszystkich 15 materiałów brył z bosho-trash.
 
 Domyślna scena `Main.tscn` uruchamia linę XPBD. Strzałki lewo i prawo popychają koniec liny, a Spacja przywraca pozycję początkową.
 
-Wymagane są Godot 4.8 .NET, SDK .NET 10, Bun, Vulkan oraz kompilatory `naga` i `glslangValidator` w `PATH`. Build sprawdzono z Naga 31.0.1 (`cargo install naga-cli --version 31.0.1 --locked`) i glslang 16.6.
+Wymagane są Godot 4.8 .NET, SDK .NET 10, Bun, Vulkan oraz kompilatory `naga`, `glslangValidator` i `tint` (z `tint_info`) w `PATH`. Tint to CLI z eliemichel/dawn-prebuilt (`tint/7213`). Build sprawdzono z Naga 31.0.1 (`cargo install naga-cli --version 31.0.1 --locked`) i glslang 16.6.
 
-Na NixOS `nix develop` z katalogu głównego repozytorium udostępnia Godota 4.8 .NET, SDK .NET 10, Bun, glslang 16.4 i naga 29.0.1 (z `wgpu-utils`), z którymi build i smoke testy przechodzą. Nixpkgs ma tylko Godota 4.7.2, więc flake pakuje oficjalną binarkę 4.8 z GitHuba (`nix build .#godot-mono`). Przy zmianie wersji podmień `godotVersion` i `hash` w `flake.nix`, a w `ToyG.csproj` wersję `Godot.NET.Sdk`.
+Na NixOS `nix develop` z katalogu głównego repozytorium udostępnia Godota 4.8 .NET, SDK .NET 10, Bun, glslang 16.4, naga 29.0.1 (z `wgpu-utils`) i Tinta (`nix build .#tint`, binarka z dawn-prebuilt po autoPatchelf), z którymi build i smoke testy przechodzą. Nixpkgs ma tylko Godota 4.7.2, więc flake pakuje oficjalną binarkę 4.8 z GitHuba (`nix build .#godot-mono`). Przy zmianie wersji podmień `godotVersion` i `hash` w `flake.nix`, a w `ToyG.csproj` wersję `Godot.NET.Sdk`.
 
 Z katalogu głównego repozytorium wykonaj poniższe polecenia.
 
@@ -120,7 +120,7 @@ Budowa brył jest w `Mesh/` i działa bez GPU:
 
 Całego rdzenia używaj tylko na wątku renderowania. `XpbdHost` to uchwyt z wątku sceny: przekazuje polecenia przez `RenderingServer.CallOnRenderThread`, po każdym kroku publikuje tekstury pozycji i ścianek, a wyniki (spawny, odczyty cząstek) oddaje w `Poll()`, które właściciel woła w `_Process`. Korzysta z niego `SalinaWorld2D`. `XpbdSimulation` to starszy uchwyt do świata z jedną bryłą, którego używa demo liny.
 
-`packages/godot/build-shaders.ts` czyta sklejony WGSL, wymiary grup roboczych, layouty i bindingi z artefaktu Sandblastera. Generuje SPIR-V przez tymczasowy GLSL oraz manifest buforów w `generated/`. Buduje wszystkie programy artefaktu i trzy przebiegi radix sortu (`engine/src/shaders/radixSort.wgsl`). Wyjątki z powodami są w `skipped` w skrypcie i w manifeście: przebiegi MPM z helperami `ptr<storage, atomic>`, których naga nie przyjmuje. Stałe `ENGINE` trafiają do C# jako `Salina.Gpu.ENGINE` (`godot/SalinaEngine.g.cs`, generuje `bun run schema`). Po zmianie schematu lub WGSL ponownie uruchom `bun run build:godot`.
+`packages/godot/build-shaders.ts` czyta sklejony WGSL, wymiary grup roboczych, layouty i bindingi z artefaktu Sandblastera. Generuje SPIR-V oraz manifest buforów w `generated/`. Buduje wszystkie programy artefaktu i trzy przebiegi radix sortu (`engine/src/shaders/radixSort.wgsl`). Większość idzie przez nagę (WGSL → GLSL) i glslang, bo tak pozycje zgadzają się z Dawnem bit w bit. Pięć przebiegów MPM woła helpery z parametrem `ptr<storage, atomic>`, których naga nie przyjmuje, więc kompiluje je Tint wprost do SPIR-V, a bindingi podaje `tint_info`. Skrypt wypisuje je jako `Tint: …`. Tint 7213 na wszystkich programach rozjeżdżał się z Dawnem o ~1e-5 (szczegóły w `TODO.md`). Stałe `ENGINE` trafiają do C# jako `Salina.Gpu.ENGINE` (`godot/SalinaEngine.g.cs`, generuje `bun run schema`). Po zmianie schematu lub WGSL ponownie uruchom `bun run build:godot`.
 
 ## Wspólne urządzenie GPU
 

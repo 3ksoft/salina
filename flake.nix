@@ -69,8 +69,29 @@
           runHook postInstall
         '';
       };
+
+      # Tint (kompilator WGSL z Dawna) do build:godot: WGSL → SPIR-V wprost. Naga odrzuca wskaźniki do storage
+      # w parametrach funkcji (kernele MPM, patrz TODO.md), a Tint je przyjmuje i jest tym samym kompilatorem co
+      # Dawn w testach. Nixpkgs go nie ma; CLI z eliemichel/dawn-prebuilt (tag chromium/7213).
+      tint = pkgs.stdenv.mkDerivation {
+        pname = "tint-bin";
+        version = "7213";
+        src = pkgs.fetchzip {
+          url = "https://github.com/eliemichel/dawn-prebuilt/releases/download/tint%2F7213/Tint-7213-linux-x64-Release.zip";
+          hash = "sha256-NTX2HqaLI6ybNX1dT5fvViIjLTthQDMLXvSKbbIWBcY=";
+        };
+        nativeBuildInputs = [ pkgs.autoPatchelfHook ];
+        buildInputs = [ pkgs.stdenv.cc.cc.lib ];
+        dontBuild = true;
+        installPhase = ''
+          runHook preInstall
+          install -Dm755 tint $out/bin/tint
+          install -Dm755 tint_info $out/bin/tint_info
+          runHook postInstall
+        '';
+      };
     in {
-      packages.${system}.godot-mono = godot-mono;
+      packages.${system} = { inherit godot-mono tint; };
 
       devShells.${system}.default = pkgs.mkShell {
         buildInputs = with pkgs; [
@@ -79,8 +100,9 @@
           bun
           dotnet
           godot-mono
-          glslang
-          wgpu-utils # naga (WGSL → GLSL) dla build:godot
+          glslang # build:godot (GLSL z nagi → SPIR-V) i compute Godota (positions.comp, faces.comp)
+          tint # build:godot: tylko kernele z helperami ptr<storage, atomic> (TODO.md)
+          wgpu-utils # naga: build:godot (WGSL → GLSL, zgodne z Dawnem bit w bit)
           gcc
           vulkan-loader
           vulkan-tools

@@ -68,15 +68,6 @@ ${lines};
 }
 
 const artifact = JSON.parse(physicsArtifact) as { programs: Program[]; buffers: Buffer[] };
-// Programs that the WGSL → GLSL → SPIR-V path cannot compile yet. Every other artifact program is built.
-const skipped: Record<string, string> = {
-  // Naga rejects ptr<storage, atomic<…>> function parameters (atomicAddF32, loadGridFixed, atomicAddFixedClamped).
-  mpmP2g: "storage pointer helpers",
-  mpmGridSolve: "storage pointer helpers",
-  mpmG2p: "storage pointer helpers",
-  prepareTransfers: "storage pointer helpers",
-  solveMpmXpbdCollisions: "storage pointer helpers",
-};
 const radixSource = resolve(import.meta.dir, "../engine/src/shaders/radixSort.wgsl");
 const radixEntryPoints = ["radixHistogram", "radixScanGlobal", "radixScatter"];
 const output = resolve(import.meta.dir, "../toy-g/generated");
@@ -84,25 +75,45 @@ const scratch = await mkdtemp(join(tmpdir(), "salina-godot-"));
 const buffersById = new Map(artifact.buffers.map((buffer) => [buffer.resourceId, buffer]));
 
 function run(command: string[]) {
-  const result = Bun.spawnSync(command, { cwd: scratch, stdout: "inherit", stderr: "inherit" });
+  const result = Bun.spawnSync(command, { cwd: scratch, stdout: "pipe", stderr: "inherit" });
   if (result.exitCode !== 0) throw new Error(`${command[0]} exited with ${result.exitCode}`);
+  return result.stdout.toString();
 }
 
+/** Helpers with ptr<storage, atomic<…>> parameters, which naga rejects (TODO.md): programs that call them go
+ * through Tint. */
+const POINTER_HELPERS = ["atomicAddF32", "atomicAddFixedClamped", "atomicAddGridFixed", "loadGridFixed"];
+const POINTER_HELPER_DEF = /^fn \w+\([^\n]*ptr<storage,[^\n]*\{\n[\s\S]*?^\}\n/gm;
+const POINTER_HELPER_CALL = new RegExp(`\\b(${POINTER_HELPERS.join("|")})\\s*\\(`);
+
 /**
- * WGSL → GLSL (naga) → SPIR-V (glslang). Returns the bindings the compiled shader keeps, named by
- * `nameOf(group, binding)`. Naga leaves descriptor sets out of GLSL for OpenGL; they are restored here.
+ * WGSL → SPIR-V. Naga (→ GLSL) and glslang for most programs: on the same GPU their positions match Dawn's bit
+ * for bit (ParityTest). Tint for those that call the pointer helpers: with Tint 7213 every program would drift
+ * from Dawn by ~1e-5 within 10 steps. Returns the bindings the compiled shader keeps, named by
+ * `nameOf(group, binding)`, and its workgroup size.
  */
 async function compile(
   name: string,
   wgsl: string,
-  entryPoint: string | undefined,
+  entryPoint: string,
   nameOf: (group: number, binding: number) => string | undefined,
 ) {
+  const entry = new RegExp(`\\bfn\\s+${entryPoint}(?=\\s*\\()`);
+  if (!entry.test(wgsl)) throw new Error(`Missing entry point ${entryPoint} in ${name}`);
+  // Godot creates Vulkan pipelines with the entry point "main".
+  const source = wgsl.replace(entry, "fn main");
+  const withoutHelpers = source.replace(POINTER_HELPER_DEF, "");
+  if (POINTER_HELPER_CALL.test(withoutHelpers)) return { ...(await compileTint(name, source, nameOf)), tint: true };
+  return { ...(await compileNaga(name, withoutHelpers, nameOf)), tint: false };
+}
+
+/** Naga (WGSL → GLSL) and glslang. Naga leaves descriptor sets out of GLSL for OpenGL; they are restored here. */
+async function compileNaga(name: string, wgsl: string, nameOf: (group: number, binding: number) => string | undefined) {
   await writeFile(join(scratch, `${name}.wgsl`), wgsl);
-  const entry = entryPoint ? ["--entry-point", entryPoint, "--shader-stage", "compute"] : [];
   // Naga's SPIR-V backend can generate mismatched types for storage arrays
   // passed by value. Its GLSL output preserves their shape for glslang.
-  run(["naga", "--compact", "--profile", "core450", ...entry, `${name}.wgsl`, `${name}.comp`]);
+  run(["naga", "--compact", "--profile", "core450", "--entry-point", "main", "--shader-stage", "compute",
+    `${name}.wgsl`, `${name}.comp`]);
   const glsl = await readFile(join(scratch, `${name}.comp`), "utf8");
   const bindings: ManifestBinding[] = [];
   // Naga uses these names for its GLSL block members: std430 for storage, std140 for uniform blocks.
@@ -127,34 +138,47 @@ async function compile(
   return { bindings, workgroupSize: Number(size[1]) };
 }
 
+type TintBinding = { group: number; binding: number; resource_type: string };
+type TintEntryPoint = { name: string; stage: string; workgroup_size: number[]; bindings: TintBinding[] };
+
+/** Tint, WGSL → SPIR-V directly; tint_info lists the bindings the entry point uses. */
+async function compileTint(name: string, wgsl: string, nameOf: (group: number, binding: number) => string | undefined) {
+  await writeFile(join(scratch, `${name}.wgsl`), wgsl);
+  run(["tint", "--format", "spirv", "--entry-point", "main", "--output-name", `${name}.spv`, `${name}.wgsl`]);
+  const info = JSON.parse(run(["tint_info", "--json", `${name}.wgsl`])) as { entry_points: TintEntryPoint[] };
+  const main = info.entry_points.find((e) => e.name === "main");
+  if (!main) throw new Error(`tint_info found no entry point main in ${name}`);
+  const bindings: ManifestBinding[] = main.bindings.map(({ group, binding, resource_type }) => {
+    const bindingName = nameOf(group, binding);
+    if (!bindingName) throw new Error(`Unknown binding ${group}:${binding} in ${name}`);
+    if (!/^(ReadOnly)?StorageBuffer$|^UniformBuffer$/.test(resource_type))
+      throw new Error(`Unsupported binding ${bindingName} (${resource_type}) in ${name}`);
+    return { name: bindingName, group, binding, kind: resource_type === "UniformBuffer" ? "uniform" : "storage" };
+  });
+  bindings.sort((a, b) => a.group - b.group || a.binding - b.binding);
+  return { bindings, workgroupSize: main.workgroup_size[0]! };
+}
+
 try {
   const used = new Set<number>();
   const programs = [];
   for (const program of artifact.programs) {
     const name = program.label;
-    if (name in skipped) continue;
     const { entryPoint, workgroupSize, bindings } = program.manifest;
-    const entry = new RegExp(`\\bfn\\s+${entryPoint}(?=\\s*\\()`);
-    if (!entry.test(program.source)) throw new Error(`Missing entry point ${entryPoint}`);
-    // Godot creates Vulkan pipelines with the entry point "main".
-    // Naga rejects storage pointer parameters even in unused helpers.
-    // Programs that call these helpers are listed in `skipped`.
-    let source = program.source.replace(entry, "fn main").replace(
-      /^fn \w+\([^\n]*ptr<storage,[^\n]*\{\n[\s\S]*?^\}\n/gm, "",
-    );
     // The Godot host binds whole buffers at the capacities in the artifact.
     // Fold their lengths here to avoid OpArrayLength in Godot's shader parser.
-    source = source.replace(/\barrayLength\(\s*&\s*(\w+)\s*\)/g, (call, name: string) => {
+    const source = program.source.replace(/\barrayLength\(\s*&\s*(\w+)\s*\)/g, (call, name: string) => {
       const binding = bindings.find((b) => b.name === name);
       const buffer = binding && buffersById.get(binding.resourceId);
       return buffer && buffer.count > 1 ? `${buffer.count}u` : call;
     });
-    const compiled = await compile(name, source, undefined, (group, binding) => {
+    const compiled = await compile(name, source, entryPoint, (group, binding) => {
       const spec = bindings.find((b) => b.group === group && b.binding === binding);
       if (spec) used.add(spec.resourceId);
       return spec?.name;
     });
     if (compiled.workgroupSize !== workgroupSize[0]) throw new Error(`Workgroup size mismatch in ${name}`);
+    if (compiled.tint) console.log(`Tint: ${name}`);
     programs.push({ name, workgroupSize: compiled.workgroupSize, bindings: compiled.bindings });
   }
 
@@ -188,10 +212,9 @@ try {
   const solver = { jacobiRelaxation, chebyshevRho, chebyshevDelay, contactFriction, collisionIterations,
     maxIterations: ENGINE.MAX_SOLVER_ITERATIONS };
   await writeFile(join(output, "physics.json"),
-    JSON.stringify({ buffers, programs, skipped, solver }, null, 2) + "\n");
+    JSON.stringify({ buffers, programs, solver }, null, 2) + "\n");
   await writeDefaults();
   console.log(`Generated ${programs.length + 1} Salina compute pipelines in ${output}`);
-  for (const [name, reason] of Object.entries(skipped)) console.log(`Skipped ${name}: ${reason}`);
 } finally {
   await rm(scratch, { recursive: true, force: true });
 }
