@@ -1,0 +1,161 @@
+[gd_scene load_steps=20 format=3]
+
+[ext_resource type="Script" path="res://addons/salina/SalinaWorld2D.cs" id="1"]
+[ext_resource type="Script" path="res://addons/salina/SalinaSolid2D.cs" id="2"]
+[ext_resource type="Script" path="res://ZonesDemo.cs" id="3"]
+[ext_resource type="Script" path="res://addons/salina/SalinaDebug2D.cs" id="4"]
+[ext_resource type="Script" path="res://addons/salina/SalinaMpm2D.cs" id="5"]
+[ext_resource type="Script" path="res://addons/salina/SalinaHeater2D.cs" id="6"]
+[ext_resource type="Script" path="res://addons/salina/SalinaForceZone2D.cs" id="7"]
+[ext_resource type="Script" path="res://addons/salina/SalinaDrain2D.cs" id="8"]
+[ext_resource type="Script" path="res://addons/salina/SalinaPump2D.cs" id="9"]
+[ext_resource type="Script" path="res://addons/salina/SalinaJoint2D.cs" id="10"]
+[ext_resource type="Script" path="res://addons/salina/SalinaCollider2D.cs" id="11"]
+
+[sub_resource type="RectangleShape2D" id="heater"]
+size = Vector2(220, 40)
+
+[sub_resource type="RectangleShape2D" id="cooler"]
+size = Vector2(240, 60)
+
+[sub_resource type="CircleShape2D" id="vortex"]
+radius = 90.0
+
+[sub_resource type="CircleShape2D" id="spin"]
+radius = 70.0
+
+[sub_resource type="RectangleShape2D" id="drain"]
+size = Vector2(260, 30)
+
+[sub_resource type="RectangleShape2D" id="inlet"]
+size = Vector2(160, 30)
+
+[sub_resource type="RectangleShape2D" id="wall"]
+size = Vector2(12, 170)
+
+[sub_resource type="RectangleShape2D" id="shelf"]
+size = Vector2(150, 12)
+
+[node name="World" type="Node2D"]
+script = ExtResource("1")
+Fracture = false
+
+[node name="BoilerWall" type="AnimatableBody2D" parent="."]
+position = Vector2(252, 455)
+script = ExtResource("11")
+
+[node name="Shape" type="CollisionShape2D" parent="BoilerWall"]
+shape = SubResource("wall")
+
+[node name="PoolWall" type="AnimatableBody2D" parent="."]
+position = Vector2(750, 455)
+script = ExtResource("11")
+
+[node name="Shape" type="CollisionShape2D" parent="PoolWall"]
+shape = SubResource("wall")
+
+[node name="VortexShelf" type="AnimatableBody2D" parent="."]
+position = Vector2(430, 350)
+script = ExtResource("11")
+
+[node name="Shape" type="CollisionShape2D" parent="VortexShelf"]
+shape = SubResource("shelf")
+
+[node name="Boiler" type="Polygon2D" parent="."]
+position = Vector2(24, 400)
+color = Color(0.39, 0.71, 0.96, 0.65)
+polygon = PackedVector2Array(0, 0, 216, 0, 216, 120, 0, 120)
+script = ExtResource("5")
+
+[node name="Heater" type="Area2D" parent="."]
+position = Vector2(132, 515)
+script = ExtResource("6")
+
+[node name="Shape" type="CollisionShape2D" parent="Heater"]
+shape = SubResource("heater")
+
+[node name="Condenser" type="Area2D" parent="."]
+position = Vector2(132, 70)
+script = ExtResource("6")
+TargetTemperature = 5.0
+Power = 4.0
+AffectSolids = false
+
+[node name="Shape" type="CollisionShape2D" parent="Condenser"]
+shape = SubResource("cooler")
+
+[node name="Gravel" type="Polygon2D" parent="."]
+position = Vector2(395, 265)
+color = Color(0.55, 0.55, 0.6, 0.8)
+polygon = PackedVector2Array(0, 0, 70, 0, 70, 70, 0, 70)
+script = ExtResource("5")
+MaterialType = 6
+
+[node name="Vortex" type="Area2D" parent="."]
+position = Vector2(430, 300)
+script = ExtResource("7")
+Field = 6
+Strength = 15.0
+
+[node name="Shape" type="CollisionShape2D" parent="Vortex"]
+shape = SubResource("vortex")
+
+[node name="Wheel" type="Polygon2D" parent="."]
+position = Vector2(640, 150)
+color = Color(0.95, 0.59, 0.22, 1)
+polygon = PackedVector2Array(-45, -45, 45, -45, 45, 45, -45, 45)
+script = ExtResource("2")
+MaterialType = 2
+
+[node name="Axle" type="Node2D" parent="." node_paths=PackedStringArray("BodyA")]
+position = Vector2(640, 150)
+script = ExtResource("10")
+BodyA = NodePath("../Wheel")
+
+[node name="Spin" type="Area2D" parent="." node_paths=PackedStringArray("Target")]
+position = Vector2(640, 150)
+script = ExtResource("7")
+Field = 5
+Strength = 3.0
+Target = NodePath("../Wheel")
+
+[node name="Shape" type="CollisionShape2D" parent="Spin"]
+shape = SubResource("spin")
+
+[node name="Pool" type="Polygon2D" parent="."]
+position = Vector2(762, 440)
+color = Color(0.39, 0.71, 0.96, 0.65)
+polygon = PackedVector2Array(0, 0, 180, 0, 180, 80, 0, 80)
+script = ExtResource("5")
+
+[node name="Pump" type="Area2D" parent="." node_paths=PackedStringArray("Outlet")]
+position = Vector2(852, 505)
+script = ExtResource("9")
+Outlet = NodePath("../Outlet")
+OutletVelocity = Vector2(-3, 0)
+
+[node name="Shape" type="CollisionShape2D" parent="Pump"]
+shape = SubResource("inlet")
+
+[node name="Outlet" type="Marker2D" parent="."]
+position = Vector2(850, 60)
+
+[node name="Drain" type="Area2D" parent="."]
+position = Vector2(600, 525)
+script = ExtResource("8")
+Materials = 262144
+
+[node name="Shape" type="CollisionShape2D" parent="Drain"]
+shape = SubResource("drain")
+
+[node name="Demo" type="Node2D" parent="."]
+script = ExtResource("3")
+
+[node name="Controls" type="Label" parent="."]
+offset_left = 24.0
+offset_top = 18.0
+text = "Salina zones   ·   heater / condenser · vortex · spin · pump · water drain     ·     Space  restart     ·     F3  tools"
+mouse_filter = 2
+
+[node name="Debug" type="Node2D" parent="."]
+script = ExtResource("4")

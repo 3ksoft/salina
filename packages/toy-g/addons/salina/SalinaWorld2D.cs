@@ -28,6 +28,23 @@ public partial class SalinaWorld2D : Node2D
     [Export] public SalinaMaterial[] Materials { get; set; } = [];
     [Export] public bool Paused { get; set; }
 
+    private static readonly SimulationParams DefaultParams = SalinaDefaults.Simulation().Params;
+    [ExportGroup("Heat and reactions")]
+    /// <summary>Burning, boiling, dissolving and the other reactions of MPM materials (Params.enableReactions).</summary>
+    [Export] public bool Reactions { get; set; } = DefaultParams.EnableReactions != 0;
+    /// <summary>°C that MPM particles cool or warm towards (Params.mpmAmbientTemp).</summary>
+    [Export(PropertyHint.Range, "-100,200,0.5,or_greater,or_less")]
+    public float AmbientTemperature { get; set; } = DefaultParams.MpmAmbientTemp;
+    /// <summary>How fast MPM particles reach <see cref="AmbientTemperature"/> (Params.mpmAmbientCooling); 0 = never.</summary>
+    [Export(PropertyHint.Range, "0,100,0.01,or_greater")]
+    public float AmbientCooling { get; set; } = DefaultParams.MpmAmbientCooling;
+    /// <summary>Oxygen in the air for fires where fuel meets it (Params.mpmAmbientAir); 0 = only oxygen particles burn.</summary>
+    [Export(PropertyHint.Range, "0,5,0.01,or_greater")]
+    public float AmbientAir { get; set; } = DefaultParams.MpmAmbientAir;
+    /// <summary>Chance per second that open water turns to warm steam (Params.mpmEvaporationRate); 0 = only boiling.</summary>
+    [Export(PropertyHint.Range, "0,10,0.001,or_greater")]
+    public float EvaporationRate { get; set; } = DefaultParams.MpmEvaporationRate;
+
     /// <summary>Constraints broke in a step (their indices in the world), a few frames after it.</summary>
     [Signal] public delegate void ConstraintsBrokenEventHandler(int[] constraints);
 
@@ -44,6 +61,13 @@ public partial class SalinaWorld2D : Node2D
     private readonly List<SalinaJoint2D> _joints = new();
     private readonly List<SalinaCollider2D> _colliders = new();
     private readonly List<TileMapLayer> _tileLayers = new();
+    private readonly List<SalinaZone2D> _zones = new();
+    /// <summary>Zone slots as the world last got them (gravity in force slot 0).</summary>
+    private GameObject[] _sentForces = [];
+    private GameObject[] _sentHeaters = [];
+    private GameObject[] _sentAbsorbers = [];
+    private Transfer[] _sentTransfers = [];
+    private (bool, float, float, float, float) _sentThermo;
     private readonly List<MeshInstance2D> _renderers = new();
     /// <summary>Drawn springs: their constraints, how many of them broke, the renderer (hidden once all broke).</summary>
     private readonly List<(int First, int Count, HashSet<int> Broken, MeshInstance2D Renderer)> _springs = new();
@@ -91,6 +115,7 @@ public partial class SalinaWorld2D : Node2D
         _joints.Clear();
         _colliders.Clear();
         _tileLayers.Clear();
+        _zones.Clear();
         foreach (var renderer in _renderers) renderer.QueueFree();
         _renderers.Clear();
         _springs.Clear();
@@ -215,6 +240,7 @@ public partial class SalinaWorld2D : Node2D
             else if (child is SalinaRope2D rope) _ropes.Add(rope);
             else if (child is SalinaJoint2D joint) _joints.Add(joint);
             else if (child is TileMapLayer tiles) _tileLayers.Add(tiles);
+            else if (child is SalinaZone2D zone) _zones.Add(zone);
             else if (child is SalinaCollider2D collider)
             {
                 collider.Collect(colliders, toWorld, PixelsPerUnit);
@@ -331,24 +357,23 @@ public partial class SalinaWorld2D : Node2D
         }
         var simulation = SalinaDefaults.Simulation();
         ref var p = ref simulation.Params;
-        var (min, max) = (Bounds.Position / PixelsPerUnit, Bounds.End / PixelsPerUnit);
-        p.WorldBounds = new(min.X, -max.Y, max.X, -min.Y);
+        p.WorldBounds = SimBounds();
         p.Substeps = (uint)Substeps;
         p.ConstraintIterations = (uint)Iterations;
         Array.Clear(simulation.Colliders);
         colliders.CopyTo(simulation.Colliders);
         simulation.ColliderCount = (uint)colliders.Count;
-        var center = new SimVector((p.WorldBounds.X + p.WorldBounds.Z) / 2, (p.WorldBounds.Y + p.WorldBounds.W) / 2);
-        simulation.Forces[0] = new GameObject
-        {
-            Tag = GameObjectTag.Force,
-            Force = new Force
-            {
-                Enabled = true, AffectXpbd = true, AffectMpm = true, Field = ForceField.Gravity, Force_ = new(Gravity.X, Gravity.Y),
-                Shape = SdfShape.Box, Pos = center,
-                Size = new((p.WorldBounds.Z - p.WorldBounds.X) / 2 + 1, (p.WorldBounds.W - p.WorldBounds.Y) / 2 + 1, 0, 0),
-            },
-        };
+        ApplyThermo(ref p, Thermo());
+        _sentThermo = Thermo();
+        if (_zones.Count > 0 && Enum.GetValues<MpmType>().Length != SalinaZone2D.MpmMaterialsHintCount)
+            GD.PushWarning("SalinaZone2D.MpmMaterialsHint does not match MpmType: zone material filters may name the wrong materials.");
+        var (forces, heaters, absorbers, transfers) = BuildZones(p.WorldBounds, true);
+        forces.CopyTo(simulation.Forces, 0);
+        heaters.CopyTo(simulation.Heaters, 0);
+        absorbers.CopyTo(simulation.Absorbers, 0);
+        transfers.CopyTo(simulation.Transfers, 0);
+        simulation.TransferCount = (uint)transfers.Length;
+        (_sentForces, _sentHeaters, _sentAbsorbers, _sentTransfers) = (forces, heaters, absorbers, transfers);
         var seen = new HashSet<SolidType>();
         foreach (var material in Materials)
         {
@@ -357,6 +382,123 @@ public partial class SalinaWorld2D : Node2D
             simulation.XpbdMaterials[(int)material.Type] = material.ToGpu();
         }
         return simulation;
+    }
+
+    /// <summary><see cref="Bounds"/> in simulation space (min x, min y, max x, max y).</summary>
+    private System.Numerics.Vector4 SimBounds()
+    {
+        var (min, max) = (Bounds.Position / PixelsPerUnit, Bounds.End / PixelsPerUnit);
+        return new(min.X, -max.Y, max.X, -min.Y);
+    }
+
+    private (bool, float, float, float, float) Thermo() =>
+        (Reactions, AmbientTemperature, AmbientCooling, AmbientAir, EvaporationRate);
+
+    private static void ApplyThermo(ref SimulationParams p, (bool, float, float, float, float) thermo)
+    {
+        var (reactions, temperature, cooling, air, evaporation) = thermo;
+        p.EnableReactions = reactions ? 1u : 0u;
+        p.MpmAmbientTemp = temperature;
+        p.MpmAmbientCooling = cooling;
+        p.MpmAmbientAir = air;
+        p.MpmEvaporationRate = evaporation;
+    }
+
+    /// <summary>
+    /// Every zone slot from the scene as it is now: gravity in force slot 0, then the zones in scene order, one slot per
+    /// shape. Shapes past a kind's capacity are dropped (with a warning when <paramref name="warn"/>).
+    /// </summary>
+    private (GameObject[] Forces, GameObject[] Heaters, GameObject[] Absorbers, Transfer[] Transfers) BuildZones(
+        System.Numerics.Vector4 bounds, bool warn)
+    {
+        var forces = new GameObject[SimulationCodec.Lengths.Forces];
+        var heaters = new GameObject[SimulationCodec.Lengths.Heaters];
+        var absorbers = new GameObject[SimulationCodec.Lengths.Absorbers];
+        var transfers = new List<Transfer>();
+        var center = new SimVector((bounds.X + bounds.Z) / 2, (bounds.Y + bounds.W) / 2);
+        forces[0] = GameObject.FromForce(new Force
+        {
+            Enabled = true, AffectXpbd = true, AffectMpm = true, Buoyancy = true, Field = ForceField.Gravity,
+            Force_ = new(Gravity.X, Gravity.Y), Shape = SdfShape.Box, Pos = center,
+            Size = new((bounds.Z - bounds.X) / 2 + 1, (bounds.W - bounds.Y) / 2 + 1, 0, 0),
+        });
+        var (force, heater, absorber) = (1, 0, 0);
+        var dropped = 0;
+        var toWorld = GlobalTransform.AffineInverse();
+        foreach (var zone in _zones)
+        {
+            if (!IsInstanceValid(zone) || !zone.IsInsideTree()) continue;
+            foreach (var shape in zone.Shapes(toWorld, PixelsPerUnit, warn))
+            {
+                switch (zone)
+                {
+                    case SalinaForceZone2D f:
+                        if (force == forces.Length) { dropped++; break; }
+                        // Spin and a targeted drive wait for their body; the slot stays empty until it spawned.
+                        if (f.Build(shape, toWorld, TargetObjectId(f.Target)) is { } built) forces[force] = built;
+                        force++;
+                        break;
+                    case SalinaHeater2D h:
+                        if (heater == heaters.Length) { dropped++; break; }
+                        heaters[heater++] = h.Build(shape);
+                        break;
+                    case SalinaDrain2D d:
+                        if (absorber == absorbers.Length) { dropped++; break; }
+                        absorbers[absorber++] = d.Build(shape);
+                        break;
+                    case SalinaPump2D pump:
+                        if (transfers.Count == ENGINE.MAX_TRANSFERS) { dropped++; break; }
+                        transfers.Add(pump.Build(shape, this, toWorld));
+                        break;
+                }
+            }
+        }
+        if (warn && dropped > 0) GD.PushWarning($"{Name}: {dropped} zone shapes did not fit Salina's zone slots.");
+        return (forces, heaters, absorbers, transfers.ToArray());
+    }
+
+    /// <summary>The objectId a spawned solid or rope got; 0 while it has not spawned, −1 for no target.</summary>
+    private static int TargetObjectId(Node2D? target) => target switch
+    {
+        null => -1,
+        SalinaSolid2D solid => solid.Spawned?.ObjectId ?? 0,
+        SalinaRope2D rope => rope.Spawned?.ObjectId ?? 0,
+        _ => 0,
+    };
+
+    /// <summary>Zones and heat settings that changed since the last tick into the world (changed slots only).</summary>
+    private void SyncZones()
+    {
+        var thermo = Thermo();
+        if (thermo != _sentThermo)
+        {
+            _sentThermo = thermo;
+            _host!.Enqueue(world =>
+            {
+                ApplyThermo(ref world.Simulation.Params, thermo);
+                world.MarkSimulationDirty();
+            });
+        }
+        var p = _host!;
+        var (forces, heaters, absorbers, transfers) = BuildZones(SimBounds(), false);
+        void Send(ZoneKind kind, GameObject[] now, GameObject[] sent)
+        {
+            for (var i = 0; i < now.Length; i++)
+            {
+                if (now[i] == sent[i]) continue;
+                sent[i] = now[i];
+                var (slot, zone) = (i, now[i]);
+                p.Enqueue(world => world.SetZone(kind, slot, zone));
+            }
+        }
+        Send(ZoneKind.Force, forces, _sentForces);
+        Send(ZoneKind.Heater, heaters, _sentHeaters);
+        Send(ZoneKind.Absorber, absorbers, _sentAbsorbers);
+        if (!transfers.AsSpan().SequenceEqual(_sentTransfers))
+        {
+            _sentTransfers = transfers;
+            p.Enqueue(world => world.SetTransfers(transfers));
+        }
     }
 
     private void EnsureRenderer()
@@ -440,6 +582,7 @@ public partial class SalinaWorld2D : Node2D
     {
         if (_host == null) return;
         FollowColliders();
+        SyncZones();
         double dt = 1.0 / Engine.PhysicsTicksPerSecond;
         if (_emitters.Count == 0) _host.Step((float)dt, steps);
         else for (int i = 0; i < steps; i++)

@@ -11,6 +11,9 @@ namespace Salina.GodotRuntime;
 
 public enum XpbdGridStrategy { Counting, Radix }
 
+/// <summary>Which zone array of Simulation a slot is in (<see cref="XpbdWorld.SetZone"/>).</summary>
+public enum ZoneKind { Force, Heater, Absorber }
+
 /// <summary>A rope end for <see cref="XpbdWorld.AttachRopeEnds"/>: its particle, the rope's collision group, position and radius.</summary>
 public readonly record struct RopeEnd(int Particle, int CollisionGroupId, Vector2 Pos, float Radius);
 
@@ -829,6 +832,60 @@ public sealed class XpbdWorld : IDisposable
             }
             receive(particles);
         }), "queue MPM particle readback");
+    }
+
+    /// <summary>
+    /// Puts a zone into slot <paramref name="slot"/> of <paramref name="kind"/> (Simulation.forces, heaters or
+    /// absorbers) and writes only that slot to the GPU; it acts from the next step. A zone with Tag None clears the
+    /// slot; otherwise the tag must match the kind. Slots of a kind are
+    /// independent; force slot 0 usually holds gravity. Writing Simulation and calling MarkSimulationDirty does the
+    /// same for many changes at once.
+    /// </summary>
+    public void SetZone(ZoneKind kind, int slot, in GameObject zone)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var (array, offset) = kind switch
+        {
+            ZoneKind.Force => (_simulation.Forces, SimulationCodec.Offsets.Forces),
+            ZoneKind.Heater => (_simulation.Heaters, SimulationCodec.Offsets.Heaters),
+            ZoneKind.Absorber => (_simulation.Absorbers, SimulationCodec.Offsets.Absorbers),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+        };
+        if ((uint)slot >= (uint)array.Length) throw new ArgumentOutOfRangeException(nameof(slot));
+        var expected = kind switch
+        {
+            ZoneKind.Force => GameObjectTag.Force,
+            ZoneKind.Heater => GameObjectTag.Heater,
+            _ => GameObjectTag.Absorber,
+        };
+        if (zone.Tag != GameObjectTag.None && zone.Tag != expected)
+            throw new ArgumentException($"A {zone.Tag} does not go into the {kind} slots.", nameof(zone));
+        array[slot] = zone;
+        Span<byte> bytes = stackalloc byte[GameObjectCodec.Stride];
+        GameObjectCodec.Write(bytes, zone);
+        _recorder.Update("simulation", (uint)(offset + slot * GameObjectCodec.Stride), bytes);
+    }
+
+    /// <summary>
+    /// Replaces the pumps (Simulation.transfers): MPM particles in an inlet move to its outlet. The index is the slot:
+    /// a pump's budget and rate fraction stay with it, so a pump keeps its place in the list (off: Enabled false).
+    /// Physics.setTransfers.
+    /// </summary>
+    public void SetTransfers(ReadOnlySpan<Transfer> transfers)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (transfers.Length > ENGINE.MAX_TRANSFERS) throw new ArgumentOutOfRangeException(nameof(transfers));
+        var count = Math.Max(transfers.Length, (int)_simulation.TransferCount);
+        for (var i = 0; i < _simulation.Transfers.Length; i++)
+            _simulation.Transfers[i] = i < transfers.Length ? transfers[i] : default;
+        _simulation.TransferCount = (uint)transfers.Length;
+        // The slots in use before and now, then the count (one word).
+        var bytes = new byte[count * TransferCodec.Stride];
+        for (var i = 0; i < count; i++) TransferCodec.Write(bytes.AsSpan(i * TransferCodec.Stride), _simulation.Transfers[i]);
+        if (bytes.Length > 0) _recorder.Update("simulation", SimulationCodec.Offsets.Transfers, bytes);
+        Span<byte> word = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32LittleEndian(word, _simulation.TransferCount);
+        _recorder.Update("simulation", SimulationCodec.Offsets.TransferCount, word);
     }
 
     /// <summary>The colliders the world started with (Simulation.colliders), as they are now.</summary>

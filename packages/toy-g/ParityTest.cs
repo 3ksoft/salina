@@ -17,7 +17,7 @@ public partial class ParityTest : Node
 {
     private sealed record Meta(float Dt, int[] Checkpoints, int ParticleCount, int ConstraintCount, int FaceCount,
         float MpmCellSize, string XpbdGridStrategy, FocusMeta? Focus, bool Script, JsonElement[]? Ops,
-        bool? Fracture, bool? TearOnCrossing, FinalMeta? Final);
+        bool? Fracture, bool? TearOnCrossing, FinalMeta? Final, MpmTolerance? MpmTolerance);
     private sealed record FocusMeta(int ObjectId, float TimeScale);
     /// <summary>The world after the last step: counts, broken constraints, dead faces.</summary>
     private sealed record FinalMeta(int ParticleCount, int ConstraintCount, int FaceCount, int Broken, int DeadFaces);
@@ -151,7 +151,7 @@ public partial class ParityTest : Node
             _pending++;
             world.ReadMpmParticles(actual =>
             {
-                CompareMpm(name, step, expectedMpm, actual);
+                CompareMpm(name, step, expectedMpm, actual, meta.MpmTolerance ?? new MpmTolerance());
                 Release();
             });
         }
@@ -389,18 +389,19 @@ public partial class ParityTest : Node
 
     /// <summary>
     /// MPM particles at a checkpoint. Positions go through fixed-point atomics and match bit for bit for the first
-    /// <see cref="MpmExactSteps"/> steps (with surface evaporation, which hashes positions). J differs in the last
-    /// bits from the start (the kernels with atomic pointer helpers come from a different Tint, TODO.md) and a fluid
-    /// amplifies that: after those steps single particles drift apart, so only the mean and the material counts count.
+    /// <see cref="MpmTolerance.ExactSteps"/> steps (with surface evaporation, which hashes positions). J differs in the
+    /// last bits from the start (the kernels with atomic pointer helpers come from a different Tint, TODO.md) and a
+    /// fluid amplifies that; heat sums through float atomics, whose order changes between runs even in TS, so boiling
+    /// and burning pick other particles sooner. After those steps only the mean drift and the material counts count.
     /// </summary>
-    private void CompareMpm(string name, int step, MpmParticle[] expected, MpmParticle[] actual)
+    private void CompareMpm(string name, int step, MpmParticle[] expected, MpmParticle[] actual, MpmTolerance tolerance)
     {
         if (expected.Length != actual.Length)
         {
             _failures.Add($"{name} step {step}: {actual.Length} MPM particles, expected {expected.Length}");
             return;
         }
-        var exact = step <= MpmExactSteps;
+        var exact = step <= tolerance.ExactSteps;
         var worst = 0f;
         var worstIndex = -1;
         var sum = 0f;
@@ -424,19 +425,20 @@ public partial class ParityTest : Node
                 _failures.Add($"{line}: expected bit-exact positions; TS {expected[worstIndex].Pos}, C# {actual[worstIndex].Pos}");
             return;
         }
-        if (mean > MpmMeanTolerance) _failures.Add($"{line}: mean > {MpmMeanTolerance:E0}");
+        if (mean > tolerance.Mean) _failures.Add($"{line}: mean > {tolerance.Mean:E0}");
         // Evaporation draws from positions: once they drift, a few different particles turn to steam.
         foreach (var material in expected.Select(q => q.Material).Concat(actual.Select(q => q.Material)).Distinct())
         {
             int Count(MpmParticle[] list) => list.Count(q => q.Material == material && q.Mass > 0);
             var (ts, cs) = (Count(expected), Count(actual));
             _report.Add($"{name} step {step}: {material} TS {ts}, C# {cs}");
-            if (Math.Abs(ts - cs) > Math.Max(2, ts / 50)) _failures.Add($"{name} step {step}: {material} TS {ts}, C# {cs}");
+            if (Math.Abs(ts - cs) > Math.Max(tolerance.MinCount, ts * tolerance.CountFraction))
+                _failures.Add($"{name} step {step}: {material} TS {ts}, C# {cs}");
         }
     }
 
-    private const int MpmExactSteps = 30;
-    private const float MpmMeanTolerance = 5e-3f;
+    /// <summary>MPM comparison of a scenario (meta.json mpmTolerance; these defaults otherwise).</summary>
+    private sealed record MpmTolerance(int ExactSteps = 30, float Mean = 5e-3f, int MinCount = 2, float CountFraction = 0.02f);
 
     private void RoundTrip(string name, string what, byte[] original, SpanAction write)
     {

@@ -36,3 +36,12 @@ różnicę w parity MPM za błąd hosta:
 - inna wersja Tinta niż ta w Dawnie z paczki `webgpu` (testy);
 - inne opcje writera SPIR-V w Dawnie (robustness, polyfille, inicjalizacja pamięci workgroup);
 - można zlinkować własne CLI z `libtint_*.a` z oficjalnego wydania google/dawn tej samej wersji co testy.
+
+Stan MPM (2026-12-20): `water` jest bit w bit przez 30 kroków, `zones` (ciepło, reakcje) przez 10. Różnica
+w `J` (~1e-7) jest od pierwszych kroków, więc to zaokrąglenia Tinta, nie host. Ciepło i tak sumuje się atomikami
+f32, więc dwa przebiegi TS też rozjeżdżają się po ~60 krokach.
+
+Godot przy ładowaniu kerneli z Tinta wypisuje „OpArrayLength is not supported yet” (5 razy). To transformacja
+robustness Tinta: przycina indeksy tablic storage do ich długości, jak Dawn w TS. Kernele działają (parity
+przechodzi), komunikat pochodzi z refleksji SPIR-V w Godocie. `tint --disable-robustness` usunąłby go, ale wtedy
+kernele różniłyby się od tych w Dawnie bardziej niż teraz.

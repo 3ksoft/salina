@@ -89,6 +89,46 @@ function water(p: Physics) {
   p.spawnMpm(particles);
 }
 
+/**
+ * Zones on MPM: a heater under oil and water (boiling, burning in ambient air), a vortex and a cone fan, a water
+ * drain, a pump with an outlet packing check, and reactions on.
+ */
+function zones(p: Physics) {
+  p.disableFractureMachinery = true;
+  const f = Math.fround;
+  setForce(p, 0, { field: "gravity", force: [0, -9.81], size: [1e4, 1e4, 0, 0], affectMpm: true, affectXpbd: true, buoyancy: true });
+  setForce(p, 1, { field: "vortex", pos: [2, 2], size: [1.2, 0, 0, 0], shape: "circle", force: [-12, 0], affectMpm: true });
+  setForce(p, 2, { field: "cone", pos: [-3.5, 3], size: [2.5, 0, 0, 0], shape: "circle", force: [8, 2], affectMpm: true });
+  p.simulation.heaters[0] = {
+    kind: "heater", shape: "box", size: [1.2, 0.3, 0, 0], pos: [-1.5, 0.6], rotation: 0,
+    targetTemp: 600, power: 20, affectMpm: true, affectXpbd: true, enabled: true,
+  } as S.GameObject;
+  p.simulation.absorbers[0] = {
+    kind: "absorber", shape: "box", size: [0.6, 0.4, 0, 0], pos: [4.2, 0.8], rotation: 0,
+    filterMaterials: 1 << 18, enabled: true, tally: 0,
+  } as S.GameObject;
+  p.simulation.params.enableReactions = 1;
+  p.setColliders([{ ...emptyCollider(), shape: "box", size: [8, 0.5, 0, 0], pos: [0, 0], enabled: true, friction: 0.5 }]);
+  p.setTransfers([{
+    shape: "box", size: [0.5, 0.3, 0, 0], pos: [3, 0.8], rotation: 0, enabled: true, outlet: [0, 4], outletRadius: 0.2,
+    // No rate limit: with one, which particles fit the substep's budget is a race of atomicAdd (the same count, other
+    // particles), so positions could not match.
+    outletVel: [-1, 0], filterMaterials: 0, rate: 0, maxPacking: 0.8, tally: 0,
+  } as S.Transfer]);
+  const particles: S.MpmParticle[] = [];
+  const sp = 0.12;
+  const block = (x0: number, y0: number, nx: number, ny: number, material: S.MpmType, mass: number, solidFraction = 0) => {
+    for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++)
+      particles.push(mkMpmParticle([f(x0 + i * sp), f(y0 + j * sp)], { mass: mass * sp * sp, radius: 0.06, material, solidFraction }));
+  };
+  block(-2.4, 0.6, 10, 5, "water", 1);
+  block(-1.2, 0.6, 8, 4, "oil", 0.9);
+  block(1.6, 1.6, 7, 7, "gravel", 1.6, 1);
+  block(2.6, 0.6, 14, 6, "water", 1);
+  p.spawnMpm(particles);
+  p.markSimulationDirty();
+}
+
 /** Grawitacja, podłoga z kolidera, dwie bryły z siatki spadające na siebie i na podłogę, lina na kotwicy, wir. */
 function boxes(p: Physics, strategy: "counting" | "radix") {
   p.disableFractureMachinery = true;
@@ -490,6 +530,13 @@ const tests: UnitTest[] = [
     water(p);
     // Bit-exact up to step 30 (ParityTest.MpmExactSteps), then only statistics.
     await dump("water", p, device, {}, [1, 10, 20, 30, 60]);
+  }),
+  test("godot parity: zones, heat and reactions on MPM", async (p, device) => {
+    zones(p);
+    // Heat sums through float atomics (their order changes even between two TS runs) and the Tint kernels round a little
+    // differently (TODO.md): boiling and burning pick other particles after ~10 steps, then only statistics compare.
+    await dump("zones", p, device, { mpmTolerance: { exactSteps: 10, mean: 0.5, minCount: 6, countFraction: 0.25 } },
+      [1, 10, 20, 30, 60]);
   }),
   test("godot parity: boxes (counting)", async (p, device) => {
     boxes(p, "counting");
