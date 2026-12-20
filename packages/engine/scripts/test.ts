@@ -23,8 +23,10 @@ const SUITES: Record<string, string> = {
   bench: path.join(REPO, "packages/engine/src/testing/bench.suite.ts"),
   // Zrzuty zgodności dla hosta C# w Godocie (packages/toy-g/ParityTest.tscn) — tylko na żądanie.
   godot: path.join(REPO, "packages/godot/parity/dump.suite.ts"),
+  // Zgrubne porównanie wydajności z hostem C# (packages/toy-g/PerfTest.tscn) — tylko na żądanie.
+  perf: path.join(REPO, "packages/godot/parity/perf.suite.ts"),
 };
-const ON_DEMAND = new Set(["bench", "godot"]);
+const ON_DEMAND = new Set(["bench", "godot", "perf"]);
 
 const filters: string[] = [];
 // Ławka mierzy, nie ocenia — bez --suite bench nie leci.

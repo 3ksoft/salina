@@ -643,6 +643,17 @@ public sealed class XpbdWorld : IDisposable
         return c;
     }
 
+    /// <summary>
+    /// Blocks until the GPU has done all recorded work (a blocking 4-byte read, which also delivers pending async
+    /// reads). For measuring (PerfTest); a game never needs it.
+    /// </summary>
+    public void WaitForGpu()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _recorder.Flush();
+        _runtime.Device.BufferGetData(_runtime.Buffer("xpbd_alloc"), 0, 4);
+    }
+
     /// <summary>The particles as they are after the recorded work, a few frames later, on the render thread.</summary>
     public void ReadParticles(Action<Particle[]> receive)
     {

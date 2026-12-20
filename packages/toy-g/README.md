@@ -57,6 +57,7 @@ godot-mono --path packages/toy-g res://PolygonDemo.tscn -- --smoke-test
 godot-mono --path packages/toy-g res://JointsDemo.tscn -- --smoke-test
 godot-mono --path packages/toy-g res://LevelDemo.tscn -- --smoke-test
 godot-mono --path packages/toy-g res://RuntimeTest.tscn
+godot-mono --path packages/toy-g res://PerfTest.tscn
 godot-mono --path packages/toy-g res://PolygonDemo.tscn -- --screenshot=/tmp/shot.png,120
 godot-mono --path packages/toy-g -e res://LevelDemo.tscn -- --salina-editor-shot=/tmp/editor.png
 ```
@@ -64,6 +65,8 @@ godot-mono --path packages/toy-g -e res://LevelDemo.tscn -- --salina-editor-shot
 `--salina-editor-shot` otwiera edytor, włącza podgląd siatki (bez zapisywania przełącznika), zapisuje obraz okna edytora i kończy proces.
 
 Smoke test `PolygonDemo` sprawdza nowe węzły: spawn, dziurę bez cząstek, lądowanie na prostokącie i na okręgu, przypięcie cząstki, kolor ścianek i liny na ekranie oraz linę przywiązaną do ciężarka. Smoke test `JointsDemo` sprawdza każde złącze: oś zawiasu stoi w miejscu, a deska się wokół niej obraca, limit zatrzymuje klapę przy 30°, przyspawana skrzynka nie odpada od półki, a ciężarek wisi na sprężynie, której zwoje widać na ekranie w każdym przekroju. Smoke test `LevelDemo` sprawdza teren z kafelków i windę: liczbę konturów (podłoga z pagórkiem i półką, pierścień i jego dziura), skrzynkę na podłodze i jej teksturę (czerwona lewa i niebieska prawa połowa na ekranie, UV z interpolacji równe domyślnym), kulki staczające się z rampy i z rampy odbitej w mapie oraz skrzynkę, którą winda z AnimationPlayera wiezie razem ze sobą. Dema dziedziczą po `SalinaDemo` (przeciąganie, Spacja, `--smoke-test`, `--screenshot`). `--screenshot` zapisuje obraz gry po podanej liczbie klatek.
+
+`PerfTest.tscn` to zgrubne porównanie szybkości z `Physics.ts` na tym samym GPU. Najpierw `bun run test --suite perf` buduje scenę z `bench 0` (bryły na podłodze z terenu, 10 lin) w trzech rozmiarach: około 2.4, 9 i 20 tysięcy cząstek. Każdą zapisuje do `generated/perf/` razem z czasem TS. Potem `PerfTest.tscn` wczytuje te same światy i mierzy je tak samo: 60 kroków rozgrzewki, trzy serie po 120 kroków nagrywanych bez czekania, na końcu serii czekanie na GPU (`XpbdWorld.WaitForGpu`). Wypisuje medianę ms na krok i czas samego nagrywania po obu stronach. Godot jest bez trybu headless, więc scena otwiera okno.
 
 `RuntimeTest.tscn` sprawdza sam runtime GPU bez fizyki. Porównuje radix sort wycinków bufora z sortem na CPU, sprawdza kolejność kopii, czyszczenia i aktualizacji w jednym nagraniu oraz sloty i epoki `ReadbackRing`.
 
