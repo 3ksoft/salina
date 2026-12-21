@@ -1312,6 +1312,19 @@ public sealed partial class XpbdWorld : IDisposable
         _colliderTargets[slot] = (pos, rotation);
     }
 
+    /// <summary>
+    /// Replaces collider <paramref name="slot"/> from the next step on: shape, size, enabled, one-way, pass flags,
+    /// group, friction, surface speed. Position, rotation and velocity stay (<see cref="MoveCollider"/> moves it).
+    /// Physics.ts: setColliders with the whole list.
+    /// </summary>
+    public void UpdateCollider(int slot, Collider collider)
+    {
+        if ((uint)slot >= _simulation.ColliderCount) throw new ArgumentOutOfRangeException(nameof(slot));
+        ref var c = ref _simulation.Colliders[slot];
+        c = collider with { Pos = c.Pos, Rotation = c.Rotation, Vel = c.Vel };
+        _simulationDirty = true;
+    }
+
     /// <summary>One frame of <paramref name="dt"/> seconds in params.substeps substeps. Physics.step without pause.</summary>
     public void Step(float dt)
     {

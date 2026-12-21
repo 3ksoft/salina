@@ -276,10 +276,23 @@ public partial class SalinaWorld2D : Node2D
                 GD.PushWarning($"{joint.GetPath()}: no joint (Body A and Body B must be different Salina bodies of this world).");
             else joints.Add((joint, a, b, joint.Options(ToSim, PixelsPerUnit)));
         }
+        // Colliders for one body only, by body index.
+        var onlyBodies = new List<(SalinaCollider2D Collider, int Slot, int Body)>();
+        foreach (var collider in _colliders)
+            foreach (var (slot, body) in collider.OnlyBodySlots())
+            {
+                var index = bodies.FindIndex(b => b.Node == body);
+                if (index >= 0 && body is not TileMapLayer) onlyBodies.Add((collider, slot, index));
+                else GD.PushWarning($"{collider.GetPath()}: Only Body must be a Salina solid or rope of this world.");
+            }
         _spawning = true;
         _host.Request(world =>
         {
             var spawned = bodies.Select(b => world.SpawnMeshObject(b.Mesh.Particles, b.Mesh.Constraints, b.Mesh.Faces)).ToArray();
+            // Before the first step, or the body would fall through its own floor.
+            foreach (var (_, slot, body) in onlyBodies)
+                if (spawned[body] is { } s && slot < world.Colliders.Length)
+                    world.UpdateCollider(slot, world.Colliders[slot] with { OnlyGroup = (uint)s.ObjectId });
             var ends = bodies.Zip(spawned).Where(x => x.First.Attach && x.Second.HasValue)
                 .SelectMany(x => world.RopeEnds(x.Second!.Value)).ToArray();
             if (ends.Length > 0) world.AttachRopeEnds(ends);
@@ -329,6 +342,8 @@ public partial class SalinaWorld2D : Node2D
                     AddRopeRenderer(rope, s);
                 }
             }
+            foreach (var (collider, slot, body) in onlyBodies)
+                if (IsInstanceValid(collider) && spawned[body] is { } s) collider.SentOnlyGroup(slot, (uint)s.ObjectId);
             _colors!.Update(_colorImage);
             EmitSignal(SignalName.WorldStarted);
         });
@@ -933,7 +948,21 @@ public partial class SalinaWorld2D : Node2D
     {
         var toWorld = GlobalTransform.AffineInverse();
         foreach (var collider in _colliders)
-            if (IsInstanceValid(collider)) collider.Follow(_host!, toWorld, PixelsPerUnit, SimulationCodec.Lengths.Colliders);
+            if (IsInstanceValid(collider))
+                collider.Follow(_host!, toWorld, PixelsPerUnit, SimulationCodec.Lengths.Colliders, b => Math.Max(TargetObjectId(b), 0));
+    }
+
+    /// <summary>
+    /// Lets a spawned solid or rope through the one-way colliders (shelves) both ways, e.g. a character stepping down.
+    /// A shelf does not catch a body whose bottom is already below its top, so turning it on until the body starts
+    /// falling is enough. Other colliders and edges as before. False for a body that has not spawned.
+    /// </summary>
+    public bool SetDropThrough(Node2D body, bool on)
+    {
+        var id = TargetObjectId(body);
+        if (_host == null || id <= 0) return false;
+        _host.Enqueue(world => world.Groups.SetDropThrough(id, on));
+        return true;
     }
 
     /// <summary>Reads every particle back; <see cref="Particles"/> holds them when <paramref name="done"/> runs.</summary>

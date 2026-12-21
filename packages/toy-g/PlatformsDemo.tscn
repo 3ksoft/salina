@@ -1,0 +1,181 @@
+[gd_scene load_steps=14 format=3]
+
+[ext_resource type="Script" path="res://addons/salina/SalinaWorld2D.cs" id="1"]
+[ext_resource type="Script" path="res://addons/salina/SalinaDebug2D.cs" id="debug"]
+[ext_resource type="Script" path="res://addons/salina/SalinaSolid2D.cs" id="2"]
+[ext_resource type="Script" path="res://PlatformsDemo.cs" id="3"]
+[ext_resource type="Script" path="res://addons/salina/SalinaCollider2D.cs" id="4"]
+[ext_resource type="Script" path="res://addons/salina/SalinaMpm2D.cs" id="5"]
+
+[sub_resource type="RectangleShape2D" id="ShelfShape"]
+size = Vector2(220, 12)
+
+[sub_resource type="RectangleShape2D" id="PillarShape"]
+size = Vector2(30, 20)
+
+[sub_resource type="RectangleShape2D" id="BeltShape"]
+size = Vector2(160, 16)
+
+[sub_resource type="RectangleShape2D" id="GrateShape"]
+size = Vector2(200, 12)
+
+[sub_resource type="RectangleShape2D" id="ArenaShape"]
+size = Vector2(240, 12)
+
+[sub_resource type="RectangleShape2D" id="HatchShape"]
+size = Vector2(80, 10)
+
+[sub_resource type="CapsuleShape2D" id="PostShape"]
+radius = 10.0
+height = 60.0
+
+[node name="World" type="Node2D"]
+script = ExtResource("1")
+
+[node name="Shelf" type="AnimatableBody2D" parent="."]
+position = Vector2(170, 300)
+sync_to_physics = false
+script = ExtResource("4")
+Color = Color(0.45, 0.6, 0.4, 1)
+
+[node name="Shape" type="CollisionShape2D" parent="Shelf"]
+shape = SubResource("ShelfShape")
+one_way_collision = true
+
+[node name="Pillar" type="AnimatableBody2D" parent="."]
+position = Vector2(330, 530)
+sync_to_physics = false
+script = ExtResource("4")
+
+[node name="Shape" type="CollisionShape2D" parent="Pillar"]
+shape = SubResource("PillarShape")
+
+[node name="Belt" type="AnimatableBody2D" parent="."]
+position = Vector2(470, 420)
+sync_to_physics = false
+script = ExtResource("4")
+Color = Color(0.3, 0.3, 0.35, 1)
+SurfaceSpeed = 40.0
+
+[node name="Shape" type="CollisionShape2D" parent="Belt"]
+shape = SubResource("BeltShape")
+
+[node name="Grate" type="AnimatableBody2D" parent="."]
+position = Vector2(500, 200)
+sync_to_physics = false
+script = ExtResource("4")
+Color = Color(0.55, 0.55, 0.6, 0.6)
+PassMpm = true
+
+[node name="Shape" type="CollisionShape2D" parent="Grate"]
+shape = SubResource("GrateShape")
+
+[node name="Arena" type="AnimatableBody2D" parent="." node_paths=PackedStringArray("OnlyBody")]
+position = Vector2(810, 200)
+sync_to_physics = false
+script = ExtResource("4")
+Color = Color(0.8, 0.7, 0.3, 1)
+OnlyBody = NodePath("../Player")
+
+[node name="Shape" type="CollisionShape2D" parent="Arena"]
+shape = SubResource("ArenaShape")
+
+[node name="Hatch" type="AnimatableBody2D" parent="."]
+position = Vector2(880, 400)
+sync_to_physics = false
+script = ExtResource("4")
+Color = Color(0.6, 0.4, 0.3, 1)
+
+[node name="Shape" type="CollisionShape2D" parent="Hatch"]
+shape = SubResource("HatchShape")
+
+[node name="Post" type="AnimatableBody2D" parent="."]
+position = Vector2(700, 505)
+sync_to_physics = false
+script = ExtResource("4")
+
+[node name="Shape" type="CollisionShape2D" parent="Post"]
+shape = SubResource("PostShape")
+
+[node name="Sitter" type="Polygon2D" parent="."]
+position = Vector2(200, 250)
+color = Color(0.75, 0.55, 0.35, 1)
+polygon = PackedVector2Array(-20, -20, 20, -20, 20, 20, -20, 20)
+script = ExtResource("2")
+MaterialType = 2
+
+[node name="Riser" type="Polygon2D" parent="."]
+position = Vector2(110, 312)
+color = Color(0.85, 0.3, 0.35, 1)
+polygon = PackedVector2Array(-15, -15, 15, -15, 15, 15, -15, 15)
+script = ExtResource("2")
+MaterialType = 2
+
+[node name="Block" type="Polygon2D" parent="."]
+position = Vector2(330, 490)
+color = Color(0.5, 0.65, 0.85, 1)
+polygon = PackedVector2Array(-15, -15, 15, -15, 15, 15, -15, 15)
+script = ExtResource("2")
+MaterialType = 2
+
+[node name="Parcel" type="Polygon2D" parent="."]
+position = Vector2(430, 380)
+color = Color(0.75, 0.55, 0.35, 1)
+polygon = PackedVector2Array(-20, -15, 20, -15, 20, 15, -20, 15)
+script = ExtResource("2")
+MaterialType = 2
+
+[node name="Stone" type="Polygon2D" parent="."]
+position = Vector2(480, 160)
+color = Color(0.5, 0.48, 0.45, 1)
+polygon = PackedVector2Array(-15, -15, 15, -15, 15, 15, -15, 15)
+script = ExtResource("2")
+
+[node name="Rain" type="Polygon2D" parent="."]
+position = Vector2(560, 120)
+color = Color(0.39, 0.71, 0.96, 0.65)
+polygon = PackedVector2Array(0, 0, 40, 0, 40, 60, 0, 60)
+script = ExtResource("5")
+
+[node name="Player" type="Polygon2D" parent="."]
+position = Vector2(850, 155)
+color = Color(0.3, 0.7, 0.45, 1)
+polygon = PackedVector2Array(-20, -20, 20, -20, 20, 20, -20, 20)
+script = ExtResource("2")
+MaterialType = 2
+
+[node name="Debris" type="Polygon2D" parent="."]
+position = Vector2(740, 155)
+color = Color(0.85, 0.3, 0.35, 1)
+polygon = PackedVector2Array(-15, -15, 15, -15, 15, 15, -15, 15)
+script = ExtResource("2")
+MaterialType = 2
+
+[node name="Lid" type="Polygon2D" parent="."]
+position = Vector2(880, 365)
+color = Color(0.5, 0.65, 0.85, 1)
+polygon = PackedVector2Array(-20, -15, 20, -15, 20, 15, -20, 15)
+script = ExtResource("2")
+MaterialType = 2
+
+[node name="Leaner" type="Polygon2D" parent="."]
+position = Vector2(700, 445)
+color = Color(0.85, 0.3, 0.35, 1)
+polygon = PackedVector2Array(12, 0, 8.5, 8.5, 0, 12, -8.5, 8.5, -12, 0, -8.5, -8.5, 0, -12, 8.5, -8.5)
+script = ExtResource("2")
+MaterialType = 6
+
+[node name="Handles" type="Node2D" parent="."]
+z_index = 1
+script = ExtResource("3")
+
+[node name="Controls" type="Label" parent="."]
+offset_left = 24.0
+offset_top = 16.0
+offset_right = 900.0
+offset_bottom = 40.0
+text = "Salina platforms  ·  S  drop through the shelf  ·  H  hatch  ·  G  pillar  ·  Space  restart  ·  F3  tools"
+mouse_filter = 2
+
+[node name="Debug" type="Node2D" parent="."]
+script = ExtResource("debug")
