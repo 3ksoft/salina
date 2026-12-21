@@ -405,6 +405,10 @@ export const $ = scope({
     "...": "Sdf",
     pos: ["vec2f", "=", () => [0, 0]],
     rotation: "f32 = 0",
+    // Prędkość kątowa kolidera (rad/s, + = przeciwnie do zegara, jak rotation), który gra obraca: brzeg w punkcie p
+    // jedzie z vel + angVel × (p − pos), więc obracana platforma (wiatrak, bęben, huśtawka) niesie tarciem bryły i MPM.
+    // Jak vel samo nie obraca — rotation ustawia gra. Przypięty kolider (attachA) go nie używa.
+    angVel: "f32 = 0",
     enabled: "boolean = false",
     oneWay: "boolean = false",
     // Kratka: MPM (woda, żwir, para) przez nią przelatuje — siatka MPM i cząstki MPM jej nie
@@ -436,8 +440,7 @@ export const $ = scope({
     // Prędkość kolidera (wu/s), który gra przesuwa: tarcie XPBD liczy poślizg względem niej, więc ruchoma platforma
     // niesie bryły, a MPM (siatka, G2P, kontakt z XPBD) widzi ruchomą ścianę. Samo pole nie przesuwa kolidera — pos
     // ustawia gra, najlepiej w każdym podkroku (onSubstep), bo skok raz na klatkę wypycha bryłę w jednym podkroku.
-    // Obrót platformy nie niesie (bez prędkości kątowej). Przypięty kolider (attachA) liczy prędkość z cząstek.
-    // Mieści się w paddingu (Collider 80 B bez zmian).
+    // Obrót niesie przez angVel. Przypięty kolider (attachA) liczy prędkość z cząstek.
     vel: ["vec2f", "=", () => [0, 0]],
   },
 

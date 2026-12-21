@@ -16,10 +16,16 @@ fn colliderPlaced(c: Collider) -> Collider {
     return o;
 }
 
-// Prędkość brzegu kolidera: przypiętego — średnia jego cząstek w tym podkroku (jak brzeg krawędzi
-// XPBD w siatce MPM), zwykłego — vel od gry (0 dla nieruchomego).
-fn colliderVelocity(c: Collider, dt: f32) -> vec2<f32> {
-    if (c.attachA == 0u) { return c.vel; }
+// Prędkość obrotu kolidera w punkcie p: angVel × (p − pos), + = przeciwnie do zegara.
+fn colliderSpin(c: Collider, p: vec2<f32>) -> vec2<f32> {
+    let r = p - c.pos;
+    return c.angVel * vec2<f32>(-r.y, r.x);
+}
+
+// Prędkość brzegu kolidera w punkcie p: przypiętego — średnia jego cząstek w tym podkroku (jak brzeg
+// krawędzi XPBD w siatce MPM), zwykłego — vel i angVel od gry (0 dla nieruchomego).
+fn colliderVelocity(c: Collider, p: vec2<f32>, dt: f32) -> vec2<f32> {
+    if (c.attachA == 0u) { return c.vel + colliderSpin(c, p); }
     let last = arrayLength(&particles) - 1u;
     let pa = unpack_particle(particles[min(c.attachA - 1u, last)]);
     var v = (pa.pos - pa.prevPos) / max(dt, 1e-6);

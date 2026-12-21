@@ -6533,6 +6533,7 @@ namespace Salina.Gpu
 		public Vector2 Pos;
 		public Vector2 Vel;
 		public float Rotation;
+		public float AngVel;
 		public bool Enabled;
 		public bool OneWay;
 		public bool PassMpm;
@@ -6548,10 +6549,10 @@ namespace Salina.Gpu
 
 	public static partial class ColliderCodec
 	{
-		public const int Size = 80;
+		public const int Size = 96;
 		public const int Align = 16;
 		/// <summary>Distance between consecutive records in an array buffer.</summary>
-		public const int Stride = 80;
+		public const int Stride = 96;
 
 		public static class Offsets
 		{
@@ -6559,17 +6560,18 @@ namespace Salina.Gpu
 			public const int Pos = 16;
 			public const int Vel = 24;
 			public const int Rotation = 32;
-			public const int Enabled = 36;
-			public const int OneWay = 40;
-			public const int PassMpm = 44;
-			public const int PassMask = 48;
-			public const int PassXpbd = 52;
-			public const int OnlyGroup = 56;
-			public const int AttachA = 60;
-			public const int AttachB = 64;
-			public const int Friction = 68;
-			public const int SurfaceSpeed = 72;
-			public const int Shape = 76;
+			public const int AngVel = 36;
+			public const int Enabled = 40;
+			public const int OneWay = 44;
+			public const int PassMpm = 48;
+			public const int PassMask = 52;
+			public const int PassXpbd = 56;
+			public const int OnlyGroup = 60;
+			public const int AttachA = 64;
+			public const int AttachB = 68;
+			public const int Friction = 72;
+			public const int SurfaceSpeed = 76;
+			public const int Shape = 80;
 		}
 
 		public static Collider Read(ReadOnlySpan<byte> src)
@@ -6580,17 +6582,18 @@ namespace Salina.Gpu
 			value.Pos = new Vector2(BP.ReadSingleLittleEndian(src.Slice(16)), BP.ReadSingleLittleEndian(src.Slice(20)));
 			value.Vel = new Vector2(BP.ReadSingleLittleEndian(src.Slice(24)), BP.ReadSingleLittleEndian(src.Slice(28)));
 			value.Rotation = BP.ReadSingleLittleEndian(src.Slice(32));
-			value.Enabled = (BP.ReadUInt32LittleEndian(src.Slice(36)) != 0);
-			value.OneWay = (BP.ReadUInt32LittleEndian(src.Slice(40)) != 0);
-			value.PassMpm = (BP.ReadUInt32LittleEndian(src.Slice(44)) != 0);
-			value.PassMask = BP.ReadUInt32LittleEndian(src.Slice(48));
-			value.PassXpbd = (BP.ReadUInt32LittleEndian(src.Slice(52)) != 0);
-			value.OnlyGroup = BP.ReadUInt32LittleEndian(src.Slice(56));
-			value.AttachA = BP.ReadUInt32LittleEndian(src.Slice(60));
-			value.AttachB = BP.ReadUInt32LittleEndian(src.Slice(64));
-			value.Friction = BP.ReadSingleLittleEndian(src.Slice(68));
-			value.SurfaceSpeed = BP.ReadSingleLittleEndian(src.Slice(72));
-			value.Shape = (SdfShape)src[76];
+			value.AngVel = BP.ReadSingleLittleEndian(src.Slice(36));
+			value.Enabled = (BP.ReadUInt32LittleEndian(src.Slice(40)) != 0);
+			value.OneWay = (BP.ReadUInt32LittleEndian(src.Slice(44)) != 0);
+			value.PassMpm = (BP.ReadUInt32LittleEndian(src.Slice(48)) != 0);
+			value.PassMask = BP.ReadUInt32LittleEndian(src.Slice(52));
+			value.PassXpbd = (BP.ReadUInt32LittleEndian(src.Slice(56)) != 0);
+			value.OnlyGroup = BP.ReadUInt32LittleEndian(src.Slice(60));
+			value.AttachA = BP.ReadUInt32LittleEndian(src.Slice(64));
+			value.AttachB = BP.ReadUInt32LittleEndian(src.Slice(68));
+			value.Friction = BP.ReadSingleLittleEndian(src.Slice(72));
+			value.SurfaceSpeed = BP.ReadSingleLittleEndian(src.Slice(76));
+			value.Shape = (SdfShape)src[80];
 			return value;
 		}
 
@@ -6603,17 +6606,18 @@ namespace Salina.Gpu
 			BP.WriteSingleLittleEndian(dst.Slice(16), value.Pos.X); BP.WriteSingleLittleEndian(dst.Slice(20), value.Pos.Y);
 			BP.WriteSingleLittleEndian(dst.Slice(24), value.Vel.X); BP.WriteSingleLittleEndian(dst.Slice(28), value.Vel.Y);
 			BP.WriteSingleLittleEndian(dst.Slice(32), value.Rotation);
-			BP.WriteUInt32LittleEndian(dst.Slice(36), (uint)(value.Enabled ? 1u : 0u));
-			BP.WriteUInt32LittleEndian(dst.Slice(40), (uint)(value.OneWay ? 1u : 0u));
-			BP.WriteUInt32LittleEndian(dst.Slice(44), (uint)(value.PassMpm ? 1u : 0u));
-			BP.WriteUInt32LittleEndian(dst.Slice(48), (uint)(value.PassMask));
-			BP.WriteUInt32LittleEndian(dst.Slice(52), (uint)(value.PassXpbd ? 1u : 0u));
-			BP.WriteUInt32LittleEndian(dst.Slice(56), (uint)(value.OnlyGroup));
-			BP.WriteUInt32LittleEndian(dst.Slice(60), (uint)(value.AttachA));
-			BP.WriteUInt32LittleEndian(dst.Slice(64), (uint)(value.AttachB));
-			BP.WriteSingleLittleEndian(dst.Slice(68), value.Friction);
-			BP.WriteSingleLittleEndian(dst.Slice(72), value.SurfaceSpeed);
-			dst[76] = (byte)(value.Shape);
+			BP.WriteSingleLittleEndian(dst.Slice(36), value.AngVel);
+			BP.WriteUInt32LittleEndian(dst.Slice(40), (uint)(value.Enabled ? 1u : 0u));
+			BP.WriteUInt32LittleEndian(dst.Slice(44), (uint)(value.OneWay ? 1u : 0u));
+			BP.WriteUInt32LittleEndian(dst.Slice(48), (uint)(value.PassMpm ? 1u : 0u));
+			BP.WriteUInt32LittleEndian(dst.Slice(52), (uint)(value.PassMask));
+			BP.WriteUInt32LittleEndian(dst.Slice(56), (uint)(value.PassXpbd ? 1u : 0u));
+			BP.WriteUInt32LittleEndian(dst.Slice(60), (uint)(value.OnlyGroup));
+			BP.WriteUInt32LittleEndian(dst.Slice(64), (uint)(value.AttachA));
+			BP.WriteUInt32LittleEndian(dst.Slice(68), (uint)(value.AttachB));
+			BP.WriteSingleLittleEndian(dst.Slice(72), value.Friction);
+			BP.WriteSingleLittleEndian(dst.Slice(76), value.SurfaceSpeed);
+			dst[80] = (byte)(value.Shape);
 		}
 
 		/// <summary>Reads record <paramref name="index"/> of an array buffer (stride <see cref="Stride"/>).</summary>
@@ -6677,136 +6681,148 @@ namespace Salina.Gpu
 			BP.WriteSingleLittleEndian(dst.Slice(32), value);
 		}
 
+		public static float ReadAngVel(ReadOnlySpan<byte> src)
+		{
+			if (src.Length < Size) throw new ArgumentException($"Collider.AngVel: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
+			return BP.ReadSingleLittleEndian(src.Slice(36));
+		}
+
+		public static void WriteAngVel(Span<byte> dst, float value)
+		{
+			if (dst.Length < Size) throw new ArgumentException($"Collider.AngVel: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
+			BP.WriteSingleLittleEndian(dst.Slice(36), value);
+		}
+
 		public static bool ReadEnabled(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"Collider.Enabled: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return (BP.ReadUInt32LittleEndian(src.Slice(36)) != 0);
+			return (BP.ReadUInt32LittleEndian(src.Slice(40)) != 0);
 		}
 
 		public static void WriteEnabled(Span<byte> dst, bool value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"Collider.Enabled: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(36), (uint)(value ? 1u : 0u));
+			BP.WriteUInt32LittleEndian(dst.Slice(40), (uint)(value ? 1u : 0u));
 		}
 
 		public static bool ReadOneWay(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"Collider.OneWay: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return (BP.ReadUInt32LittleEndian(src.Slice(40)) != 0);
+			return (BP.ReadUInt32LittleEndian(src.Slice(44)) != 0);
 		}
 
 		public static void WriteOneWay(Span<byte> dst, bool value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"Collider.OneWay: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(40), (uint)(value ? 1u : 0u));
+			BP.WriteUInt32LittleEndian(dst.Slice(44), (uint)(value ? 1u : 0u));
 		}
 
 		public static bool ReadPassMpm(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"Collider.PassMpm: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return (BP.ReadUInt32LittleEndian(src.Slice(44)) != 0);
+			return (BP.ReadUInt32LittleEndian(src.Slice(48)) != 0);
 		}
 
 		public static void WritePassMpm(Span<byte> dst, bool value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"Collider.PassMpm: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(44), (uint)(value ? 1u : 0u));
+			BP.WriteUInt32LittleEndian(dst.Slice(48), (uint)(value ? 1u : 0u));
 		}
 
 		public static uint ReadPassMask(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"Collider.PassMask: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadUInt32LittleEndian(src.Slice(48));
+			return BP.ReadUInt32LittleEndian(src.Slice(52));
 		}
 
 		public static void WritePassMask(Span<byte> dst, uint value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"Collider.PassMask: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(48), (uint)(value));
+			BP.WriteUInt32LittleEndian(dst.Slice(52), (uint)(value));
 		}
 
 		public static bool ReadPassXpbd(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"Collider.PassXpbd: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return (BP.ReadUInt32LittleEndian(src.Slice(52)) != 0);
+			return (BP.ReadUInt32LittleEndian(src.Slice(56)) != 0);
 		}
 
 		public static void WritePassXpbd(Span<byte> dst, bool value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"Collider.PassXpbd: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(52), (uint)(value ? 1u : 0u));
+			BP.WriteUInt32LittleEndian(dst.Slice(56), (uint)(value ? 1u : 0u));
 		}
 
 		public static uint ReadOnlyGroup(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"Collider.OnlyGroup: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadUInt32LittleEndian(src.Slice(56));
+			return BP.ReadUInt32LittleEndian(src.Slice(60));
 		}
 
 		public static void WriteOnlyGroup(Span<byte> dst, uint value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"Collider.OnlyGroup: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(56), (uint)(value));
+			BP.WriteUInt32LittleEndian(dst.Slice(60), (uint)(value));
 		}
 
 		public static uint ReadAttachA(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"Collider.AttachA: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadUInt32LittleEndian(src.Slice(60));
+			return BP.ReadUInt32LittleEndian(src.Slice(64));
 		}
 
 		public static void WriteAttachA(Span<byte> dst, uint value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"Collider.AttachA: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(60), (uint)(value));
+			BP.WriteUInt32LittleEndian(dst.Slice(64), (uint)(value));
 		}
 
 		public static uint ReadAttachB(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"Collider.AttachB: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadUInt32LittleEndian(src.Slice(64));
+			return BP.ReadUInt32LittleEndian(src.Slice(68));
 		}
 
 		public static void WriteAttachB(Span<byte> dst, uint value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"Collider.AttachB: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(64), (uint)(value));
+			BP.WriteUInt32LittleEndian(dst.Slice(68), (uint)(value));
 		}
 
 		public static float ReadFriction(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"Collider.Friction: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(68));
+			return BP.ReadSingleLittleEndian(src.Slice(72));
 		}
 
 		public static void WriteFriction(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"Collider.Friction: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(68), value);
+			BP.WriteSingleLittleEndian(dst.Slice(72), value);
 		}
 
 		public static float ReadSurfaceSpeed(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"Collider.SurfaceSpeed: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadSingleLittleEndian(src.Slice(72));
+			return BP.ReadSingleLittleEndian(src.Slice(76));
 		}
 
 		public static void WriteSurfaceSpeed(Span<byte> dst, float value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"Collider.SurfaceSpeed: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteSingleLittleEndian(dst.Slice(72), value);
+			BP.WriteSingleLittleEndian(dst.Slice(76), value);
 		}
 
 		public static SdfShape ReadShape(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"Collider.Shape: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return (SdfShape)src[76];
+			return (SdfShape)src[80];
 		}
 
 		public static void WriteShape(Span<byte> dst, SdfShape value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"Collider.Shape: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			dst[76] = (byte)(value);
+			dst[80] = (byte)(value);
 		}
 
 	}
@@ -10392,10 +10408,10 @@ namespace Salina.Gpu
 
 	public static partial class SimulationCodec
 	{
-		public const int Size = 54528;
+		public const int Size = 58624;
 		public const int Align = 16;
 		/// <summary>Distance between consecutive records in an array buffer.</summary>
-		public const int Stride = 54528;
+		public const int Stride = 58624;
 
 		public static class Offsets
 		{
@@ -10403,13 +10419,13 @@ namespace Salina.Gpu
 			public const int Heaters = 3072;
 			public const int Forces = 4608;
 			public const int Colliders = 10752;
-			public const int Transfers = 31232;
-			public const int Params = 51712;
-			public const int ColliderCount = 52048;
-			public const int TransferCount = 52052;
-			public const int Materials = 52056;
-			public const int XpbdMaterials = 53500;
-			public const int XpbdParticles = 54520;
+			public const int Transfers = 35328;
+			public const int Params = 55808;
+			public const int ColliderCount = 56144;
+			public const int TransferCount = 56148;
+			public const int Materials = 56152;
+			public const int XpbdMaterials = 57596;
+			public const int XpbdParticles = 58616;
 		}
 
 		public static class Lengths
@@ -10428,7 +10444,7 @@ namespace Salina.Gpu
 			public const int Absorbers = 96;
 			public const int Heaters = 96;
 			public const int Forces = 96;
-			public const int Colliders = 80;
+			public const int Colliders = 96;
 			public const int Transfers = 80;
 			public const int Materials = 76;
 			public const int XpbdMaterials = 68;
@@ -10442,13 +10458,13 @@ namespace Salina.Gpu
 			value.Heaters = ReadArray1(src.Slice(3072));
 			value.Forces = ReadArray2(src.Slice(4608));
 			value.Colliders = ReadArray3(src.Slice(10752));
-			value.Transfers = ReadArray4(src.Slice(31232));
-			value.Params = SimulationParamsCodec.Read(src.Slice(51712));
-			value.ColliderCount = BP.ReadUInt32LittleEndian(src.Slice(52048));
-			value.TransferCount = BP.ReadUInt32LittleEndian(src.Slice(52052));
-			value.Materials = ReadArray5(src.Slice(52056));
-			value.XpbdMaterials = ReadArray6(src.Slice(53500));
-			value.XpbdParticles = BP.ReadUInt32LittleEndian(src.Slice(54520));
+			value.Transfers = ReadArray4(src.Slice(35328));
+			value.Params = SimulationParamsCodec.Read(src.Slice(55808));
+			value.ColliderCount = BP.ReadUInt32LittleEndian(src.Slice(56144));
+			value.TransferCount = BP.ReadUInt32LittleEndian(src.Slice(56148));
+			value.Materials = ReadArray5(src.Slice(56152));
+			value.XpbdMaterials = ReadArray6(src.Slice(57596));
+			value.XpbdParticles = BP.ReadUInt32LittleEndian(src.Slice(58616));
 			return value;
 		}
 
@@ -10461,13 +10477,13 @@ namespace Salina.Gpu
 			WriteArray1(dst.Slice(3072), value.Heaters, "Simulation.heaters");
 			WriteArray2(dst.Slice(4608), value.Forces, "Simulation.forces");
 			WriteArray3(dst.Slice(10752), value.Colliders, "Simulation.colliders");
-			WriteArray4(dst.Slice(31232), value.Transfers, "Simulation.transfers");
-			SimulationParamsCodec.Write(dst.Slice(51712), value.Params);
-			BP.WriteUInt32LittleEndian(dst.Slice(52048), (uint)(value.ColliderCount));
-			BP.WriteUInt32LittleEndian(dst.Slice(52052), (uint)(value.TransferCount));
-			WriteArray5(dst.Slice(52056), value.Materials, "Simulation.materials");
-			WriteArray6(dst.Slice(53500), value.XpbdMaterials, "Simulation.xpbd_materials");
-			BP.WriteUInt32LittleEndian(dst.Slice(54520), (uint)(value.XpbdParticles));
+			WriteArray4(dst.Slice(35328), value.Transfers, "Simulation.transfers");
+			SimulationParamsCodec.Write(dst.Slice(55808), value.Params);
+			BP.WriteUInt32LittleEndian(dst.Slice(56144), (uint)(value.ColliderCount));
+			BP.WriteUInt32LittleEndian(dst.Slice(56148), (uint)(value.TransferCount));
+			WriteArray5(dst.Slice(56152), value.Materials, "Simulation.materials");
+			WriteArray6(dst.Slice(57596), value.XpbdMaterials, "Simulation.xpbd_materials");
+			BP.WriteUInt32LittleEndian(dst.Slice(58616), (uint)(value.XpbdParticles));
 		}
 
 		/// <summary>Reads record <paramref name="index"/> of an array buffer (stride <see cref="Stride"/>).</summary>
@@ -10583,7 +10599,7 @@ namespace Salina.Gpu
 		{
 			if (src.Length < Size) throw new ArgumentException($"Simulation.Colliders: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
 			if ((uint)index >= 256u) throw new ArgumentOutOfRangeException(nameof(index), $"Simulation.Colliders: index {index} outside 0..255");
-			int o = 10752 + index * 80;
+			int o = 10752 + index * 96;
 			return ColliderCodec.Read(src.Slice(o));
 		}
 
@@ -10591,27 +10607,27 @@ namespace Salina.Gpu
 		{
 			if (dst.Length < Size) throw new ArgumentException($"Simulation.Colliders: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
 			if ((uint)index >= 256u) throw new ArgumentOutOfRangeException(nameof(index), $"Simulation.Colliders: index {index} outside 0..255");
-			int o = 10752 + index * 80;
+			int o = 10752 + index * 96;
 			ColliderCodec.Write(dst.Slice(o), value);
 		}
 
 		public static Transfer[] ReadTransfers(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"Simulation.Transfers: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return ReadArray4(src.Slice(31232));
+			return ReadArray4(src.Slice(35328));
 		}
 
 		public static void WriteTransfers(Span<byte> dst, Transfer[] value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"Simulation.Transfers: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			WriteArray4(dst.Slice(31232), value, "Simulation.transfers");
+			WriteArray4(dst.Slice(35328), value, "Simulation.transfers");
 		}
 
 		public static Transfer ReadTransfersAt(ReadOnlySpan<byte> src, int index)
 		{
 			if (src.Length < Size) throw new ArgumentException($"Simulation.Transfers: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
 			if ((uint)index >= 256u) throw new ArgumentOutOfRangeException(nameof(index), $"Simulation.Transfers: index {index} outside 0..255");
-			int o = 31232 + index * 80;
+			int o = 35328 + index * 80;
 			return TransferCodec.Read(src.Slice(o));
 		}
 
@@ -10619,63 +10635,63 @@ namespace Salina.Gpu
 		{
 			if (dst.Length < Size) throw new ArgumentException($"Simulation.Transfers: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
 			if ((uint)index >= 256u) throw new ArgumentOutOfRangeException(nameof(index), $"Simulation.Transfers: index {index} outside 0..255");
-			int o = 31232 + index * 80;
+			int o = 35328 + index * 80;
 			TransferCodec.Write(dst.Slice(o), value);
 		}
 
 		public static SimulationParams ReadParams(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"Simulation.Params: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return SimulationParamsCodec.Read(src.Slice(51712));
+			return SimulationParamsCodec.Read(src.Slice(55808));
 		}
 
 		public static void WriteParams(Span<byte> dst, SimulationParams value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"Simulation.Params: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			SimulationParamsCodec.Write(dst.Slice(51712), value);
+			SimulationParamsCodec.Write(dst.Slice(55808), value);
 		}
 
 		public static uint ReadColliderCount(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"Simulation.ColliderCount: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadUInt32LittleEndian(src.Slice(52048));
+			return BP.ReadUInt32LittleEndian(src.Slice(56144));
 		}
 
 		public static void WriteColliderCount(Span<byte> dst, uint value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"Simulation.ColliderCount: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(52048), (uint)(value));
+			BP.WriteUInt32LittleEndian(dst.Slice(56144), (uint)(value));
 		}
 
 		public static uint ReadTransferCount(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"Simulation.TransferCount: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadUInt32LittleEndian(src.Slice(52052));
+			return BP.ReadUInt32LittleEndian(src.Slice(56148));
 		}
 
 		public static void WriteTransferCount(Span<byte> dst, uint value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"Simulation.TransferCount: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(52052), (uint)(value));
+			BP.WriteUInt32LittleEndian(dst.Slice(56148), (uint)(value));
 		}
 
 		public static MpmMaterial[] ReadMaterials(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"Simulation.Materials: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return ReadArray5(src.Slice(52056));
+			return ReadArray5(src.Slice(56152));
 		}
 
 		public static void WriteMaterials(Span<byte> dst, MpmMaterial[] value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"Simulation.Materials: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			WriteArray5(dst.Slice(52056), value, "Simulation.materials");
+			WriteArray5(dst.Slice(56152), value, "Simulation.materials");
 		}
 
 		public static MpmMaterial ReadMaterialsAt(ReadOnlySpan<byte> src, int index)
 		{
 			if (src.Length < Size) throw new ArgumentException($"Simulation.Materials: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
 			if ((uint)index >= 19u) throw new ArgumentOutOfRangeException(nameof(index), $"Simulation.Materials: index {index} outside 0..18");
-			int o = 52056 + index * 76;
+			int o = 56152 + index * 76;
 			return MpmMaterialCodec.Read(src.Slice(o));
 		}
 
@@ -10683,27 +10699,27 @@ namespace Salina.Gpu
 		{
 			if (dst.Length < Size) throw new ArgumentException($"Simulation.Materials: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
 			if ((uint)index >= 19u) throw new ArgumentOutOfRangeException(nameof(index), $"Simulation.Materials: index {index} outside 0..18");
-			int o = 52056 + index * 76;
+			int o = 56152 + index * 76;
 			MpmMaterialCodec.Write(dst.Slice(o), value);
 		}
 
 		public static XpbdMaterial[] ReadXpbdMaterials(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"Simulation.XpbdMaterials: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return ReadArray6(src.Slice(53500));
+			return ReadArray6(src.Slice(57596));
 		}
 
 		public static void WriteXpbdMaterials(Span<byte> dst, XpbdMaterial[] value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"Simulation.XpbdMaterials: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			WriteArray6(dst.Slice(53500), value, "Simulation.xpbd_materials");
+			WriteArray6(dst.Slice(57596), value, "Simulation.xpbd_materials");
 		}
 
 		public static XpbdMaterial ReadXpbdMaterialsAt(ReadOnlySpan<byte> src, int index)
 		{
 			if (src.Length < Size) throw new ArgumentException($"Simulation.XpbdMaterials: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
 			if ((uint)index >= 15u) throw new ArgumentOutOfRangeException(nameof(index), $"Simulation.XpbdMaterials: index {index} outside 0..14");
-			int o = 53500 + index * 68;
+			int o = 57596 + index * 68;
 			return XpbdMaterialCodec.Read(src.Slice(o));
 		}
 
@@ -10711,20 +10727,20 @@ namespace Salina.Gpu
 		{
 			if (dst.Length < Size) throw new ArgumentException($"Simulation.XpbdMaterials: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
 			if ((uint)index >= 15u) throw new ArgumentOutOfRangeException(nameof(index), $"Simulation.XpbdMaterials: index {index} outside 0..14");
-			int o = 53500 + index * 68;
+			int o = 57596 + index * 68;
 			XpbdMaterialCodec.Write(dst.Slice(o), value);
 		}
 
 		public static uint ReadXpbdParticles(ReadOnlySpan<byte> src)
 		{
 			if (src.Length < Size) throw new ArgumentException($"Simulation.XpbdParticles: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
-			return BP.ReadUInt32LittleEndian(src.Slice(54520));
+			return BP.ReadUInt32LittleEndian(src.Slice(58616));
 		}
 
 		public static void WriteXpbdParticles(Span<byte> dst, uint value)
 		{
 			if (dst.Length < Size) throw new ArgumentException($"Simulation.XpbdParticles: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
-			BP.WriteUInt32LittleEndian(dst.Slice(54520), (uint)(value));
+			BP.WriteUInt32LittleEndian(dst.Slice(58616), (uint)(value));
 		}
 
 		private static GameObject[] ReadArray0(ReadOnlySpan<byte> src)
@@ -10772,15 +10788,15 @@ namespace Salina.Gpu
 		private static Collider[] ReadArray3(ReadOnlySpan<byte> src)
 		{
 			var v = new Collider[256];
-			for (int i = 0, o = 0; i < 256; i++, o += 80) v[i] = ColliderCodec.Read(src.Slice(o));
+			for (int i = 0, o = 0; i < 256; i++, o += 96) v[i] = ColliderCodec.Read(src.Slice(o));
 			return v;
 		}
 
 		private static void WriteArray3(Span<byte> dst, Collider[]? v, string path)
 		{
-			if (v is null) { dst.Slice(0, 20480).Clear(); return; }
+			if (v is null) { dst.Slice(0, 24576).Clear(); return; }
 			if (v.Length != 256) throw new ArgumentException($"{path}: expected 256 items, got {v.Length}", nameof(v));
-			for (int i = 0, o = 0; i < 256; i++, o += 80) { ColliderCodec.Write(dst.Slice(o), v[i]); }
+			for (int i = 0, o = 0; i < 256; i++, o += 96) { ColliderCodec.Write(dst.Slice(o), v[i]); }
 		}
 
 		private static Transfer[] ReadArray4(ReadOnlySpan<byte> src)

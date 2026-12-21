@@ -1,4 +1,4 @@
-[gd_scene load_steps=14 format=3]
+[gd_scene load_steps=15 format=3]
 
 [ext_resource type="Script" path="res://addons/salina/SalinaWorld2D.cs" id="1"]
 [ext_resource type="Script" path="res://addons/salina/SalinaDebug2D.cs" id="debug"]
@@ -11,7 +11,7 @@
 size = Vector2(220, 12)
 
 [sub_resource type="RectangleShape2D" id="PillarShape"]
-size = Vector2(30, 20)
+size = Vector2(50, 20)
 
 [sub_resource type="RectangleShape2D" id="BeltShape"]
 size = Vector2(160, 16)
@@ -28,6 +28,9 @@ size = Vector2(80, 10)
 [sub_resource type="CapsuleShape2D" id="PostShape"]
 radius = 10.0
 height = 60.0
+
+[sub_resource type="CircleShape2D" id="DrumShape"]
+radius = 25.0
 
 [node name="World" type="Node2D"]
 script = ExtResource("1")
@@ -96,6 +99,28 @@ script = ExtResource("4")
 
 [node name="Shape" type="CollisionShape2D" parent="Post"]
 shape = SubResource("PostShape")
+
+[node name="Drum" type="AnimatableBody2D" parent="."]
+position = Vector2(650, 320)
+sync_to_physics = false
+script = ExtResource("4")
+Friction = 1.0
+Color = Color(0.4, 0.45, 0.6, 1)
+
+[node name="Shape" type="CollisionShape2D" parent="Drum"]
+shape = SubResource("DrumShape")
+
+[node name="Spoke" type="Line2D" parent="Drum"]
+points = PackedVector2Array(-25, 0, 25, 0)
+width = 3.0
+default_color = Color(0.85, 0.85, 0.9, 1)
+
+[node name="Topper" type="Polygon2D" parent="."]
+position = Vector2(650, 272)
+color = Color(0.3, 0.7, 0.45, 1)
+polygon = PackedVector2Array(-12, -12, 12, -12, 12, 12, -12, 12)
+script = ExtResource("2")
+MaterialType = 2
 
 [node name="Sitter" type="Polygon2D" parent="."]
 position = Vector2(200, 250)
@@ -174,7 +199,7 @@ offset_left = 24.0
 offset_top = 16.0
 offset_right = 900.0
 offset_bottom = 40.0
-text = "Salina platforms  ·  S  drop through the shelf  ·  H  hatch  ·  G  pillar  ·  Space  restart  ·  F3  tools"
+text = "Salina platforms  ·  turning drum  ·  S  drop through the shelf  ·  H  hatch  ·  G  pillar  ·  Space  restart  ·  F3  tools"
 mouse_filter = 2
 
 [node name="Debug" type="Node2D" parent="."]

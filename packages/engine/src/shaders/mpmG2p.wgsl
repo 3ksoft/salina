@@ -460,7 +460,7 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
             if (d < col_d) {
                 col_d = d;
                 col_n = n;
-                col_v = colliderVelocity(c, state.dt);
+                col_v = colliderVelocity(c, pt.pos, state.dt);
                 col_mu = mat.friction * c.friction;
             }
         }

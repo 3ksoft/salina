@@ -116,11 +116,18 @@ Nowe (bez zmian dla gier, które ich nie włączą):
 - Ruchomy kolider: `Collider.vel` (wu/s) to prędkość kolidera przesuwanego przez grę. Tarcie XPBD (`solveColliders`)
   liczy poślizg względem niej, więc platforma niesie to, co na niej leży, a MPM (`colliderVelocity`) widzi ruchomą
   ścianę. Pole nie przesuwa kolidera: `pos` ustawia gra, najlepiej w każdym podkroku (`onSubstep`), bo skok raz na
-  klatkę wypycha bryłę w jednym podkroku. Obrót nie niesie. Przypięty kolider (`attachA`) w XPBD dalej bez prędkości.
+  klatkę wypycha bryłę w jednym podkroku. Obrót niesie przez `angVel` (niżej). Przypięty kolider (`attachA`) w XPBD dalej bez prędkości.
   Rozmiar bez zmian (80 B, pole w paddingu), ale pola `Collider` w buforze przesunęły się (`vel` za `pos`) — binarne
   zapisy `Simulation` wymagają odtworzenia. `setColliders` dopełnia brakujące pola wartościami domyślnymi (serializer
   czytał `vel[0]` z literału gry bez pola). Literały typowane `S.Collider` potrzebują `vel: [0, 0]` (mniam
   `colliders.ts` uzupełnione, niezacommitowane). Godot: `XpbdWorld.MoveCollider` przesuwa kolider po podkrokach. Test 5.24b.
+- Obracany kolider niesie: `Collider.angVel` (rad/s, + = przeciwnie do zegara, jak `rotation`). Brzeg w punkcie p jedzie
+  z `vel + angVel × (p − pos)` w tarciu XPBD (`solveColliders`) i w MPM (`colliderVelocity`, siatka, G2P, kontakt
+  z XPBD), więc wiatrak, bęben albo huśtawka niosą bryły i wodę. Jak `vel` samo nie obraca: `rotation` ustawia gra
+  (w `onSubstep`), a `angVel` podaje prędkość. `Collider` rośnie z 80 do 96 B, pola za `rotation` przesunęły się
+  (binarne zapisy `Simulation` do odtworzenia). Literały typowane `S.Collider` potrzebują `angVel: 0` (bosho-rush,
+  bosho-trash, mniam, powidok, redecathlon, theminer — `surfaceSpeed` w tych plikach pokazuje miejsca); literały
+  bez typu dopełnia `setColliders`. Godot: `MoveCollider` liczy `angVel` z obrotu. Test 5.24c.
 - `Force.tear` ma zakres 0–2. Gdy `tear` pomnożone przez lokalny spadek siły wynosi co najmniej 1,
   łamliwe więzy odległości pękają również bez wydłużenia. Wartości do 0,9 działają jak wcześniej.
 - Zamknięty wielokąt oznaczony jako `fluid` lub `gas` w sandboxie wypełnia swój obrys. Gry mogą użyć

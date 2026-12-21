@@ -76,6 +76,7 @@ const collider =(pos: [number, number], hx: number, hy: number, o: Partial<S.Col
   size: [hx, hy, 0, 0],
   pos,
   rotation: 0,
+  angVel: 0,
   enabled: true,
   oneWay: false,
   passMpm: false,
@@ -3232,6 +3233,26 @@ export const ALL_TESTS: UnitTest[] = [
     assertApprox(velOf(rb[0]!, subDt)[0], 1, 0.1, "platforma z vel wiezie cząstkę");
     assertApprox(rb[0]!.pos[0], -8 + 0.96, 0.1, "cząstka przejechała z platformą");
     assert(Math.abs(velOf(rb[1]!, subDt)[0]) < 0.3, `bez vel platforma ślizga się pod cząstką: v=${velOf(rb[1]!, subDt)[0].toFixed(2)}`);
+  }),
+
+  test("5.24c obracany kolider (Collider.angVel) niesie tarciem: wirujące koło spycha cząstkę ze szczytu", async (p) => {
+    const subDt = 0.016 / 4;
+    setParams(p, { damping: 1, substeps: 4, collisionIterations: 3, worldBounds: [-30, -30, 30, 30] });
+    setGlobalForce(p, [0, -9.81]);
+    // Dwa koła R = 1: lewe kręci się 1 rad/s przeciwnie do zegara (wierzch jedzie w lewo, −1 wu/s), prawe stoi.
+    // Kształt koła nie zależy od obrotu, więc rotation zostaje — samo angVel.
+    p.setColliders([
+      { ...collider([-5, 0], 0, 0, { angVel: 1, friction: 1 }), shape: "circle", size: [1, 0, 0, 0] },
+      { ...collider([5, 0], 0, 0, { friction: 1 }), shape: "circle", size: [1, 0, 0, 0] },
+    ]);
+    spawnMesh(p, [mkParticle([-5, 1.2], { radius: 0.2, friction: 1 })]);
+    spawnMesh(p, [mkParticle([5, 1.2], { radius: 0.2, friction: 1 })]);
+    stepN(p, 10);
+    const rb = await p.readParticlesBack();
+    assertFinite(rb, "5.24c");
+    // Brzeg na szczycie jedzie z −ω·R; cząstka (środek 1.2 od osi) dostaje prędkość brzegu w punkcie styku.
+    assert(velOf(rb[0]!, subDt)[0] < -0.5, `wirujące koło nie niesie: v=${velOf(rb[0]!, subDt)[0].toFixed(2)}`);
+    assert(Math.abs(rb[1]!.pos[0] - 5) < 0.01, `na stojącym kole cząstka zjechała: x=${rb[1]!.pos[0].toFixed(3)}`);
   }),
 
   test("5.25 martwa bryła (masa 0) nie jest ścianą: woda przelatuje przez bryłę zabitą w miejscu", async (p, device) => {

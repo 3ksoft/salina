@@ -639,6 +639,7 @@ struct Collider {
 	pos: vec2<f32>,
 	vel: vec2<f32>,
 	rotation: f32,
+	angVel: f32,
 	enabled: u32,
 	oneWay: u32,
 	passMpm: u32,

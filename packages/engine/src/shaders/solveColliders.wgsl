@@ -141,8 +141,8 @@ fn solveColliders(@builtin(global_invocation_id) id: vec3<u32>) {
         let tang = vec2<f32>(n.y, -n.x);
         var mu = sqrt(max(pi.friction * c.friction, 0.0)) * simulation.params.contactFriction;
         // Poślizg względem powierzchni kolidera: pas taśmociągu jedzie wzdłuż stycznej, a ruchomy kolider (vel od gry)
-        // niesie to, co na nim leży. Przypięty kolider jak dotąd bez prędkości (attachA: vel zignorowane).
-        let carried = select(dot(c.vel, tang), 0.0, c.attachA != 0u);
+        // i obracany (angVel) niesie to, co na nim leży. Przypięty kolider jak dotąd bez prędkości (attachA: vel zignorowane).
+        let carried = select(dot(c.vel + colliderSpin(c, pi.pos), tang), 0.0, c.attachA != 0u);
         let surface = (c.surfaceSpeed + carried) * simulation.params.dt;
         var slipGoal = surface;
         var limit = mu * depth;

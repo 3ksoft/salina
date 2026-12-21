@@ -12,7 +12,7 @@ using SimVector = System.Numerics.Vector2;
 /// below or the side; <see cref="SalinaWorld2D.SetDropThrough"/> lets a body down through it. Animate it like any
 /// AnimatableBody2D (AnimationPlayer, a script): the colliders follow every physics frame, and what lies on them is
 /// carried by friction. Moving, turning, resizing, Disabled and One Way Collision are followed, as are the settings
-/// below. Turning carries nothing.
+/// below. A turning collider carries too (Collider.angVel).
 /// </summary>
 [GlobalClass]
 public partial class SalinaCollider2D : AnimatableBody2D

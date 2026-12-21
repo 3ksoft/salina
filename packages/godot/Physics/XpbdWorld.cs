@@ -1303,7 +1303,7 @@ public sealed partial class XpbdWorld : IDisposable
     /// <summary>
     /// Moves collider <paramref name="slot"/> to <paramref name="pos"/> and <paramref name="rotation"/> during the next
     /// step. Every substep places it a substep further along the way, so it pushes bodies as smoothly as it moves, and
-    /// its velocity (Collider.vel) lets friction carry what lies on it. Rotation carries nothing. A collider not moved
+    /// its velocity (Collider.vel, angVel while turning) lets friction carry what lies on it. A collider not moved
     /// in a step stands still again (velocity 0). Not in Physics.ts: a TS game does the same in onSubstep.
     /// </summary>
     public void MoveCollider(int slot, Vector2 pos, float rotation)
@@ -1314,14 +1314,14 @@ public sealed partial class XpbdWorld : IDisposable
 
     /// <summary>
     /// Replaces collider <paramref name="slot"/> from the next step on: shape, size, enabled, one-way, pass flags,
-    /// group, friction, surface speed. Position, rotation and velocity stay (<see cref="MoveCollider"/> moves it).
+    /// group, friction, surface speed. Position, rotation and velocities stay (<see cref="MoveCollider"/> moves it).
     /// Physics.ts: setColliders with the whole list.
     /// </summary>
     public void UpdateCollider(int slot, Collider collider)
     {
         if ((uint)slot >= _simulation.ColliderCount) throw new ArgumentOutOfRangeException(nameof(slot));
         ref var c = ref _simulation.Colliders[slot];
-        c = collider with { Pos = c.Pos, Rotation = c.Rotation, Vel = c.Vel };
+        c = collider with { Pos = c.Pos, Rotation = c.Rotation, Vel = c.Vel, AngVel = c.AngVel };
         _simulationDirty = true;
     }
 
@@ -1354,6 +1354,7 @@ public sealed partial class XpbdWorld : IDisposable
         foreach (var slot in _movingColliders.Where(s => !_colliderTargets.ContainsKey(s)).ToArray())
         {
             _simulation.Colliders[slot].Vel = Vector2.Zero;
+            _simulation.Colliders[slot].AngVel = 0;
             _movingColliders.Remove(slot);
             _simulationDirty = true;
         }
@@ -1364,6 +1365,7 @@ public sealed partial class XpbdWorld : IDisposable
             // The short way round: an animation from 350° to 10° turns 20°, not 340°.
             var turn = MathF.IEEERemainder(target.Rotation - fromRotation, MathF.Tau);
             c.Vel = dt > 0 ? (target.Pos - from) / dt : Vector2.Zero;
+            c.AngVel = dt > 0 ? turn / dt : 0;
             c.Pos = target.Pos;
             c.Rotation = fromRotation + turn;
             _simulationDirty = true;
@@ -1388,8 +1390,8 @@ public sealed partial class XpbdWorld : IDisposable
             c.Pos = Vector2.Lerp(from, to.Pos, t);
             c.Rotation = fromRotation + (to.Rotation - fromRotation) * t;
             ColliderCodec.Write(_colliderBytes, c);
-            // pos, vel and rotation are adjacent: one write.
-            const int first = ColliderCodec.Offsets.Pos, last = ColliderCodec.Offsets.Rotation + 4;
+            // pos, vel, rotation and angVel are adjacent: one write.
+            const int first = ColliderCodec.Offsets.Pos, last = ColliderCodec.Offsets.AngVel + 4;
             _recorder.Update("simulation", (uint)(SimulationCodec.Offsets.Colliders + slot * ColliderCodec.Stride + first),
                 _colliderBytes.AsSpan(first, last - first));
         }

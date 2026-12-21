@@ -386,11 +386,11 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
             n = s.yz;
         }
         // Lepkie przy stojącym koliderze (przypięty do jadącej bryły — nie: zostałoby w powietrzu).
-        if (sticky && depth > -stick_skin && length(colliderVelocity(c, state.dt)) < 1e-3) { stick = true; }
+        if (sticky && depth > -stick_skin && length(colliderVelocity(c, pt.pos, state.dt)) < 1e-3) { stick = true; }
         if (depth <= 0.0) { continue; }
         pt.pos += n * max(depth - mpmRadius * (1.0 - mpm_landing(p, pt.pos)), 0.0);
         // Prędkość względem brzegu (przypięty kolider jedzie z bryłą; zwykły stoi).
-        let cv = colliderVelocity(c, state.dt);
+        let cv = colliderVelocity(c, pt.pos, state.dt);
         var rel = pt.vel - cv;
         let vn = dot(rel, n);
         if (vn < 0.0) {

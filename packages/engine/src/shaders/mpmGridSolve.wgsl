@@ -307,7 +307,7 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
         if (collider_dist < minD) {
             minD = collider_dist;
             bestN = cn;
-            boundary_vel = colliderVelocity(c, state.dt);
+            boundary_vel = colliderVelocity(c, grid_pos, state.dt);
             boundary_is_xpbd = false;
         }
     }

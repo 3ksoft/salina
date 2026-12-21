@@ -111,6 +111,7 @@ function collider(pos: V2, hx: number, hy: number, rotation = 0): S.Collider {
     size: [hx, hy, 0, 0],
     pos,
     rotation,
+    angVel: 0,
     enabled: true,
     oneWay: false,
     passMpm: false,

@@ -37,6 +37,7 @@ export const emptyCollider = (): S.Collider => ({
   size: [0, 0, 0, 0],
   pos: [0, 0],
   rotation: 0,
+  angVel: 0,
   enabled: false,
   oneWay: false,
   passMpm: false,

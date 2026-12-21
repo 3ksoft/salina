@@ -16,6 +16,14 @@ public partial class PlatformsDemo : SalinaDemo
 	private SalinaSolid2D Solid(string name) => World.GetNode<SalinaSolid2D>(name);
 	private CollisionShape2D Shape(string collider) => World.GetNode<CollisionShape2D>($"{collider}/Shape");
 
+	/// <summary>The drum turns clockwise on screen (its top to the right) at this many rad/s.</summary>
+	private const float DrumSpeed = 1.5f;
+
+	public override void _PhysicsProcess(double delta)
+	{
+		if (!World.Paused) World.GetNode<Node2D>("Drum").Rotation += DrumSpeed * (float)delta;
+	}
+
 	public override void _UnhandledKeyInput(InputEvent e)
 	{
 		if (e is not InputEventKey { Pressed: true, Echo: false } key) return;
@@ -27,7 +35,7 @@ public partial class PlatformsDemo : SalinaDemo
 				var pillar = (RectangleShape2D)Shape("Pillar").Shape;
 				// Grows over a second: a jump of 100 px in one step would throw the block off.
 				CreateTween().SetProcessMode(Tween.TweenProcessMode.Physics)
-					.TweenProperty(pillar, "size", new Vector2(30, pillar.Size.Y < 70 ? 120 : 20), 1.0);
+					.TweenProperty(pillar, "size", new Vector2(50, pillar.Size.Y < 70 ? 120 : 20), 1.0);
 				break;
 		}
 	}
@@ -77,6 +85,19 @@ public partial class PlatformsDemo : SalinaDemo
 		var leaner = Centroid(Points(Solid("Leaner")));
 		if (Mathf.Abs(leaner.X - 700) < 20 && leaner.Y > 465) throw new InvalidOperationException($"Ball inside the post at {leaner}.");
 
+		// The drum turns (Collider.angVel) and carries the box on its top to the right.
+		var topperStart = Centroid(Points(Solid("Topper"))).X;
+		if (Mathf.Abs(topperStart - 650) > 6) throw new InvalidOperationException($"Box left the still drum: x {topperStart:F1}.");
+		var drum = World.GetNode<Node2D>("Drum");
+		for (var i = 0; i < 90; i++)
+		{
+			drum.Rotation += DrumSpeed / Engine.PhysicsTicksPerSecond;
+			World.StepOnce();
+		}
+		await World.StepAndRead(1);
+		var spun = Centroid(Points(Solid("Topper"))).X - topperStart;
+		if (spun < 8) throw new InvalidOperationException($"The turning drum moved its box {spun:F1} px.");
+
 		// Drop through the shelf, well below it (onto the floor or the riser).
 		World.SetDropThrough(Solid("Sitter"), true);
 		await World.StepAndRead(30);
@@ -99,7 +120,7 @@ public partial class PlatformsDemo : SalinaDemo
 		var pillarShape = (RectangleShape2D)Shape("Pillar").Shape;
 		for (var i = 1; i <= 50; i++)
 		{
-			pillarShape.Size = new Vector2(30, 20 + 2 * i);
+			pillarShape.Size = new Vector2(50, 20 + 2 * i);
 			World.StepOnce();
 		}
 		await World.StepAndRead(30);
@@ -107,6 +128,6 @@ public partial class PlatformsDemo : SalinaDemo
 		if (lifted is < 460 or > 472) throw new InvalidOperationException($"Block bottom at {lifted:F1} px, the grown pillar top is at 470.");
 		GD.Print($"Salina platforms smoke test passed: shelf {sitter:F1} px, riser {riser:F1} px, dropped {dropped:F1} px; " +
 			$"arena {standing:F1} px, debris {debris:F1} px; stone {stone:F1} px, water {below:P0} through; belt {carried:F0} px; " +
-			$"hatch {lid:F1} → {fell:F1} px; pillar {block:F1} → {lifted:F1} px.");
+			$"hatch {lid:F1} → {fell:F1} px; pillar {block:F1} → {lifted:F1} px; drum {spun:F1} px.");
 	}
 }
