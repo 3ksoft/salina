@@ -62,14 +62,16 @@ fn nearest_mpm_edge(pos: vec2<f32>, skin: f32, dx: f32, dt: f32) -> MpmEdgeHit {
     var edge_d = skin;
     var edge_n = vec2<f32>(0.0);
     var edge_v = vec2<f32>(0.0);
-    let friction_cell = getCellIDClamp(pos);
-    for (var dy_c = -2; dy_c <= 2; dy_c++) {
-        for (var dx_c = -2; dx_c <= 2; dx_c++) {
-            let cell_x = i32(friction_cell.x) + dx_c;
-            let cell_y = i32(friction_cell.y) + dy_c;
-            let ncell = gridCellKeyAt(cell_x, cell_y);
-            if (ncell == NO_IDX) { continue; }
+    // Środek krawędzi długości do ~3 wu w zasięgu skin: przy cellSize=1.6 daje ~3×3 zamiast 5×5.
+    let scanR = vec2<f32>(skin + 2.0);
+    let cMin = getCellIDClamp(pos - scanR);
+    let cMax = getCellIDClamp(pos + scanR);
+    let minEdgeR = MPM_EDGE_MIN_RADIUS_CELLS * dx;
+    for (var cy = cMin.y; cy <= cMax.y; cy++) {
+        for (var cx = cMin.x; cx <= cMax.x; cx++) {
+            let ncell = gridCellKey(vec2<u32>(cx, cy));
             let range = atomicLoad(&spatials.constraint_grid[ncell]);
+            if (range == 0u) { continue; }
             let start = select(range & 0xffffu, 0u, range == 0xffffffffu);
             let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);
             for (var item = start; item < start + count; item++) {
@@ -81,13 +83,18 @@ fn nearest_mpm_edge(pos: vec2<f32>, skin: f32, dx: f32, dt: f32) -> MpmEdgeHit {
                 let idx_b = u32(edge.idxB);
                 let pa = unpack_particle(particles[idx_a]);
                 let pb = unpack_particle(particles[idx_b]);
+                let reach = edge_d + max(max(pa.radius, pb.radius), minEdgeR);
+                let eMin = min(pa.pos, pb.pos);
+                let eMax = max(pa.pos, pb.pos);
+                if (pos.x < eMin.x - reach || pos.x > eMax.x + reach ||
+                    pos.y < eMin.y - reach || pos.y > eMax.y + reach) { continue; }
                 let ab = pb.pos - pa.pos;
                 let ab_len_sq = dot(ab, ab);
                 if (ab_len_sq <= 1e-8) { continue; }
                 let edge_t = clamp(dot(pos - pa.pos, ab) / ab_len_sq, 0.0, 1.0);
                 let delta = pos - mix(pa.pos, pb.pos, edge_t);
                 let delta_len = length(delta);
-                let edge_radius = max(mix(pa.radius, pb.radius, edge_t), MPM_EDGE_MIN_RADIUS_CELLS * dx);
+                let edge_radius = max(mix(pa.radius, pb.radius, edge_t), minEdgeR);
                 let d = delta_len - edge_radius;
                 if (d >= edge_d || delta_len < 1e-6) { continue; }
                 edge_d = d;
@@ -559,58 +566,6 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
             min(pt.pos.x - wall.x, wall.z - pt.pos.x),
             min(pt.pos.y - wall.y, wall.w - pt.pos.y),
         );
-        // XPBD used to be invisible here. Its truncated transfer kernel was read as
-        // true expansion, so the upward J correction removed pressure and drove a
-        // persistent current down the wall. Query the same boundary hash as grid solve.
-        var xpbd_boundary_dist = 1000.0;
-        let particle_cell = getCellIDClamp(pt.pos);
-        for (var dy_c = -2; dy_c <= 2; dy_c++) {
-            for (var dx_c = -2; dx_c <= 2; dx_c++) {
-                let cell_x = i32(particle_cell.x) + dx_c;
-                let cell_y = i32(particle_cell.y) + dy_c;
-                let ncell = gridCellKeyAt(cell_x, cell_y);
-                if (ncell == NO_IDX) { continue; }
-                let range = atomicLoad(&spatials.constraint_grid[ncell]);
-                let start = select(range & 0xffffu, 0u, range == 0xffffffffu);
-                let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);
-                for (var item = start; item < start + count; item++) {
-                    let ci = spatials.constraint_next[item];
-                    let raw_constraint = constraints[ci];
-                    if (get_constraint_tag(raw_constraint) != ConstraintTag_DistanceConstraint) { continue; }
-                    let edge = unpack_constraint_as_distance_constraint(raw_constraint);
-                    if (edge.isBoundary == 0u || edge.collidesWithMpm == 0u) { continue; }
-                    let pa = unpack_particle(particles[u32(edge.idxA)]);
-                    let pb = unpack_particle(particles[u32(edge.idxB)]);
-                    let ab = pb.pos - pa.pos;
-                    let ab_len_sq = dot(ab, ab);
-                    if (ab_len_sq <= 1e-8) { continue; }
-                    let edge_t = clamp(dot(pt.pos - pa.pos, ab) / ab_len_sq, 0.0, 1.0);
-                    let edge_radius = max(mix(pa.radius, pb.radius, edge_t), MPM_EDGE_MIN_RADIUS_CELLS * dx);
-                    let surface_dist = abs(length(pt.pos - mix(pa.pos, pb.pos, edge_t)) - edge_radius);
-                    xpbd_boundary_dist = min(xpbd_boundary_dist, surface_dist);
-                }
-            }
-        }
-        // Kolidery: odległość od brzegu kształtu (półka — tylko od góry, w jej zakresie).
-        var collider_boundary_dist = 1000.0;
-        let collider_count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
-        for (var k = 0u; k < collider_count; k++) {
-            let c = colliderPlaced(simulation.colliders[k]);
-            // Kratka (passMpm / passMask) przepuszcza swoje materiały.
-            if (c.enabled == 0u || colliderPassesMpm(c, pt.material)) { continue; }
-            if (c.oneWay != 0u) {
-                let shelf = colliderShelf(c, pt.pos, 0.0);
-                if (shelf.y != 0.0 && shelf.x >= 0.0) { collider_boundary_dist = min(collider_boundary_dist, shelf.x); }
-            } else {
-                collider_boundary_dist = min(collider_boundary_dist, abs(colliderSdf(c, pt.pos).x));
-            }
-        }
-        let boundary_dist = max(min(min(wb_dist, xpbd_boundary_dist), collider_boundary_dist), 0.0);
-        // BEZ kompensacji pokrycia: zmierzone empirycznie (test 9.1, lustrzany P2G+gather
-        // w TS), że przy BC tylko-wewnątrz-bryły woda dociska do ściany i pomiar czyta
-        // 0.94-1.05× rest już od ~0.5·dx — deficyt kernela istnieje tylko w najbliższym
-        // paśmie, które i tak kryje gałąź gated-up. Kompensacja (÷0.87) nadkorygowała:
-        // sztuczne nadciśnienie przy ścianie → stały ciąg w górę wzdłuż ścian.
         // Upakowanie cieczy względem miejsca w porach: komórka minus szkielet ziaren (min POROUS_MIN).
         let pore_space = max(1.0 - local_grain_solid, POROUS_MIN);
         let packing = local_fluid_mass / (dx * dx * pore_space * max(mat.density, 1e-6));
@@ -627,7 +582,59 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
             if (measured_target < pt.J - density_anchor_slop) {
                 pt.J = mix(pt.J, measured_target, anchor_relaxation);
             } else if (measured_target > pt.J + density_anchor_slop) {
-                let confidence = smoothstep(1.0 * dx, 2.0 * dx, boundary_dist);
+                // Odległość od brzegu potrzebna tylko dla gałęzi rozprężającej (smoothstep 1·dx..2·dx).
+                var boundary_dist = wb_dist;
+                if (boundary_dist > 1.0 * dx) {
+                    let bLimit = 2.0 * dx;
+                    let minEdgeR = MPM_EDGE_MIN_RADIUS_CELLS * dx;
+                    let bScanR = vec2<f32>(bLimit + 2.0);
+                    let bcMin = getCellIDClamp(pt.pos - bScanR);
+                    let bcMax = getCellIDClamp(pt.pos + bScanR);
+                    for (var cy = bcMin.y; cy <= bcMax.y; cy++) {
+                        for (var cx = bcMin.x; cx <= bcMax.x; cx++) {
+                            let ncell = gridCellKey(vec2<u32>(cx, cy));
+                            let range = atomicLoad(&spatials.constraint_grid[ncell]);
+                            if (range == 0u) { continue; }
+                            let start = select(range & 0xffffu, 0u, range == 0xffffffffu);
+                            let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);
+                            for (var item = start; item < start + count; item++) {
+                                let ci = spatials.constraint_next[item];
+                                let raw_constraint = constraints[ci];
+                                if (get_constraint_tag(raw_constraint) != ConstraintTag_DistanceConstraint) { continue; }
+                                let edge = unpack_constraint_as_distance_constraint(raw_constraint);
+                                if (edge.isBoundary == 0u || edge.collidesWithMpm == 0u) { continue; }
+                                let pa = unpack_particle(particles[u32(edge.idxA)]);
+                                let pb = unpack_particle(particles[u32(edge.idxB)]);
+                                let reach = min(boundary_dist, bLimit) + max(max(pa.radius, pb.radius), minEdgeR);
+                                let eMin = min(pa.pos, pb.pos);
+                                let eMax = max(pa.pos, pb.pos);
+                                if (pt.pos.x < eMin.x - reach || pt.pos.x > eMax.x + reach ||
+                                    pt.pos.y < eMin.y - reach || pt.pos.y > eMax.y + reach) { continue; }
+                                let ab = pb.pos - pa.pos;
+                                let ab_len_sq = dot(ab, ab);
+                                if (ab_len_sq <= 1e-8) { continue; }
+                                let edge_t = clamp(dot(pt.pos - pa.pos, ab) / ab_len_sq, 0.0, 1.0);
+                                let edge_radius = max(mix(pa.radius, pb.radius, edge_t), minEdgeR);
+                                let surface_dist = abs(length(pt.pos - mix(pa.pos, pb.pos, edge_t)) - edge_radius);
+                                boundary_dist = min(boundary_dist, surface_dist);
+                            }
+                        }
+                    }
+                    // Kolidery: odległość od brzegu kształtu (półka — tylko od góry, w jej zakresie).
+                    let collider_count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
+                    for (var k = 0u; k < collider_count; k++) {
+                        let c = colliderPlaced(simulation.colliders[k]);
+                        // Kratka (passMpm / passMask) przepuszcza swoje materiały.
+                        if (c.enabled == 0u || colliderPassesMpm(c, pt.material)) { continue; }
+                        if (c.oneWay != 0u) {
+                            let shelf = colliderShelf(c, pt.pos, 0.0);
+                            if (shelf.y != 0.0 && shelf.x >= 0.0) { boundary_dist = min(boundary_dist, shelf.x); }
+                        } else {
+                            boundary_dist = min(boundary_dist, abs(colliderSdf(c, pt.pos).x));
+                        }
+                    }
+                }
+                let confidence = smoothstep(1.0 * dx, 2.0 * dx, max(boundary_dist, 0.0));
                 pt.J = mix(pt.J, measured_target, anchor_relaxation * confidence);
             }
         }

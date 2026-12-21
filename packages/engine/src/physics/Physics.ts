@@ -266,6 +266,9 @@ export class Physics {
    * scanGridSnap i tyle bitów klucza sortuje radix. */
   private collisionGridCells = S.SimulationParamsDefaults.collisionGridWidth * S.SimulationParamsDefaults.collisionGridHeight;
   private collisionGridWarned = false;
+  /** Siatki XPBD mają wpisy z poprzedniego podkroku: zerujemy raz, gdy licznik spada do zera. */
+  private constraintGridDirty = false;
+  private collisionGridDirty = false;
 
   /** Pole powietrza (wentylacja): konfiguracja (enabled, iterations… — AIR_DEFAULTS), węzły, porty, źródła
    * i odczyt. Liczy się raz na krok po podkrokach, gdy enabled. */
@@ -737,6 +740,13 @@ export class Physics {
   }
 
   private encodeConstraintGrid(enc: GPUCommandEncoder) {
+    if (this.constraintCount === 0) {
+      if (this.constraintGridDirty) {
+        this.runCompute(enc, "clearConstraintGrid");
+        this.constraintGridDirty = false;
+      }
+      return;
+    }
     // MPM↔XPBD collision skanuje spatial constraint_grid. Odbudowujemy ją co
     // substep, bo constrainty XPBD mogły przesunąć się w poprzednim przebiegu.
     this.runCompute(enc, "clearConstraintGrid");
@@ -757,6 +767,7 @@ export class Physics {
       keyBitsFor(this.collisionGridCells),
     );
     this.runCompute(enc, "finalizeConstraintGrid");
+    this.constraintGridDirty = true;
   }
 
   private encodeMpmStep(enc: GPUCommandEncoder) {
@@ -818,6 +829,7 @@ export class Physics {
   }
 
   private encodeIntegration(enc: GPUCommandEncoder, spinZones: boolean, world: boolean) {
+    if (this.particleCount === 0) return;
     // Środek masy i prędkość brył pod polem spin (applyZonesXpbd czyta je w tym substepie).
     if (spinZones) this.runCompute(enc, "accumulateGroupMotion");
     // applyZonesXpbd MUSI być PRZED integrate — akumuluje siły do xpbd_acc, które integrate
@@ -826,7 +838,7 @@ export class Physics {
     this.runCompute(enc, "applyZonesXpbd");
     // Wszystkie żywe więzy XPBD rozprowadzają ciepło do tego samego akumulatora co kontakt
     // MPM↔XPBD. integrate stosuje sumę zmian temperatury jednocześnie, bez race condition.
-    if (world) this.runCompute(enc, "solveXpbdHeatConduction");
+    if (world && this.constraintCount > 0) this.runCompute(enc, "solveXpbdHeatConduction");
     this.runCompute(enc, "integrate");
   }
 
@@ -837,6 +849,7 @@ export class Physics {
   }
 
   private encodeConstraints(enc: GPUCommandEncoder, fracture: boolean) {
+    if (this.particleCount === 0 || this.constraintCount === 0) return;
     // Stopień wierzchołka (ile żywych więzów dotyka cząstki) → xpbd_acc.deltas, ZANIM solve
     // zacznie. Pozwala solveConstraints wyciąć danglery (degree<=1). deltas jest wolne w fazie
     // constraintów; kolizyjna pętla poniżej i tak czyści je u siebie przed swoim użyciem.
@@ -859,50 +872,62 @@ export class Physics {
   }
 
   private encodeCollisions(enc: GPUCommandEncoder) {
+    if (this.particleCount === 0) {
+      if (this.collisionGridDirty) {
+        this.runCompute(enc, "clearGrid");
+        this.collisionGridDirty = false;
+      }
+      return;
+    }
     for (let it = 0; it < this.params.collisionIterations; it++) {
-      enc.copyBufferToBuffer(
-        this.buffers.particlesBuffer,
-        0,
-        this.buffers.particlesSnapBuffer,
-        0,
-        Math.max(1, this.particleCount) * S.SIZEOF_Particle,
-      );
-
-      this.clearConstraintDeltas(enc);
-      // Tylko siatka cząstek — siatka krawędzi z początku substepu (constraint_grid) zostaje
-      // dla resolvePenetrations.
-      this.runCompute(enc, "clearGrid");
-
-      this.runCompute(enc, "buildGridSnap");
-      if (this.xpbdGridStrategy === "radix") {
-        this.radixSort.encodeSortBindings(
-          enc,
-          {
-            buffer: this.buffers.spatialSortBuffer,
-            offset: 0,
-            size: S.ENGINE.MAX_PARTICLES * Uint32Array.BYTES_PER_ELEMENT,
-          },
-          {
-            buffer: this.buffers.spatialSortBuffer,
-            offset: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
-            size: S.ENGINE.MAX_PARTICLES * Uint32Array.BYTES_PER_ELEMENT,
-          },
-          this.particleCount,
-          keyBitsFor(this.collisionGridCells),
+      if (this.constraintCount > 0 || this.queriesEnabled) {
+        enc.copyBufferToBuffer(
+          this.buffers.particlesBuffer,
+          0,
+          this.buffers.particlesSnapBuffer,
+          0,
+          Math.max(1, this.particleCount) * S.SIZEOF_Particle,
         );
-        this.runCompute(enc, "finalizeGridSnapRadix");
-      } else {
-        this.runCompute(enc, "scanGridSnap");
-        this.runCompute(enc, "scatterGridSnap");
+
+        this.clearConstraintDeltas(enc);
+        // Tylko siatka cząstek — siatka krawędzi z początku substepu (constraint_grid) zostaje
+        // dla resolvePenetrations.
+        this.runCompute(enc, "clearGrid");
+
+        this.runCompute(enc, "buildGridSnap");
+        if (this.xpbdGridStrategy === "radix") {
+          this.radixSort.encodeSortBindings(
+            enc,
+            {
+              buffer: this.buffers.spatialSortBuffer,
+              offset: 0,
+              size: S.ENGINE.MAX_PARTICLES * Uint32Array.BYTES_PER_ELEMENT,
+            },
+            {
+              buffer: this.buffers.spatialSortBuffer,
+              offset: S.ENGINE.MAX_CONSTRAINTS * Uint32Array.BYTES_PER_ELEMENT,
+              size: S.ENGINE.MAX_PARTICLES * Uint32Array.BYTES_PER_ELEMENT,
+            },
+            this.particleCount,
+            keyBitsFor(this.collisionGridCells),
+          );
+          this.runCompute(enc, "finalizeGridSnapRadix");
+        } else {
+          this.runCompute(enc, "scanGridSnap");
+          this.runCompute(enc, "scatterGridSnap");
+        }
+        this.collisionGridDirty = true;
+        if (this.constraintCount > 0) {
+          // Raz na substep: skan krawędzi per cząstka jest drogi, a maska wyjścia z brył i limit
+          // prędkości wyjścia i tak działają na cały substep (kolejne iteracje czytają maskę).
+          if (it === 0) {
+            this.runCompute(enc, "accumulateGroupCentroids");
+            this.runCompute(enc, "resolvePenetrations");
+          }
+          this.runCompute(enc, "solveMeshCollisions");
+          this.runCompute(enc, "applyMeshDeltas");
+        }
       }
-      // Raz na substep: skan krawędzi per cząstka jest drogi, a maska wyjścia z brył i limit
-      // prędkości wyjścia i tak działają na cały substep (kolejne iteracje czytają maskę).
-      if (it === 0) {
-        this.runCompute(enc, "accumulateGroupCentroids");
-        this.runCompute(enc, "resolvePenetrations");
-      }
-      this.runCompute(enc, "solveMeshCollisions");
-      this.runCompute(enc, "applyMeshDeltas");
       if (this.simulation.colliderCount > 0) this.runCompute(enc, "solveColliders");
     }
   }

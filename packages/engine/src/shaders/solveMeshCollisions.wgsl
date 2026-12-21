@@ -272,6 +272,17 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
 
     let posA = pA.pos;
     let posB = pB.pos;
+    let ab = posB - posA;
+    let ab_len_sq = dot(ab, ab);
+    if (ab_len_sq <= 1e-6) { return; }
+    let inv_ab_len_sq = 1.0 / ab_len_sq;
+    let a0 = contactPrevPos(pA);
+    let b0 = contactPrevPos(pB);
+    let edgeMove = max(length(posA - a0), length(posB - b0)) + 1e-3 * (1.0 + sqrt(ab_len_sq));
+    let groupA = pA.collisionGroupId;
+    let edgeCanCross = flags.isRope != 0u || flags.solidSide != 0u;
+    let edgeSolid = select(flags.solidSide, 0u, flags.isRope != 0u);
+    let ropeEndSegment = flags.isRope != 0u && (pA.topoIndex.y > 0.5 || pB.topoIndex.y > 0.5);
     
     // Obramowanie segmentu AB rozszerzone tak, by broad-phase objęło pełen zasięg kontaktu:
     // grubość liny + maksymalny promień cząstki (grid zakłada max interakcji ~0.5). Za mały pad
@@ -288,12 +299,12 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     // Z lokalnych kopii (snap) — mass/isStatic nie zmieniają się w obrębie solve.
     let wA = invMassOfParticle(pA);
     let wB = invMassOfParticle(pB);
-    if (wA + wB > 0.0) { solveColliderCorners(pA, pB, idxA, idxB, wA, wB, select(flags.solidSide, 0u, flags.isRope != 0u)); }
+    if (wA + wB > 0.0) { solveColliderCorners(pA, pB, idxA, idxB, wA, wB, edgeSolid); }
 
     // Ruchoma krawędź ducha zderza się tylko z nieruchomymi cząstkami (xpbd_acc.staticCells), a nieruchoma
     // krawędź terenu tylko z ruchomymi cząstkami (xpbd_acc.dynamicCells) — pomijamy puste komórki.
     let edgeStatic = pA.isStatic != 0u && pB.isStatic != 0u;
-    let ghostEdge = !edgeStatic && isGhost(pA.collisionGroupId);
+    let ghostEdge = !edgeStatic && isGhost(groupA);
 
     for (var cy = cellMin.y; cy <= cellMax.y; cy++) {
         for (var cx = cellMin.x; cx <= cellMax.x; cx++) {
@@ -302,6 +313,7 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
             if (ghostEdge && (atomicLoad(&xpbd_acc.staticCells[ncell >> 5u]) & (1u << (ncell & 31u))) == 0u) { continue; }
 
             let range = atomicLoad(&spatials.collision_grid[ncell]);
+            if (range == 0u) { continue; }
             let start = range & 0xffffu;
             let count = range >> 16u;
             for (var item = start; item < start + count; item++) {
@@ -313,15 +325,14 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                 let pj = unpack_particle(particles_snap[j]);
                 if (pj.mass <= 0.0) { continue; }
                 if (edgeStatic && pj.isStatic != 0u) { continue; }
-                if (pairFiltered(pj.collisionGroupId, pA.collisionGroupId)) { continue; }
+                if (pairFiltered(pj.collisionGroupId, groupA)) { continue; }
                 // Duch zderza się tylko z nieruchomym (teren): ruchomy duch kontra ruchoma druga strona → nic.
-                if (pj.isStatic == 0u && !edgeStatic && (isGhost(pj.collisionGroupId) || isGhost(pA.collisionGroupId))) { continue; }
+                if (pj.isStatic == 0u && !edgeStatic && (isGhost(pj.collisionGroupId) || ghostEdge)) { continue; }
 
                 // W stawie constraint mocujący endpoint i kontakt kolizyjny próbowały jednocześnie
                 // przyciągać i odpychać te same fragmenty, generując stałą „widmową” siłę.
                 // Pomijamy wyłącznie kontakt zewnętrzny końcowego segmentu/endpointu liny.
-                let sameGroup = pj.collisionGroupId == pA.collisionGroupId;
-                let ropeEndSegment = flags.isRope != 0u && (pA.topoIndex.y > 0.5 || pB.topoIndex.y > 0.5);
+                let sameGroup = pj.collisionGroupId == groupA;
                 let ropeEndpointParticle = pj.topoIndex.y > 0.5;
                 if (!sameGroup && (ropeEndSegment || ropeEndpointParticle)) { continue; }
                 
@@ -335,27 +346,31 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                 }
                 
                 let posP = pj.pos;
-                let ab = posB - posA;
                 let ap = posP - posA;
-                let ab_len_sq = dot(ab, ab);
-                if (ab_len_sq <= 1e-6) { continue; }
-                
-                var t = dot(ap, ab) / ab_len_sq;
-                t = clamp(t, 0.0, 1.0);
+                let t = clamp(dot(ap, ab) * inv_ab_len_sq, 0.0, 1.0);
                 let closest = posA + t * ab;
                 let d_vec = posP - closest;
-                let dist = length(d_vec);
+                let dist_sq = dot(d_vec, d_vec);
                 
                 let thickness = mix(pA.radius, pB.radius, t); // promień wzdłuż segmentu (różne końce)
                 let minDist = pj.radius + thickness;
+                let minDist_sq = minDist * minDist;
                 // Cząstka, która w tym podkroku przeszła przez oś krawędzi, wraca na stronę z początku
                 // podkroku w całości: przez linę (dwustronna) w obie strony, przez brzeg bryły (też
                 // teren, cienką ściankę przeskakiwaną przez szybką cząstkę) — tylko wchodząc. Krawędź
                 // bez strony (solidSide 0, nie lina) jak dawniej.
+                // Z nierówności trójkąta: jeśli cząstka leży dalej od odcinka niż suma przesunięć
+                // jej samej i końców krawędzi, nie mogła przeciąć odcinka w tym podkroku.
                 var crossing = vec2<f32>(0.0);
-                if (flags.isRope != 0u || flags.solidSide != 0u) {
-                    crossing = edgeCrossing(contactPrevPos(pj), posP, contactPrevPos(pA), contactPrevPos(pB), posA, posB, minDist, select(flags.solidSide, 0u, flags.isRope != 0u));
+                if (edgeCanCross) {
+                    let p0 = contactPrevPos(pj);
+                    let moveBound = edgeMove + length(posP - p0);
+                    if (dist_sq < minDist_sq || dist_sq <= moveBound * moveBound) {
+                        crossing = edgeCrossing(p0, posP, a0, b0, posA, posB, minDist, edgeSolid);
+                    }
                 }
+                if (dist_sq >= minDist_sq && crossing.y == 0.0) { continue; }
+
                 // Cząstkę wychodzącą z tej bryły prowadzi resolvePenetrations: w środku kontakt
                 // dwustronny pchałby ją od najbliższego punktu krawędzi (w głąb), a tuż za brzegiem
                 // wystrzeliłby ją z pasa kontaktu jednym ruchem. Świeże wejście w tym podkroku
@@ -367,10 +382,11 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                 // rozpędzały się do tysięcy wu/s (5.63). Bez cofania i bez kontaktu (wyciszona w całości) para
                 // przepuszczała jednak ciężką bryłę przez drugą na wylot — „przepleciona” jest już przy jednym
                 // rogu wbitym w sąsiada (5.68). Kontakt cząstek na zewnątrz zostaje, ale tylko hamuje zbliżanie (niżej).
-                let tangledPair = pairTangled(pj.collisionGroupId, pA.collisionGroupId);
-                if (crossing.y == 0.0 && insideGroup(xpbd_acc.inside[j], pA.collisionGroupId)) { continue; }
+                if (crossing.y == 0.0 && insideGroup(xpbd_acc.inside[j], groupA)) { continue; }
+                let tangledPair = pairTangled(pj.collisionGroupId, groupA);
+                let dist = sqrt(dist_sq);
 
-                if (dist < minDist || crossing.y != 0.0) {
+                {
                     let wP = invMassOfParticle(pj);
                     // Ruchomy punkt i lina mogą dostać wiele sprzecznych kontaktów. Tak samo
                     // kontakt z nieruchomą kotwicą, jeżeli drugi uczestnik też ma sztywny koniec.

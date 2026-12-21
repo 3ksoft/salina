@@ -186,14 +186,14 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     var solid_b = 0u;
     var solid_t = 0.0;
     var solid_group = 0u;
-    let boundary_cell = getCellIDClamp(grid_pos);
-    for (var dy_c = -2; dy_c <= 2; dy_c++) {
-        for (var dx_c = -2; dx_c <= 2; dx_c++) {
-            let cell_x = i32(boundary_cell.x) + dx_c;
-            let cell_y = i32(boundary_cell.y) + dy_c;
-            let ncell = gridCellKeyAt(cell_x, cell_y);
-            if (ncell == NO_IDX) { continue; }
+    let scanR = vec2<f32>(2.0);
+    let cMin = getCellIDClamp(grid_pos - scanR);
+    let cMax = getCellIDClamp(grid_pos + scanR);
+    for (var cy = cMin.y; cy <= cMax.y; cy++) {
+        for (var cx = cMin.x; cx <= cMax.x; cx++) {
+            let ncell = gridCellKey(vec2<u32>(cx, cy));
             let range = atomicLoad(&spatials.constraint_grid[ncell]);
+            if (range == 0u) { continue; }
             let start = select(range & 0xffffu, 0u, range == 0xffffffffu);
             let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);
             for (var item = start; item < start + count; item++) {

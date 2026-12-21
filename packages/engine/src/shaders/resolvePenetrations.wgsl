@@ -88,16 +88,19 @@ fn resolvePenetrations(@builtin(global_invocation_id) id: vec3<u32>) {
         slotPaired[k] = 0u;
     }
 
-    let cell = getCellIDClamp(posP);
-    for (var dy = -2; dy <= 2; dy++) {
-        for (var dx = -2; dx <= 2; dx++) {
-            let cx = i32(cell.x) + dx;
-            let cy = i32(cell.y) + dy;
-            let ncell = gridCellKeyAt(cx, cy);
-            if (ncell == NO_IDX) { continue; }
+    // Środek krawędzi długości do ~2.6 wu może leżeć o PEN_SEARCH_RADIUS + 1.3 wu od posP.
+    // Zakres w jednostkach świata: przy cellSize = 1.6 daje 3×3..4×4 zamiast stałego 5×5 (8×8 wu).
+    let scanR = vec2<f32>(PEN_SEARCH_RADIUS + 1.3);
+    let cMin = getCellIDClamp(posP - scanR);
+    let cMax = getCellIDClamp(posP + scanR);
+    let penRadiusSq = PEN_SEARCH_RADIUS * PEN_SEARCH_RADIUS;
+    for (var cy = cMin.y; cy <= cMax.y; cy++) {
+        for (var cx = cMin.x; cx <= cMax.x; cx++) {
+            let ncell = gridCellKey(vec2<u32>(cx, cy));
             if (staticP && !cellHasDynamicEdge(ncell)) { continue; }
             if (ghostP && !cellHasStatic(ncell)) { continue; }
             let range = atomicLoad(&spatials.constraint_grid[ncell]);
+            if (range == 0u) { continue; }
             let start = select(range & 0xffffu, 0u, range == 0xffffffffu);
             let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);
             for (var item = start; item < start + count; item++) {
@@ -122,6 +125,12 @@ fn resolvePenetrations(@builtin(global_invocation_id) id: vec3<u32>) {
                     (xpbd_acc.collisionGhost[pj.collisionGroupId >> 5u] & (1u << (pj.collisionGroupId & 31u))) != 0u;
                 if (ghostPair && pj.isStatic == 0u && !(pA.isStatic != 0u && pB.isStatic != 0u)) { continue; }
 
+                // Szybkie odrzucenie po AABB odcinka zanim policzymy rzut i pierwiastki.
+                let eMin = min(pA.pos, pB.pos);
+                let eMax = max(pA.pos, pB.pos);
+                if (posP.x < eMin.x - PEN_SEARCH_RADIUS || posP.x > eMax.x + PEN_SEARCH_RADIUS ||
+                    posP.y < eMin.y - PEN_SEARCH_RADIUS || posP.y > eMax.y + PEN_SEARCH_RADIUS) { continue; }
+
                 let ab = pB.pos - pA.pos;
                 let lenSq = dot(ab, ab);
                 if (lenSq <= 1e-8) { continue; }
@@ -129,8 +138,10 @@ fn resolvePenetrations(@builtin(global_invocation_id) id: vec3<u32>) {
                 // Końce dokładnie (bez a + 1·ab), żeby wspólny wierzchołek dał z obu krawędzi tę
                 // samą odległość.
                 let q = select(select(pA.pos + tRaw * ab, pB.pos, tRaw >= 1.0), pA.pos, tRaw <= 0.0);
-                let d = length(posP - q);
-                if (d >= PEN_SEARCH_RADIUS) { continue; }
+                let pq = posP - q;
+                let dSq = dot(pq, pq);
+                if (dSq >= penRadiusSq) { continue; }
+                let d = sqrt(dSq);
                 let excess = max(max(-tRaw, tRaw - 1.0), 0.0) * sqrt(lenSq);
                 let atEnd = u32(tRaw <= 0.0 || tRaw >= 1.0);
 

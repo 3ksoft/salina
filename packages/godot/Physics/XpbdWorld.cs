@@ -125,6 +125,8 @@ public sealed partial class XpbdWorld : IDisposable
     private RadixSort? _mpmSort;
     /// <summary>The MPM grid holds the last substep's nodes: cleared once when MPM stops.</summary>
     private bool _mpmGridDirty;
+    private bool _constraintGridDirty;
+    private bool _collisionGridDirty;
     /// <summary>MPM grid resolution of the last state upload (dispatch sizes and the grid clear).</summary>
     private int _mpmGridRes = 256;
     /// <summary>Once the buffer is full and no dead slot is known, spawns overwrite from here (the oldest).</summary>
@@ -1781,6 +1783,15 @@ public sealed partial class XpbdWorld : IDisposable
 
     private void EncodeConstraintGrid()
     {
+        if (ConstraintCount == 0)
+        {
+            if (_constraintGridDirty)
+            {
+                Run("clearConstraintGrid");
+                _constraintGridDirty = false;
+            }
+            return;
+        }
         // The MPM↔XPBD collision and resolvePenetrations scan the spatial constraint grid. It is rebuilt every
         // substep, because the previous one moved the constraints.
         Run("clearConstraintGrid");
@@ -1788,6 +1799,7 @@ public sealed partial class XpbdWorld : IDisposable
         var sort = _runtime.Buffer("spatial_sort");
         _constraintSort.Sort(_recorder, sort, 0, sort, SortValuesOffset, ConstraintCount, KeyBitsFor(_collisionGridCells));
         Run("finalizeConstraintGrid");
+        _constraintGridDirty = true;
     }
 
     /// <summary>
@@ -1825,12 +1837,13 @@ public sealed partial class XpbdWorld : IDisposable
 
     private void EncodeIntegration(bool spinZones, bool world)
     {
+        if (ParticleCount == 0) return;
         // Centre of mass and velocity of bodies under a spin field (applyZonesXpbd reads them this substep).
         if (spinZones) Run("accumulateGroupMotion");
         // applyZonesXpbd before integrate: it adds forces to xpbd_acc, which integrate reads and zeroes.
         Run("applyZonesXpbd");
         // All live constraints spread heat into the accumulator integrate applies at once.
-        if (world) Run("solveXpbdHeatConduction");
+        if (world && ConstraintCount > 0) Run("solveXpbdHeatConduction");
         Run("integrate");
     }
 
@@ -1840,6 +1853,7 @@ public sealed partial class XpbdWorld : IDisposable
 
     private void EncodeConstraints(bool fracture)
     {
+        if (ParticleCount == 0 || ConstraintCount == 0) return;
         // Vertex degree into xpbd_acc.deltas before solving; countConstraintRefs also resets λ every substep.
         ClearConstraintDeltas();
         if (fracture) Run("clearStructuralDegree");
@@ -1879,36 +1893,49 @@ public sealed partial class XpbdWorld : IDisposable
 
     private void EncodeCollisions()
     {
+        if (ParticleCount == 0)
+        {
+            if (_collisionGridDirty)
+            {
+                Run("clearGrid");
+                _collisionGridDirty = false;
+            }
+            return;
+        }
         var particles = _runtime.Buffer("particles");
         var sort = _runtime.Buffer("spatial_sort");
         for (var it = 0; it < _simulation.Params.CollisionIterations; it++)
         {
-            _recorder.Copy(particles, 0, _runtime.Buffer("particles_snap"), 0,
-                (uint)(Math.Max(1, ParticleCount) * ParticleCodec.Stride));
-            ClearConstraintDeltas();
-            // Only the particle grid: the edge grid from the start of the substep stays for resolvePenetrations.
-            Run("clearGrid");
-            Run("buildGridSnap");
-            if (GridStrategy == XpbdGridStrategy.Radix)
+            if (ConstraintCount > 0)
             {
-                _particleSort ??= new RadixSort(_runtime, ENGINE.MAX_PARTICLES, "particle grid sort");
-                _particleSort.Sort(_recorder, sort, 0, sort, SortValuesOffset, ParticleCount, KeyBitsFor(_collisionGridCells));
-                Run("finalizeGridSnapRadix");
+                _recorder.Copy(particles, 0, _runtime.Buffer("particles_snap"), 0,
+                    (uint)(Math.Max(1, ParticleCount) * ParticleCodec.Stride));
+                ClearConstraintDeltas();
+                // Only the particle grid: the edge grid from the start of the substep stays for resolvePenetrations.
+                Run("clearGrid");
+                Run("buildGridSnap");
+                if (GridStrategy == XpbdGridStrategy.Radix)
+                {
+                    _particleSort ??= new RadixSort(_runtime, ENGINE.MAX_PARTICLES, "particle grid sort");
+                    _particleSort.Sort(_recorder, sort, 0, sort, SortValuesOffset, ParticleCount, KeyBitsFor(_collisionGridCells));
+                    Run("finalizeGridSnapRadix");
+                }
+                else
+                {
+                    Run("scanGridSnap");
+                    Run("scatterGridSnap");
+                }
+                _collisionGridDirty = true;
+                // Once per substep: the edge scan per particle is expensive, and the exit mask and exit speed limit
+                // hold for the whole substep anyway (later iterations read the mask).
+                if (it == 0)
+                {
+                    Run("accumulateGroupCentroids");
+                    Run("resolvePenetrations");
+                }
+                Run("solveMeshCollisions");
+                Run("applyMeshDeltas");
             }
-            else
-            {
-                Run("scanGridSnap");
-                Run("scatterGridSnap");
-            }
-            // Once per substep: the edge scan per particle is expensive, and the exit mask and exit speed limit
-            // hold for the whole substep anyway (later iterations read the mask).
-            if (it == 0)
-            {
-                Run("accumulateGroupCentroids");
-                Run("resolvePenetrations");
-            }
-            Run("solveMeshCollisions");
-            Run("applyMeshDeltas");
             if (_simulation.ColliderCount > 0) Run("solveColliders");
         }
     }
