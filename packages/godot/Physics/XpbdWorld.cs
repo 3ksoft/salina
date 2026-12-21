@@ -717,7 +717,8 @@ public sealed partial class XpbdWorld : IDisposable
     /// <summary>
     /// Ties rope ends to the nearest particle of another collision group within max(8·radius, 1.5) wu, with a
     /// distance constraint of the current gap; the end is marked attached (TopoIndex.Y). Rope and body keep their
-    /// groups, so they still collide. Uses positions as spawned: call it right after spawning, before stepping.
+    /// groups, so they still collide. An end tied to a static particle also gets <see cref="TetherRope"/> tethers from
+    /// it. Uses positions as spawned: call it right after spawning, before stepping.
     /// The excalidraw loader's attach pass (attachChainEndpoints). Returns how many ends were attached.
     /// </summary>
     public int AttachRopeEnds(IReadOnlyList<RopeEnd> ends)
@@ -726,6 +727,8 @@ public sealed partial class XpbdWorld : IDisposable
         foreach (var end in ends) endIndices.Add(end.Particle);
         var seen = new HashSet<(int, int)>();
         var constraints = new List<Constraint>();
+        var attached = 0;
+        var roots = new List<(int Root, int End, double Gap)>();
         foreach (var end in ends)
         {
             var best = -1;
@@ -746,9 +749,90 @@ public sealed partial class XpbdWorld : IDisposable
                 RestValue = (float)bestDistance, OriginalRest = (float)bestDistance,
                 Compliance = (float)SolidMesh.ConstraintBaseCompliance, IsJoint = 1,
             }));
+            attached++;
+            // Tied to something that does not move: tethers from there carry the load along the whole rope.
+            if (_particles[best].IsStatic && !_particles[end.Particle].IsStatic) roots.Add((best, end.Particle, bestDistance));
         }
         AddConstraints(CollectionsMarshal.AsSpan(constraints));
+        // After the joints: a tether reaches through the far end's joint to the body the rope holds.
+        var tethers = new List<Constraint>();
+        foreach (var (root, end, gap) in roots) RopeTethers(tethers, root, end, gap, SolidMesh.ConstraintBaseCompliance);
+        if (tethers.Count > 0) AddConstraints(CollectionsMarshal.AsSpan(tethers));
+        return attached;
+    }
+
+    /// <summary>
+    /// Long-range attachments for a rope hanging from a static particle (Kim, Chentanez, Müller 2012): from
+    /// <paramref name="root"/> to every node of the rope that starts at <paramref name="end"/> (found along its live
+    /// rope segments), and on through the far end's joint (a distance joint without slack) to the particle the rope
+    /// holds. One-sided distance constraints (maxRatio 1) of the path length, with the compliance summed along it. They
+    /// act only when a node gets farther from the root than the rope reaches, so a slack rope moves freely, but a heavy
+    /// load no longer stretches it: 16 Jacobi iterations do not carry a weight along a dozen links, and the light end
+    /// node loses to the heavy body. <paramref name="root"/> is the end itself (a pinned end, <paramref name="gap"/> 0)
+    /// or the static particle the end is tied to, <paramref name="gap"/> away. Call it after the far end is tied.
+    /// The loader's ropeTethers. Returns how many were added.
+    /// </summary>
+    public int TetherRope(int root, int end, double gap = 0, double gapCompliance = 0)
+    {
+        var constraints = new List<Constraint>();
+        RopeTethers(constraints, root, end, gap, gapCompliance);
+        AddConstraints(CollectionsMarshal.AsSpan(constraints));
         return constraints.Count;
+    }
+
+    private void RopeTethers(List<Constraint> into, int root, int end, double gap, double gapCompliance)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(root);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(root, ParticleCount);
+        ArgumentOutOfRangeException.ThrowIfNegative(end);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(end, ParticleCount);
+        var segments = new Dictionary<int, List<DistanceConstraint>>();
+        var joints = new Dictionary<int, List<DistanceConstraint>>();
+        foreach (var c in _constraints)
+        {
+            if (c.Tag != ConstraintTag.DistanceConstraint) continue;
+            var d = c.DistanceConstraint;
+            if (d.Broken) continue;
+            var map = d.IsRope ? segments : d.IsJoint != 0 && d.MaxRatio == 0 && d.MinRatio == 0 ? joints : null;
+            if (map == null) continue;
+            foreach (var p in (ReadOnlySpan<int>)[(int)d.IdxA, (int)d.IdxB])
+            {
+                if (!map.TryGetValue(p, out var list)) map[p] = list = [];
+                list.Add(d);
+            }
+        }
+        void Tether(int index, double rest, double compliance) => into.Add(Constraint.FromDistanceConstraint(
+            new DistanceConstraint
+            {
+                IdxA = (uint)root, IdxB = (uint)index, RestValue = (float)rest, OriginalRest = (float)rest,
+                Compliance = (float)compliance, MaxRatio = 1, IsJoint = 1,
+            }));
+        double rest = gap, compliance = gapCompliance;
+        int previous = -1, current = end;
+        for (var hops = 0; hops < ParticleCount; hops++)
+        {
+            var next = -1;
+            DistanceConstraint segment = default;
+            foreach (var d in segments.GetValueOrDefault(current) ?? [])
+            {
+                var other = (int)(d.IdxA == current ? d.IdxB : d.IdxA);
+                if (other == previous || other == end) continue;
+                (next, segment) = (other, d);
+                break;
+            }
+            if (next < 0) break;
+            rest += segment.RestValue;
+            compliance += segment.Compliance;
+            // The root's own neighbour already has its segment.
+            if (!(root == end && previous < 0) && next != root) Tether(next, rest, compliance);
+            (previous, current) = (current, next);
+        }
+        if (current == end) return;
+        foreach (var j in joints.GetValueOrDefault(current) ?? [])
+        {
+            var other = (int)(j.IdxA == current ? j.IdxB : j.IdxA);
+            if (other != root && other != previous) Tether(other, rest + j.RestValue, compliance + j.Compliance);
+        }
     }
 
     /// <summary>Marks a rope end as tied to a body (TopoIndex.Y), which rope collisions take into account.</summary>

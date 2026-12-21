@@ -511,6 +511,52 @@ export const CUSTOM_DATA_TESTS: UnitTest[] = [
     assert(bends.length >= 2, `oczekiwano bendingu w każdym wewnętrznym węźle, było ${bends.length}`);
   }),
 
+  test("6.6c lina uwiązana do statycznej bryły dostaje tethery i nie rozciąga się pod ciężarem", async (p) => {
+    await loadExcalidrawScene(
+      {
+        elements: [
+          gamearea({ border: false }),
+          rect("hook", salina("solid", { material: "rock", isStatic: true, polyDensity: 1 }), {
+            x: -10, y: -60, width: 20, height: 20,
+          }),
+          {
+            id: "rope",
+            type: "line",
+            x: 0,
+            y: -40,
+            width: 0,
+            height: 60,
+            points: [[0, 0], [0, 60]],
+            customData: salina("solid", { material: "metal", radius: 0.05, polyDensity: 0.5, stiffness: 10 }),
+          },
+          // Metal 4×4: ~6400 węzłów liny.
+          rect("weight", salina("solid", { material: "metal", polyDensity: 0.5 }), { x: -20, y: 20, width: 40, height: 40 }),
+        ],
+      },
+      new World<Entity>(),
+      p,
+    );
+    const segments = p.constraints.filter((c) => c.kind === "distance_constraint" && c.isRope);
+    const tethers = p.constraints.filter((c) => c.kind === "distance_constraint" && c.maxRatio === 1 && !c.isRope);
+    // Od statycznej cząstki haka do każdego węzła liny poza uwiązanym końcem i do cząstki ciężarka.
+    assert(tethers.length === segments.length + 1, `tetherów ${tethers.length}, segmentów ${segments.length}`);
+    setGlobalForce(p, [0, -9.81]);
+    stepN(p, 300);
+    const rb = await p.readParticlesBack();
+    let length = 0;
+    let rest = 0;
+    for (const c of segments) {
+      if (c.kind !== "distance_constraint") continue;
+      const [a, b] = [rb[c.idxA]!.pos, rb[c.idxB]!.pos];
+      length += Math.hypot(a[0] - b[0], a[1] - b[1]);
+      rest += c.restValue;
+    }
+    assertFinite(rb, "cząstki");
+    // 1.04×. Bez tetherów 16 iteracji Jacobiego nie przenosi ciężaru przez 12 ogniw (1.52×); z tetherami
+    // tylko do węzłów liny lekki węzeł końca przegrywa z ciężarkiem (1.17×).
+    assert(length / rest < 1.08, `lina rozciągnięta ${(length / rest).toFixed(3)}×`);
+  }),
+
   test("6.12 kind=hole wycina kształt z solid mesh'a (boolean cut)", async (p) => {
     const world = new World<Entity>();
     await loadExcalidrawScene(

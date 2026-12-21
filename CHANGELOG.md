@@ -70,6 +70,14 @@ Zmiana API (stąd 0.x.0):
 
 Poprawka, którą widać w grach:
 
+- Lina uwiązana do statycznej bryły nie rozciąga się pod ciężarem. Loader (`attachChainEndpoints`) dodaje
+  od statycznej cząstki, do której przywiązał koniec liny, tethery (long-range attachments, `ropeTethers`):
+  jednostronne distance (`maxRatio` 1) do każdego węzła liny i przez złącze drugiego końca do bryły,
+  którą lina trzyma. Długość tetheru to długość drogi, a compliance to suma compliance po drodze, więc luźna
+  lina rusza się jak dotąd, a miękki materiał (`fabric` przy `stiffness` 1) dalej jest gumą. Dotąd 16
+  iteracji Jacobiego nie przenosiło ciężaru przez kilkanaście ogniw: metalowy ciężarek 4×4 na 12 ogniwach
+  wyciągał linę 1.52×, teraz 1.04×. Lina ma o tyle więcej więzów, ile ma węzłów. Liny między ruchomymi
+  bryłami bez zmian. Test 6.6c.
 - Wysyp z pękniętej bryły (`fractureGrains`) dostaje `solidFraction` wg materiału: sypkie 1, ciecz i gaz 0.
   Dotąd zawsze 1, więc woda z zawartości przedmiotu startowała w `mpmG2p` jako lód w ¾ przy 0° (entalpia:
   cp·20 < ciepło topnienia) i topniała dopiero od otoczenia. Teraz wylewa się od razu jako woda. Wysyp

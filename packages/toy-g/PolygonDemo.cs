@@ -126,16 +126,20 @@ public partial class PolygonDemo : SalinaDemo
 		if (BrokenIn(pane) == 0) throw new InvalidOperationException("The glass pane survived the fall.");
 		if (BrokenIn(solid) != 0) throw new InvalidOperationException($"The rock broke: {BrokenIn(solid)} constraints.");
 		// The rope's end tied itself to the weight, so it swings below the pinned start instead of falling. The
-		// weight is styrofoam: a heavier one stretches the rope (wood 2.7×, metal 4×), since 16 Jacobi iterations
-		// do not carry its weight along 13 links (the same solver as the web sandbox).
+		// weight is metal, ~1500 rope nodes heavy: tethers from the pinned start keep the rope its length (without
+		// them 16 Jacobi iterations do not carry the load along 13 links and it stretched 2×). The rope is fabric at
+		// Stiffness 100: at 1 fabric is a rubber band under this load (2.3×), tethers or not. The weight hangs lower
+		// than the rope's end on its tie, which is soft (base compliance times the fabric and metal average).
 		var swung = Points(swing);
 		var hanging = Centroid(Points(weight));
 		var reach = pivot.DistanceTo(hanging);
+		var stretched = pivot.DistanceTo(swung[^1]);
 		if (!swung.All(p => p.IsFinite()) || !(swung[0].DistanceTo(pivot) < 0.5f))
 			throw new InvalidOperationException($"Rope start moved: {swung[0]}, pinned at {pivot}");
-		if (!(reach > 120 && reach < 200))
-			throw new InvalidOperationException($"Weight {reach} px from the pivot at {hanging} (rope 120 px): " +
-				$"it fell or the rope stretched, rope end at {swung[^1]}.");
+		if (!(stretched < 132))
+			throw new InvalidOperationException($"Rope end {stretched} px from the pivot (rope 120 px): it stretched.");
+		if (!(reach > 120 && reach < 220))
+			throw new InvalidOperationException($"Weight {reach} px from the pivot at {hanging}: it fell, rope end at {swung[^1]}.");
 
 		// Pin the particle nearest to the solid's first outline point and drag it 30 px right.
 		var index = World.ParticleAt(landed[0], 1);
@@ -148,6 +152,6 @@ public partial class PolygonDemo : SalinaDemo
 		World.Pin(index, null);
 		await World.StepAndRead(60);
 		GD.Print($"Salina world smoke test passed. Lowest particle {bottom:F2} px, pebble {closest:F1} px from the ball, " +
-			$"pin {held}, glass pane {BrokenIn(pane)} broken constraints, weight {reach:F1} px from the rope's pivot.");
+			$"pin {held}, glass pane {BrokenIn(pane)} broken constraints, rope end {stretched:F1} px and weight {reach:F1} px from the rope's pivot.");
 	}
 }

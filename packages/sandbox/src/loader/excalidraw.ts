@@ -301,6 +301,7 @@ export function attachChainEndpoints(
   const constraints: Constraint[] = [];
   const seenAttach = new Set<string>();
   const endpointIndices = new Set(endpoints.map((e) => e.chainIdx));
+  const roots: { root: number; end: number; gap: number }[] = [];
 
   for (const endpoint of endpoints) {
     const nearest = findNearestParticle(physics, endpoint.pos, Math.max(endpoint.radius * 8, 1.5), {
@@ -337,9 +338,96 @@ export function attachChainEndpoints(
       originalRest: nearest.distance,
       lambda: 0,
     });
+    // Uwiązana do czegoś nieruchomego: tethery stamtąd niosą ciężar wzdłuż całej liny.
+    if (physics.particles[nearest.index]!.isStatic && !physics.particles[endpoint.chainIdx]!.isStatic) {
+      roots.push({ root: nearest.index, end: endpoint.chainIdx, gap: nearest.distance });
+    }
   }
 
   physics.addConstraints(constraints);
+  // Po złączach: tether sięga przez złącze drugiego końca do bryły, którą lina trzyma.
+  const tethers = roots.flatMap((r) => ropeTethers(physics, r.root, r.end, r.gap, CONSTRAINT_BASE_COMPLIANCE));
+  if (tethers.length > 0) physics.addConstraints(tethers);
+}
+
+type DistanceC = Extract<Constraint, { kind: "distance_constraint" }>;
+
+/**
+ * Long-range attachments liny wiszącej na statycznej cząstce (Kim, Chentanez, Müller 2012): od `root`
+ * do każdego węzła liny zaczynającej się w `end` (szukanej po żywych segmentach isRope) i dalej przez
+ * złącze drugiego końca (distance z isJoint, bez luzu) do cząstki, którą lina trzyma. Jednostronny
+ * distance (maxRatio 1) o długości drogi, z sumą compliance po drodze. Działa tylko wtedy, gdy węzeł
+ * odejdzie od korzenia dalej, niż sięga lina: luźna lina rusza się swobodnie, a ciężar jej nie rozciąga
+ * (16 iteracji Jacobiego nie przenosi go przez kilkanaście ogniw, a lekki węzeł końca przegrywa
+ * z ciężką bryłą). `root` to sam koniec (przypięty, `gap` 0) albo statyczna cząstka, do której koniec
+ * jest uwiązany `gap` dalej. Port: XpbdWorld.TetherRope.
+ */
+export function ropeTethers(physics: Physics, root: number, end: number, gap = 0, gapCompliance = 0): Constraint[] {
+  const segments = new Map<number, DistanceC[]>();
+  const joints = new Map<number, DistanceC[]>();
+  for (const c of physics.constraints) {
+    if (c.kind !== "distance_constraint" || c.broken) continue;
+    const into = c.isRope ? segments : c.isJoint && c.maxRatio === 0 && c.minRatio === 0 ? joints : null;
+    if (!into) continue;
+    for (const p of [c.idxA, c.idxB]) {
+      let list = into.get(p);
+      if (!list) into.set(p, (list = []));
+      list.push(c);
+    }
+  }
+  const out: Constraint[] = [];
+  const tether = (idx: number, rest: number, compliance: number) =>
+    out.push({
+      kind: "distance_constraint",
+      isJoint: 1,
+      minRatio: 0,
+      maxRatio: 1,
+      idxA: root,
+      idxB: idx,
+      isBoundary: false,
+      collidesWithMpm: false,
+      isRope: false,
+      oneSided: false,
+      solidSide: 0,
+      restValue: rest,
+      compliance,
+      damping: 0,
+      breakThreshold: 0,
+      damage: 0,
+      broken: false,
+      originalRest: rest,
+      lambda: 0,
+    });
+  // Jak w C#: suma w f64 wartości, które GPU (i C#) trzyma w f32; zapis jako f32 (codec).
+  let rest = gap;
+  let compliance = gapCompliance;
+  let previous = -1;
+  let current = end;
+  for (let hops = 0; hops < physics.particleCount; hops++) {
+    let next = -1;
+    let segment: DistanceC | undefined;
+    for (const d of segments.get(current) ?? []) {
+      const other = d.idxA === current ? d.idxB : d.idxA;
+      if (other === previous || other === end) continue;
+      next = other;
+      segment = d;
+      break;
+    }
+    if (next < 0 || !segment) break;
+    rest += Math.fround(segment.restValue);
+    compliance += Math.fround(segment.compliance);
+    // Sąsiad samego korzenia ma już swój segment.
+    if (!(root === end && previous < 0) && next !== root) tether(next, rest, compliance);
+    previous = current;
+    current = next;
+  }
+  if (current !== end) {
+    for (const j of joints.get(current) ?? []) {
+      const other = j.idxA === current ? j.idxB : j.idxA;
+      if (other !== root && other !== previous) tether(other, rest + Math.fround(j.restValue), compliance + Math.fround(j.compliance));
+    }
+  }
+  return out;
 }
 
 // Lokalne wierzchołki prostokąta przekonwertowane do world space z uwzględnieniem rotacji.

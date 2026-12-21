@@ -76,13 +76,14 @@ width = 6.0
 default_color = Color(0.9, 0.45, 0.55, 1)
 script = ExtResource("5")
 PinStart = true
+Stiffness = 100.0
 
 [node name="Weight" type="Polygon2D" parent="."]
 position = Vector2(930, 30)
 color = Color(0.75, 0.55, 0.35, 1)
 polygon = PackedVector2Array(-15, -15, 15, -15, 15, 15, -15, 15)
 script = ExtResource("2")
-MaterialType = 7
+MaterialType = 1
 Spacing = 0.15
 
 [node name="Handles" type="Node2D" parent="."]

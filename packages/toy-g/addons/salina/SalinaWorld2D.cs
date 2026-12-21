@@ -283,6 +283,13 @@ public partial class SalinaWorld2D : Node2D
             var ends = bodies.Zip(spawned).Where(x => x.First.Attach && x.Second.HasValue)
                 .SelectMany(x => world.RopeEnds(x.Second!.Value)).ToArray();
             if (ends.Length > 0) world.AttachRopeEnds(ends);
+            // A pinned end carries the whole rope's load through tethers.
+            foreach (var (body, s) in bodies.Zip(spawned))
+                if (body.Node is SalinaRope2D rope && s is { } r)
+                {
+                    if (rope.PinStart) world.TetherRope(r.ParticleOffset, r.ParticleOffset);
+                    if (rope.PinEnd) world.TetherRope(r.ParticleOffset + r.ParticleCount - 1, r.ParticleOffset + r.ParticleCount - 1);
+                }
             // A body that did not spawn (world full) leaves its joints out; B null is the world.
             var built = joints.Select(j => spawned[j.A] is { } a && (j.B < 0 || spawned[j.B] != null)
                 ? Joints.Build(world, a, j.B < 0 ? null : spawned[j.B], j.Options) : null).ToArray();
