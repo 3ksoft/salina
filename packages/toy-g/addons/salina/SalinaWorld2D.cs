@@ -82,6 +82,8 @@ public partial class SalinaWorld2D : Node2D
     [Signal] public delegate void ConstraintsBrokenEventHandler(int[] constraints);
     /// <summary>A new <see cref="ObjectReport"/> arrived (with <see cref="ObjectReports"/>).</summary>
     [Signal] public delegate void ObjectReportedEventHandler();
+    /// <summary>Emitted after <see cref="Start"/> finishes spawning all scene bodies and joints.</summary>
+    [Signal] public delegate void WorldStartedEventHandler();
     /// <summary>A contact sound at <paramref name="position"/> (this node's pixels), <paramref name="energy"/> 0–1,
     /// <paramref name="material"/> the SolidType that sounded, <paramref name="group"/> its collision group.</summary>
     [Signal] public delegate void ImpactEventHandler(Vector2 position, float energy, int material, int group);
@@ -162,6 +164,14 @@ public partial class SalinaWorld2D : Node2D
     /// <summary>The solid, rope or tile layer that spawned as object <paramref name="objectId"/>; null for joint axes and
     /// unknown ids.</summary>
     public Node2D? BodyOf(int objectId) => _bodies.TryGetValue(objectId, out var body) && IsInstanceValid(body) ? body : null;
+
+    /// <summary>Sets the face fill color of <paramref name="objectId"/> (1..255) in the shared faces renderer.</summary>
+    public void SetObjectColor(int objectId, Color color)
+    {
+        if (objectId is < 0 or >= 256) return;
+        _colorImage.SetPixel(objectId, 0, color);
+        _colors?.Update(_colorImage);
+    }
 
     public override void _Ready()
     {
@@ -251,9 +261,10 @@ public partial class SalinaWorld2D : Node2D
             if (rope.Build(ToSim) is { } mesh) bodies.Add((rope, mesh, rope.AttachEnds));
             else GD.PushWarning($"{rope.GetPath()}: no rope (needs two points).");
         }
-        // Solids and ropes are drawn from the particles; a tile layer keeps drawing itself.
+        // Solids with faces and ropes are drawn from the particles; tile layers and boundary-only static solids keep drawing themselves.
         foreach (var body in bodies)
-            if (body.Node is not TileMapLayer) body.Node.Visible = false;
+            if (body.Node is not TileMapLayer && body.Node is not SalinaSolid2D { Fill: SolidFill.Boundary })
+                body.Node.Visible = false;
         // Joints by body index (−1 for B: the world).
         var joints = new List<(SalinaJoint2D Node, int A, int B, JointOptions Options)>();
         foreach (var joint in _joints)
@@ -312,6 +323,7 @@ public partial class SalinaWorld2D : Node2D
                 }
             }
             _colors!.Update(_colorImage);
+            EmitSignal(SignalName.WorldStarted);
         });
     }
 
@@ -1066,6 +1078,11 @@ public partial class SalinaWorld2D : Node2D
         preview.SetMeshes(meshes, PixelsPerUnit);
         return totals;
     }
+
+    public override string[] _GetConfigurationWarnings() =>
+        RenderingServer.GetRenderingDevice() == null
+            ? ["Salina requires a RenderingDevice (Forward+ or Mobile renderer; Compatibility / OpenGL is not supported)."]
+            : [];
 
     private static IEnumerable<Node> Descendants(Node node)
     {

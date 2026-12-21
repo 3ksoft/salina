@@ -105,6 +105,8 @@ public sealed partial class XpbdWorld
         _faceRing?.Invalidate();
         _burnRing?.Invalidate();
         _objectRing?.Invalidate();
+        _mirrorRing?.Invalidate();
+        _lastMirrorFrame = -1;
         _audioRing?.Invalidate();
         ObjectReport = null;
         _pendingDebris.Clear();

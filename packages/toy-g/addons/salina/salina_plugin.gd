@@ -10,7 +10,28 @@ extends EditorPlugin
 ## Check: `-- --salina-editor-shot=<png>` saves the editor window with the preview on (not saved as the toggle), then quits.
 
 const SHOT_ARG := "--salina-editor-shot="
+const GENERATED_DIR := "res://addons/salina/generated"
 
+
+class SalinaExportPlugin extends EditorExportPlugin:
+	func _get_name() -> String:
+		return "SalinaShaders"
+
+	func _export_begin(_features: PackedStringArray, _is_debug: bool, _path: String, _flags: int) -> void:
+		var dir := DirAccess.open(GENERATED_DIR)
+		if dir == null:
+			return
+		dir.list_dir_begin()
+		var file := dir.get_next()
+		while file != "":
+			if not dir.current_is_dir() and (file.ends_with(".spv") or file.ends_with(".json")):
+				var full := GENERATED_DIR.path_join(file)
+				add_file(full, FileAccess.get_file_as_bytes(full), false)
+			file = dir.get_next()
+		dir.list_dir_end()
+
+
+var _exporter: SalinaExportPlugin
 var _menu: HBoxContainer
 var _toggle: CheckButton
 var _budget: Label
@@ -19,6 +40,8 @@ var _shot_frames := 0
 
 
 func _enter_tree() -> void:
+	_exporter = SalinaExportPlugin.new()
+	add_export_plugin(_exporter)
 	var settings := EditorInterface.get_editor_settings()
 	_toggle = CheckButton.new()
 	_toggle.text = "Salina mesh"
@@ -43,6 +66,9 @@ func _enter_tree() -> void:
 
 
 func _exit_tree() -> void:
+	if _exporter != null:
+		remove_export_plugin(_exporter)
+		_exporter = null
 	get_undo_redo().history_changed.disconnect(_refresh)
 	scene_changed.disconnect(_on_scene_changed)
 	remove_control_from_container(CONTAINER_CANVAS_EDITOR_MENU, _menu)

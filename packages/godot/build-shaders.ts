@@ -71,7 +71,7 @@ ${lines};
 const artifact = JSON.parse(physicsArtifact) as { programs: Program[]; buffers: Buffer[] };
 const radixSource = resolve(import.meta.dir, "../engine/src/shaders/radixSort.wgsl");
 const radixEntryPoints = ["radixHistogram", "radixScanGlobal", "radixScatter"];
-const output = resolve(import.meta.dir, "../toy-g/generated");
+const output = resolve(import.meta.dir, "../toy-g/addons/salina/generated");
 const scratch = await mkdtemp(join(tmpdir(), "salina-godot-"));
 const buffersById = new Map(artifact.buffers.map((buffer) => [buffer.resourceId, buffer]));
 

@@ -11,6 +11,8 @@ public enum SolidFill
     Solid,
     /// <summary>One closed loop of particles along the outline (a balloon skin, a hoop).</summary>
     Outline,
+    /// <summary>Static one-sided boundary loop(s) only: sharp corners, no interior particles or faces. Drawn by the Polygon2D itself.</summary>
+    Boundary,
 }
 
 /// <summary>
@@ -89,7 +91,8 @@ public static class SolidMesh
     public static double ParticleMass(SolidType material, double radius) =>
         SalinaDefaults.SolidMaterial(material).Density * radius * radius;
 
-    /// <summary>A full body, or an outline loop for <see cref="SolidFill.Outline"/>. Null when nothing triangulates.</summary>
+    /// <summary>A full body, an outline loop (<see cref="SolidFill.Outline"/>), or static one-sided boundary loops
+    /// (<see cref="SolidFill.Boundary"/>). Null when nothing builds.</summary>
     public static BuiltMesh? Build(IReadOnlyList<Point2> polygon, SolidMeshOptions options)
     {
         if (options.Fill == SolidFill.Outline) return BuildOutlineLoop(polygon, options);
@@ -101,6 +104,7 @@ public static class SolidMesh
             Array.Reverse(oriented);
             polygons.Add(oriented);
         }
+        if (options.Fill == SolidFill.Boundary) return BuildBoundary(polygons, options);
         var mesh = GridMesh.FromPolygons(polygons, options.PolyDensity, options.BoundarySpacing);
         return mesh.Points.Length == 0 ? null : BuildTriangles(mesh.Points, mesh.Indices, options);
     }

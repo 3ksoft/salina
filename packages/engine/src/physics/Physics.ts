@@ -8,7 +8,7 @@ import type { PhysicsProgramName } from "../physics.layout";
 import { Air } from "./air";
 import { collisionGridFor, type CollisionGrid } from "./collisionGrid";
 import { ObjectReportSnapshot } from "./reports";
-import { AudioImpacts, decodeBurns, decodeFaceDeaths, ingestBreaks } from "./events";
+import { AudioImpacts, decodeBurns, ingestBreaks } from "./events";
 import { restoreMpm, restoreXpbd, snapshotMpm, snapshotXpbd } from "./snapshots";
 import { readBuffer, readRecords, readStaged, readWords, ReadbackRing, type ReadbackSlot } from "./readback";
 import {
@@ -1086,7 +1086,7 @@ export class Physics {
     return readStaged(this.device, size, "constraint_breaks_readback", (enc, staging) => {
       enc.copyBufferToBuffer(source, 0, staging, 0, size);
       enc.clearBuffer(source, 0, size);
-    }, (raw) => ingestBreaks(raw, this.constraints));
+    }, (raw) => ingestBreaks(raw.slice(0), this.constraints));
   }
 
   private ingestBurns(raw: ArrayBuffer): S.CombustionEvent[] {
@@ -1116,12 +1116,14 @@ export class Physics {
 
   /** Ziarna MPM na trójkątach martwych ścianek z kopii pierścienia (fractureGrains). */
   private ingestFaceDeaths(raw: ArrayBuffer) {
-    const { events, overflow } = decodeFaceDeaths(raw);
-    if (!events.length) return;
-    this.faceDeathOverflow += overflow;
-    this.fragmentChecks = 3;
+    const snap = S.deserializeFaceDeaths(new DataView(raw), 0);
+    const total = snap.cursor >>> 0;
+    const count = Math.min(total, snap.events.length);
+    this.faceDeathOverflow += total - count;
+    if (total > 0) this.fragmentChecks = 3;
     const grains: S.MpmParticle[] = [];
-    for (const e of events) {
+    for (let k = 0; k < count; k++) {
+      const e = snap.events[k]!;
       if (e.group > 0) this.fragmentCandidates.add(e.group);
       grains.push(...this.faceGrains(e));
     }
@@ -1216,7 +1218,7 @@ export class Physics {
     return readStaged(this.device, size, "mpm_burns_readback", (enc, staging) => {
       enc.copyBufferToBuffer(source, BURNS_OFFSET, staging, 0, size);
       enc.clearBuffer(source, BURNS_OFFSET, size);
-    }, (raw) => this.ingestBurns(raw));
+    }, (raw) => this.ingestBurns(raw.slice(0)));
   }
 
   /** Pola diagnostyki sortowania (tylko z collectSpatialStats) jako słowa. */

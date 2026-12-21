@@ -52,12 +52,16 @@ public sealed class GpuRuntime : IDisposable
     private readonly Dictionary<(GpuProgram Program, uint Group, Bindings? Bindings), Rid> _sets = new();
     private bool _disposed;
 
-    public GpuRuntime(string assets = "res://generated")
+    public const string DefaultAssets = "res://addons/salina/generated";
+
+    public GpuRuntime(string assets = DefaultAssets)
     {
+        if (assets == DefaultAssets && !FileAccess.FileExists($"{assets}/physics.json") && FileAccess.FileExists("res://generated/physics.json"))
+            assets = "res://generated";
         _assets = assets;
         Manifest = GpuManifest.Load(assets);
         Device = RenderingServer.GetRenderingDevice()
-            ?? throw new InvalidOperationException("Salina requires a RenderingDevice. Run Godot with the Vulkan renderer.");
+            ?? throw new InvalidOperationException("Salina requires a RenderingDevice (Forward+ or Mobile renderer; Compatibility / OpenGL is not supported).");
     }
 
     public RenderingDevice Device { get; }

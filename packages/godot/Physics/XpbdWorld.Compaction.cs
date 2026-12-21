@@ -391,6 +391,8 @@ public sealed partial class XpbdWorld
         // starts over and pending forces follow their particles.
         _layoutEpoch++;
         _breakRing?.Invalidate();
+        _mirrorRing?.Invalidate();
+        _lastMirrorFrame = -1;
         _recorder.Clear("constraintBreaks", 0, ConstraintBreaksCodec.Size);
         var forces = _forces.ToArray();
         _forces.Clear();

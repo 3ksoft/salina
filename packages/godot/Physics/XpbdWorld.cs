@@ -25,6 +25,12 @@ public readonly record struct SpawnedMesh(int ObjectId, int ParticleOffset, int 
 /// <summary>What <see cref="XpbdWorld.OnSubstep"/> gets after each substep's collisions.</summary>
 public readonly record struct SubstepInfo(int Substep, int Substeps, bool World, float Dt);
 
+/// <summary>Lightweight async snapshot of XPBD particle positions from <see cref="XpbdWorld.ParticlesMirrored"/>.</summary>
+public readonly record struct ParticleMirrorSnapshot(long Frame, int Count, Vector2[] Pos, Vector2[] PrevPos);
+
+/// <summary>Live boundary distance constraint for CPU-side raycasts and contact queries.</summary>
+public readonly record struct BoundarySegment(int IdxA, int IdxB, byte ObjectId, bool IsStatic);
+
 /// <summary>
 /// XPBD and MPM world on the GPU: the step loop of engine/src/physics/Physics.ts for solids, ropes, joints and
 /// MPM particles (fluids, grains, gases), in the same pass order. Covers zones (forces, heaters), colliders,
@@ -97,6 +103,8 @@ public sealed partial class XpbdWorld : IDisposable
     private readonly Random _random = new();
     private ReadbackRing? _sensorRing;
     private ReadbackRing? _objectRing;
+    private ReadbackRing? _mirrorRing;
+    private long _lastMirrorFrame = -1;
     private ReadbackRing? _audioRing;
     private Rid _objectReportStaging;
     private Sensor[] _sensors = [];
@@ -128,7 +136,7 @@ public sealed partial class XpbdWorld : IDisposable
     /// <summary>The spawn that last wrote each slot: a readback older than it does not know the slot is taken.</summary>
     private readonly uint[] _mpmSlotSerial = new uint[ENGINE.MPM_MAX_PARTICLES];
 
-    public XpbdWorld(Simulation simulation, string assets = "res://generated")
+    public XpbdWorld(Simulation simulation, string assets = GpuRuntime.DefaultAssets)
     {
         _runtime = new GpuRuntime(assets);
         try
@@ -270,6 +278,12 @@ public sealed partial class XpbdWorld : IDisposable
     public ObjectReportSnapshot? ObjectReport { get; private set; }
 
     /// <summary>
+    /// Lightweight per-step readback of particle positions and previous positions (from the GPU, a few frames late),
+    /// for gameplay raycasts and contact queries. Runs only while set.
+    /// </summary>
+    public Action<ParticleMirrorSnapshot>? ParticlesMirrored { get; set; }
+
+    /// <summary>
     /// Contact sounds, every third step a few frames later on the render thread (Physics.onAudioImpacts with
     /// enableAudioSignals): at most four, loudest first, see <see cref="AudioDecoder"/>. Null turns emission off on the
     /// GPU. Runs in a readback callback: no GPU writes there.
@@ -347,6 +361,8 @@ public sealed partial class XpbdWorld : IDisposable
         RefreshBreakSensors();
         // Reports by objectId and sounds by group describe the old world.
         _objectRing?.Invalidate();
+        _mirrorRing?.Invalidate();
+        _lastMirrorFrame = -1;
         _audioRing?.Invalidate();
         ObjectReport = null;
         _recorder.Clear("faceDeaths");
@@ -572,6 +588,65 @@ public sealed partial class XpbdWorld : IDisposable
     }
 
     /// <summary>
+    /// Updates only <see cref="DistanceConstraint.RestValue"/> and <see cref="DistanceConstraint.OriginalRest"/> on the
+    /// GPU, preserving solver <c>lambda</c>, <c>damage</c> and <c>broken</c>.
+    /// </summary>
+    public void SetDistanceRest(int index, float rest)
+    {
+        if ((uint)index >= (uint)ConstraintCount) return;
+        var c = _constraints[index];
+        if (c.Tag != ConstraintTag.DistanceConstraint || c.DistanceConstraint.Broken) return;
+        c.DistanceConstraint.RestValue = rest;
+        c.DistanceConstraint.OriginalRest = rest;
+        _constraints[index] = c;
+        Span<byte> bytes = stackalloc byte[8];
+        BinaryPrimitives.WriteSingleLittleEndian(bytes, rest);
+        BinaryPrimitives.WriteSingleLittleEndian(bytes[4..], rest);
+        const int payload = 8;
+        var at = (uint)(index * ConstraintCodec.Stride + payload + DistanceConstraintCodec.Offsets.RestValue);
+        _recorder.Update("constraints", at, bytes);
+    }
+
+    /// <summary>
+    /// Updates a particle's <see cref="Particle.ObjectId"/> and <see cref="Particle.CollisionGroupId"/> on the GPU
+    /// without overwriting its GPU position or velocity with stale CPU data.
+    /// </summary>
+    public void SetParticleObjectId(int index, int objectId, int? collisionGroupId = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, ParticleCount);
+        var p = _particles[index];
+        p.ObjectId = (byte)objectId;
+        p.CollisionGroupId = (byte)(collisionGroupId ?? objectId);
+        _particles[index] = p;
+        Span<byte> bytes = stackalloc byte[ParticleCodec.Stride];
+        ParticleCodec.Write(bytes, p);
+        // Word at byte offset 48 holds pad, Material (49), ObjectId (50) and CollisionGroupId (51).
+        _recorder.Update("particles", (uint)(index * ParticleCodec.Stride + 48), bytes[48..52]);
+    }
+
+    /// <summary>All live boundary distance constraints with positive-mass endpoints, for CPU-side raycasts.</summary>
+    public BoundarySegment[] GetBoundarySegments()
+    {
+        var list = new List<BoundarySegment>();
+        for (var i = 0; i < ConstraintCount; i++)
+        {
+            var c = _constraints[i];
+            if (c.Tag != ConstraintTag.DistanceConstraint) continue;
+            var d = c.DistanceConstraint;
+            if (!d.IsBoundary || d.Broken) continue;
+            int a = (int)d.IdxA, b = (int)d.IdxB;
+            if ((uint)a >= (uint)ParticleCount || (uint)b >= (uint)ParticleCount) continue;
+            var pa = _particles[a];
+            var pb = _particles[b];
+            if (pa.Mass <= 0 || pb.Mass <= 0) continue;
+            list.Add(new BoundarySegment(a, b, pa.ObjectId, pa.IsStatic && pb.IsStatic));
+        }
+        return list.ToArray();
+    }
+
+    /// <summary>
     /// Overwrites particle records from <paramref name="offset"/> (a reset). ObjectId and CollisionGroupId are
     /// written as given. Rebuilds constraint_order, since IsStatic may change.
     /// </summary>
@@ -731,7 +806,7 @@ public sealed partial class XpbdWorld : IDisposable
     }
 
     /// <summary>A non-zero id that fits Particle.ObjectId (u8).</summary>
-    private int? AllocateObjectId()
+    public int? AllocateObjectId()
     {
         var used = UsedGroups();
         for (var step = 0; step < 255; step++)
@@ -1294,6 +1369,36 @@ public sealed partial class XpbdWorld : IDisposable
                 ObjectReport = new ObjectReportSnapshot(frame, raw);
                 ObjectReported?.Invoke(ObjectReport);
             });
+        }
+
+        // Continuous lightweight position mirror for gameplay raycasts/contacts.
+        if (ParticlesMirrored != null && ParticleCount > 0 &&
+            (_mirrorRing ??= new ReadbackRing(_runtime, "particle mirror", (uint)(ENGINE.MAX_PARTICLES * ParticleCodec.Stride), 3))
+            .Acquire() is { } mirror)
+        {
+            var count = ParticleCount;
+            var size = (uint)(count * ParticleCodec.Stride);
+            _recorder.Copy(_runtime.Buffer("particles"), 0, mirror.Buffer, 0, size);
+            var frame = (long)_frameCount;
+            Take(_mirrorRing, mirror, raw =>
+            {
+                if (frame <= _lastMirrorFrame) return;
+                _lastMirrorFrame = frame;
+                var pos = new Vector2[count];
+                var prev = new Vector2[count];
+                var span = raw.AsSpan();
+                for (var i = 0; i < count; i++)
+                {
+                    var o = i * ParticleCodec.Stride;
+                    pos[i] = new Vector2(
+                        BinaryPrimitives.ReadSingleLittleEndian(span[o..]),
+                        BinaryPrimitives.ReadSingleLittleEndian(span[(o + 4)..]));
+                    prev[i] = new Vector2(
+                        BinaryPrimitives.ReadSingleLittleEndian(span[(o + 8)..]),
+                        BinaryPrimitives.ReadSingleLittleEndian(span[(o + 12)..]));
+                }
+                ParticlesMirrored?.Invoke(new ParticleMirrorSnapshot(frame, count, pos, prev));
+            }, size);
         }
 
         // Sensors count after the whole step; read every third step, like audio.

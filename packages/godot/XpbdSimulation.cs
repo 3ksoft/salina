@@ -27,7 +27,7 @@ public sealed class XpbdSimulation : IDisposable
     private Snapshot? _latest;
 
     public XpbdSimulation(Particle[] particles, Constraint[] links, Vector4 bounds, Vector2 gravity,
-        float timeStep, int substeps, int iterations, string assets = "res://generated", Texture2Drd? positions = null,
+        float timeStep, int substeps, int iterations, string assets = GpuRuntime.DefaultAssets, Texture2Drd? positions = null,
         Collider[]? colliders = null)
     {
         if (particles.Length == 0 || substeps < 1 || iterations < 1 || !float.IsFinite(timeStep) || timeStep <= 0)

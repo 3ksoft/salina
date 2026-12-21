@@ -112,6 +112,7 @@ public sealed class XpbdHost : IDisposable
     private Relay<CombustionEvent[]>? _combustion;
     private Relay<Sensor[]>? _sensors;
     private Relay<ObjectReportSnapshot>? _objectReports;
+    private Relay<ParticleMirrorSnapshot>? _particleMirror;
     private Relay<ContactSound[]>? _audio;
 
     /// <summary>MPM fuel that burnt out in a step, a few frames later, in <see cref="Poll"/>. The world reads its burns
@@ -136,6 +137,14 @@ public sealed class XpbdHost : IDisposable
     {
         add => (_objectReports ??= new(this, (w, a) => w.ObjectReported = a)).Add(value);
         remove => _objectReports?.Remove(value);
+    }
+
+    /// <summary>Lightweight per-step particle positions, in <see cref="Poll"/> (see
+    /// <see cref="XpbdWorld.ParticlesMirrored"/>).</summary>
+    public event Action<ParticleMirrorSnapshot>? ParticlesMirrored
+    {
+        add => (_particleMirror ??= new(this, (w, a) => w.ParticlesMirrored = a)).Add(value);
+        remove => _particleMirror?.Remove(value);
     }
 
     /// <summary>Contact sounds, every third step, in <see cref="Poll"/>; the GPU emits them only while someone
