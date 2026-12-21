@@ -119,7 +119,10 @@ public sealed partial class XpbdWorld
     }
 
     /// <summary>A new body under a recycled objectId starts with nothing removed.</summary>
-    private void ForgetRemovedBreakables(int objectId) => _removedBreakables.Remove(objectId);
+    private void ForgetRemovedBreakables(int objectId)
+    {
+        if (_removedBreakables.Remove(objectId)) RefreshBreakSensors();
+    }
 
     /// <summary>A breakable constraint (distance, bending, area: what break sensors count) and its owner (idxA).</summary>
     private static bool IsBreakable(in Constraint c, out uint owner)

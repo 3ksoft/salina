@@ -85,6 +85,8 @@ export const $api = scope({
     breakable: "boolean = false",
     nextObjectId: "u32 = 1",
     maxParticleRadius: "f32 = 0.5",
+    // Zrywalne więzy usunięte przez kompaktowanie, po objectId ([0] — wszystkie; BreakSensor.removed). Pusta: zero.
+    removedBreakables: ["u32[]", "=", list],
   },
 
   // Żywe cząstki MPM do zapisu (exportMpm / importMpm) — indeksów MPM nikt nie trzyma, wczytanie je upakowuje

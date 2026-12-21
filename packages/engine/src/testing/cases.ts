@@ -5804,6 +5804,45 @@ export const ALL_TESTS: UnitTest[] = [
     assert(sensors[1]!.triggered === false, "próg 0.75 → nie triggered");
   }),
 
+  test("10.6b BreakSensor: więzy usunięte przez kompaktowanie liczą się jako zerwane (removed)", async (p) => {
+    setParams(p);
+    const r = { radius: 0.1 };
+    // Bryła A: łańcuch 0-1-2-3, bryła B: 4-5-6 — obie bez grawitacji w miejscu.
+    spawnMesh(p, [0, 1, 2, 3].map((x) => mkParticle([x, 0], r)), [mkDistance(0, 1, 1), mkDistance(1, 2, 1), mkDistance(2, 3, 1)]);
+    spawnMesh(p, [0, 1, 2].map((x) => mkParticle([x, 3], r)), [mkDistance(0, 1, 1), mkDistance(1, 2, 1)]);
+    const a = p.particles[0]!.objectId;
+    const sensors = [
+      S.Sensor.assert({ kind: "break_sensor", objectId: a, threshold: 0.5 }),
+      S.Sensor.assert({ kind: "break_sensor", objectId: 0, threshold: 0.5 }),
+    ];
+    p.setSensors(sensors);
+    p.debugBreakConstraint(0);
+    await readSensorsOnce(p);
+    // Zerwany 0-1 i odcięty 2-3 odchodzą przy kompaktowaniu; z A zostaje tylko 1-2.
+    assert(await p.degradeXpbdParticles([3]), "kompaktowanie cząstki 3");
+    assert(p.constraintCount === 3, `po kompaktowaniu 3 więzy (1-2 A i dwa B), było ${p.constraintCount}`);
+    const check = (got: S.Sensor[], when: string) => {
+      const [own, world] = got.map((s, i) => asBreak(s, `10.6b ${when} sensor ${i}`));
+      assert(own!.removed === 2 && world!.removed === 2, `${when}: removed 2/2, było ${own!.removed}/${world!.removed}`);
+      assertApprox(own!.state, 2 / 3, 1e-6, `${when}: A — 2 z 3 więzów zerwane (2 usunięte)`);
+      assert(own!.count === 2 && own!.triggered, `${when}: A count 2 i triggered, było ${own!.count}/${own!.triggered}`);
+      assertApprox(world!.state, 2 / 5, 1e-6, `${when}: świat — 2 z 5`);
+    };
+    check(await readSensorsOnce(p), "po kompaktowaniu");
+    // Nowy zestaw sensorów (edytor pisze go po każdej edycji) też wie o usuniętych.
+    check(await readSensorsOnceAfter(p, sensors), "po setSensors");
+
+    // Zapis gry niesie liczniki; wczytanie je przywraca.
+    const snap = await p.exportXpbd();
+    assert(snap !== null, "exportXpbd");
+    assert(snap!.removedBreakables[0] === 2 && snap!.removedBreakables[a] === 2, `zapis: ${snap!.removedBreakables[0]}/${snap!.removedBreakables[a]}`);
+    p.importXpbd({ ...snap!, removedBreakables: [] });
+    const cleared = asBreak((await readSensorsOnce(p))[0], "10.6b bez liczników");
+    assert(cleared.removed === 0 && cleared.state === 0, `zapis bez liczników: removed ${cleared.removed}, state ${cleared.state}`);
+    p.importXpbd(snap!);
+    check(await readSensorsOnce(p), "po importXpbd");
+  }),
+
   test("10.7 RegionSensor.objectId zawęża populację do jednego obiektu", async (p) => {
     setParams(p);
     const r = { radius: 0.1 };

@@ -18,7 +18,7 @@ function restoreRecord<T>(type: { assert(v: unknown): T }, record: unknown, fall
 
 export function snapshotXpbd(
   particles: S.Particle[], constraints: S.Constraint[], faces: S.MeshFace[], faceAlive: Uint32Array,
-  state: Pick<S.XpbdSnapshot, "groups" | "breakable" | "nextObjectId" | "maxParticleRadius">,
+  state: Pick<S.XpbdSnapshot, "groups" | "breakable" | "nextObjectId" | "maxParticleRadius" | "removedBreakables">,
 ): S.XpbdSnapshot {
   return {
     version: 1,

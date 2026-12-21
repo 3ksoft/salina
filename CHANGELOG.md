@@ -78,6 +78,13 @@ Poprawka, którą widać w grach:
   iteracji Jacobiego nie przenosiło ciężaru przez kilkanaście ogniw: metalowy ciężarek 4×4 na 12 ogniwach
   wyciągał linę 1.52×, teraz 1.04×. Lina ma o tyle więcej więzów, ile ma węzłów. Liny między ruchomymi
   bryłami bez zmian. Test 6.6c.
+- Sensor zerwań (`break_sensor`) nie traci odczytu po kompaktowaniu. Kompaktowanie (skan sierot,
+  `degradeXpbd*`) usuwa zerwane więzy i więzy usuwanych cząstek, a sensor liczył tylko więzy, które zostały
+  w buforze, więc ułamek zerwanych spadał (np. z 0.5 do 0, a `triggered` gasł). `Physics.ts` liczy teraz
+  usunięte zrywalne więzy (distance, bending, area) po objectId właściciela i wpisuje je w
+  `BreakSensor.removed` (pole i shader już były, wypełniał je tylko host w C#). Usunięte liczą się jako
+  zerwane: do `count` i do populacji. Licznik ma `setSensors`, zapis gry (`XpbdSnapshot.removedBreakables`,
+  nowe pole, stare zapisy wczytują się z zerami) i zeruje go objectId wzięty ponownie z puli. Test 10.6b.
 - Wysyp z pękniętej bryły (`fractureGrains`) dostaje `solidFraction` wg materiału: sypkie 1, ciecz i gaz 0.
   Dotąd zawsze 1, więc woda z zawartości przedmiotu startowała w `mpmG2p` jako lód w ¾ przy 0° (entalpia:
   cp·20 < ciepło topnienia) i topniała dopiero od otoczenia. Teraz wylewa się od razu jako woda. Wysyp

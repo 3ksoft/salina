@@ -157,6 +157,9 @@ export class Physics {
   public onSensorsUpdated: ((sensors: S.Sensor[]) => void) | null = null;
   private sensorsCpuBuffer = new ArrayBuffer(S.SIZEOF_Sensor * ENGINE.MAX_SENSORS);
   private sensorsDataView = new DataView(this.sensorsCpuBuffer);
+  // Zrywalne więzy (distance/bending/area), które usunęło kompaktowanie, po objectId właściciela (idxA);
+  // [0] — wszystkie. BreakSensor.removed: liczą się jako zerwane, inaczej odczyt sensora spada po kompaktowaniu.
+  private removedBreakables = new Uint32Array(256);
 
   // Resolver pojedynczego query w locie (lupa/inspekcja). onQueriesProcessed rozwiązuje
   // go wynikiem mpm_result/xpbd_result. Tylko jedno query naraz (chroni isQuerying/activeQueriesCount).
@@ -1695,6 +1698,7 @@ export class Physics {
         copy.triggered = false;
       }
       if (copy.kind === "absorb_sensor") copy.counts = new Array(ENGINE.MPM_MATERIALS).fill(0);
+      if (copy.kind === "break_sensor") copy.removed = this.removedBreakables[copy.objectId] ?? 0;
       return copy;
     });
     this.rings?.sensors.invalidate();
@@ -1737,6 +1741,21 @@ export class Physics {
     for (let i = 0; i < slots.length; i++) slots[i] = i < list.length ? { ...list[i]! } : emptyTransfer();
     this.simulation.transferCount = list.length;
     this.markSimulationDirty();
+  }
+
+  /** Sensory zerwań dostają liczby usuniętych więzów po kompaktowaniu (odczyty zostają); pisze tylko zmienione sloty. */
+  private refreshBreakSensors() {
+    for (let i = 0; i < this.sensors.length; i++) {
+      const s = this.sensors[i]!;
+      if (s.kind !== "break_sensor") continue;
+      const removed = this.removedBreakables[s.objectId] ?? 0;
+      if (s.removed === removed) continue;
+      s.removed = removed;
+      if (!this.ready) continue;
+      const offset = i * S.SIZEOF_Sensor;
+      S.serializeSensor(s, this.sensorsDataView, offset);
+      this.device.queue.writeBuffer(this.buffers.sensorsBuffer, offset, this.sensorsCpuBuffer, offset, S.SIZEOF_Sensor);
+    }
   }
 
   public resetSensors() {
@@ -1852,7 +1871,13 @@ export class Physics {
     if (useProvided) this.nextObjectId = objectId === 255 ? 1 : objectId + 1;
     // Id z puli może pamiętać poprzednią bryłę — nowa zaczyna z domyślnym stanem grupy. Id od loadera
     // zostaje (dokłada się nim do istniejącej bryły, np. chunki terenu).
-    else this.groups.reset(objectId);
+    else {
+      this.groups.reset(objectId);
+      if (this.removedBreakables[objectId]) {
+        this.removedBreakables[objectId] = 0;
+        this.refreshBreakSensors();
+      }
+    }
     for (const p of activeParticles) {
       p.objectId = objectId;
       p.collisionGroupId = objectId;
@@ -2439,6 +2464,17 @@ export class Physics {
       // Sam podział bez zmian i bez usuniętych cząstek — nie ma czego przepisywać.
       if (converted.length === 0 && fragments.length === 0) return false;
 
+      // Zrywalne więzy, które odchodzą, liczą się odtąd dla sensorów zerwań jako zerwane.
+      for (let i = 0; i < gpuConstraints.length; i++) {
+        const c = gpuConstraints[i]!;
+        if (constraintRemap[i]! >= 0) continue;
+        if (c.kind !== "distance_constraint" && c.kind !== "bending_constraint" && c.kind !== "area_constraint") continue;
+        this.removedBreakables[0]++;
+        const id = gpuParticles[c.idxA]?.objectId ?? 0;
+        if (id > 0) this.removedBreakables[id]++;
+      }
+      this.refreshBreakSensors();
+
       this.replaceXpbdBuffers(particles, constraints, meshFaces);
 
       this.particles = particles;
@@ -2800,6 +2836,7 @@ export class Physics {
         groups: this.groups.snapshot(),
         breakable: this.hasBreakableMeshConstraints,
         nextObjectId: this.nextObjectId,
+        removedBreakables: this.removedBreakables.some((n) => n > 0) ? Array.from(this.removedBreakables) : [],
         maxParticleRadius: this.simulation.params.maxParticleRadius,
       });
     } finally {
@@ -2846,6 +2883,9 @@ export class Physics {
     this.splitSeqKnown = this.splitSeq;
     this.hasBreakableMeshConstraints = !!snap.breakable;
     this.nextObjectId = snap.nextObjectId ?? 1;
+    this.removedBreakables.fill(0);
+    (snap.removedBreakables ?? []).slice(0, 256).forEach((n, id) => (this.removedBreakables[id] = n));
+    this.refreshBreakSensors();
     const maxR = particles.reduce((m, q) => (q.mass > 0 ? Math.max(m, q.radius) : m), 0);
     this.simulation.params.maxParticleRadius = Math.max(snap.maxParticleRadius ?? 0, maxR, S.SimulationParamsDefaults.maxParticleRadius);
     this.simulation.xpbd_particles = n;
@@ -2913,6 +2953,7 @@ export class Physics {
     this.constraints = [];
     this.meshFaces = [];
     this.nextObjectId = 1;
+    this.removedBreakables.fill(0);
     this.sensors = [];
     this.rings?.sensors.invalidate();
     this.writeInitialAudioSignals();
