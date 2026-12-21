@@ -1,57 +1,46 @@
-[gd_scene format=3 uid="uid://d3k3bwcxdd5xj"]
+[gd_scene load_steps=7 format=3]
 
-[ext_resource type="Script" uid="uid://jpfnywoyangp" path="res://addons/salina/SalinaWorld2D.cs" id="1"]
-[ext_resource type="Script" uid="uid://7yhugqn8kl34" path="res://addons/salina/SalinaSolid2D.cs" id="2"]
-[ext_resource type="Script" uid="uid://2amy6ht83xl" path="res://MpmDemo.cs" id="3"]
-[ext_resource type="Script" uid="uid://cdj7puhww5i3p" path="res://addons/salina/SalinaDebug2D.cs" id="4"]
-[ext_resource type="Script" uid="uid://c11535ktawc7" path="res://addons/salina/SalinaMpm2D.cs" id="5"]
-[ext_resource type="Script" uid="uid://cijgm3ir3jaw6" path="res://addons/salina/SalinaEmitter2D.cs" id="6"]
+[ext_resource type="Script" path="res://addons/salina/SalinaWorld2D.cs" id="1"]
+[ext_resource type="Script" path="res://addons/salina/SalinaSolid2D.cs" id="2"]
+[ext_resource type="Script" path="res://MpmDemo.cs" id="3"]
+[ext_resource type="Script" path="res://addons/salina/SalinaDebug2D.cs" id="4"]
+[ext_resource type="Script" path="res://addons/salina/SalinaMpm2D.cs" id="5"]
+[ext_resource type="Script" path="res://addons/salina/SalinaEmitter2D.cs" id="6"]
 
-[node name="World" type="Node2D" unique_id=634061352]
+[node name="World" type="Node2D"]
 script = ExtResource("1")
 Fracture = false
 
-[node name="Water" type="Polygon2D" parent="." unique_id=1341879745]
+[node name="Water" type="Polygon2D" parent="."]
 position = Vector2(20.4, 236.4)
 color = Color(0.39, 0.71, 0.96, 0.65)
 polygon = PackedVector2Array(0, 0, 352.8, 0, 352.8, 280.8, 0, 280.8)
 script = ExtResource("5")
 Velocity = Vector2(1, 0)
 
-[node name="Steam" type="Polygon2D" parent="." unique_id=444558729]
+[node name="Steam" type="Polygon2D" parent="."]
 position = Vector2(414.6, 174.6)
 color = Color(0.9, 0.93, 1, 0.55)
 polygon = PackedVector2Array(0, 0, 151.2, 0, 151.2, 86.4, 0, 86.4)
 script = ExtResource("5")
 MaterialType = 17
-Spacing = 0.18
 Temperature = 115.0
+Spacing = 0.18
 
-[node name="Gravel" type="Polygon2D" parent="." unique_id=890208700]
-position = Vector2(621, 177)
-scale = Vector2(0.4835391, 1)
+[node name="Gravel" type="Polygon2D" parent="."]
+position = Vector2(656.4, 176.4)
 color = Color(0.55, 0.55, 0.6, 0.8)
 polygon = PackedVector2Array(0, 0, 194.4, 0, 194.4, 172.8, 0, 172.8)
 script = ExtResource("5")
 MaterialType = 6
 
-[node name="Gravel" type="Polygon2D" parent="Gravel" unique_id=1425974123]
-position = Vector2(-221.28503, -43.999996)
-rotation = -1.5535204
-scale = Vector2(0.4835391, 1)
-color = Color(0.55, 0.55, 0.6, 0.8)
-polygon = PackedVector2Array(0, 0, 194.4, 0, 194.4, 172.8, 98.37036, 172.79999, 0, 172.8)
-script = ExtResource("5")
-MaterialType = 9
-
-[node name="Inlet" type="Marker2D" parent="." unique_id=1556704571]
-position = Vector2(55, 88)
-rotation = 0.48405293
+[node name="Inlet" type="Marker2D" parent="."]
+position = Vector2(70, 90)
 script = ExtResource("6")
 Rate = 90.0
 Velocity = Vector2(3, -1)
 
-[node name="Crate" type="Polygon2D" parent="." unique_id=2024397787]
+[node name="Crate" type="Polygon2D" parent="."]
 position = Vector2(225, 125)
 rotation = 0.18
 color = Color(0.95, 0.59, 0.22, 1)
@@ -59,13 +48,14 @@ polygon = PackedVector2Array(-50, -42, 50, -42, 50, 42, -50, 42)
 script = ExtResource("2")
 MaterialType = 2
 
-[node name="Materials" type="Node2D" parent="." unique_id=1461933367]
+[node name="Materials" type="Node2D" parent="."]
 script = ExtResource("3")
 
-[node name="Controls" type="Label" parent="." unique_id=821708999]
+[node name="Controls" type="Label" parent="."]
 offset_left = 24.0
 offset_top = 18.0
 text = "Salina MPM   ·   Water / Steam / Gravel     ·     Space  restart     ·     F3  tools"
+mouse_filter = 2
 
-[node name="Debug" type="Node2D" parent="." unique_id=105877139]
+[node name="Debug" type="Node2D" parent="."]
 script = ExtResource("4")
