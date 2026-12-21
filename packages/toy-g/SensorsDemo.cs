@@ -46,8 +46,9 @@ public partial class SensorsDemo : SalinaDemo
 			throw new InvalidOperationException($"Sensors in the world: {string.Join(", ", sensors.Select(s => s.Tag))}");
 
 		await StepFrames(150);
-		// A resting body still settles in small hops, touching the floor only in some steps: contacts and speed are
-		// taken over the next half second of reports (one per frame).
+		// The ball landed about a second ago and still settles in small hops, touching the floor only in some steps:
+		// contacts and speed are taken over the next half second of reports (one per frame). The hops end by step ~225;
+		// the octagon then only rocks, slower and slower.
 		var (reports, support, slowest) = (0, 0L, float.MaxValue);
 		var flags = ContactFlags.None;
 		void OnReport()

@@ -103,7 +103,7 @@ Grupa „Reports and sound” w `SalinaWorld2D`:
 - `Object Reports` co klatkę robi raport wszystkich obiektów (`ObjectReport`, sygnał `ObjectReported`). Raport podaje liczbę cząstek, masę, środek masy, prędkość, punkt kotwicy, prostokąt, krawędzie brzegowe i ich rozciągnięcie, pole, ścianki i ścianki wywinięte. `Contacts(group)` podaje kontakty grupy z całego kroku: podparcie, boki, sufit, rodzaj podłoża (`ContactFlags`) i kontakt z płynem oraz ziarnami. Kontakty zbierają się tylko dla grup z `XpbdWorld.Groups.SetContactReport` i tylko z koliderów, brył i MPM, a nie ze ścian świata. Raport w danej chwili daje też `XpbdWorld.ReadObjectReport`.
 - `Contact Sounds` włącza zderzenia dla dźwięku. Sygnał `Impact(position, energy, material, group)` przychodzi co trzecią klatkę, najwyżej 4 naraz. Energia to 1 − exp(−m·v² / `Audio Energy Reference`), czyli 0–1. Ciche zderzenia (poniżej `Audio Min Energy`) i powtórki tego samego materiału i grupy tuż po sobie (cooldown jak w `events.ts`) przepadają.
 
-Bryła leżąca na podłodze może jeszcze długo podskakiwać o kilka pikseli i wtedy dotyka podłoża tylko w części kroków. Pojedynczy raport może więc nie mieć podparcia. Lepiej patrzeć na kilka raportów z rzędu.
+Bryła, która właśnie spadła, przez mniej więcej sekundę podskakuje o kilka pikseli i wtedy dotyka podłoża tylko w części kroków. Pojedynczy raport z tego czasu może więc nie mieć podparcia, dlatego lepiej patrzeć na kilka raportów z rzędu. Potem bryła cały czas dotyka podłoża. Wielokąt (np. kula z ośmiu boków) jeszcze kilka sekund kołysze się na boki coraz wolniej.
 
 ## Kompaktowanie
 
