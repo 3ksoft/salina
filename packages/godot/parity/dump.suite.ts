@@ -529,13 +529,14 @@ const tests: UnitTest[] = [
   }),
   test("godot parity: water, gravel and a floating box (MPM)", async (p, device) => {
     water(p);
-    // Bit-exact up to step 30 (ParityTest.MpmExactSteps), then only statistics.
+    // Bit-exact positions through step 60 (ParityTest MpmTolerance.ExactSteps).
     await dump("water", p, device, {}, [1, 10, 20, 30, 60]);
   }),
   test("godot parity: zones, heat and reactions on MPM", async (p, device) => {
     zones(p);
-    // Heat sums through float atomics (their order changes even between two TS runs) and the Tint kernels round a little
-    // differently (TODO.md): boiling and burning pick other particles after ~10 steps, then only statistics compare.
+    // Two TS runs match bit for bit (the MPM grid sums in fixed point), but Dawn (Tint) and naga with glslang round
+    // some expressions differently, and boiling and burning thresholds amplify that: after ~10 steps they pick other
+    // particles, then only statistics compare.
     await dump("zones", p, device, { mpmTolerance: { exactSteps: 10, mean: 0.5, minCount: 6, countFraction: 0.25 } },
       [1, 10, 20, 30, 60]);
   }),

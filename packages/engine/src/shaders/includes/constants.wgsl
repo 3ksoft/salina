@@ -1,5 +1,11 @@
 const MPM_FP_SCALE: f32 = 1048576.0;
+// Pola MpmGridNode sumowane w P2G są w stałym przecinku (atomicAdd na i32 przez bitcast): suma nie zależy od
+// kolejności wątków, więc krok MPM jest deterministyczny. Masy, pędy i sumy wag: ±8192 na węzeł, krok 3.8e-6.
 const MPM_GRID_FP_SCALE: f32 = 262144.0;
+// Energia cieplna węzła Σ w·m·c·(T − MPM_HEAT_REF_TEMP): ±131072 na węzeł (lawa 1500°C przy komórce 1 wu
+// to ~25k), krok 6.1e-5. Odniesienie 20°C trzyma typowe sceny blisko zera.
+const MPM_HEAT_FP_SCALE: f32 = 16384.0;
+const MPM_HEAT_REF_TEMP: f32 = 20.0;
 const NO_IDX: u32 = 0xFFFFFFFFu;
 // Drucker–Prager sypkich: granica plastyczności porównuje normę Frobeniusa dewiatora
 // naprężeń z tarciem·dociskiem. Dla czystego ścinania τ norma = √2·τ, więc Coulomb τ ≤ μ·p

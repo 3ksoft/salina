@@ -8,7 +8,7 @@ import { join, relative, resolve } from "node:path";
  *
  * Users drop `addons/salina/` into their Godot C# project, enable the plugin in
  * Project Settings -> Plugins, and click Build — no .csproj edits, no ProjectReference,
- * and no shader build toolchain (Bun/Naga/Tint) required.
+ * and no shader build toolchain (Bun/Naga) required.
  */
 const godotDir = import.meta.dir;
 const addonSrc = resolve(godotDir, "../toy-g/addons/salina");

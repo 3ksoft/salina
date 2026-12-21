@@ -15,8 +15,8 @@ fn grid_mass_above(base_x: i32, base_y: i32, wx: array<f32, 3>, wy: array<f32, 3
     for (var i = 0; i < 3; i++) {
         for (var j = 0; j < 3; j++) {
             let grid_idx = min(base_y + j + 1, row_top) * gridRes + (base_x + i);
-            let grain = select(loadGridFixed(&mpm_grid[grid_idx].grain_mass), 0.0, porous);
-            mass_above += wx[i] * wy[j] * (loadGridFixed(&mpm_grid[grid_idx].fluid_mass) + grain);
+            let grain = select(fromGridFixed(atomicLoad(&mpm_grid[grid_idx].grain_mass)), 0.0, porous);
+            mass_above += wx[i] * wy[j] * (fromGridFixed(atomicLoad(&mpm_grid[grid_idx].fluid_mass)) + grain);
         }
     }
     return mass_above;
@@ -30,7 +30,7 @@ fn grid_inert_above(base_x: i32, base_y: i32, wx: array<f32, 3>, wy: array<f32, 
     for (var i = 0; i < 3; i++) {
         for (var j = 0; j < 3; j++) {
             let grid_idx = min(base_y + j + 2, row_top) * gridRes + (base_x + i);
-            inert += wx[i] * wy[j] * (bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].co)) + bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].steam)));
+            inert += wx[i] * wy[j] * (fromGridFixed(atomicLoad(&mpm_grid[grid_idx].co)) + fromGridFixed(atomicLoad(&mpm_grid[grid_idx].steam)));
         }
     }
     return inert;
@@ -168,14 +168,14 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
             let grid_idx = (base_y + j) * gridRes + (base_x + i);
             let dweight = vec2<f32>(dwx[i] * wy[j], wx[i] * dwy[j]) * invDx;
 
-            let m_fluid = loadGridFixed(&mpm_grid[grid_idx].fluid_mass);
-            let m_grain = loadGridFixed(&mpm_grid[grid_idx].grain_mass);
-            let m_gas = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].gas_mass));
+            let m_fluid = fromGridFixed(atomicLoad(&mpm_grid[grid_idx].fluid_mass));
+            let m_grain = fromGridFixed(atomicLoad(&mpm_grid[grid_idx].grain_mass));
+            let m_gas = fromGridFixed(atomicLoad(&mpm_grid[grid_idx].gas_mass));
             let m_heavy = m_fluid + m_grain;
             let m_total = m_heavy + m_gas;
             local_fluid_mass += weight * m_fluid;
             local_grain_mass += weight * m_grain;
-            local_grain_solid += weight * loadGridFixed(&mpm_grid[grid_idx].grain_solid);
+            local_grain_solid += weight * fromGridFixed(atomicLoad(&mpm_grid[grid_idx].grain_solid));
             local_heavy_mass += weight * m_heavy;
             local_heavy_gradient += dweight * m_heavy;
             local_fluid_gradient += dweight * m_fluid;
@@ -214,22 +214,22 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
             // Średnia węzła i najgorętsza cząstka przy nim (temp_max z P2G; 0u = żadnej gorącej).
             max_neighbor_temp = max(max_neighbor_temp, max(cell_temp_val, bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].temp_max))));
 
-            let steam_m = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].steam));
+            let steam_m = fromGridFixed(atomicLoad(&mpm_grid[grid_idx].steam));
             local_steam_mass += weight * steam_m;
 
-            let oxygen_m = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].oxygen));
+            let oxygen_m = fromGridFixed(atomicLoad(&mpm_grid[grid_idx].oxygen));
             local_oxygen_mass += weight * oxygen_m;
 
-            let methane_m = bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].methane));
+            let methane_m = fromGridFixed(atomicLoad(&mpm_grid[grid_idx].methane));
             local_methane_mass += weight * methane_m;
 
-            local_co_mass += weight * bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].co));
-            local_water_mass += weight * bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].water));
-            local_saltgrain_n += weight * bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].saltgrain));
-            local_water_n += weight * bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].water_n));
-            local_acid_n += weight * bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].acid));
-            local_debris_n += weight * bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].debris));
-            local_stuck_n += weight * bitcast<f32>(atomicLoad(&mpm_grid[grid_idx].stuck));
+            local_co_mass += weight * fromGridFixed(atomicLoad(&mpm_grid[grid_idx].co));
+            local_water_mass += weight * fromGridFixed(atomicLoad(&mpm_grid[grid_idx].water));
+            local_saltgrain_n += weight * fromGridFixed(atomicLoad(&mpm_grid[grid_idx].saltgrain));
+            local_water_n += weight * fromGridFixed(atomicLoad(&mpm_grid[grid_idx].water_n));
+            local_acid_n += weight * fromGridFixed(atomicLoad(&mpm_grid[grid_idx].acid));
+            local_debris_n += weight * fromGridFixed(atomicLoad(&mpm_grid[grid_idx].debris));
+            local_stuck_n += weight * fromGridFixed(atomicLoad(&mpm_grid[grid_idx].stuck));
         }
     }
 

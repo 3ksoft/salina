@@ -76,6 +76,23 @@ Poprawka, którą widać w grach:
   (`PARTICLE_SPILL`) bierze też temperaturę ścianki bez dolnego progu 20°: gra może schłodzić wnętrze
   bryły poniżej zera (woda wysypie się jako lód, `solidFraction` 1) albo je rozgrzać (gorąca lawa). Gruz
   skorupy jak dotąd najmniej 20°. Test 5.75. Używa tego bosho-trash (kula śnieżna, lampa z lawą).
+- MPM jest deterministyczny: dwa przebiegi tej samej sceny dają te same bity, także z ciepłem, wrzeniem
+  i spalaniem. P2G sumuje do siatki w stałym przecinku (`atomicAdd` na i32) także gaz (masa, pęd), energię
+  cieplną, pojemność cieplną, masy pary, tlenu, metanu, CO i wody oraz sumy wag (`water_n`, `saltgrain`,
+  `acid`, `debris`, `stuck`). Dotąd sumowała je pętla CAS na f32, której wynik zależał od kolejności wątków.
+  Schemat `MpmGridNode` bez zmian (pola dalej `au32`). Skale są w `constants.wgsl`. Masy, pędy i wagi
+  mieszczą się w ±8192 na węzeł, z krokiem 3.8e-6 (`MPM_GRID_FP_SCALE`, jak ciecz i sypkie). Energia
+  Σ w·m·c·(T − 20°) mieści się w ±131072 na węzeł, z krokiem 6.1e-5 (`MPM_HEAT_FP_SCALE`). Lawa 1500°C
+  przy komórce 1 wu to ok. 25 tys. Gra z bardzo dużą komórką MPM albo ekstremalnymi temperaturami musi
+  się w tym zmieścić, bo suma przepełniona się zawija. Masa węzła jest teraz albo 0, albo ≥ 3.8e-6, więc
+  zniknął też wyścig grid solve o węzły lżejsze niż 1e-6. Wyniki testów bez zmian (208/208).
+- Shadery fizyki przechodzą przez nagę (Firefox, wgpu). Helpery `atomicAddF32`, `atomicAddFixedClamped`,
+  `atomicAddGridFixed` i `loadGridFixed` brały wskaźnik `ptr<storage, atomic>`, którego naga nie przyjmuje.
+  Helpery działają teraz na wartościach (`toGridFixed`, `fromGridFixed`, `toHeatFixed`, `fromHeatFixed`,
+  `fixedClampLimit`, `fixedClampedSum`). Kod gry, który wołał stare helpery w swoich shaderach
+  (`extension.ts`), przechodzi na wzór z komentarza w `helpers.wgsl`. Żadna gra w `~/Projects/games` ich
+  nie wołała. `bun run check` pod `nix develop` waliduje też każdy program nagą. Fizyka: 61/61 (dotąd 30/61),
+  renderer: 17/17.
 
 Nowe (bez zmian dla gier, które ich nie włączą):
 

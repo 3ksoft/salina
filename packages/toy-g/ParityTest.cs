@@ -392,11 +392,11 @@ public partial class ParityTest : Node
     }
 
     /// <summary>
-    /// MPM particles at a checkpoint. Positions go through fixed-point atomics and match bit for bit for the first
-    /// <see cref="MpmTolerance.ExactSteps"/> steps (with surface evaporation, which hashes positions). J differs in the
-    /// last bits from the start (the kernels with atomic pointer helpers come from a different Tint, TODO.md) and a
-    /// fluid amplifies that; heat sums through float atomics, whose order changes between runs even in TS, so boiling
-    /// and burning pick other particles sooner. After those steps only the mean drift and the material counts count.
+    /// MPM particles at a checkpoint. Every grid sum is fixed point, so positions match bit for bit for the first
+    /// <see cref="MpmTolerance.ExactSteps"/> steps (with surface evaporation, which hashes positions). Dawn (Tint) and
+    /// naga with glslang still round some expressions differently (J by ~1e-7 after 60 water steps); boiling and
+    /// burning thresholds amplify that, so with heat they pick other particles sooner. After those steps only the
+    /// mean drift and the material counts count.
     /// </summary>
     private void CompareMpm(string name, int step, MpmParticle[] expected, MpmParticle[] actual, MpmTolerance tolerance)
     {
@@ -442,7 +442,7 @@ public partial class ParityTest : Node
     }
 
     /// <summary>MPM comparison of a scenario (meta.json mpmTolerance; these defaults otherwise).</summary>
-    private sealed record MpmTolerance(int ExactSteps = 30, float Mean = 5e-3f, int MinCount = 2, float CountFraction = 0.02f);
+    private sealed record MpmTolerance(int ExactSteps = 60, float Mean = 5e-3f, int MinCount = 2, float CountFraction = 0.02f);
 
     private void RoundTrip(string name, string what, byte[] original, SpanAction write)
     {

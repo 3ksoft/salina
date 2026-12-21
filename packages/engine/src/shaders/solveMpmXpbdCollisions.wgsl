@@ -9,6 +9,17 @@ fn contactOr(i: u32, v: u32) {
     atomicOr(&xpbd_acc.substepContacts[i], v);
 }
 
+// Ciepło do cząstki XPBD: suma w stałym przecinku z nasyceniem (fixedClampedSum w helpers.wgsl).
+fn addXpbdHeat(i: u32, val: f32, limit: f32) {
+    let max_fixed = fixedClampLimit(limit);
+    var old = atomicLoad(&xpbd_acc.thermal[i]);
+    loop {
+        let r = atomicCompareExchangeWeak(&xpbd_acc.thermal[i], old, fixedClampedSum(old, val, max_fixed));
+        if (r.exchanged) { break; }
+        old = r.old_value;
+    }
+}
+
 // Raport kontaktów grupy krawędzi (Physics.setGroupContactReport) od MPM: `n` od MPM do ciała.
 // Sypkie od spodu liczy się jako podpora (słowo 6) i wchodzi do normalnej wszystkich kontaktów.
 // Płyn ma własne sumy (słowa 11–15): liczbę kontaktów, normalne — z nich gra ocenia zanurzenie
@@ -245,8 +256,8 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                     deltaTempB *= s;
                 }
                 pt.temp += deltaMpm;
-                atomicAddFixedClamped(&xpbd_acc.thermal[idxA], deltaTempA, 1000.0);
-                atomicAddFixedClamped(&xpbd_acc.thermal[idxB], deltaTempB, 1000.0);
+                addXpbdHeat(idxA, deltaTempA, 1000.0);
+                addXpbdHeat(idxB, deltaTempB, 1000.0);
             }
         }
     }

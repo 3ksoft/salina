@@ -12,8 +12,10 @@ export const $ = scope({
   ...$materials.export(),
 
   MpmGridNode: {
-    // Trzy fazy, każda z własnym pędem: ciecz, sypkie (ziarna), gaz. Ciecz i sypkie w stałym przecinku
-    // (deterministycznie), gaz jak dotąd w f32.
+    // Trzy fazy, każda z własnym pędem: ciecz, sypkie (ziarna), gaz. Sumy z P2G są w stałym przecinku
+    // (deterministycznie, constants.wgsl): masy, pędy i wagi MPM_GRID_FP_SCALE, energia cieplna `temp`
+    // MPM_HEAT_FP_SCALE względem MPM_HEAT_REF_TEMP. Grid solve zapisuje pędy po rozwiązaniu jako f32 (bitcast),
+    // `temp_next`, `temp_max` i pole powietrza też są f32.
     fluid_mass: "au32",
     fluid_velX: "au32",
     fluid_velY: "au32",

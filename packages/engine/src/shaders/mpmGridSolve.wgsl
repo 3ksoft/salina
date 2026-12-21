@@ -5,6 +5,23 @@ fn mpmDecoupling(g: u32) -> vec2<f32> {
     return vec2<f32>(bitcast<f32>(xpbd_acc.groupMpmCoupling[g * 2u]), bitcast<f32>(xpbd_acc.groupMpmCoupling[g * 2u + 1u]));
 }
 
+// Siła na cząstkę XPBD: suma w stałym przecinku z nasyceniem każdej osi (fixedClampedSum w helpers.wgsl).
+fn addXpbdForce(i: u32, f: vec2<f32>, limit: f32) {
+    let max_fixed = fixedClampLimit(limit);
+    var old_x = atomicLoad(&xpbd_acc.forces[i].x);
+    loop {
+        let r = atomicCompareExchangeWeak(&xpbd_acc.forces[i].x, old_x, fixedClampedSum(old_x, f.x, max_fixed));
+        if (r.exchanged) { break; }
+        old_x = r.old_value;
+    }
+    var old_y = atomicLoad(&xpbd_acc.forces[i].y);
+    loop {
+        let r = atomicCompareExchangeWeak(&xpbd_acc.forces[i].y, old_y, fixedClampedSum(old_y, f.y, max_fixed));
+        if (r.exchanged) { break; }
+        old_y = r.old_value;
+    }
+}
+
 // Wymiana pędu między dwiema fazami jednego węzła: pęd się zachowuje, prędkość względna maleje o
 // współczynnik `decay` (exp(−k·dt), niejawnie, więc działa przy każdym dt). Każda faza dostaje część
 // ważoną masą drugiej.
@@ -41,9 +58,9 @@ fn clipIntoBoundary(v: vec2<f32>, boundary_vel: vec2<f32>, n: vec2<f32>) -> vec2
 fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     let state = unpack_words_to_simulation_state(state_raw);
     let gridRes = i32(state.mpmGridRes); let idx = i32(id.x); if (idx >= gridRes * gridRes) { return; }
-    let m_fluid = loadGridFixed(&mpm_grid[idx].fluid_mass);
-    let m_grain = loadGridFixed(&mpm_grid[idx].grain_mass);
-    let m_gas = bitcast<f32>(atomicLoad(&mpm_grid[idx].gas_mass));
+    let m_fluid = fromGridFixed(atomicLoad(&mpm_grid[idx].fluid_mass));
+    let m_grain = fromGridFixed(atomicLoad(&mpm_grid[idx].grain_mass));
+    let m_gas = fromGridFixed(atomicLoad(&mpm_grid[idx].gas_mass));
     let m_total = m_fluid + m_grain + m_gas;
 
     // Komórki nietknięte przez P2G są już wyzerowane (clearBuffer / mpmClearGrid) — pomijamy 9 atomicStore.
@@ -63,12 +80,12 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
 
     var v_fluid = vec2<f32>(0.0);
     if (m_fluid > 1e-6) {
-        v_fluid = vec2<f32>(loadGridFixed(&mpm_grid[idx].fluid_velX), loadGridFixed(&mpm_grid[idx].fluid_velY)) / m_fluid;
+        v_fluid = vec2<f32>(fromGridFixed(atomicLoad(&mpm_grid[idx].fluid_velX)), fromGridFixed(atomicLoad(&mpm_grid[idx].fluid_velY))) / m_fluid;
         v_fluid *= simulation.params.mpmDamping;
     }
     var v_grain = vec2<f32>(0.0);
     if (m_grain > 1e-6) {
-        v_grain = vec2<f32>(loadGridFixed(&mpm_grid[idx].grain_velX), loadGridFixed(&mpm_grid[idx].grain_velY)) / m_grain;
+        v_grain = vec2<f32>(fromGridFixed(atomicLoad(&mpm_grid[idx].grain_velX)), fromGridFixed(atomicLoad(&mpm_grid[idx].grain_velY))) / m_grain;
         v_grain *= simulation.params.mpmDamping;
     }
     // Wiatr (mpmAirField): prędkość powietrza w otwartym węźle pola; niebo i węzły poza polem (air_k = 0) — spokojne.
@@ -76,7 +93,7 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     let v_air = select(vec2<f32>(0.0), vec2<f32>(bitcast<f32>(atomicLoad(&mpm_grid[idx].air_velX)), bitcast<f32>(atomicLoad(&mpm_grid[idx].air_velY))), in_air);
     var v_gas = vec2<f32>(0.0);
     if (m_gas > 1e-6) {
-        v_gas = vec2<f32>(bitcast<f32>(atomicLoad(&mpm_grid[idx].gas_velX)), bitcast<f32>(atomicLoad(&mpm_grid[idx].gas_velY))) / m_gas;
+        v_gas = vec2<f32>(fromGridFixed(atomicLoad(&mpm_grid[idx].gas_velX)), fromGridFixed(atomicLoad(&mpm_grid[idx].gas_velY))) / m_gas;
         // Tłumienie gazu to opór powietrza — względem wiatru, nie względem nieruchomego tła (inaczej hamowało dym
         // w przeciągu do ~1/3 prędkości powietrza).
         v_gas = v_air + (v_gas - v_air) * simulation.params.mpmGasDamping;
@@ -99,8 +116,9 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     let cy = idx / gridRes;
     // Dyfuzja zachowuje energię cieplną: T = Σ(m*c*T) / Σ(m*c). Wcześniej mianownikiem
     // była sama masa, przez co mieszaniny gazów o różnym specificHeat widziały różne temperatury.
-    var thermal_energy = bitcast<f32>(atomicLoad(&mpm_grid[idx].temp));
-    var heat_capacity = bitcast<f32>(atomicLoad(&mpm_grid[idx].heat_capacity));
+    // Energia jest względem MPM_HEAT_REF_TEMP (stały przecinek, patrz constants.wgsl).
+    var thermal_energy = fromHeatFixed(atomicLoad(&mpm_grid[idx].temp));
+    var heat_capacity = fromGridFixed(atomicLoad(&mpm_grid[idx].heat_capacity));
     let neighbors = array<vec2<i32>, 4>(
         vec2<i32>(-1, 0), vec2<i32>(1, 0), vec2<i32>(0, -1), vec2<i32>(0, 1)
     );
@@ -109,14 +127,14 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
         let ny = cy + neighbors[n_idx].y;
         if (nx >= 0 && nx < gridRes && ny >= 0 && ny < gridRes) {
             let n_grid_idx = ny * gridRes + nx;
-            let neighbor_capacity = bitcast<f32>(atomicLoad(&mpm_grid[n_grid_idx].heat_capacity));
+            let neighbor_capacity = fromGridFixed(atomicLoad(&mpm_grid[n_grid_idx].heat_capacity));
             if (neighbor_capacity > 1e-6) {
-                thermal_energy += bitcast<f32>(atomicLoad(&mpm_grid[n_grid_idx].temp)) * 0.1;
+                thermal_energy += fromHeatFixed(atomicLoad(&mpm_grid[n_grid_idx].temp)) * 0.1;
                 heat_capacity += neighbor_capacity * 0.1;
             }
         }
     }
-    let grid_temperature = select(20.0, thermal_energy / heat_capacity, heat_capacity > 1e-6);
+    let grid_temperature = select(20.0, MPM_HEAT_REF_TEMP + thermal_energy / heat_capacity, heat_capacity > 1e-6);
     atomicStore(&mpm_grid[idx].temp_next, bitcast<u32>(grid_temperature));
 
     let domain_offset = state.domainOffset;
@@ -336,10 +354,8 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
         let cap_b = dv_force / max(getInvMass(boundary_idx_b), 1e-9);
         if (length(force_a) > cap_a) { force_a *= cap_a / length(force_a); }
         if (length(force_b) > cap_b) { force_b *= cap_b / length(force_b); }
-        atomicAddFixedClamped(&xpbd_acc.forces[boundary_idx_a].x, force_a.x, 1e5);
-        atomicAddFixedClamped(&xpbd_acc.forces[boundary_idx_a].y, force_a.y, 1e5);
-        atomicAddFixedClamped(&xpbd_acc.forces[boundary_idx_b].x, force_b.x, 1e5);
-        atomicAddFixedClamped(&xpbd_acc.forces[boundary_idx_b].y, force_b.y, 1e5);
+        addXpbdForce(boundary_idx_a, force_a, 1e5);
+        addXpbdForce(boundary_idx_b, force_b, 1e5);
     }
     atomicStore(&mpm_grid[idx].fluid_velX, bitcast<u32>(v_fluid.x * m_fluid));
     atomicStore(&mpm_grid[idx].fluid_velY, bitcast<u32>(v_fluid.y * m_fluid));

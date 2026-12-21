@@ -81,17 +81,10 @@ function run(command: string[]) {
   return result.stdout.toString();
 }
 
-/** Helpers with ptr<storage, atomic<…>> parameters, which naga rejects (TODO.md): programs that call them go
- * through Tint. */
-const POINTER_HELPERS = ["atomicAddF32", "atomicAddFixedClamped", "atomicAddGridFixed", "loadGridFixed"];
-const POINTER_HELPER_DEF = /^fn \w+\([^\n]*ptr<storage,[^\n]*\{\n[\s\S]*?^\}\n/gm;
-const POINTER_HELPER_CALL = new RegExp(`\\b(${POINTER_HELPERS.join("|")})\\s*\\(`);
-
 /**
- * WGSL → SPIR-V. Naga (→ GLSL) and glslang for most programs: on the same GPU their positions match Dawn's bit
- * for bit (ParityTest). Tint for those that call the pointer helpers: with Tint 7213 every program would drift
- * from Dawn by ~1e-5 within 10 steps. Returns the bindings the compiled shader keeps, named by
- * `nameOf(group, binding)`, and its workgroup size.
+ * WGSL → SPIR-V through naga (→ GLSL) and glslang: on the same GPU their positions match Dawn's bit for bit
+ * (ParityTest). Tint 7213 drifted from Dawn by ~1e-5 within 10 steps, so it is not used. Returns the bindings
+ * the compiled shader keeps, named by `nameOf(group, binding)`, and its workgroup size.
  */
 async function compile(
   name: string,
@@ -102,10 +95,7 @@ async function compile(
   const entry = new RegExp(`\\bfn\\s+${entryPoint}(?=\\s*\\()`);
   if (!entry.test(wgsl)) throw new Error(`Missing entry point ${entryPoint} in ${name}`);
   // Godot creates Vulkan pipelines with the entry point "main".
-  const source = wgsl.replace(entry, "fn main");
-  const withoutHelpers = source.replace(POINTER_HELPER_DEF, "");
-  if (POINTER_HELPER_CALL.test(withoutHelpers)) return { ...(await compileTint(name, source, nameOf)), tint: true };
-  return { ...(await compileNaga(name, withoutHelpers, nameOf)), tint: false };
+  return compileNaga(name, wgsl.replace(entry, "fn main"), nameOf);
 }
 
 /** Naga (WGSL → GLSL) and glslang. Naga leaves descriptor sets out of GLSL for OpenGL; they are restored here. */
@@ -139,8 +129,19 @@ async function compileNaga(name: string, wgsl: string, nameOf: (group: number, b
   return { bindings, workgroupSize: Number(size[1]) };
 }
 
-type TintBinding = { group: number; binding: number; resource_type: string };
-type TintEntryPoint = { name: string; stage: string; workgroup_size: number[]; bindings: TintBinding[] };
+/** Descriptor set and binding of every resource a SPIR-V module declares. Naga with --compact and one entry
+ * point keeps only what that entry point uses, samplers included. */
+function spirvBindings(spv: string) {
+  const sets = new Map<string, number>();
+  const slots = new Map<string, number>();
+  for (const [, id, kind, value] of run(["spirv-dis", spv]).matchAll(/OpDecorate (%\w+) (DescriptorSet|Binding) (\d+)/g))
+    (kind === "Binding" ? slots : sets).set(id!, Number(value));
+  return [...slots].map(([id, binding]) => {
+    const group = sets.get(id);
+    if (group === undefined) throw new Error(`Binding ${binding} without a descriptor set in ${spv}`);
+    return { group, binding };
+  });
+}
 
 async function buildMpmRenderer() {
   const { programs } = JSON.parse(renderArtifact) as { programs: {
@@ -154,22 +155,19 @@ async function buildMpmRenderer() {
     if (!program) throw new Error(`Missing render program ${name}`);
     const { manifest, source } = program;
     const bindings = new Map<string, Pick<Binding, "name" | "group" | "binding">>();
-    await writeFile(join(scratch, `${name}.wgsl`), source);
-    const info = JSON.parse(run(["tint_info", "--json", `${name}.wgsl`])) as { entry_points: TintEntryPoint[] };
     for (const stage of ["vertex", "fragment"] as const) {
       const entry = manifest[stage].entryPoint;
-      const point = info.entry_points.find(e => e.name === entry);
-      if (!point) throw new Error(`Missing ${entry} in ${name}`);
-      for (const { group, binding } of point.bindings) {
-        const spec = manifest.bindings.find(b => b.group === group && b.binding === binding);
-        if (!spec) throw new Error(`Unknown binding ${group}:${binding} in ${name}`);
-        bindings.set(spec.name, { name: spec.name, group, binding });
-      }
+      if (!source.includes(`fn ${entry}(`)) throw new Error(`Missing ${entry} in ${name}`);
       // Naga's SPIR-V backend flips clip Y for Vulkan, including fullscreen triangles.
       const wgsl = source.replace(`fn ${entry}(`, "fn main(");
       await writeFile(join(scratch, `${name}.wgsl`), wgsl);
       const spv = join(output, `${name}.${stage}.spv`);
       run(["naga", "--compact", "--entry-point", "main", "--spirv-version", "1.3", `${name}.wgsl`, spv]);
+      for (const { group, binding } of spirvBindings(spv)) {
+        const spec = manifest.bindings.find(b => b.group === group && b.binding === binding);
+        if (!spec) throw new Error(`Unknown binding ${group}:${binding} in ${name}`);
+        bindings.set(spec.name, { name: spec.name, group, binding });
+      }
       // Godot 4.8 rewrites a branch-local store in the grain vertex shader into a use
       // outside its block (VUID 08737). Give it SSA for this stage. Avoid loop phis in blur.
       if (name === "mpmParticles" && stage === "vertex")
@@ -180,24 +178,6 @@ async function buildMpmRenderer() {
   }
   await writeFile(join(output, "render.json"), JSON.stringify(passes, null, 2) + "\n");
   console.log(`Generated ${passes.length} Salina MPM render pipelines`);
-}
-
-/** Tint, WGSL → SPIR-V directly; tint_info lists the bindings the entry point uses. */
-async function compileTint(name: string, wgsl: string, nameOf: (group: number, binding: number) => string | undefined) {
-  await writeFile(join(scratch, `${name}.wgsl`), wgsl);
-  run(["tint", "--format", "spirv", "--entry-point", "main", "--output-name", `${name}.spv`, `${name}.wgsl`]);
-  const info = JSON.parse(run(["tint_info", "--json", `${name}.wgsl`])) as { entry_points: TintEntryPoint[] };
-  const main = info.entry_points.find((e) => e.name === "main");
-  if (!main) throw new Error(`tint_info found no entry point main in ${name}`);
-  const bindings: ManifestBinding[] = main.bindings.map(({ group, binding, resource_type }) => {
-    const bindingName = nameOf(group, binding);
-    if (!bindingName) throw new Error(`Unknown binding ${group}:${binding} in ${name}`);
-    if (!/^(ReadOnly)?StorageBuffer$|^UniformBuffer$/.test(resource_type))
-      throw new Error(`Unsupported binding ${bindingName} (${resource_type}) in ${name}`);
-    return { name: bindingName, group, binding, kind: resource_type === "UniformBuffer" ? "uniform" : "storage" };
-  });
-  bindings.sort((a, b) => a.group - b.group || a.binding - b.binding);
-  return { bindings, workgroupSize: main.workgroup_size[0]! };
 }
 
 try {
@@ -219,7 +199,6 @@ try {
       return spec?.name;
     });
     if (compiled.workgroupSize !== workgroupSize[0]) throw new Error(`Workgroup size mismatch in ${name}`);
-    if (compiled.tint) console.log(`Tint: ${name}`);
     programs.push({ name, workgroupSize: compiled.workgroupSize, bindings: compiled.bindings });
   }
 

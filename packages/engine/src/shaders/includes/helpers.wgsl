@@ -1,40 +1,39 @@
-fn atomicAddF32(addr: ptr<storage, atomic<u32>, read_write>, val: f32) {
-    var old_val = atomicLoad(addr);
-    loop {
-        let old_float = bitcast<f32>(old_val);
-        let new_float = old_float + val;
-        let new_uint  = bitcast<u32>(new_float);
-        let res = atomicCompareExchangeWeak(addr, old_val, new_uint);
-        if (res.exchanged) { break; }
-        old_val = res.old_value;
-    }
+// Helpery stałego przecinka działają na wartościach, nie na wskaźnikach: funkcji z parametrem
+// ptr<storage, atomic> nie przyjmuje naga (Firefox, gfx-rs/wgpu#5158), a linker wkleja ten plik do każdego
+// programu. Wywołanie: atomicAdd(&pole, toGridFixed(v)), fromGridFixed(atomicLoad(&pole)). Dodawanie
+// integerów nie zależy od kolejności wątków, więc suma jest deterministyczna.
+fn toGridFixed(val: f32) -> u32 {
+    return bitcast<u32>(i32(round(val * MPM_GRID_FP_SCALE)));
+}
+
+fn fromGridFixed(bits: u32) -> f32 {
+    return f32(bitcast<i32>(bits)) / MPM_GRID_FP_SCALE;
+}
+
+// Energia cieplna węzła MPM (MpmGridNode.temp), względem MPM_HEAT_REF_TEMP.
+fn toHeatFixed(energy: f32) -> u32 {
+    return bitcast<u32>(i32(round(energy * MPM_HEAT_FP_SCALE)));
+}
+
+fn fromHeatFixed(bits: u32) -> f32 {
+    return f32(bitcast<i32>(bits)) / MPM_HEAT_FP_SCALE;
 }
 
 // Akumulatory XPBD przechowują signed fixed-point w atomic<u32>. Zwykłe atomicAdd
 // zawijało się po przekroczeniu i32 (wystarczało ~2048 kontaktów po 1000 K), zamieniając
 // dodatnie ciepło w wielomilionowe temperatury ujemne. CAS pozwala nasycić SUMĘ, a nie
-// tylko pojedynczy wkład.
-fn atomicAddFixedClamped(addr: ptr<storage, atomic<u32>, read_write>, val: f32, limit: f32) {
-    let max_fixed = i32(min(max(limit, 0.0) * MPM_FP_SCALE, 2147483520.0));
+// tylko pojedynczy wkład. Pętla CAS jest u wołającego (bez wskaźnika w parametrze, patrz wyżej):
+//   let max_fixed = fixedClampLimit(limit);
+//   var old = atomicLoad(&pole);
+//   loop { let r = atomicCompareExchangeWeak(&pole, old, fixedClampedSum(old, v, max_fixed));
+//          if (r.exchanged) { break; } old = r.old_value; }
+fn fixedClampLimit(limit: f32) -> i32 {
+    return i32(min(max(limit, 0.0) * MPM_FP_SCALE, 2147483520.0));
+}
+
+fn fixedClampedSum(old_bits: u32, val: f32, max_fixed: i32) -> u32 {
     let delta_fixed = i32(clamp(round(val * MPM_FP_SCALE), -f32(max_fixed), f32(max_fixed)));
-    var old_bits = atomicLoad(addr);
-    loop {
-        let old_fixed = bitcast<i32>(old_bits);
-        let new_fixed = clamp(old_fixed + delta_fixed, -max_fixed, max_fixed);
-        let res = atomicCompareExchangeWeak(addr, old_bits, bitcast<u32>(new_fixed));
-        if (res.exchanged) { break; }
-        old_bits = res.old_value;
-    }
-}
-
-// Deterministyczna akumulacja heavy-phase P2G. Dodawanie integerów nie zależy od
-// kolejności workgroupów, w przeciwieństwie do emulowanego atomic-f32 przez CAS.
-fn atomicAddGridFixed(addr: ptr<storage, atomic<u32>, read_write>, val: f32) {
-    atomicAdd(addr, bitcast<u32>(i32(round(val * MPM_GRID_FP_SCALE))));
-}
-
-fn loadGridFixed(addr: ptr<storage, atomic<u32>, read_write>) -> f32 {
-    return f32(bitcast<i32>(atomicLoad(addr))) / MPM_GRID_FP_SCALE;
+    return bitcast<u32>(clamp(bitcast<i32>(old_bits) + delta_fixed, -max_fixed, max_fixed));
 }
 
 fn effectiveConductivity(a: f32, b: f32) -> f32 {
