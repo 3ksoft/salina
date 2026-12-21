@@ -30,6 +30,11 @@ public partial class SalinaDebug2D : Node2D
     /// <summary>How far from the mouse the loupe and dragging look for a particle (pixels).</summary>
     [Export(PropertyHint.Range, "4,100,1,suffix:px")] public float PickRadius { get; set; } = 24;
 
+    /// <summary>Anchor compliance for mouse dragging (as in packages/toy/src/tuning.ts).</summary>
+    [Export] public float GrabCompliance { get; set; } = 1e-5f;
+    /// <summary>Anchor force limit as a multiple of the grabbed body's weight (maxForce = GrabMaxForceG · |g| · M).</summary>
+    [Export(PropertyHint.Range, "0.5,20,0.5")] public float GrabMaxForceG { get; set; } = 3f;
+
     [ExportGroup("Keys")]
     [Export] public Key ResetKey { get; set; } = Key.Space;
     [Export] public Key PauseKey { get; set; } = Key.P;
@@ -40,7 +45,7 @@ public partial class SalinaDebug2D : Node2D
 
     private SalinaWorld2D _world = null!;
     private OverlayMode _overlay;
-    private int _held = -1;
+    private int _grabConstraint = -1;
     private bool _picking;
     private bool _reading;
     private bool _dirty;
@@ -76,10 +81,10 @@ public partial class SalinaDebug2D : Node2D
         }
         _stats.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.TopRight, Control.LayoutPresetMode.KeepSize, 8);
         _world.ConstraintsBroken += _ => _dirty = true;
-        // A held particle keeps being held under its new index.
+        // A grab anchor keeps following the mouse under its new constraint index.
         _world.Compacted += map =>
         {
-            if (_held >= 0) _held = map.Particle(_held);
+            if (_grabConstraint >= 0) _grabConstraint = map.Constraint(_grabConstraint);
             _dirty = true;
         };
     }
@@ -107,14 +112,43 @@ public partial class SalinaDebug2D : Node2D
         _world.ReadParticles(() =>
         {
             _picking = false;
-            if (Input.IsMouseButtonPressed(MouseButton.Left)) _held = _world.ParticleAt(_world.GetLocalMousePosition(), PickRadius);
+            if (!Input.IsMouseButtonPressed(MouseButton.Left) || _world.Host == null) return;
+            var mouse = _world.GetLocalMousePosition();
+            var best = _world.ParticleAt(mouse, PickRadius);
+            if (best < 0) return;
+            var particles = _world.Particles;
+            if (best >= particles.Length) return;
+            // Body mass (sum over objectId) scales the force cap so heavy and light bodies feel the same (toy/src/grab.ts).
+            var obj = particles[best].ObjectId;
+            float bodyMass = 0;
+            if (obj == 0) bodyMass = particles[best].Mass;
+            else foreach (var p in particles) if (p.ObjectId == obj && !p.IsStatic && p.Mass > 0) bodyMass += p.Mass;
+            var gravity = MathF.Max(_world.Gravity.Length(), 9.81f);
+            var target = new System.Numerics.Vector2(mouse.X / _world.PixelsPerUnit, -mouse.Y / _world.PixelsPerUnit);
+            var anchor = Constraint.FromAnchorConstraint(new AnchorConstraint
+            {
+                IdxA = (uint)best,
+                Pos = target,
+                Compliance = GrabCompliance,
+                MaxForce = GrabMaxForceG * gravity * bodyMass,
+                Damping = 0,
+            });
+            var epoch = _world.Host.CompactionCount;
+            _world.Host.Request(world => world.CompactionCount == epoch ? world.AddConstraints([anchor]) : -1, idx =>
+            {
+                if (idx < 0) return;
+                if (!Input.IsMouseButtonPressed(MouseButton.Left) || _world.Host == null)
+                    _world.Host?.EnqueueAtEpoch(w => w.RemoveConstraint(idx));
+                else
+                    _grabConstraint = idx;
+            });
         });
     }
 
     /// <summary>Rebuilds the world from the scene.</summary>
     public void Reset()
     {
-        _held = -1;
+        _grabConstraint = -1;
         _loupe = -1;
         _constraints = [];
         _lines = [];
@@ -125,15 +159,25 @@ public partial class SalinaDebug2D : Node2D
 
     private void Release()
     {
-        if (_held >= 0) _world.Pin(_held, null);
-        _held = -1;
+        if (_grabConstraint >= 0)
+        {
+            var idx = _grabConstraint;
+            _grabConstraint = -1;
+            _world.Host?.EnqueueAtEpoch(w => w.RemoveConstraint(idx));
+        }
     }
 
     public override void _PhysicsProcess(double delta)
     {
-        if (_held < 0) return;
+        if (_grabConstraint < 0) return;
         if (!Input.IsMouseButtonPressed(MouseButton.Left)) Release();
-        else _world.Pin(_held, _world.GetLocalMousePosition());
+        else
+        {
+            var mouse = _world.GetLocalMousePosition();
+            var target = new System.Numerics.Vector2(mouse.X / _world.PixelsPerUnit, -mouse.Y / _world.PixelsPerUnit);
+            var idx = _grabConstraint;
+            _world.Host?.EnqueueAtEpoch(w => w.SetAnchorPos(idx, target));
+        }
     }
 
     public override void _Process(double delta)

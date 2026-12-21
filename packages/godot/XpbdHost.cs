@@ -34,7 +34,11 @@ public sealed class XpbdHost : IDisposable
         {
             _world = create();
             _world.ConstraintsBroken = ids => _results.Enqueue(() => ConstraintsBroken?.Invoke(ids));
-            _world.Compacted = map => _results.Enqueue(() => Compacted?.Invoke(map));
+            _world.Compacted = map => _results.Enqueue(() =>
+            {
+                CompactionCount++;
+                Compacted?.Invoke(map);
+            });
             _positions = RecordTexture.Positions(_world.Runtime, Positions);
             _faces = RecordTexture.Faces(_world.Runtime, Faces);
             Publish();
@@ -52,6 +56,25 @@ public sealed class XpbdHost : IDisposable
     /// held on the scene thread are stale until then; commands sent before it still use the old ones.
     /// </summary>
     public event Action<CompactionMap>? Compacted;
+
+    /// <summary>Compactions already delivered on the scene thread through <see cref="Poll"/>.</summary>
+    public int CompactionCount { get; private set; }
+
+    /// <summary>
+    /// Runs <paramref name="command"/> on the render thread only if no compaction happened since this call.
+    /// Use for commands carrying scene-thread particle, constraint or face indices: if a compaction already
+    /// ran on the render thread before <see cref="Compacted"/> reached <see cref="Poll"/>, those indices are
+    /// stale and the command is skipped instead of throwing or mutating another slot.
+    /// </summary>
+    public void EnqueueAtEpoch(Action<XpbdWorld> command)
+    {
+        var epoch = CompactionCount;
+        Enqueue(world =>
+        {
+            if (world.CompactionCount != epoch) return;
+            command(world);
+        });
+    }
 
     /// <summary>Whole bodies into MPM (or gone), see <see cref="XpbdWorld.DegradeObjects"/>; <paramref name="done"/>
     /// in <see cref="Poll"/>.</summary>
@@ -236,7 +259,10 @@ public sealed class XpbdHost : IDisposable
     {
         var world = _world!;
         world.Recorder.Flush();
-        _positions!.Publish(Math.Max(1, world.ParticleCount));
+        // applyVertexSplit allocates particles on the GPU before SyncSplitAllocator() updates world.ParticleCount
+        // a few frames later; publishing past ParticleCount avoids sampling stale positions (spike triangles).
+        var positionCount = Math.Min(ENGINE.MAX_PARTICLES, Math.Max(_positions!.Capacity, world.ParticleCount + 256));
+        _positions.Publish(positionCount);
         _faces!.Publish(world.FaceCount);
         Volatile.Write(ref _particleCount, world.ParticleCount);
         Volatile.Write(ref _constraintCount, world.ConstraintCount);

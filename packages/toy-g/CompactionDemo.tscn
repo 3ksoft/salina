@@ -63,6 +63,7 @@ script = ExtResource("2")
 MaterialType = 2
 Radius = 0.08
 Spacing = 0.15
+BreakThreshold = 0.0
 
 [node name="PendulumPin" type="Node2D" parent="." node_paths=PackedStringArray("BodyA")]
 position = Vector2(595, 120)

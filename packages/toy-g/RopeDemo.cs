@@ -29,6 +29,8 @@ public partial class RopeDemo : Node2D
                 new SimVector(0, 9.81f), StepSeconds, Substeps, iterations: 16);
             if (Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--smoke-test"))
                 SmokeTest();
+            else if (DemoSwitcher.IsInteractive())
+                AddChild(new DemoSwitcher(), false, InternalMode.Back);
         }
         catch (Exception error)
         {

@@ -9,6 +9,94 @@ using Salina.GodotRuntime;
 /// scene's SalinaDebug2D): --smoke-test runs <see cref="SmokeTest"/> on the paused world, then checks the tools, and
 /// quits; --screenshot=&lt;png&gt;[,&lt;frames&gt;] saves the game after that many frames (default 120) and quits.
 /// </summary>
+/// <summary>Top-left demo bar + keyboard shortcuts (1–9, 0, [/], PgUp/PgDn) shared by all toy-g demos.</summary>
+public partial class DemoSwitcher : CanvasLayer
+{
+	private static readonly (string KeyLabel, Key Key, string Name, string Path)[] Demos =
+	[
+		("1", Key.Key1, "Polygons", "res://PolygonDemo.tscn"),
+		("2", Key.Key2, "Joints", "res://JointsDemo.tscn"),
+		("3", Key.Key3, "Level", "res://LevelDemo.tscn"),
+		("4", Key.Key4, "Platforms", "res://PlatformsDemo.tscn"),
+		("5", Key.Key5, "MPM", "res://MpmDemo.tscn"),
+		("6", Key.Key6, "Zones", "res://ZonesDemo.tscn"),
+		("7", Key.Key7, "Debris", "res://DebrisDemo.tscn"),
+		("8", Key.Key8, "Sensors", "res://SensorsDemo.tscn"),
+		("9", Key.Key9, "Compaction", "res://CompactionDemo.tscn"),
+		("0", Key.Key0, "Rope", "res://Main.tscn"),
+	];
+
+	public DemoSwitcher() => Layer = 90;
+
+	public static bool IsInteractive()
+	{
+		var args = OS.GetCmdlineUserArgs();
+		return !Array.Exists(args, a => a == "--smoke-test" || a.StartsWith("--screenshot="));
+	}
+
+	public override void _Ready()
+	{
+		var current = CurrentIndex();
+		var bar = new HBoxContainer { Position = new Vector2(8, 6) };
+		bar.AddThemeConstantOverride("separation", 4);
+		AddChild(bar);
+		for (var i = 0; i < Demos.Length; i++)
+		{
+			var idx = i;
+			var btn = new Button
+			{
+				Text = $"{Demos[i].KeyLabel} {Demos[i].Name}",
+				Disabled = i == current,
+				FocusMode = Control.FocusModeEnum.None,
+			};
+			btn.AddThemeFontSizeOverride("font_size", 11);
+			btn.Pressed += () => SwitchTo(idx);
+			bar.AddChild(btn);
+		}
+		if (GetTree().CurrentScene?.GetNodeOrNull<Control>("Controls") is { } controls && controls.Position.Y < 38)
+			controls.Position = new Vector2(controls.Position.X, 38);
+	}
+
+	private int CurrentIndex()
+	{
+		var current = GetTree().CurrentScene?.SceneFilePath;
+		return Array.FindIndex(Demos, d => d.Path == current);
+	}
+
+	private void SwitchTo(int index)
+	{
+		var wrapped = (index % Demos.Length + Demos.Length) % Demos.Length;
+		var path = Demos[wrapped].Path;
+		if (GetTree().CurrentScene?.SceneFilePath == path) return;
+		GetTree().CallDeferred(SceneTree.MethodName.ChangeSceneToFile, path);
+	}
+
+	public override void _UnhandledInput(InputEvent input)
+	{
+		if (input is not InputEventKey { Pressed: true, Echo: false } key) return;
+		var k = key.Keycode;
+		for (var i = 0; i < Demos.Length; i++)
+		{
+			if (Demos[i].Key != k) continue;
+			SwitchTo(i);
+			GetViewport().SetInputAsHandled();
+			return;
+		}
+		if (k is Key.Bracketleft or Key.Pageup)
+		{
+			var cur = CurrentIndex();
+			SwitchTo(cur < 0 ? 0 : cur - 1);
+			GetViewport().SetInputAsHandled();
+		}
+		else if (k is Key.Bracketright or Key.Pagedown)
+		{
+			var cur = CurrentIndex();
+			SwitchTo(cur < 0 ? 0 : cur + 1);
+			GetViewport().SetInputAsHandled();
+		}
+	}
+}
+
 public partial class SalinaDemo : Node2D
 {
 	protected SalinaWorld2D World = null!;
@@ -24,6 +112,8 @@ public partial class SalinaDemo : Node2D
 			var parts = shot["--screenshot=".Length..].Split(',');
 			Screenshot(parts[0], parts.Length > 1 ? int.Parse(parts[1]) : 120);
 		}
+		if (DemoSwitcher.IsInteractive())
+			AddChild(new DemoSwitcher(), false, InternalMode.Back);
 	}
 
 	/// <summary>Checks of the scene, on the paused world once every body has spawned; throw to fail.</summary>

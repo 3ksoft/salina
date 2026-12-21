@@ -912,6 +912,7 @@ public partial class SalinaWorld2D : Node2D
     public override void _PhysicsProcess(double delta)
     {
         if (_host == null || Paused) return;
+        if (!_spawning) _host.Poll();
         StepOnce();
     }
 
@@ -994,7 +995,7 @@ public partial class SalinaWorld2D : Node2D
     public void Pin(int index, Vector2? point)
     {
         SimVector? target = point is { } q ? new SimVector(q.X / PixelsPerUnit, -q.Y / PixelsPerUnit) : null;
-        _host?.Enqueue(world => world.PinParticle(index, target));
+        _host?.EnqueueAtEpoch(world => world.PinParticle(index, target));
     }
 
     /// <summary>

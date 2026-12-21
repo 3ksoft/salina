@@ -111,6 +111,18 @@ Poprawka, którą widać w grach:
 
 Nowe (bez zmian dla gier, które ich nie włączą):
 
+- Optymalizacja kolizji XPBD/MPM i pomijanie pustych passów (`Physics.ts`, `XpbdWorld.cs`): przy `particleCount == 0`
+  albo `constraintCount == 0` nie odpalają się puste przebiegi XPBD (`empty` 1.51 → 0.25 ms, czyste MPM −20–46%);
+  `solveMeshCollisions` wynosi niezmienniki poza pętle i chroni `edgeCrossing` nierównością trójkąta;
+  `resolvePenetrations`, `mpmG2p`, `mpmGridSolve` i `solveMpmXpbdCollisions` skanują `constraint_grid` po promieniu
+  w jednostkach świata zamiast stałego `5×5`, a `mpmG2p` liczy dystans do brzegu tylko w gałęzi rozprężającej
+  (`mixed-heavy` 22.5 → 16.7 ms). Nowa suite `bun run test --suite stress` profiluje passy i luki GPU przez Sandometer.
+- Godot (`addons/salina`, 0.2.1): `XpbdHost.CompactionCount` i `EnqueueAtEpoch` chronią komendy z indeksami cząstek/więzów
+  przed wyścigiem z kompaktowaniem na wątku renderowania; `XpbdHost.Publish` kopiuje `Positions` z zapasem ponad
+  `ParticleCount`, eliminując przejściowe kolce z `applyVertexSplit` przed powrotem `SyncSplitAllocator`;
+  `SalinaDebug2D` ciągnie bryły miękką kotwicą (`GrabCompliance`, `GrabMaxForceG`, jak `packages/toy`);
+  w `toy-g` dodany pasek i skróty przełączania dem (`1`–`9`, `0`, `[`/`]`).
+
 - Silnik obrotowy stawu: `AngleConstraint.motorSpin` (u8, domyślnie 0). Przy 1 GPU co podkrok przesuwa cel
   (`restValue`) o `motorRate·dt` od rzeczywistego kąta stawu, z wyprzedzeniem najwyżej π/2 (`countConstraintRefs`).
   Gra ustawia tylko `motorRate` i `motorTorque` i nie musi obracać celu co klatkę. Zablokowany silnik pcha

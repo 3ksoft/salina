@@ -106,6 +106,7 @@ color = Color(0.95, 0.59, 0.22, 1)
 polygon = PackedVector2Array(-45, -45, 45, -45, 45, 45, -45, 45)
 script = ExtResource("2")
 MaterialType = 2
+BreakThreshold = 0.0
 
 [node name="Axle" type="Node2D" parent="." node_paths=PackedStringArray("BodyA")]
 position = Vector2(640, 150)
