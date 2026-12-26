@@ -17,7 +17,7 @@ fn reportBreak(i: u32) {
 fn tearScale(at: vec2<f32>) -> f32 {
     var s = 1.0;
     for (var k = 0u; k < SIMULATION_FORCES_LEN; k++) {
-        if (get_game_object_tag(simulation_forces(k)) != GameObjectTag_Force) { continue; }
+        if (simulation_forces_tag(k) != GameObjectTag_Force) { continue; }
         let f = unpack_game_object_as_force(simulation_forces(k));
         if (f.enabled == 0u || f.affectXpbd == 0u || f.tear <= 0.0) { continue; }
         if (!sdfInside(at, f.pos, f.rotation, f.shape, f.size)) { continue; }

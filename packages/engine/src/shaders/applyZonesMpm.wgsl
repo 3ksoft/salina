@@ -8,7 +8,7 @@ fn applyZonesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // 1. Absorbers
     for (var i = 0u; i < SIMULATION_ABSORBERS_LEN; i++) {
-        if (get_game_object_tag(simulation_absorbers(i)) != GameObjectTag_Absorber) { continue; }
+        if (simulation_absorbers_tag(i) != GameObjectTag_Absorber) { continue; }
         let abs = unpack_game_object_as_absorber(simulation_absorbers(i));
         if (abs.enabled == 0u) { continue; }
         if (sdfInside(pt.pos, abs.pos, abs.rotation, abs.shape, abs.size)) {
@@ -60,7 +60,7 @@ fn applyZonesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // 2. Heaters
     for (var i = 0u; i < SIMULATION_HEATERS_LEN; i++) {
-        if (get_game_object_tag(simulation_heaters(i)) != GameObjectTag_Heater) { continue; }
+        if (simulation_heaters_tag(i) != GameObjectTag_Heater) { continue; }
         let heat = unpack_game_object_as_heater(simulation_heaters(i));
         if (heat.enabled == 0u || heat.affectMpm == 0u) { continue; }
         if (sdfInside(pt.pos, heat.pos, heat.rotation, heat.shape, heat.size)) {
@@ -71,7 +71,7 @@ fn applyZonesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // 3. Forces
     for (var i = 0u; i < SIMULATION_FORCES_LEN; i++) {
-        if (get_game_object_tag(simulation_forces(i)) != GameObjectTag_Force) { continue; }
+        if (simulation_forces_tag(i) != GameObjectTag_Force) { continue; }
         let f = unpack_game_object_as_force(simulation_forces(i));
         if (f.enabled == 0u || f.affectMpm == 0u) { continue; }
         // MPM nie ma objectId — strefa przypięta do obiektu XPBD go nie dotyczy.

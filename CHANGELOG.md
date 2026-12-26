@@ -121,6 +121,10 @@ Poprawka, którą widać w grach:
   (`extension.ts`), przechodzi na wzór z komentarza w `helpers.wgsl`. Żadna gra w `~/Projects/games` ich
   nie wołała. `bun run check` pod `nix develop` waliduje też każdy program nagą. Fizyka: 61/61 (dotąd 30/61),
   renderer: 17/17.
+- Fizyka liczy się w Firefoksie znacznie szybciej (RTX 3060, `--suite stress`): `mixed-heavy` 45 → 17 ms
+  na krok, `xpbd-m` 14 → 9 ms. Generowane `unpack_*` kopiowały słowa w pętli, której Firefox nie usuwał.
+  W Dawnie (kompilator WGSL Chromium) bez zmian. Gra z własnymi shaderami na `createPhysicsExtension`
+  dostaje to samo po `bun run build` w sandblasterze.
 - Bufor `simulation` jest w WGSL płaską tablicą słów, a nie structem, bo Adreno 610 źle adresuje pola structa
   od 32 KiB w górę, a leżą tam `transfers` i całe `params`. Bajty i API po stronie CPU bez zmian. Kod gry, który
   czyta `ext.use("simulation")` w swoim shaderze, zamienia pola na akcesory: `simulation.params.dt` →
