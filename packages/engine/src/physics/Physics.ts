@@ -208,6 +208,8 @@ export class Physics {
   private focusWorldAcc = 0;
   /** Źródła kopii pola params.focusFrozen (1 i 0) — przełącznik między podkrokami. */
   private focusFrozenBuffers: { on: GPUBuffer; off: GPUBuffer } | null = null;
+  /** Stałe [0, 1, 1] (12 B) kopiowane na początek mpm_grid_tiles jako nagłówek dispatchWorkgroupsIndirect. */
+  private mpmGridTilesInitBuffer!: GPUBuffer;
   /** Najnowszy odczytany raport obiektów (null przed pierwszym i po resecie). */
   public objectReport: ObjectReportSnapshot | null = null;
   public onObjectReport: ((report: ObjectReportSnapshot) => void) | null = null;
@@ -368,6 +370,12 @@ export class Physics {
       objects: new ReadbackRing(dev, "object_report_staging", S.SIZEOF_ObjectReports + CONTACTS_BYTES, 3),
     };
     this.groups = new GroupMasks(dev, this.buffers.xpbdAccBuffer);
+    this.mpmGridTilesInitBuffer = dev.createBuffer({
+      label: "mpm_grid_tiles_init",
+      size: 12,
+      usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+    });
+    dev.queue.writeBuffer(this.mpmGridTilesInitBuffer, 0, new Uint32Array([0, 1, 1]));
     this.writeInitialAudioSignals();
   }
 
@@ -795,6 +803,9 @@ export class Physics {
         (S.ENGINE.MPM_GRID_SIZE + S.ENGINE.MPM_MAX_PARTICLES + 1) *
           Uint32Array.BYTES_PER_ELEMENT,
       );
+      // Zerujemy licznik kafli i 512 B bitmaski seen, potem wpisujemy (0, 1, 1) dla dispatchWorkgroupsIndirect.
+      enc.clearBuffer(this.buffers.mpmGridTilesBuffer, 0, S.LAYOUT.MpmGridTiles.tiles.offset);
+      enc.copyBufferToBuffer(this.mpmGridTilesInitBuffer, 0, this.buffers.mpmGridTilesBuffer, 0, 12);
       this.runCompute(enc, "finalizeMpmSortRanges");
       // Lista niepustych komórek służy tylko diagnostyce (readMpmActiveCells) — żaden przebieg
       // jej nie czyta, a jedna grupa robocza skanująca całą siatkę kosztowała ~0.5 ms na substep.
@@ -813,8 +824,9 @@ export class Physics {
       }
 
       this.runCompute(enc, "mpmP2g");
-      this.runCompute(enc, "mpmGridSolve");
+      this.runComputeIndirect(enc, "mpmGridSolve", this.runtime.engine.resource("mpm_grid_tiles"));
       this.runCompute(enc, "mpmG2p");
+      this.runCompute(enc, "mpmReactions");
       if (this.simulation.params.mpmDeclumpSpacing > 0) this.runCompute(enc, "mpmDeclump");
       this.runCompute(enc, "solveMpmXpbdCollisions");
       // Pompy: budżet, zatkany wylot (siatka po P2G tego podkroku) i mapa komórek wlotów.
@@ -1473,7 +1485,13 @@ export class Physics {
   }
 
   /** Dispatche zebrane przez enkoder z batchCompute, jeszcze niezakodowane. */
-  private pendingRuns: { program: AnyComputeHandle; entry: string; workgroups: number; state?: GPUBuffer }[] = [];
+  private pendingRuns: {
+    program: AnyComputeHandle;
+    entry: string;
+    workgroups?: number;
+    indirectBuffer?: ReturnType<PhysicsRuntime["engine"]["resource"]>;
+    state?: GPUBuffer;
+  }[] = [];
   private batchedEncoders = new WeakMap<GPUCommandEncoder, GPUCommandEncoder>();
 
   /**
@@ -1507,10 +1525,33 @@ export class Physics {
       enc,
       (pass) => {
         for (const r of runs) {
-          pass.run(r.program, { workgroups: [r.workgroups] }, r.state ? { resources: { state_raw: r.state } } : undefined);
+          const dispatch = r.indirectBuffer
+            ? { indirectBuffer: r.indirectBuffer }
+            : { workgroups: [r.workgroups!] as [number] };
+          pass.run(r.program, dispatch, r.state ? { resources: { state_raw: r.state } } : undefined);
         }
       },
       { label: `pass_${runs.map((r) => r.entry).join("+")}` },
+    );
+  }
+
+  private runComputeIndirect(
+    enc: GPUCommandEncoder,
+    entry: PhysicsProgramName,
+    indirectBuffer: ReturnType<PhysicsRuntime["engine"]["resource"]>,
+  ) {
+    const program = this.runtime.programs[entry];
+    if (!program) return;
+    if (this.batchedEncoders.has(enc)) {
+      this.pendingRuns.push({ program, entry, indirectBuffer });
+      return;
+    }
+    this.runtime.engine.encodeComputePass(
+      enc,
+      (pass) => {
+        pass.run(program, { indirectBuffer });
+      },
+      { label: `pass_${entry}` },
     );
   }
 
@@ -1622,6 +1663,7 @@ export class Physics {
       case "finalizeMpmSortRanges":
       case "mpmP2g":
       case "mpmG2p":
+      case "mpmReactions":
       case "applyZonesMpm":
         return groups(this.mpmParticleCount);
 

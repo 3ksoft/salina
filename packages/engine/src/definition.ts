@@ -45,12 +45,16 @@ export type PhysicsIncludeName = (typeof PHYSICS_INCLUDE_NAMES)[number];
  * wrzucenie ich do programu, który tych buforów nie ma, to niezadeklarowany identyfikator.
  * `grid.wgsl` (siatka kolizji z params.collisionGrid*) czyta samo `simulation`.
  */
-export function includesFor(resources: readonly PhysicsBufferName[]): PhysicsIncludeName[] {
+export function includesFor(
+  resources: readonly PhysicsBufferName[],
+  program?: PhysicsProgramName,
+): PhysicsIncludeName[] {
   const has = (name: PhysicsBufferName) => resources.includes(name);
   const usesSimulation = has("simulation") || has("state_raw");
   return [
     "constants",
-    ...(usesSimulation ? (["helpers", "reactions"] as const) : []),
+    ...(usesSimulation ? (["helpers"] as const) : []),
+    ...(program === "mpmReactions" ? (["reactions"] as const) : []),
     ...(has("simulation") ? (["grid"] as const) : []),
     ...(usesSimulation && has("particles") ? (["xpbdHelpers"] as const) : []),
     "sdf",
@@ -108,7 +112,7 @@ export interface PhysicsDefinitionSources {
 }
 
 /** Płaskie bufory z atomikami: w programie, który ich nie pisze, wiążemy je read-only (zwykłe u32 zamiast atomicLoad). */
-const FLAT_ATOMIC_BUFFERS = new Set<PhysicsBufferName>(["spatials", "xpbd_acc", "mesh_topology", "spatial_sort"]);
+const FLAT_ATOMIC_BUFFERS = new Set<PhysicsBufferName>(["spatials", "xpbd_acc", "mesh_topology", "spatial_sort", "mpm_grid_tiles"]);
 
 function writesFlatBuffer(code: string, name: PhysicsBufferName): boolean {
   return new RegExp(`\\b${name}_(set_[a-zA-Z0-9_]+|[a-zA-Z0-9_]+_(add|sub|min|max|and|or|xor|exchange|word))\\s*\\(`).test(code);
@@ -157,7 +161,7 @@ export function definePhysics({ sources, includes }: PhysicsDefinitionSources) {
       // odczytać z oryginalnego pliku — dwa shadery (compactMpmActiveCells, scanGridSnap)
       // dispatchują po `local_invocation_id`, reszta po globalnym.
       const builtin = entryBuiltin(source, label);
-      const usedIncludes = includesFor(names);
+      const usedIncludes = includesFor(names, label as PhysicsProgramName);
       const programText = [source, ...usedIncludes.map((include) => includes[include])].join("\n");
       const supportTypes = referencedTypes(programText, schemaTypeNames);
       return [

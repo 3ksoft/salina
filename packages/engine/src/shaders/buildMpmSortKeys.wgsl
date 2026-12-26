@@ -7,13 +7,17 @@ fn buildMpmSortKeys(@builtin(global_invocation_id) id: vec3<u32>) {
     var key = 0xffffffffu;
     if (pt.mass > 0.0) {
         let grid_res = i32(state.mpmGridRes);
+        let dx = state.mpm_dx;
+        let margin = 2.0 * dx;
+        let px = clamp(pt.pos.x, state.domainOffset.x + margin, state.domainOffset.x + f32(grid_res) * dx - margin);
+        let py = clamp(pt.pos.y, state.domainOffset.y + margin, state.domainOffset.y + f32(grid_res) * dx - margin);
         let base_x = clamp(
-            i32(floor((pt.pos.x - state.domainOffset.x) * state.mpm_invDx - 0.5)),
+            i32(floor((px - state.domainOffset.x) * state.mpm_invDx - 0.5)),
             0i,
             grid_res - 3,
         );
         let base_y = clamp(
-            i32(floor((pt.pos.y - state.domainOffset.y) * state.mpm_invDx - 0.5)),
+            i32(floor((py - state.domainOffset.y) * state.mpm_invDx - 0.5)),
             0i,
             grid_res - 3,
         );

@@ -186,7 +186,7 @@ public sealed partial class XpbdWorld : IDisposable
         "snapshotStructuralDegree", "peelDanglingMeshConstraints", "markDeadFaces", "tearCrossedConstraints",
         "initFaceComponents", "unionFaceComponents", "compressFaceComponents", "initVertexSplit",
         "findPrimaryFaceComponents", "claimVertexSplits", "planVertexSplit", "rewriteSplitConstraints", "applyVertexSplit",
-        "buildMpmSortKeys", "finalizeMpmSortRanges", "mpmP2g", "mpmGridSolve", "mpmG2p", "mpmDeclump",
+        "buildMpmSortKeys", "finalizeMpmSortRanges", "mpmP2g", "mpmGridSolve", "mpmG2p", "mpmReactions", "mpmDeclump",
         "solveMpmXpbdCollisions", "prepareTransfers", "applyZonesMpm",
     ];
 
@@ -1821,12 +1821,16 @@ public sealed partial class XpbdWorld : IDisposable
         _mpmSort.Sort(_recorder, sort, 0, sort, SortValuesOffset, MpmParticleCount, KeyBitsFor(_mpmGridRes * _mpmGridRes));
         // Cell ranges after the keys and values: MPM_GRID_SIZE + 1 starts and the particle order.
         _recorder.Clear(sort, 2 * SortValuesOffset, (ENGINE.MPM_GRID_SIZE + ENGINE.MPM_MAX_PARTICLES + 1) * sizeof(uint));
+        var tiles = _runtime.Buffer("mpm_grid_tiles");
+        _recorder.Clear(tiles, 0, MpmGridTilesCodec.Offsets.Tiles);
+        _recorder.Update(tiles, 0, System.Runtime.InteropServices.MemoryMarshal.AsBytes<uint>(stackalloc uint[] { 0, 1, 1 }));
         Run("finalizeMpmSortRanges");
         // Only the used part of the grid (the resolution follows MpmCellSize; the buffer holds 512²).
         _recorder.Clear(_runtime.Buffer("mpm_grid"), 0, (uint)(MpmGridNodeCodec.Stride * _mpmGridRes * _mpmGridRes));
         Run("mpmP2g");
-        Run("mpmGridSolve");
+        _recorder.DispatchIndirect(_runtime.Program("mpmGridSolve"), tiles);
         Run("mpmG2p");
+        Run("mpmReactions");
         if (_simulation.Params.MpmDeclumpSpacing > 0) Run("mpmDeclump");
         Run("solveMpmXpbdCollisions");
         // Pumps: budget, a blocked outlet (the grid after this substep's P2G) and the inlet cell map.
@@ -2073,7 +2077,7 @@ public sealed partial class XpbdWorld : IDisposable
         "clearStructuralDegree" or "snapshotStructuralDegree" => program.WorkgroupsFor(ParticleCount),
         // Only the used part of the collision grid (nobody reads the rest of the capacity).
         "clearGrid" or "clearConstraintGrid" => program.WorkgroupsFor(_collisionGridCells),
-        "buildMpmSortKeys" or "finalizeMpmSortRanges" or "mpmP2g" or "mpmG2p" or "mpmDeclump" or
+        "buildMpmSortKeys" or "finalizeMpmSortRanges" or "mpmP2g" or "mpmG2p" or "mpmReactions" or "mpmDeclump" or
             "solveMpmXpbdCollisions" or "applyZonesMpm" => program.WorkgroupsFor(MpmParticleCount),
         "mpmGridSolve" => program.WorkgroupsFor(_mpmGridRes * _mpmGridRes),
         "scanGridSnap" or "prepareTransfers" => 1,

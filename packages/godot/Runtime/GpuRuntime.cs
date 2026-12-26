@@ -75,15 +75,22 @@ public sealed class GpuRuntime : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_buffers.TryGetValue(name, out var id)) return id;
         var spec = Manifest.Buffer(name);
-        id = CreateStorageBuffer(spec.Size, name);
+        var usage = name == "mpm_grid_tiles"
+            ? RenderingDevice.StorageBufferUsage.DispatchIndirect
+            : (RenderingDevice.StorageBufferUsage)0;
+        id = CreateStorageBuffer(spec.Size, name, default, usage);
         _buffers.Add(name, id);
         return id;
     }
 
     public bool HasBuffer(string name) => _buffers.ContainsKey(name);
 
-    public Rid CreateStorageBuffer(uint size, string label, ReadOnlySpan<byte> data = default) =>
-        Own(Device.StorageBufferCreate(size, data.IsEmpty ? (ReadOnlySpan<byte>)new byte[size] : data, 0), label);
+    public Rid CreateStorageBuffer(
+        uint size,
+        string label,
+        ReadOnlySpan<byte> data = default,
+        RenderingDevice.StorageBufferUsage usage = 0) =>
+        Own(Device.StorageBufferCreate(size, data.IsEmpty ? (ReadOnlySpan<byte>)new byte[size] : data, usage), label);
 
     public Rid CreateUniformBuffer(uint size, string label, ReadOnlySpan<byte> data = default) =>
         Own(Device.UniformBufferCreate(size, data.IsEmpty ? (ReadOnlySpan<byte>)new byte[size] : data), label);

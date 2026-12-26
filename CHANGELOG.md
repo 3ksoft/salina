@@ -135,6 +135,22 @@ Poprawka, którą widać w grach:
   `createPhysicsExtension`, zamienia pola na akcesory (np. `xpbd_acc.groupTraction[k] = v` →
   `xpbd_acc_set_groupTraction(k, v)`, `atomicLoad(&xpbd_acc.substepContacts[i])` →
   `xpbd_acc_substepContacts(i)`). `bosho-rush` i `mniam` są już zmigrowane. Godot wymaga `bun run build:godot`.
+- Szybszy MPM na słabych i zintegrowanych GPU bez zmiany fizyki:
+  - `mpmGridSolve` odpala się przez `dispatchWorkgroupsIndirect` wyłącznie po aktywnych kaflach 8×8
+    (nowy wewnętrzny bufor `MpmGridTiles`, 16,9 KiB, wypełniany przez `finalizeMpmSortRanges`) zamiast po całej
+    siatce 256²: `mpmGridSolve(×4)` spadło z ~37 do **2,1–2,3 ms** na Adreno 610 (Redmi 10C) i z ~4,7 do
+    **0,17 ms** na AMD Vega 7.
+  - Przemiany i reakcje chemiczne MPM wydzielone z `mpmG2p` do osobnego przebiegu `mpmReactions`
+    (a `reactions.wgsl` nie jest już dołączane do ~30 innych shaderów; artefakt fizyki skurczył się o 352 KiB).
+    Dzięki temu `mpmG2p` wiąże `spatials` jako `read-only-storage` i ma niższy register pressure: na Adreno 610
+    `mpmG2p` spadło ponad 2× (40 → 19 ms w `mpm-3k`, 26,5 → 12,7 ms w `mixed-s`), a cały krok GPU w `mpm-3k`
+    spadł z 89,6 do **49,3 ms** (na Vega 7 z 8,4 do **3,40 ms**).
+  - `mpmP2g` pomija zerowe `atomicAdd` przy zrzucie ze shared memory; `buildMpmSortKeys` stosuje ten sam clamp
+    brzegu domeny co `mpmP2g`.
+  - Workgroupy `compactMpmActiveCells`, `scanGridSnap` i `radixScanGlobal` obniżone do ≤ 128 (`maxComputeInvocationsPerWorkgroup: 128`).
+  - Gęste numery `@group` (`compactGroups: true`, `denseBindGroups: true`) obchodzą błąd `OpArrayLength` na
+    Adreno 610 przy nieciągłych grupach (naprawiło `buildMpmSortKeys` w `mixed-s`, gdzie `solveMpmXpbdCollisions`
+    spadło z 1040 do 5,3 ms).
 
 Nowe (bez zmian dla gier, które ich nie włączą):
 

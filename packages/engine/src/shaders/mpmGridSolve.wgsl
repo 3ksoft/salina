@@ -47,8 +47,17 @@ fn clipIntoBoundary(v: vec2<f32>, boundary_vel: vec2<f32>, n: vec2<f32>) -> vec2
 
 @compute @workgroup_size(64)
 fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
-    let state = unpack_words_to_simulation_state(state_raw);
-    let gridRes = i32(state.mpmGridRes); let idx = i32(id.x); if (idx >= gridRes * gridRes) { return; }
+    // Dispatch indirect: 1 workgroup (64 wątki) = 1 aktywny kafel 8×8 z mpm_grid_tiles.
+    let gridRes = i32(state_raw_mpmGridRes());
+    let tile_slot = id.x >> 6u;
+    let lid = id.x & 63u;
+    let tid = mpm_grid_tiles_tiles(tile_slot);
+    let tiles_x = u32(gridRes + 7) >> 3u;
+    let cx = i32((tid % tiles_x) * 8u + (lid & 7u));
+    let cy = i32((tid / tiles_x) * 8u + (lid >> 3u));
+    if (cx >= gridRes || cy >= gridRes) { return; }
+    let idx = cy * gridRes + cx;
+
     let m_fluid = fromGridFixed(atomicLoad(&mpm_grid[idx].fluid_mass));
     let m_grain = fromGridFixed(atomicLoad(&mpm_grid[idx].grain_mass));
     let m_gas = fromGridFixed(atomicLoad(&mpm_grid[idx].gas_mass));
@@ -68,6 +77,8 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
         atomicStore(&mpm_grid[idx].heat_capacity, 0u);
         return;
     }
+
+    let state = unpack_words_to_simulation_state(state_raw);
 
     var v_fluid = vec2<f32>(0.0);
     if (m_fluid > 1e-6) {
@@ -103,8 +114,6 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
         v_gas = v_air + (v_gas - v_air) * exp(-simulation_params_mpmAirDrag() * state.dt);
     }
 
-    let cx = idx % gridRes;
-    let cy = idx / gridRes;
     // Dyfuzja zachowuje energię cieplną: T = Σ(m*c*T) / Σ(m*c). Wcześniej mianownikiem
     // była sama masa, przez co mieszaniny gazów o różnym specificHeat widziały różne temperatury.
     // Energia jest względem MPM_HEAT_REF_TEMP (stały przecinek, patrz constants.wgsl).
