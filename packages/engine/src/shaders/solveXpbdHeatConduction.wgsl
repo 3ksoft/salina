@@ -5,8 +5,8 @@ fn conductXpbdHeat(idxA: u32, idxB: u32, dt: f32) {
 
     let particleA = unpack_particle(particles[idxA]);
     let particleB = unpack_particle(particles[idxB]);
-    let materialA = simulation.xpbd_materials[min(particleA.material, SIMULATION_XPBD_MATERIALS_LEN - 1u)];
-    let materialB = simulation.xpbd_materials[min(particleB.material, SIMULATION_XPBD_MATERIALS_LEN - 1u)];
+    let materialA = simulation_xpbd_materials(min(particleA.material, SIMULATION_XPBD_MATERIALS_LEN - 1u));
+    let materialB = simulation_xpbd_materials(min(particleB.material, SIMULATION_XPBD_MATERIALS_LEN - 1u));
 
     let capacityA = max(particleA.mass * materialA.specificHeat, 1e-6);
     let capacityB = max(particleB.mass * materialB.specificHeat, 1e-6);

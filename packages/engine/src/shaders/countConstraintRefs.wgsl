@@ -65,7 +65,7 @@ fn countConstraintRefs(@builtin(global_invocation_id) id: vec3<u32>) {
             var angle = atan2(d1.y, d1.x);
             if (jc.worldAxis == 0u) { angle = atan2(d0.x * d1.y - d0.y * d1.x, dot(d0, d1)); }
             let PI = 3.14159265359;
-            var lead = jc.restValue + jc.motorRate * simulation.params.dt - angle;
+            var lead = jc.restValue + jc.motorRate * simulation_params_dt() - angle;
             lead = lead - 2.0 * PI * round(lead / (2.0 * PI));
             var rest = angle + clamp(lead, -0.5 * PI, 0.5 * PI);
             rest = rest - 2.0 * PI * round(rest / (2.0 * PI));

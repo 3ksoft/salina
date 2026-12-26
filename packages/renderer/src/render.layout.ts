@@ -42,7 +42,8 @@ export interface RenderBufferSpec {
 export const RENDER_BUFFERS = {
   particles: { type: "Particle", count: ENGINE.MAX_PARTICLES, representation: "packed" },
   renderParams: { type: "RenderParams", uniform: true, own: true },
-  simulation: { type: "Simulation" },
+  // Packed jak w physics.layout.ts: jako struct miałby pola za granicą 32 KiB (Adreno 610).
+  simulation: { type: "Simulation", representation: "packed" },
   constraints: { type: "Constraint", count: ENGINE.MAX_CONSTRAINTS },
   mpm_particles: {
     type: "MpmParticle",

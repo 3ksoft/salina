@@ -94,7 +94,7 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
     if (sorted_key != 0xffffffffu) {
     let p = atomicLoad(&spatial_sort.values[sorted_i]);
     var pt = unpack_mpm_particle(mpm_particles[p]);
-    let mat = simulation.materials[min(pt.material, SIMULATION_MATERIALS_LEN - 1u)];
+    let mat = simulation_materials(min(pt.material, SIMULATION_MATERIALS_LEN - 1u));
     let gridRes = i32(state.mpmGridRes);
     let invDx = state.mpm_invDx;
     let dx = state.mpm_dx;
@@ -115,7 +115,7 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
     let wx = array<f32, 3>(0.5 * (1.5 - fx) * (1.5 - fx), 0.75 - (fx - 1.0) * (fx - 1.0), 0.5 * (fx - 0.5) * (fx - 0.5));
     let wy = array<f32, 3>(0.5 * (1.5 - fy) * (1.5 - fy), 0.75 - (fy - 1.0) * (fy - 1.0), 0.5 * (fy - 0.5) * (fy - 0.5));
 
-    let J_clamp = clamp(pt.J, simulation.params.jMin, simulation.params.jMax);
+    let J_clamp = clamp(pt.J, simulation_params_jMin(), simulation_params_jMax());
     let compression = pow(J_clamp, -mat.gamma);
     var pressure = mat.bulkModulus * (compression - 1.0);
     if (mat.phase == MaterialPhase_gas) {
@@ -311,7 +311,7 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
     // Najgorętsza cząstka przy węźle (MpmGridNode.temp_max) — od niej reakcje zapalają sąsiadów.
     // Tylko gorące i tylko do najbliższego węzła: jeden atomic na rzadką cząstkę, zasięg zapłonu
     // ~1.5 komórki (G2P bierze maksimum z 3×3).
-    if (simulation.params.enableReactions != 0u && pt.temp > REACTION_HOT_TEMP) {
+    if (simulation_params_enableReactions() != 0u && pt.temp > REACTION_HOT_TEMP) {
         atomicMax(&mpm_grid[(base_y + 1) * gridRes + (base_x + 1)].temp_max, bitcast<u32>(pt.temp));
     }
     mpm_particles[p] = pack_mpm_particle(pt);

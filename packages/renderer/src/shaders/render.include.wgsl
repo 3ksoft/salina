@@ -932,7 +932,7 @@ fn make_zone_vertex(
 }
 
 fn vs_force_zone(vi: u32, ii: u32) -> ZoneVertex {
-	let obj = simulation.forces[ii];
+	let obj = simulation_forces(ii);
 	let f = unpack_game_object_as_force(obj);
 	return make_zone_vertex(
 		vi,
@@ -946,7 +946,7 @@ fn vs_force_zone(vi: u32, ii: u32) -> ZoneVertex {
 }
 
 fn vs_heater_zone(vi: u32, ii: u32) -> ZoneVertex {
-	let obj = simulation.heaters[ii];
+	let obj = simulation_heaters(ii);
 	let h = unpack_game_object_as_heater(obj);
 	return make_zone_vertex(
 		vi,
@@ -960,7 +960,7 @@ fn vs_heater_zone(vi: u32, ii: u32) -> ZoneVertex {
 }
 
 fn vs_absorber_zone(vi: u32, ii: u32) -> ZoneVertex {
-	let obj = simulation.absorbers[ii];
+	let obj = simulation_absorbers(ii);
 	let a = unpack_game_object_as_absorber(obj);
 	return make_zone_vertex(
 		vi,

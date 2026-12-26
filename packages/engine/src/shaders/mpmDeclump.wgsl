@@ -62,10 +62,10 @@ fn mpmDeclump(@builtin(global_invocation_id) id: vec3<u32>) {
     if (key == 0xffffffffu) { return; }
     let p = atomicLoad(&spatial_sort.values[sorted_i]);
     let pt = unpack_mpm_particle(mpm_particles[p]);
-    let mat = simulation.materials[min(pt.material, SIMULATION_MATERIALS_LEN - 1u)];
+    let mat = simulation_materials(min(pt.material, SIMULATION_MATERIALS_LEN - 1u));
     var shift = vec2<f32>(0.0);
     if (pt.mass > 0.0 && mat.phase != MaterialPhase_gas) {
-        let h = simulation.params.mpmDeclumpSpacing * sqrt(pt.mass / max(mat.density, 1e-6));
+        let h = simulation_params_mpmDeclumpSpacing() * sqrt(pt.mass / max(mat.density, 1e-6));
         let n = arrayLength(&mpm_particles);
         for (var side = 0u; side < 2u; side++) {
             for (var k = 1u; k <= DECLUMP_SCAN; k++) {
@@ -75,7 +75,7 @@ fn mpmDeclump(@builtin(global_invocation_id) id: vec3<u32>) {
                 let q = atomicLoad(&spatial_sort.values[j]);
                 if (bitcast<f32>(mpm_particles[q][12u]) <= 0.0) { continue; }
                 let q_mat = extractBits(mpm_particles[q][18u], 8u, 8u);
-                if (simulation.materials[min(q_mat, SIMULATION_MATERIALS_LEN - 1u)].phase == MaterialPhase_gas) { continue; }
+                if (simulation_materials_phase(min(q_mat, SIMULATION_MATERIALS_LEN - 1u)) == MaterialPhase_gas) { continue; }
                 let d = pt.pos - vec2<f32>(bitcast<f32>(mpm_particles[q][0u]), bitcast<f32>(mpm_particles[q][1u]));
                 let dist = length(d);
                 if (dist >= h) { continue; }

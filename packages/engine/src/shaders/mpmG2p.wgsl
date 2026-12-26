@@ -115,7 +115,7 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     if (atomicLoad(&spatial_sort.keys[sorted_i]) == 0xffffffffu) { return; }
     let p = atomicLoad(&spatial_sort.values[sorted_i]);
     var pt = unpack_mpm_particle(mpm_particles[p]); if (pt.mass <= 0.0) { return; }
-    let mat = simulation.materials[min(pt.material, SIMULATION_MATERIALS_LEN - 1u)];
+    let mat = simulation_materials(min(pt.material, SIMULATION_MATERIALS_LEN - 1u));
     let gridRes = i32(state.mpmGridRes);
     let invDx = state.mpm_invDx;
     let dx = state.mpm_dx;
@@ -266,7 +266,7 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     // Rzadki płyn — samotne krople — tak samo (mpmSparseFluid): siatka rozmazuje kroplę na ~1.5
     // komórki i ciśnienie z gęstości trzymało ją na poduszce nad taflą i nad ziemią.
-    let sparse_fluid = simulation.params.mpmSparseFluid;
+    let sparse_fluid = simulation_params_mpmSparseFluid();
     var fluid_ballistic = 0.0;
     if (mat.phase == MaterialPhase_fluid && sparse_fluid > 0.0) {
         let packing = local_heavy_mass / (dx * dx * max(mat.density, 1e-6));
@@ -299,18 +299,18 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     // i bryłami — para zamknięta w jaskini trzymała 150 °C bez końca i nigdy się nie skraplała.
     // Tempo / (ρ·c): lekka para traci ciepło szybciej niż woda. Przed przemianą fazy, żeby woda
     // stygnąca poniżej zera zamarzała z ciepłem utajonym.
-    let ambient_rate = simulation.params.mpmAmbientCooling / max(mat.density * mat.specificHeat, 1e-3);
+    let ambient_rate = simulation_params_mpmAmbientCooling() / max(mat.density * mat.specificHeat, 1e-3);
     if (ambient_rate > 0.0) {
-        thermal_target = mix(thermal_target, simulation.params.mpmAmbientTemp, 1.0 - exp(-ambient_rate * state.dt));
+        thermal_target = mix(thermal_target, simulation_params_mpmAmbientTemp(), 1.0 - exp(-ambient_rate * state.dt));
     }
     // Płomień gaśnie (mpmFlameCooling): gaz gorętszy niż FLAME_COOL_FROM traci ciepło jak przez
     // promieniowanie, ∝ (T⁴ − T_od⁴) w kelwinach/1000. Gazowi J wraca do 1, więc gorący rozpycha się,
     // póki jest gorący — produkty spalania (~1600°) stygły sekundami i rozlatywały się na pół świata.
     // Poniżej progu nic (para z maszyny ~160° stygnie jak dotąd).
-    if (is_gas && simulation.params.mpmFlameCooling > 0.0 && thermal_target > FLAME_COOL_FROM) {
+    if (is_gas && simulation_params_mpmFlameCooling() > 0.0 && thermal_target > FLAME_COOL_FROM) {
         let t = (thermal_target + 273.15) / 1000.0;
         let t0 = (FLAME_COOL_FROM + 273.15) / 1000.0;
-        let loss = simulation.params.mpmFlameCooling * (t * t * t * t - t0 * t0 * t0 * t0) * state.dt;
+        let loss = simulation_params_mpmFlameCooling() * (t * t * t * t - t0 * t0 * t0 * t0) * state.dt;
         thermal_target = max(thermal_target - loss, FLAME_COOL_FROM);
     }
     if (pt.material == MpmType_water && mat.latentHeat > 0.0) {
@@ -327,11 +327,11 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // Particle shifting dla cieczy: dyfuzja w dół gradientu gęstości zmienia wyłącznie
     // pozycję próbek, nie ich prędkość. Clamp ogranicza przesunięcie do części komórki na sekundę.
-    if (mat.phase == MaterialPhase_fluid && pt.solidFraction < 0.999 && simulation.params.mpmFluidDiffusion > 0.0) {
+    if (mat.phase == MaterialPhase_fluid && pt.solidFraction < 0.999 && simulation_params_mpmFluidDiffusion() > 0.0) {
         let gradient_length = length(local_fluid_gradient);
         if (gradient_length > 1e-8 && local_fluid_mass > 1e-8) {
             let relative_gradient = clamp(gradient_length * dx / local_fluid_mass, 0.0, 1.0);
-            let shift = simulation.params.mpmFluidDiffusion * (1.0 - pt.solidFraction) * dx * state.dt * relative_gradient;
+            let shift = simulation_params_mpmFluidDiffusion() * (1.0 - pt.solidFraction) * dx * state.dt * relative_gradient;
             pt.pos -= (local_fluid_gradient / gradient_length) * shift;
         }
     }
@@ -371,7 +371,7 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         // Ta sama granica Druckera–Pragera co w mpmP2g (docisk z tego samego J).
         if (mat.phase == MaterialPhase_solid) {
             let pressure = mpm_tait_pressure(mat.bulkModulus, mat.gamma, mat.negativePressureScale,
-                mat.pressureMultMax, pt.J, simulation.params.jMin, simulation.params.jMax);
+                mat.pressureMultMax, pt.J, simulation_params_jMin(), simulation_params_jMax());
             effective_yield += MPM_DP_NORM * mat.friction * max(pressure, 0.0);
         }
         let yield_strain = effective_yield / max(2.0 * effective_shear, 1e-6);
@@ -400,7 +400,7 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         // kilka warstw naraz, czyli tarcie mocniejsze niż μ.
         let skin = 2.5 * dx + mpmRadius;
         let p_wall = max(mpm_tait_pressure(mat.bulkModulus, mat.gamma, mat.negativePressureScale,
-            mat.pressureMultMax, pt.J, simulation.params.jMin, simulation.params.jMax), 0.0);
+            mat.pressureMultMax, pt.J, simulation_params_jMin(), simulation_params_jMax()), 0.0);
         let dv = mat.friction * p_wall * state.dt / max(mat.density * dx, 1e-6);
         // Podłoga/sufit hamują ruch w x, ściany boczne w y.
         if (pt.pos.y - wall.y < skin || wall.w - pt.pos.y < skin) {
@@ -450,9 +450,9 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         var col_n = vec2<f32>(0.0, 1.0);
         var col_v = vec2<f32>(0.0);
         var col_mu = 0.0;
-        let col_count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
+        let col_count = min(simulation_colliderCount(), SIMULATION_COLLIDERS_LEN);
         for (var k = 0u; k < col_count; k++) {
-            let c = colliderPlaced(simulation.colliders[k]);
+            let c = colliderPlaced(simulation_colliders(k));
             if (c.enabled == 0u || colliderPassesMpm(c, pt.material) || c.friction <= 0.0) { continue; }
             var d = 0.0;
             var n = vec2<f32>(0.0, 1.0);
@@ -504,9 +504,9 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     // Lepkie (pianka): przy związanych sąsiadach wiąże się samo — narasta od ściany. Związana stoi:
     // bez prędkości i pola afinicznego (F i J też stoją), więc adwekcja jej nie rusza.
-    let stick_speed = simulation.params.mpmStickSpeed;
+    let stick_speed = simulation_params_mpmStickSpeed();
     let slow = stick_speed <= 0.0 || dot(pt.vel, pt.vel) < stick_speed * stick_speed;
-    if (mat.sticky != 0u && pt.stuck == 0u && slow && local_stuck_n > simulation.params.mpmStickNeighbors) { pt.stuck = 1u; }
+    if (mat.sticky != 0u && pt.stuck == 0u && slow && local_stuck_n > simulation_params_mpmStickNeighbors()) { pt.stuck = 1u; }
     if (pt.stuck != 0u) {
         pt.vel = vec2<f32>(0.0);
         c00 = 0.0; c01 = 0.0; c10 = 0.0; c11 = 0.0;
@@ -530,15 +530,15 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 
     let div = c00 + c11;
-    pt.J = clamp(pt.J * (1.0 + state.dt * div), simulation.params.jMin, simulation.params.jMax);
+    pt.J = clamp(pt.J * (1.0 + state.dt * div), simulation_params_jMin(), simulation_params_jMax());
     // Dla płynu J jest stanem kompresji używanym przez EOS. Nie wolno relaksować go
     // bezpośrednio do 1, bo kasuje to ciśnienie zanim zdąży odzyskać objętość dynamicznie.
     // Relaksacja pozostaje dla gazów oraz trwałej kompakcji materiałów granularnych.
-    let relaxation = clamp(state.dt * simulation.params.jRelaxationRate, 0.0, 1.0);
+    let relaxation = clamp(state.dt * simulation_params_jRelaxationRate(), 0.0, 1.0);
     if (mat.phase == MaterialPhase_solid) {
         let local_heavy_density = local_grain_mass / (dx * dx);
         if (local_heavy_density > mat.density) {
-            let compacted_target = clamp(mat.density / max(local_heavy_density, 1e-6), simulation.params.jMin, 1.0);
+            let compacted_target = clamp(mat.density / max(local_heavy_density, 1e-6), simulation_params_jMin(), 1.0);
             pt.J = mix(pt.J, compacted_target, relaxation);
         } else {
             // Nieprzepakowane ziarno wraca do J = 1 tym samym tempem. Bez tego ziarno raz ściśnięte
@@ -573,7 +573,7 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         let pore_space = max(1.0 - local_grain_solid, POROUS_MIN);
         let packing = local_fluid_mass / (dx * dx * pore_space * max(mat.density, 1e-6));
         if (packing > 1e-4) {
-            let measured_target = clamp(1.0 / packing, simulation.params.jMin, simulation.params.jMax);
+            let measured_target = clamp(1.0 / packing, simulation_params_jMin(), simulation_params_jMax());
             // The grid-density estimate jitters by a few percent even at rest. Feeding
             // every sign change back into EOS rectifies that noise into a wall vortex.
             // A symmetric dead band still catches the large J/density split responsible
@@ -624,9 +624,9 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
                         }
                     }
                     // Kolidery: odległość od brzegu kształtu (półka — tylko od góry, w jej zakresie).
-                    let collider_count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
+                    let collider_count = min(simulation_colliderCount(), SIMULATION_COLLIDERS_LEN);
                     for (var k = 0u; k < collider_count; k++) {
-                        let c = colliderPlaced(simulation.colliders[k]);
+                        let c = colliderPlaced(simulation_colliders(k));
                         // Kratka (passMpm / passMask) przepuszcza swoje materiały.
                         if (c.enabled == 0u || colliderPassesMpm(c, pt.material)) { continue; }
                         if (c.oneWay != 0u) {
@@ -647,11 +647,11 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     // zostawały na ziemi na zawsze. Liczy się masa INNYCH cząstek w jądrze 3×3 — całe upakowanie
     // myliło cienką warstwę rozlanej wody z samotną kroplą i zżerało brzegi kałuż. Własny wkład
     // cząstki w zebraną masę to m·Σw² (ta sama waga przy rozsyłaniu i zbieraniu). Gaz pomija.
-    if (simulation.params.mpmIsolatedLifetime > 0.0 && !is_gas) {
+    if (simulation_params_mpmIsolatedLifetime() > 0.0 && !is_gas) {
         let self_w = (wx[0] * wx[0] + wx[1] * wx[1] + wx[2] * wx[2]) * (wy[0] * wy[0] + wy[1] * wy[1] + wy[2] * wy[2]);
         let others = max(local_heavy_mass - pt.mass * self_w, 0.0) / (dx * dx * max(mat.density, 1e-6));
-        pt.idle = select(0.0, pt.idle + state.dt, others < simulation.params.mpmIsolatedPacking);
-        if (pt.idle > simulation.params.mpmIsolatedLifetime) {
+        pt.idle = select(0.0, pt.idle + state.dt, others < simulation_params_mpmIsolatedPacking());
+        if (pt.idle > simulation_params_mpmIsolatedLifetime()) {
             pt.mass = 0.0;
             pt.vel = vec2<f32>(0.0);
             pt.J = 1.0;
@@ -671,19 +671,19 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     // (vaporize, mpmBrineGrains — niżej), a skorupa tej soli jej nie przykrywa (porous).
     let was_brine = pt.material == MpmType_brine;
     let evaporates = pt.material == MpmType_water || was_brine;
-    let evaporation_rate = select(simulation.params.mpmEvaporationRate, simulation.params.mpmBrineEvaporationRate, was_brine);
+    let evaporation_rate = select(simulation_params_mpmEvaporationRate(), simulation_params_mpmBrineEvaporationRate(), was_brine);
     // Ziarno soli z odparowanej solanki: masa i promień jak z rozpadu XPBD (mpmGrainSpacing).
-    let grain_sp = simulation.params.mpmGrainSpacing;
-    let brine_grain = vec2<f32>(simulation.materials[MpmType_saltgrain].density * grain_sp * grain_sp, 1.4 * grain_sp);
+    let grain_sp = simulation_params_mpmGrainSpacing();
+    let brine_grain = vec2<f32>(simulation_materials_density(MpmType_saltgrain) * grain_sp * grain_sp, 1.4 * grain_sp);
     if (evaporation_rate > 0.0 && evaporates && pt.solidFraction < 0.5 && local_heavy_mass > 1e-8) {
         if (grid_mass_above(base_x, base_y, wx, wy, gridRes, was_brine) < EVAPORATION_ABOVE * local_heavy_mass) {
             let seed = bitcast<u32>(pt.pos.x) ^ (bitcast<u32>(pt.pos.y) * 3u) ^ (bitcast<u32>(pt.vel.x) * 7u) ^ (bitcast<u32>(pt.vel.y) * 13u) ^ (p * 2654435761u);
             let r = f32(hash(seed) >> 8u) / 16777216.0;
             let packing = clamp(local_fluid_mass / (dx * dx * max(mat.density, 1e-6)), 0.0, 1.0);
-            let thin = 1.0 + simulation.params.mpmEvaporationThin * (1.0 - packing);
+            let thin = 1.0 + simulation_params_mpmEvaporationThin() * (1.0 - packing);
             if (r < evaporation_rate * thin * state.dt) {
                 if (vaporize(&pt, brine_grain)) {
-                    pt.temp = max(pt.temp, simulation.params.mpmEvaporationTemp);
+                    pt.temp = max(pt.temp, simulation_params_mpmEvaporationTemp());
                 }
             }
         }
@@ -695,11 +695,11 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     // → G2P), więc każda para liczy się z obu stron tak samo: na cząstkę solanki znika średnio mpmBrineGrains
     // ziaren. Solanka soli nie rozpuszcza (nasycona), lód też nie. Losowanie 24-bitowe z numerem cząstki
     // i kroku — leżące ziarno nie drga jak woda.
-    let dissolve = simulation.params.mpmDissolveRate;
+    let dissolve = simulation_params_mpmDissolveRate();
     let solute = pt.material == MpmType_saltgrain || pt.material == MpmType_water;
     if (dissolve > 0.0 && solute && pt.solidFraction < 0.5) {
         let grain = pt.material == MpmType_saltgrain;
-        let rate = dissolve * select(local_saltgrain_n, simulation.params.mpmBrineGrains * local_water_n, grain);
+        let rate = dissolve * select(local_saltgrain_n, simulation_params_mpmBrineGrains() * local_water_n, grain);
         let r = f32(hash(bitcast<u32>(pt.pos.x) ^ (bitcast<u32>(pt.pos.y) * 7u) ^ (p * 3266489917u) ^ (state.tick * 0x85EBCA6Bu)) >> 8u) / 16777216.0;
         if (r < rate * state.dt) {
             if (grain) {
@@ -718,10 +718,10 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     // z prawdopodobieństwem rate · (kwas wokół) · dt, kwas przy sypkim staje się solanką (zobojętniony)
     // z prawdopodobieństwem rate / mpmAcidGrains · (sypkie wokół) · dt — na cząstkę kwasu znika średnio
     // mpmAcidGrains ziaren. Sypkie = faza solid MPM (is_grain): żwir, złom, drzazgi, okruszki, sól, proch.
-    let acid_rate = simulation.params.mpmAcidRate;
+    let acid_rate = simulation_params_mpmAcidRate();
     let is_acid = pt.material == MpmType_acid;
     if (acid_rate > 0.0 && (is_acid || is_grain) && pt.solidFraction < 0.5) {
-        let rate = select(acid_rate * local_acid_n, acid_rate / max(simulation.params.mpmAcidGrains, 1e-3) * local_debris_n, is_acid);
+        let rate = select(acid_rate * local_acid_n, acid_rate / max(simulation_params_mpmAcidGrains(), 1e-3) * local_debris_n, is_acid);
         let r = f32(hash(bitcast<u32>(pt.pos.y) ^ (bitcast<u32>(pt.pos.x) * 11u) ^ (p * 2654435761u) ^ (state.tick * 0xC2B2AE35u)) >> 8u) / 16777216.0;
         if (r < rate * state.dt) {
             if (!is_acid) {
@@ -737,10 +737,10 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // Wsiąkanie (mpmSeepageRate): woda poniżej mpmSeepageTop znika z prawdopodobieństwem
     // rate · głębokość · dt. Losowanie 24-bitowe — rate·dt na podkrok bywa ~1e-5, poniżej kroku 16 bitów.
-    if (simulation.params.mpmSeepageRate > 0.0 && pt.material == MpmType_water && pt.pos.y < simulation.params.mpmSeepageTop) {
+    if (simulation_params_mpmSeepageRate() > 0.0 && pt.material == MpmType_water && pt.pos.y < simulation_params_mpmSeepageTop()) {
         let seed = bitcast<u32>(pt.pos.x) ^ (bitcast<u32>(pt.pos.y) * 5u) ^ (bitcast<u32>(pt.vel.x) * 11u) ^ (bitcast<u32>(pt.vel.y) * 17u) ^ (p * 2246822519u);
         let r = f32(hash(seed) >> 8u) / 16777216.0;
-        if (r < simulation.params.mpmSeepageRate * (simulation.params.mpmSeepageTop - pt.pos.y) * state.dt) {
+        if (r < simulation_params_mpmSeepageRate() * (simulation_params_mpmSeepageTop() - pt.pos.y) * state.dt) {
             pt.mass = 0.0;
             pt.vel = vec2<f32>(0.0);
             pt.J = 1.0;
@@ -750,15 +750,15 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 
     // Pole powietrza (mpmAirField): węzeł najbliższy cząstce — tam G2P oddaje spalone paliwo i rozwiany dym.
-    let air_field = simulation.params.mpmAirField != 0u;
+    let air_field = simulation_params_mpmAirField() != 0u;
     let center_grid_idx = (base_y + 1) * gridRes + (base_x + 1);
 
     // Dym (co) rozwiewa się (mpmSmokeFade): znika z prawdopodobieństwem fade · dt — pożar nie zapycha
     // budżetu MPM ani jaskiń. Z polem powietrza jego masa przechodzi do pola (air_smoke).
-    if (simulation.params.mpmSmokeFade > 0.0 && pt.material == MpmType_co) {
+    if (simulation_params_mpmSmokeFade() > 0.0 && pt.material == MpmType_co) {
         let seed = bitcast<u32>(pt.pos.x) ^ (bitcast<u32>(pt.pos.y) * 7u) ^ (bitcast<u32>(pt.vel.x) * 13u) ^ (bitcast<u32>(pt.vel.y) * 19u) ^ (p * 3266489917u);
         let r = f32(hash(seed) >> 8u) / 16777216.0;
-        if (r < simulation.params.mpmSmokeFade * state.dt) {
+        if (r < simulation_params_mpmSmokeFade() * state.dt) {
             if (air_field) {
                 atomicAdd(&mpm_grid[center_grid_idx].air_smoke, u32(round(pt.mass * MPM_GRID_FP_SCALE)));
             }
@@ -770,7 +770,7 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
 
-    if (simulation.params.enableReactions != 0u) {
+    if (simulation_params_enableReactions() != 0u) {
         // Powietrze z otoczenia (mpmAmbientAir): tlen dla paliwa z dostępem do powietrza — gaz poza
         // cieczą i sypkim, ciecz i trociny tylko na wierzchu (nad nimi prawie pusto, jak przy
         // parowaniu). Zalane wodą albo zasypane nie płonie. Liczone tylko przy paliwie, które może się
@@ -780,11 +780,11 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
             || fuel == MpmType_scrap || fuel == MpmType_gunpowder || fuel == MpmType_crumbs;
         // Mokre paliwo (mpmQuenchWater): woda wokół zabiera mu tlen (też z cząstek) i trzyma je najwyżej
         // przy 100° — nie płonie i nie zapala sąsiadów (temp_max biorą tylko gorące).
-        let quench = simulation.params.mpmQuenchWater;
+        let quench = simulation_params_mpmQuenchWater();
         let wet = flammable && quench > 0.0 && local_water_mass / (dx * dx) >= quench;
         if (wet) { pt.temp = min(pt.temp, 100.0); }
         var air = 0.0;
-        if (!wet && simulation.params.mpmAmbientAir > 0.0 && flammable && max(pt.temp, max_neighbor_temp) > 250.0) {
+        if (!wet && simulation_params_mpmAmbientAir() > 0.0 && flammable && max(pt.temp, max_neighbor_temp) > 250.0) {
             if (is_gas) {
                 let heavy_occupancy = clamp(local_heavy_mass / max(dx * dx, 1e-6), 0.0, 1.0);
                 air = 1.0 - smoothstep(0.1, 0.5, heavy_occupancy);
@@ -794,12 +794,12 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
             // Dym i para wypierają powietrze (mpmSmotherDensity): od połowy progu gęstości gazu
             // obojętnego mniej tlenu, przy progu żadnego — ogień dusi się we własnym dymie. Gaz (metan)
             // — gęstość w jego miejscu, ciecz i trociny — w warstwie gazu nad wierzchem.
-            let smother = simulation.params.mpmSmotherDensity;
+            let smother = simulation_params_mpmSmotherDensity();
             if (smother > 0.0 && air > 0.0) {
                 let inert_mass = select(grid_inert_above(base_x, base_y, wx, wy, gridRes), local_co_mass + local_steam_mass, is_gas);
                 air *= 1.0 - smoothstep(0.5 * smother, smother, inert_mass / (dx * dx));
             }
-            air *= simulation.params.mpmAmbientAir;
+            air *= simulation_params_mpmAmbientAir();
         }
         // Tlen z pola powietrza (mpmAirField): powietrze z otoczenia maleje liniowo do zera przy zużyciu
         // mpmAirChoke, olej i trociny płoną wolniej w tej samej proporcji (ich spalanie nie zależy od ilości tlenu,
@@ -807,7 +807,7 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         var breath = 1.0;
         if (air_field) {
             let stale = bitcast<f32>(atomicLoad(&mpm_grid[center_grid_idx].air_stale)) - 1.0;
-            if (stale >= 0.0) { breath = clamp(1.0 - stale / max(simulation.params.mpmAirChoke, 1e-3), 0.0, 1.0); }
+            if (stale >= 0.0) { breath = clamp(1.0 - stale / max(simulation_params_mpmAirChoke(), 1e-3), 0.0, 1.0); }
             air *= breath;
         }
         let burnt = handle_thermodynamics_and_reactions(
@@ -817,14 +817,14 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
             local_steam_density,
             max_neighbor_temp,
             air,
-            simulation.params.mpmBurnRate,
-            simulation.params.mpmOilBurnRate * breath,
-            simulation.params.mpmSplinterBurnRate * breath,
-            simulation.params.mpmMethaneSteamMax,
+            simulation_params_mpmBurnRate(),
+            simulation_params_mpmOilBurnRate() * breath,
+            simulation_params_mpmSplinterBurnRate() * breath,
+            simulation_params_mpmMethaneSteamMax(),
             // Ciepło parowania w °C nadwyżki ponad 100 na całą przemianę (L / cp) — wrze woda i solanka.
-            simulation.params.mpmBoilHeat / max(mat.specificHeat, 1e-3),
+            simulation_params_mpmBoilHeat() / max(mat.specificHeat, 1e-3),
             brine_grain,
-            simulation.params.mpmFluidRadius,
+            simulation_params_mpmFluidRadius(),
             center_grid_idx
         );
         // Zdarzenie spalania dla gry (Physics.combustionEvents): nadmiar ponad pojemność przepada,
@@ -845,7 +845,7 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     // stała. > 1: zdarzenie dla Physics, które dosypie obok pozostałe mpmBrineGrains − 1 ziaren (pierścień
     // spalań, materiał brine; nadmiar przepada).
     if (was_brine && pt.material == MpmType_saltgrain) {
-        let k = simulation.params.mpmBrineGrains;
+        let k = simulation_params_mpmBrineGrains();
         if (k < 1.0) {
             let r = f32(hash(bitcast<u32>(pt.pos.x) ^ (bitcast<u32>(pt.pos.y) * 11u) ^ (p * 2246822519u) ^ (state.tick * 0x27D4EB2Du)) >> 8u) / 16777216.0;
             if (r >= k) {
@@ -870,16 +870,16 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
         // uspokaja się (−200°C → ~0.5×, pomaga skraplaniu), gorący szaleje (1000°C → ~2×).
         let t_abs = max(pt.temp + 273.15, 1.0);
         let thermal = clamp(sqrt(t_abs / 293.15), 0.3, 2.5);
-        let jitter_strength = simulation.params.mpmGasJitter * thermal;
+        let jitter_strength = simulation_params_mpmGasJitter() * thermal;
         pt.vel += jitter_dir * (jitter_strength * sqrt(state.dt));
     }
 
     // Szum Browna płynu (mpmFluidJitter): w pełnej tafli siatka uśrednia kopniaki wielu cząstek
     // i G2P je kasuje, a pojedyncze kropelki i grudki na powierzchni się rozpływają.
-    if (mat.phase == MaterialPhase_fluid && simulation.params.mpmFluidJitter > 0.0) {
+    if (mat.phase == MaterialPhase_fluid && simulation_params_mpmFluidJitter() > 0.0) {
         let seed = hash(bitcast<u32>(pt.pos.x) ^ (bitcast<u32>(pt.pos.y) * 0x9e3779b9u) ^ p);
-        let jitter = simulation.params.mpmFluidJitter * (1.0 - pt.solidFraction);
-        let kick = rand_vec2(seed) * vec2<f32>(1.0, simulation.params.mpmFluidJitterVertical);
+        let jitter = simulation_params_mpmFluidJitter() * (1.0 - pt.solidFraction);
+        let kick = rand_vec2(seed) * vec2<f32>(1.0, simulation_params_mpmFluidJitterVertical());
         pt.vel += kick * (jitter * sqrt(state.dt));
     }
 

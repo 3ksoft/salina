@@ -31,7 +31,7 @@ fn transferOutletPacking(t: Transfer, state: SimulationState) -> f32 {
     var density = 1e30;
     for (var k = 0u; k < SIMULATION_MATERIALS_LEN; k++) {
         if (t.filterMaterials != 0u && ((t.filterMaterials >> min(k, 31u)) & 1u) == 0u) { continue; }
-        let mat = simulation.materials[k];
+        let mat = simulation_materials(k);
         if (mat.phase == MaterialPhase_gas) { continue; }
         density = min(density, mat.density);
     }
@@ -49,14 +49,14 @@ fn prepareTransfers(@builtin(local_invocation_id) id: vec3<u32>) {
     }
     storageBarrier();
 
-    let count = min(simulation.transferCount, SIMULATION_TRANSFERS_LEN);
+    let count = min(simulation_transferCount(), SIMULATION_TRANSFERS_LEN);
     for (var i = id.x; i < SIMULATION_TRANSFERS_LEN; i += 64u) {
         let budget = spatials.transferBudget[i];
         let taken = atomicLoad(&spatials.transferTaken[i]);
         atomicStore(&spatials.transferTaken[i], 0u);
         var credit = max(bitcast<f32>(spatials.transferCredit[i]) - f32(min(taken, budget)), 0.0);
 
-        let t = simulation.transfers[i];
+        let t = simulation_transfers(i);
         if (i >= count || t.enabled == 0u) {
             spatials.transferBudget[i] = 0u;
             spatials.transferCredit[i] = bitcast<u32>(0.0);

@@ -34,7 +34,7 @@ fn particleSpill(flags: u32) -> u32 {
 
 // Wierzchołek gorętszy niż zapłon swojego materiału (XpbdMaterial.ignitionTemp > 0).
 fn faceVertexHot(p: Particle) -> bool {
-    let ign = simulation.xpbd_materials[min(p.material, SIMULATION_XPBD_MATERIALS_LEN - 1u)].ignitionTemp;
+    let ign = simulation_xpbd_materials_ignitionTemp(min(p.material, SIMULATION_XPBD_MATERIALS_LEN - 1u));
     return ign > 0.0 && p.temp >= ign;
 }
 
@@ -105,7 +105,7 @@ fn markDeadFaces(@builtin(global_invocation_id) id: vec3<u32>) {
         if (faceVertexHot(pb) && (!faceVertexHot(hot) || pb.temp > hot.temp)) { hot = pb; }
         if (faceVertexHot(pc) && (!faceVertexHot(hot) || pc.temp > hot.temp)) { hot = pc; }
         if (faceVertexHot(hot)) {
-            let rate = simulation.xpbd_materials[min(hot.material, SIMULATION_XPBD_MATERIALS_LEN - 1u)].burnRate;
+            let rate = simulation_xpbd_materials_burnRate(min(hot.material, SIMULATION_XPBD_MATERIALS_LEN - 1u));
             let state = unpack_words_to_simulation_state(state_raw);
             if (faceBurnHash(faceIdx, state.tick) < rate * state.dt) { mask = 7u; }
         }

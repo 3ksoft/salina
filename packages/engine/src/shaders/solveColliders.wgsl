@@ -75,7 +75,7 @@ fn reportProbe(flags: u32, n: vec2<f32>, kind: u32) {
 @compute @workgroup_size(64)
 fn solveColliders(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x; if (i >= arrayLength(&particles)) { return; }
-    let count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
+    let count = min(simulation_colliderCount(), SIMULATION_COLLIDERS_LEN);
     if (count == 0u) { return; }
     var pi = unpack_particle(particles[i]);
     if (invMassOfParticle(pi) == 0.0) { return; }
@@ -88,7 +88,7 @@ fn solveColliders(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var k = 0u; k < count; k++) {
         // Odwrotna kratka (passXpbd) zatrzymuje tylko MPM — pomijana, zanim przypięty kolider
         // przeczyta swoje cząstki.
-        let c0 = simulation.colliders[k];
+        let c0 = simulation_colliders(k);
         if (c0.enabled == 0u || c0.passXpbd != 0u) { continue; }
         // Kolider jednej grupy (onlyGroup) — reszta przez niego przechodzi.
         if (c0.onlyGroup != 0u && c0.onlyGroup != pi.collisionGroupId) { continue; }
@@ -139,11 +139,11 @@ fn solveColliders(@builtin(global_invocation_id) id: vec3<u32>) {
         reportProbe(pi.flags, n, CONTACT_COLLIDER);
         pi.pos += n * depth;
         let tang = vec2<f32>(n.y, -n.x);
-        var mu = sqrt(max(pi.friction * c.friction, 0.0)) * simulation.params.contactFriction;
+        var mu = sqrt(max(pi.friction * c.friction, 0.0)) * simulation_params_contactFriction();
         // Poślizg względem powierzchni kolidera: pas taśmociągu jedzie wzdłuż stycznej, a ruchomy kolider (vel od gry)
         // i obracany (angVel) niesie to, co na nim leży. Przypięty kolider jak dotąd bez prędkości (attachA: vel zignorowane).
         let carried = select(dot(c.vel + colliderSpin(c, pi.pos), tang), 0.0, c.attachA != 0u);
-        let surface = (c.surfaceSpeed + carried) * simulation.params.dt;
+        let surface = (c.surfaceSpeed + carried) * simulation_params_dt();
         var slipGoal = surface;
         var limit = mu * depth;
         if (foot.on > 0.5 && n.y >= min(foot.minNy, foot.slopeNy)) {
@@ -151,11 +151,11 @@ fn solveColliders(@builtin(global_invocation_id) id: vec3<u32>) {
             limit = mu * depth;
             // Napęd tylko na podłożu; stromiej samo tarcie stopy. Noga ma skończoną siłę (jak
             // w solveMeshCollisions): poślizg zmienia się najwyżej o accel·dt na substep.
-            if (n.y >= foot.minNy) { slipGoal += foot.speed * simulation.params.dt; }
+            if (n.y >= foot.minNy) { slipGoal += foot.speed * simulation_params_dt(); }
             let accel = footAccelLimit(foot, dot(pi.pos - pi.prevPos, tang) - surface, slipGoal - surface);
             if (accel > 0.0) {
-                let dt = simulation.params.dt;
-                limit = min(limit, accel * dt * dt / f32(max(simulation.params.collisionIterations, 1u)));
+                let dt = simulation_params_dt();
+                limit = min(limit, accel * dt * dt / f32(max(simulation_params_collisionIterations(), 1u)));
             }
         }
         let slip = dot(pi.pos - pi.prevPos, tang) - slipGoal;

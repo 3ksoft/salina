@@ -121,6 +121,11 @@ Poprawka, którą widać w grach:
   (`extension.ts`), przechodzi na wzór z komentarza w `helpers.wgsl`. Żadna gra w `~/Projects/games` ich
   nie wołała. `bun run check` pod `nix develop` waliduje też każdy program nagą. Fizyka: 61/61 (dotąd 30/61),
   renderer: 17/17.
+- Bufor `simulation` jest w WGSL płaską tablicą słów, a nie structem, bo Adreno 610 źle adresuje pola structa
+  od 32 KiB w górę, a leżą tam `transfers` i całe `params`. Bajty i API po stronie CPU bez zmian. Kod gry, który
+  czyta `ext.use("simulation")` w swoim shaderze, zamienia pola na akcesory: `simulation.params.dt` →
+  `simulation_params_dt()`, `simulation.colliders[i].pos` → `simulation_colliders_pos(i)`. Żadna gra
+  w `~/Projects/games` tego bufora nie wiąże. Godot wymaga `bun run build:godot`.
 
 Nowe (bez zmian dla gier, które ich nie włączą):
 

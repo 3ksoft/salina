@@ -42,8 +42,8 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
 
     let temp = pi.pos;
     // Velocity damping helps prevent energy explosions in XPBD
-    let vel = (pi.pos - pi.prevPos) * simulation.params.globalDamping;
-    pi.pos += vel + vec2<f32>(ax, ay) * simulation.params.dt * simulation.params.dt;
+    let vel = (pi.pos - pi.prevPos) * simulation_params_globalDamping();
+    pi.pos += vel + vec2<f32>(ax, ay) * simulation_params_dt() * simulation_params_dt();
     pi.prevPos = temp;
 
     // Faza 2: prosta granica świata:
@@ -60,19 +60,19 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
         var wallSpeed = 0.0;
         if (clamped.x != pi.pos.x) { wallSpeed = max(wallSpeed, abs(vin.x)); }
         if (clamped.y != pi.pos.y) { wallSpeed = max(wallSpeed, abs(vin.y)); }
-        let wallImpact = wallSpeed / max(simulation.params.dt, 1e-5);
+        let wallImpact = wallSpeed / max(simulation_params_dt(), 1e-5);
         if (wallImpact > 4.0) { // próg anty-plumkowy: jitter osadzonego stosu ~1.5–3 wu/s, realne hity ≥10
             emit_audio_impact(clamped, pi.mass * wallImpact * wallImpact, pi.material, pi.objectId);
         }
-        let wall_mu = sqrt(max(pi.friction * simulation.xpbd_materials[SolidType_rock].friction, 0.0));
+        let wall_mu = sqrt(max(pi.friction * simulation_xpbd_materials_friction(SolidType_rock), 0.0));
         var v = clamped - pi.prevPos; // prędkość implicit po clampie
         if (clamped.x != pi.pos.x) {
-            let support = abs(v.x) + 9.81 * simulation.params.dt;
+            let support = abs(v.x) + 9.81 * simulation_params_dt();
             v.x = 0.0;
             v.y = sign(v.y) * max(0.0, abs(v.y) - wall_mu * support);
         }
         if (clamped.y != pi.pos.y) {
-            let support = abs(v.y) + 9.81 * simulation.params.dt;
+            let support = abs(v.y) + 9.81 * simulation_params_dt();
             v.y = 0.0;
             v.x = sign(v.x) * max(0.0, abs(v.x) - wall_mu * support);
         }

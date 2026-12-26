@@ -36,7 +36,7 @@ fn exchangePhases(va: ptr<function, vec2<f32>>, vb: ptr<function, vec2<f32>>, ma
 // Opór ośrodka (gaz) wobec cięższej fazy: liniowy, ten sam rachunek co dla pojedynczej fazy ciężkiej.
 fn dragAgainstGas(vh: ptr<function, vec2<f32>>, vg: ptr<function, vec2<f32>>, m_phase: f32, m_gas: f32, dt: f32) {
     let m_pair = m_phase + m_gas;
-    let drag = min(simulation.params.mpmDrag * dt, 1.0);
+    let drag = min(simulation_params_mpmDrag() * dt, 1.0);
     let delta_v = ((*vh) - (*vg)) * drag;
     let max_transfer = 0.45;
     let scale_phase = clamp(m_gas / m_pair, 0.0, max_transfer);
@@ -81,27 +81,27 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     var v_fluid = vec2<f32>(0.0);
     if (m_fluid > 1e-6) {
         v_fluid = vec2<f32>(fromGridFixed(atomicLoad(&mpm_grid[idx].fluid_velX)), fromGridFixed(atomicLoad(&mpm_grid[idx].fluid_velY))) / m_fluid;
-        v_fluid *= simulation.params.mpmDamping;
+        v_fluid *= simulation_params_mpmDamping();
     }
     var v_grain = vec2<f32>(0.0);
     if (m_grain > 1e-6) {
         v_grain = vec2<f32>(fromGridFixed(atomicLoad(&mpm_grid[idx].grain_velX)), fromGridFixed(atomicLoad(&mpm_grid[idx].grain_velY))) / m_grain;
-        v_grain *= simulation.params.mpmDamping;
+        v_grain *= simulation_params_mpmDamping();
     }
     // Wiatr (mpmAirField): prędkość powietrza w otwartym węźle pola; niebo i węzły poza polem (air_k = 0) — spokojne.
-    let in_air = simulation.params.mpmAirField != 0u && bitcast<f32>(atomicLoad(&mpm_grid[idx].air_k)) > 0.0;
+    let in_air = simulation_params_mpmAirField() != 0u && bitcast<f32>(atomicLoad(&mpm_grid[idx].air_k)) > 0.0;
     let v_air = select(vec2<f32>(0.0), vec2<f32>(bitcast<f32>(atomicLoad(&mpm_grid[idx].air_velX)), bitcast<f32>(atomicLoad(&mpm_grid[idx].air_velY))), in_air);
     var v_gas = vec2<f32>(0.0);
     if (m_gas > 1e-6) {
         v_gas = vec2<f32>(fromGridFixed(atomicLoad(&mpm_grid[idx].gas_velX)), fromGridFixed(atomicLoad(&mpm_grid[idx].gas_velY))) / m_gas;
         // Tłumienie gazu to opór powietrza — względem wiatru, nie względem nieruchomego tła (inaczej hamowało dym
         // w przeciągu do ~1/3 prędkości powietrza).
-        v_gas = v_air + (v_gas - v_air) * simulation.params.mpmGasDamping;
+        v_gas = v_air + (v_gas - v_air) * simulation_params_mpmGasDamping();
     }
 
     // Przesiąkanie: ciecz i sypkie w jednym węźle wymieniają pęd (mpmPorousDrag).
     if (m_fluid > 1e-6 && m_grain > 1e-6) {
-        exchangePhases(&v_fluid, &v_grain, m_fluid, m_grain, exp(-simulation.params.mpmPorousDrag * state.dt));
+        exchangePhases(&v_fluid, &v_grain, m_fluid, m_grain, exp(-simulation_params_mpmPorousDrag() * state.dt));
     }
     // Opór gazu wobec każdej z faz ciężkich osobno.
     if (m_fluid > 1e-6 && m_gas > 1e-6) { dragAgainstGas(&v_fluid, &v_gas, m_fluid, m_gas, state.dt); }
@@ -109,7 +109,7 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     // Przeciąg (mpmAirField): gaz w otwartym węźle pola powietrza dochodzi do prędkości powietrza z oporem
     // mpmAirDrag — dym i para lecą z wentylacją. Niebo i węzły poza polem (air_k = 0) bez oporu.
     if (in_air && m_gas > 1e-6) {
-        v_gas = v_air + (v_gas - v_air) * exp(-simulation.params.mpmAirDrag * state.dt);
+        v_gas = v_air + (v_gas - v_air) * exp(-simulation_params_mpmAirDrag() * state.dt);
     }
 
     let cx = idx % gridRes;
@@ -220,7 +220,7 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
                 // Grid contact must cover the transfer support, not only the visible
                 // XPBD particle radius. One grid cell keeps the centre-side stencil
                 // constrained while CCD still handles a true one-step crossing.
-                let edge_dist = delta_len - edge_radius - simulation.params.mpmEdgeSkin * state.mpm_dx;
+                let edge_dist = delta_len - edge_radius - simulation_params_mpmEdgeSkin() * state.mpm_dx;
                 if (edge.solidSide != 0u && invMassOfParticle(pa) == 0.0 && invMassOfParticle(pb) == 0.0) {
                     // Remis odległości (wspólny wierzchołek) rozstrzyga krawędź, na którą węzeł rzutuje
                     // bardziej prostopadle — jak w solveMpmXpbdCollisions.
@@ -269,7 +269,7 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     // krawędzi) zabierał tu ruch w górę — węzły pod linią i nad nią trzymały gęstą wodę, która
     // dotknęła konturu, dokładnie na linii (w mniam ~60% wody przy gruncie; test 5.46).
     if (solid_inside) {
-        let d_in = -solid_len - solid_r - simulation.params.mpmEdgeSkin * state.mpm_dx;
+        let d_in = -solid_len - solid_r - simulation_params_mpmEdgeSkin() * state.mpm_dx;
         if (d_in < minD) {
             minD = d_in;
             bestN = solid_n;
@@ -286,9 +286,9 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     // (pół komórki od brzegu) — pod niego skalibrowana jest kotwica gęstości w G2P (test 9.1).
     // Półka trzyma tylko wodę nad sobą: węzły w jej zakresie i nad dolną krawędzią dostają
     // normalną w górę, a warunek zabiera wyłącznie ruch w dół — woda od dołu przechodzi.
-    let collider_count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
+    let collider_count = min(simulation_colliderCount(), SIMULATION_COLLIDERS_LEN);
     for (var k = 0u; k < collider_count; k++) {
-        let c = colliderPlaced(simulation.colliders[k]);
+        let c = colliderPlaced(simulation_colliders(k));
         // Kratka (passMpm / passMask) — siatka jej nie widzi; zatrzymane materiały odbija rzut cząstek.
         if (c.enabled == 0u || colliderGridBlind(c)) { continue; }
         var cd = 0.0;
@@ -320,7 +320,7 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
             v_fluid = clipIntoBoundary(v_fluid, boundary_vel, bestN);
             // Opór płynu przy ścianie (mpmWallDrag): prędkość styczna względem brzegu maleje z czasem.
             // Sypkie ma własne tarcie na cząstkach.
-            let drag = simulation.params.mpmWallDrag;
+            let drag = simulation_params_mpmWallDrag();
             if (drag > 0.0) {
                 let rel = v_fluid - boundary_vel;
                 let vt = rel - dot(rel, bestN) * bestN;

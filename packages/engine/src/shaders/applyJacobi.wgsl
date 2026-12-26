@@ -58,8 +58,8 @@ fn applyJacobi(@builtin(global_invocation_id) id: vec3<u32>) {
     xpbd_acc.jacobiPrev[2u * i] = bitcast<u32>(q.x);
     xpbd_acc.jacobiPrev[2u * i + 1u] = bitcast<u32>(q.y);
     if (invMassOfParticle(p) == 0.0) { return; }
-    let step = vec2<f32>(f32(dx), f32(dy)) / (JACOBI_SCALE * f32(n)) * simulation.params.jacobiRelaxation;
-    let omega = chebyshevOmega(state.phase, simulation.params.chebyshevRho, simulation.params.chebyshevDelay);
+    let step = vec2<f32>(f32(dx), f32(dy)) / (JACOBI_SCALE * f32(n)) * simulation_params_jacobiRelaxation();
+    let omega = chebyshevOmega(state.phase, simulation_params_chebyshevRho(), simulation_params_chebyshevDelay());
     var next = q + step;
     if (omega != 1.0) { next = omega * (step + q - prev) + prev; }
     particles_set_pos(i, next);

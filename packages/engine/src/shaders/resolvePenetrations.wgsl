@@ -256,7 +256,7 @@ fn resolvePenetrations(@builtin(global_invocation_id) id: vec3<u32>) {
         // każdą cząstką wychodzi przez inny, najbliższy jej brzeg; przy równej prędkości siły się
         // znoszą i ciało tylko się rozciąga. Płytsza strona ciągnie mocniej → wychodzi tędy.
         let depthScale = select(1.0, clamp(1.0 - dist / PEN_SEARCH_RADIUS, 0.25, 1.0), inside);
-        let maxCorr = max(simulation.params.depenetrationSpeed * depthScale * simulation.params.dt - relOut, 0.0);
+        let maxCorr = max(simulation_params_depenetrationSpeed() * depthScale * simulation_params_dt() - relOut, 0.0);
         let corr = min(minDist - sd, maxCorr);
         if (corr <= 0.0) { continue; }
 

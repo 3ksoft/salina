@@ -10,12 +10,15 @@ import { ENGINE } from "../../schema/src/engine";
  * Bufory fizyki. `group` odpowiada podziałowi z oryginalnego schematu:
  *   0 — stan globalny symulacji, 1 — XPBD, 2 — MPM, 3 — usługi (sort/query/spawn/audio).
  *
- * `representation: "packed"` to bufory, które shadery czytają jako słowa `array<u32, N>`
- * i rozpakowują generowanym `unpack_*` — reszta jest widziana jako natywny struct.
- * To odwzorowanie stanu sprzed migracji, nie nowa decyzja.
+ * `representation: "packed"` to bufory, które shadery czytają jako słowa `array<u32, N>`: przez akcesory
+ * pól Sandblastera (`simulation_params_dt()`) albo całe, generowanym `unpack_*`. Reszta jest widziana
+ * jako natywny struct.
+ *
+ * `simulation` jest packed, bo ma 58 KB, a Adreno 610 źle adresuje pola structa od 32 KiB w górę
+ * (sandblaster/docs/device-quirks.md). Leżą tam m.in. `transfers` i całe `params`.
  */
 export const PHYSICS_BUFFERS = {
-  simulation: { group: 0, type: "Simulation", access: "read-only-storage" },
+  simulation: { group: 0, type: "Simulation", access: "read-only-storage", representation: "packed" },
   state_raw: { group: 0, type: "SimulationState", representation: "packed" },
   spatials: { group: 0, type: "Spatials" },
 
