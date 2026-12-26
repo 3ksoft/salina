@@ -70,6 +70,32 @@ const gravelBlock = (x0: number, x1: number, y0: number, y1: number, vel: [numbe
   return out;
 };
 
+// Zamknięte pudło 3 × 2 z samych krawędzi (bez solidSide) wypełnione gazem, komórka 0.25. Samotne cząstki nie
+// znikają, woda nie paruje. `shift` przesuwa cały gaz w x. Oddaje liczbę cząstek.
+const closedGasBox = (p: Physics, material: "steam" | "methane", shift = 0): number => {
+  p.reset();
+  p.mpmCellSize = 0.25;
+  setParams(p, { worldBounds: [-8, -6, 8, 10], substeps: 4 });
+  p.simulation.params.mpmIsolatedLifetime = 0;
+  p.simulation.params.mpmEvaporationRate = 0;
+  setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: false });
+  const outline: [number, number][] = [[-1.5, 0], [1.5, 0], [1.5, 2], [-1.5, 2]];
+  const edges = outline.map((a, i) => {
+    const j = (i + 1) % outline.length;
+    return { ...mkDistance(i, j, distance2(a, outline[j]!)), isBoundary: true } as S.Constraint;
+  });
+  spawnMesh(p, outline.map((pos) => mkParticle(pos, { isStatic: true, radius: 0.05 })), edges);
+  const gas: S.MpmParticle[] = [];
+  for (let x = -1.2; x <= 1.21; x += 0.15) {
+    for (let y = 0.3; y <= 1.71; y += 0.15) {
+      gas.push(mkMpmParticle([x + shift, y], { material, mass: 0.02, radius: 0.05, temp: material === "steam" ? 150 : 20 }));
+    }
+  }
+  p.spawnMpm(gas);
+  return gas.length;
+};
+const outsideGasBox = (q: S.MpmParticle): boolean => Math.abs(q.pos[0]) > 1.5 || q.pos[1] < 0 || q.pos[1] > 2;
+
 // Kolider (Physics.setColliders): statyczny prostokąt bez cząstek.
 const collider =(pos: [number, number], hx: number, hy: number, o: Partial<S.Collider> = {}): S.Collider => ({
   shape: "box",
@@ -2044,35 +2070,47 @@ export const ALL_TESTS: UnitTest[] = [
   // przy ściance wypadał po jej drugiej stronie: po 150 krokach na zewnątrz było ~50 z 170 cząstek.
   test("5.4g gaz nie ucieka z zamkniętego pudła z samych krawędzi (szum gazu nie myli CCD)", async (p) => {
     for (const material of ["steam", "methane"] as const) {
-      p.reset();
-      p.mpmCellSize = 0.25;
-      setParams(p, { worldBounds: [-8, -6, 8, 10], substeps: 4 });
-      // Para zostaje parą, a samotne cząstki nie znikają.
-      p.simulation.params.mpmAmbientCooling = 0;
-      p.simulation.params.mpmIsolatedLifetime = 0;
-      setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: false });
-      const outline: [number, number][] = [[-1.5, 0], [1.5, 0], [1.5, 2], [-1.5, 2]];
-      const edges = outline.map((a, i) => {
-        const j = (i + 1) % outline.length;
-        const b = outline[j]!;
-        return { ...mkDistance(i, j, Math.hypot(b[0] - a[0], b[1] - a[1])), isBoundary: true } as S.Constraint;
-      });
-      spawnMesh(p, outline.map((pos) => mkParticle(pos, { isStatic: true, radius: 0.05 })), edges);
-      const gas: S.MpmParticle[] = [];
-      for (let x = -1.2; x <= 1.21; x += 0.15) {
-        for (let y = 0.3; y <= 1.71; y += 0.15) {
-          gas.push(mkMpmParticle([x, y], { material, mass: 0.02, radius: 0.05, temp: material === "steam" ? 150 : 20 }));
-        }
-      }
-      p.spawnMpm(gas);
+      const spawned = closedGasBox(p, material);
+      p.simulation.params.mpmAmbientCooling = 0; // para zostaje parą
       for (let k = 1; k <= 3; k++) {
         stepN(p, 50);
         const rb = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
         assertFinite(rb, `5.4g ${material}`);
-        const outside = rb.filter((q) => Math.abs(q.pos[0]) > 1.5 || q.pos[1] < 0 || q.pos[1] > 2).length;
-        assert(rb.length === gas.length && outside === 0, `${material} po ${k * 50} krokach: ${outside} z ${gas.length} cząstek poza pudłem, zostało ${rb.length}`);
+        const outside = rb.filter(outsideGasBox).length;
+        assert(rb.length === spawned && outside === 0, `${material} po ${k * 50} krokach: ${outside} z ${spawned} cząstek poza pudłem, zostało ${rb.length}`);
       }
     }
+  }),
+
+  // Dwa przebiegi porównujemy z tolerancją, nie co do bitu: ten sam mpmG2p z tych samych danych zaokrągla czasem
+  // ostatni bit inaczej (prawdopodobnie sterownik GPU podmienia w tle skompilowany shader), a ruch gazu to
+  // rozdmuchuje. Drugi przebieg zaczyna przesunięty o 1e-6, więc taka różnica jest w teście zawsze. Progi z 14 startów: po 200 krokach 36–40 cząstek
+  // wody, po 600 wszystkie, średnia wysokość 0.45–0.47, temperatura 50.4–51.1°.
+  test("5.4h para zamknięta w pudle stygnie i skrapla się na dno: nic nie ucieka, drobne zaburzenie nie zmienia wyniku", async (p) => {
+    const run = async (shift: number) => {
+      const spawned = closedGasBox(p, "steam", shift);
+      const read = async (steps: number) => {
+        stepN(p, steps);
+        const rb = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+        assertFinite(rb, "5.4h");
+        const outside = rb.filter(outsideGasBox).length;
+        assert(rb.length === spawned && outside === 0, `para: ${outside} z ${spawned} cząstek poza pudłem, zostało ${rb.length}`);
+        const mean = (f: (q: S.MpmParticle) => number) => rb.reduce((sum, q) => sum + f(q), 0) / rb.length;
+        return { water: rb.filter((q) => q.material === "water").length, y: mean((q) => q.pos[1]), temp: mean((q) => q.temp) };
+      };
+      return { spawned, early: await read(200), late: await read(400) };
+    };
+    const a = await run(0);
+    const b = await run(1e-6);
+    const info = JSON.stringify([a, b]);
+    for (const r of [a, b]) {
+      assert(r.early.water > 15 && r.early.water < 70, `po 200 krokach powinna skroplić się część pary: ${info}`);
+      assert(r.late.water === r.spawned, `po 600 krokach cała para powinna być wodą: ${info}`);
+      assert(r.late.y < 0.6, `woda ze skroplonej pary powinna leżeć na dnie: ${info}`);
+    }
+    assert(Math.abs(a.early.water - b.early.water) <= 10, `liczba skroplonych cząstek zależy od drobnego zaburzenia: ${info}`);
+    assertApprox(b.late.y, a.late.y, 0.05, `wysokość wody zależy od drobnego zaburzenia: ${info}`);
+    assertApprox(b.late.temp, a.late.temp, 2, `temperatura zależy od drobnego zaburzenia: ${info}`);
   }),
 
   // Odplątywanie (resolvePenetrations): cząstka w środku cudzej bryły wychodzi najbliższym brzegiem.
