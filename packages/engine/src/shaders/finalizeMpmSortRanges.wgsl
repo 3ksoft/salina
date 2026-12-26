@@ -6,11 +6,11 @@ fn finalizeMpmSortRanges(@builtin(global_invocation_id) id: vec3<u32>) {
     let count = state.mpmParticleCount;
     if (i >= count) { return; }
 
-    let key = atomicLoad(&spatial_sort.keys[i]);
+    let key = spatial_sort_keys(i);
     if (key >= SPATIAL_SORT_WORKSPACE_MPMCELLRANGES_LEN) { return; }
-    if (i > 0u && atomicLoad(&spatial_sort.keys[i - 1u]) == key) { return; }
+    if (i > 0u && spatial_sort_keys(i - 1u) == key) { return; }
 
     var end = i + 1u;
-    while (end < count && atomicLoad(&spatial_sort.keys[end]) == key) { end += 1u; }
-    atomicStore(&spatial_sort.mpmCellRanges[key], i | ((end - i) << 16u));
+    while (end < count && spatial_sort_keys(end) == key) { end += 1u; }
+    spatial_sort_set_mpmCellRanges(key, i | ((end - i) << 16u));
 }

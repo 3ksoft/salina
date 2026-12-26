@@ -22,7 +22,7 @@ const FACE_SLIVER_EDGE_SQ_PER_AREA: f32 = 56.25;
 
 // Wierzchołek siedzi w cudzej bryle albo z niej wychodzi (maska grup z resolvePenetrations).
 fn faceVertexInside(i: u32) -> bool {
-    return i < XPBD_ACCUMULATORS_INSIDE_LEN && xpbd_acc.inside[i] != 0u;
+    return i < XPBD_ACCUMULATORS_INSIDE_LEN && xpbd_acc_inside(i) != 0u;
 }
 
 // Lustro ENGINE.PARTICLE_SPILL_SHIFT (schema/src/engine.ts): wysyp cząstki, MpmType + 1 (0 — gruz wg materiału).
@@ -53,10 +53,10 @@ fn faceEdgeBroken(a: u32, b: u32) -> bool {
     let start = deadFaceHash(key) & DEAD_FACE_EDGE_MASK;
     for (var probe = 0u; probe < DEAD_FACE_MAX_PROBES; probe++) {
         let slot = (start + probe) & DEAD_FACE_EDGE_MASK;
-        let found = atomicLoad(&mesh_topology.edges[slot].key);
+        let found = mesh_topology_edges_key(slot);
         if (found == 0u) { return false; }
         if (found != key) { continue; }
-        let constraintRef = atomicLoad(&mesh_topology.edges[slot].constraintIdx);
+        let constraintRef = mesh_topology_edges_constraintIdx(slot);
         if (constraintRef == 0u) { return false; }
         let raw = constraints[constraintRef - 1u];
         return get_constraint_tag(raw) == ConstraintTag_DistanceConstraint
@@ -69,10 +69,10 @@ fn faceEdgeBroken(a: u32, b: u32) -> bool {
 fn markDeadFaces(@builtin(global_invocation_id) id: vec3<u32>) {
     let faceIdx = id.x;
     if (faceIdx >= arrayLength(&mesh_faces)) { return; }
-    if (atomicLoad(&mesh_topology.faceAlive[faceIdx]) == 0u) { return; }
+    if (mesh_topology_faceAlive(faceIdx) == 0u) { return; }
     var face = unpack_mesh_face(mesh_faces[faceIdx]);
     if (face.alive == 0u) {
-        atomicStore(&mesh_topology.faceAlive[faceIdx], 0u);
+        mesh_topology_set_faceAlive(faceIdx, 0u);
         return;
     }
 
@@ -125,7 +125,7 @@ fn markDeadFaces(@builtin(global_invocation_id) id: vec3<u32>) {
     face.brokenEdges = mask;
     face.alive = 0u;
     mesh_faces[faceIdx] = pack_mesh_face(face);
-    atomicStore(&mesh_topology.faceAlive[faceIdx], 0u);
+    mesh_topology_set_faceAlive(faceIdx, 0u);
 
     // Zdarzenie dla Physics.fractureGrains: trójkąt teraz (zanim osierocone wierzchołki odpadną i wpadną
     // w bryłę — z własną bryłą się nie zderzają) i przesunięcie jego środka w tym podkroku.

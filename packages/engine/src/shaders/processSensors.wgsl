@@ -111,7 +111,7 @@ fn processSensors(@builtin(global_invocation_id) id: vec3<u32>) {
             // Wyłączony sensor czyta zera.
             var sum = 0u;
             for (var m = 0u; m < ABSORB_SENSOR_COUNTS_LEN; m++) {
-                let n = select(0u, atomicLoad(&spatials.absorbed[absorbedSlot(ab.tally, m)]), ab.enabled != 0u);
+                let n = select(0u, spatials_absorbed(absorbedSlot(ab.tally, m)), ab.enabled != 0u);
                 ab.counts[m] = n;
                 sum += n;
             }

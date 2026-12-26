@@ -2,24 +2,15 @@
 // 0 = pełna reakcja na bryłę, 1 = żadna.
 fn mpmDecoupling(g: u32) -> vec2<f32> {
     if (g == 0u || g > 255u) { return vec2<f32>(0.0); }
-    return vec2<f32>(bitcast<f32>(xpbd_acc.groupMpmCoupling[g * 2u]), bitcast<f32>(xpbd_acc.groupMpmCoupling[g * 2u + 1u]));
+    return vec2<f32>(bitcast<f32>(xpbd_acc_groupMpmCoupling(g * 2u)), bitcast<f32>(xpbd_acc_groupMpmCoupling(g * 2u + 1u)));
 }
 
-// Siła na cząstkę XPBD: suma w stałym przecinku z nasyceniem każdej osi (fixedClampedSum w helpers.wgsl).
+// Siła na cząstkę XPBD: zwykłe atomicAdd w skali XPBD_FORCE_FP_SCALE (bez CAS).
 fn addXpbdForce(i: u32, f: vec2<f32>, limit: f32) {
-    let max_fixed = fixedClampLimit(limit);
-    var old_x = atomicLoad(&xpbd_acc.forces[i].x);
-    loop {
-        let r = atomicCompareExchangeWeak(&xpbd_acc.forces[i].x, old_x, fixedClampedSum(old_x, f.x, max_fixed));
-        if (r.exchanged) { break; }
-        old_x = r.old_value;
-    }
-    var old_y = atomicLoad(&xpbd_acc.forces[i].y);
-    loop {
-        let r = atomicCompareExchangeWeak(&xpbd_acc.forces[i].y, old_y, fixedClampedSum(old_y, f.y, max_fixed));
-        if (r.exchanged) { break; }
-        old_y = r.old_value;
-    }
+    let fx = toXpbdForceFixed(f.x, limit);
+    let fy = toXpbdForceFixed(f.y, limit);
+    if (fx != 0u) { xpbd_acc_forces_x_add(i, fx); }
+    if (fy != 0u) { xpbd_acc_forces_y_add(i, fy); }
 }
 
 // Wymiana pędu między dwiema fazami jednego węzła: pęd się zachowuje, prędkość względna maleje o
@@ -192,12 +183,12 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var cy = cMin.y; cy <= cMax.y; cy++) {
         for (var cx = cMin.x; cx <= cMax.x; cx++) {
             let ncell = gridCellKey(vec2<u32>(cx, cy));
-            let range = atomicLoad(&spatials.constraint_grid[ncell]);
+            let range = spatials_constraint_grid(ncell);
             if (range == 0u) { continue; }
             let start = select(range & 0xffffu, 0u, range == 0xffffffffu);
             let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);
             for (var item = start; item < start + count; item++) {
-                let ci = spatials.constraint_next[item];
+                let ci = spatials_constraint_next(item);
                 let raw_constraint = constraints[ci];
                 if (get_constraint_tag(raw_constraint) != ConstraintTag_DistanceConstraint) { continue; }
                 let edge = unpack_constraint_as_distance_constraint(raw_constraint);
@@ -208,7 +199,7 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
                 let pb = unpack_particle(particles[idx_b]);
                 // Duch (np. niesiony przedmiot) nie jest ścianą dla płynu.
                 let ghostG = pa.collisionGroupId;
-                if (ghostG != 0u && (xpbd_acc.collisionGhost[ghostG >> 5u] & (1u << (ghostG & 31u))) != 0u) { continue; }
+                if (ghostG != 0u && (xpbd_acc_collisionGhost(ghostG >> 5u) & (1u << (ghostG & 31u))) != 0u) { continue; }
                 let ab = pb.pos - pa.pos;
                 let ab_len_sq = dot(ab, ab);
                 if (ab_len_sq <= 1e-8) { continue; }

@@ -76,8 +76,8 @@ Poprawka, którą widać w grach:
   170 cząstek pary albo metanu, teraz 0. Tak samo działał szum płynu (`mpmFluidJitter`) i `mpmFluidDiffusion`,
   domyślnie wyłączone. `mpmG2p` zapisuje teraz początek podkroku w `SpatialSortWorkspace.mpmStart` (nowe pole na
   końcu bufora, 128 KiB). Gra, która liczyła na to, że gaz sam się ulatnia z zamkniętej bryły, musi go wypuścić
-  absorberem albo otworem. Test 5.4g. Test 5.4f (losowy, bo para z parowania uciekała ze zbiornika) liczy
-  samą wodę i mierzy jej odstęp od ścian.
+  absorberem albo otworem. Testy 5.4g i 5.4h (para skraplająca się w zamkniętym pudle). Test 5.4f (losowy, bo
+  para z parowania uciekała ze zbiornika) liczy samą wodę i mierzy jej odstęp od ścian.
 - Fizyka kompiluje się w Chromium 159. Tint odrzucał prawie wszystkie programy („result type size (58624)
   exceeds maximum allowed (32768)”), bo codec miał nieużywane `pack_simulation` / `unpack_simulation`, które
   przenoszą całą strukturę `Simulation` przez wartość. Eksporter WGSL w schema-pop pomija teraz helpery, które
@@ -104,8 +104,11 @@ Poprawka, którą widać w grach:
   (`PARTICLE_SPILL`) bierze też temperaturę ścianki bez dolnego progu 20°: gra może schłodzić wnętrze
   bryły poniżej zera (woda wysypie się jako lód, `solidFraction` 1) albo je rozgrzać (gorąca lawa). Gruz
   skorupy jak dotąd najmniej 20°. Test 5.75. Używa tego bosho-trash (kula śnieżna, lampa z lawą).
-- MPM jest deterministyczny: dwa przebiegi tej samej sceny dają te same bity, także z ciepłem, wrzeniem
-  i spalaniem. P2G sumuje do siatki w stałym przecinku (`atomicAdd` na i32) także gaz (masa, pęd), energię
+- MPM nie zależy od kolejności wątków, także z ciepłem, wrzeniem i spalaniem. Dwa przebiegi tej samej sceny
+  dają zwykle te same bity, ale nie jest to gwarancja: zmierzone na NVIDII, że ten sam `mpmG2p` z identycznych
+  danych daje czasem inny ostatni bit, najczęściej w pierwszych ~10 s procesu (prawdopodobnie sterownik
+  podmienia w tle skompilowany shader). Ruch jest chaotyczny, więc po kilkuset krokach różnicę widać. Test ma porównywać wynik
+  z tolerancją, nie co do bitu (test 5.4h). P2G sumuje do siatki w stałym przecinku (`atomicAdd` na i32) także gaz (masa, pęd), energię
   cieplną, pojemność cieplną, masy pary, tlenu, metanu, CO i wody oraz sumy wag (`water_n`, `saltgrain`,
   `acid`, `debris`, `stuck`). Dotąd sumowała je pętla CAS na f32, której wynik zależał od kolejności wątków.
   Schemat `MpmGridNode` bez zmian (pola dalej `au32`). Skale są w `constants.wgsl`. Masy, pędy i wagi
@@ -125,11 +128,13 @@ Poprawka, którą widać w grach:
   na krok, `xpbd-m` 14 → 9 ms. Generowane `unpack_*` kopiowały słowa w pętli, której Firefox nie usuwał.
   W Dawnie (kompilator WGSL Chromium) bez zmian. Gra z własnymi shaderami na `createPhysicsExtension`
   dostaje to samo po `bun run build` w sandblasterze.
-- Bufor `simulation` jest w WGSL płaską tablicą słów, a nie structem, bo Adreno 610 źle adresuje pola structa
-  od 32 KiB w górę, a leżą tam `transfers` i całe `params`. Bajty i API po stronie CPU bez zmian. Kod gry, który
-  czyta `ext.use("simulation")` w swoim shaderze, zamienia pola na akcesory: `simulation.params.dt` →
-  `simulation_params_dt()`, `simulation.colliders[i].pos` → `simulation_colliders_pos(i)`. Żadna gra
-  w `~/Projects/games` tego bufora nie wiąże. Godot wymaga `bun run build:godot`.
+- Bufory `simulation`, `spatials`, `xpbd_acc`, `mesh_topology` i `spatial_sort` są w WGSL płaskimi tablicami
+  słów (`array<u32>` / `array<atomic<u32>>`), a nie structami, bo Adreno 610 źle adresuje pola structa
+  `storage` od 32 KiB w górę. Bajty i API po stronie CPU bez zmian; build wymusza teraz limit
+  `maxStructMemberOffset: 32768` dla fizyki i renderera. Kod gry, który wiąże któryś z tych buforów przez
+  `createPhysicsExtension`, zamienia pola na akcesory (np. `xpbd_acc.groupTraction[k] = v` →
+  `xpbd_acc_set_groupTraction(k, v)`, `atomicLoad(&xpbd_acc.substepContacts[i])` →
+  `xpbd_acc_substepContacts(i)`). `bosho-rush` i `mniam` są już zmigrowane. Godot wymaga `bun run build:godot`.
 
 Nowe (bez zmian dla gier, które ich nie włączą):
 

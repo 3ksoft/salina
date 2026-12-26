@@ -45,21 +45,21 @@ fn prepareTransfers(@builtin(local_invocation_id) id: vec3<u32>) {
     // Tylko słowa używanej części siatki — dalszych komórek nikt nie czyta.
     let words = min((gridCellCount() + 31u) / 32u, SPATIALS_TRANSFERCELLS_LEN);
     for (var w = id.x; w < words; w += 64u) {
-        atomicStore(&spatials.transferCells[w], 0u);
+        spatials_set_transferCells(w, 0u);
     }
     storageBarrier();
 
     let count = min(simulation_transferCount(), SIMULATION_TRANSFERS_LEN);
     for (var i = id.x; i < SIMULATION_TRANSFERS_LEN; i += 64u) {
-        let budget = spatials.transferBudget[i];
-        let taken = atomicLoad(&spatials.transferTaken[i]);
-        atomicStore(&spatials.transferTaken[i], 0u);
-        var credit = max(bitcast<f32>(spatials.transferCredit[i]) - f32(min(taken, budget)), 0.0);
+        let budget = spatials_transferBudget(i);
+        let taken = spatials_transferTaken(i);
+        spatials_set_transferTaken(i, 0u);
+        var credit = max(bitcast<f32>(spatials_transferCredit(i)) - f32(min(taken, budget)), 0.0);
 
         let t = simulation_transfers(i);
         if (i >= count || t.enabled == 0u) {
-            spatials.transferBudget[i] = 0u;
-            spatials.transferCredit[i] = bitcast<u32>(0.0);
+            spatials_set_transferBudget(i, 0u);
+            spatials_set_transferCredit(i, bitcast<u32>(0.0));
             continue;
         }
 
@@ -72,8 +72,8 @@ fn prepareTransfers(@builtin(local_invocation_id) id: vec3<u32>) {
             credit = 0.0;
         }
         if (t.maxPacking > 0.0 && transferOutletPacking(t, state) >= t.maxPacking) { next = 0u; }
-        spatials.transferBudget[i] = next;
-        spatials.transferCredit[i] = bitcast<u32>(credit);
+        spatials_set_transferBudget(i, next);
+        spatials_set_transferCredit(i, bitcast<u32>(credit));
 
         let reach = vec2<f32>(length(t.size.xy));
         let lo = getCellIDClamp(t.pos - reach);
@@ -81,7 +81,7 @@ fn prepareTransfers(@builtin(local_invocation_id) id: vec3<u32>) {
         for (var cy = lo.y; cy <= hi.y; cy++) {
             for (var cx = lo.x; cx <= hi.x; cx++) {
                 let key = gridCellKey(vec2<u32>(cx, cy));
-                atomicOr(&spatials.transferCells[key >> 5u], 1u << (key & 31u));
+                spatials_transferCells_or(key >> 5u, 1u << (key & 31u));
             }
         }
     }

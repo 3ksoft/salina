@@ -47,7 +47,7 @@ fn tearCrossedConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
     if (invMassOfParticle(pA) <= 0.0 && invMassOfParticle(pB) <= 0.0) { return; }
     let g = pA.collisionGroupId;
     if (g == 0u) { return; }
-    if ((xpbd_acc.collisionGhost[g >> 5u] & (1u << (g & 31u))) != 0u) { return; }
+    if ((xpbd_acc_collisionGhost(g >> 5u) & (1u << (g & 31u))) != 0u) { return; }
     let soft = 0.5 * (tearSoftness(pA) + tearSoftness(pB));
 
     let cell = getCellIDClamp((pA.pos + pB.pos) * 0.5);
@@ -57,11 +57,11 @@ fn tearCrossedConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
             let cy = i32(cell.y) + dy;
             let ncell = gridCellKeyAt(cx, cy);
             if (ncell == NO_IDX) { continue; }
-            let range = atomicLoad(&spatials.constraint_grid[ncell]);
+            let range = spatials_constraint_grid(ncell);
             let start = select(range & 0xffffu, 0u, range == 0xffffffffu);
             let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);
             for (var item = start; item < start + count; item++) {
-                let ci = spatials.constraint_next[item];
+                let ci = spatials_constraint_next(item);
                 if (ci == i) { continue; }
                 let other = constraints[ci];
                 if (get_constraint_tag(other) != ConstraintTag_DistanceConstraint) { continue; }
@@ -72,8 +72,8 @@ fn tearCrossedConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
                 if (h == 0u || h == g) { continue; }
                 // Para wyłączona z kolizji (Physics.setGroupsCollide) i duchy — przenikają się z założenia.
                 let fkey = min(g, h) * 256u + max(g, h);
-                if ((xpbd_acc.collisionFilter[fkey >> 5u] & (1u << (fkey & 31u))) != 0u) { continue; }
-                if ((xpbd_acc.collisionGhost[h >> 5u] & (1u << (h & 31u))) != 0u) { continue; }
+                if ((xpbd_acc_collisionFilter(fkey >> 5u) & (1u << (fkey & 31u))) != 0u) { continue; }
+                if ((xpbd_acc_collisionGhost(h >> 5u) & (1u << (h & 31u))) != 0u) { continue; }
                 let qD = unpack_particle(particles[e.idxB]);
                 if (qC.mass <= 0.0 || qD.mass <= 0.0) { continue; }
                 if (!tearSegmentsCross(pA.pos, pB.pos, qC.pos, qD.pos)) { continue; }

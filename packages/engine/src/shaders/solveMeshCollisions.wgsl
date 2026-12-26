@@ -1,12 +1,12 @@
 // Raport kontaktów: suma z kroku (groupContacts, dla CPU) i z bieżącego podkroku (substepContacts, dla kodu gry
 // w Physics.onSubstep) — ten sam układ słów.
 fn contactAdd(i: u32, v: u32) {
-    atomicAdd(&xpbd_acc.groupContacts[i], v);
-    atomicAdd(&xpbd_acc.substepContacts[i], v);
+    xpbd_acc_groupContacts_add(i, v);
+    xpbd_acc_substepContacts_add(i, v);
 }
 fn contactOr(i: u32, v: u32) {
-    atomicOr(&xpbd_acc.groupContacts[i], v);
-    atomicOr(&xpbd_acc.substepContacts[i], v);
+    xpbd_acc_groupContacts_or(i, v);
+    xpbd_acc_substepContacts_or(i, v);
 }
 
 fn emit_audio_impact(pos: vec2<f32>, energy: f32, material: u32, group_id: u32) {
@@ -25,11 +25,11 @@ fn emit_audio_impact(pos: vec2<f32>, energy: f32, material: u32, group_id: u32) 
 fn pairFiltered(a: u32, b: u32) -> bool {
     if (a == 0u || b == 0u || a == b) { return false; }
     let key = min(a, b) * 256u + max(a, b);
-    return (xpbd_acc.collisionFilter[key >> 5u] & (1u << (key & 31u))) != 0u;
+    return (xpbd_acc_collisionFilter(key >> 5u) & (1u << (key & 31u))) != 0u;
 }
 
 fn isGhost(g: u32) -> bool {
-    return g != 0u && (xpbd_acc.collisionGhost[g >> 5u] & (1u << (g & 31u))) != 0u;
+    return g != 0u && (xpbd_acc_collisionGhost(g >> 5u) & (1u << (g & 31u))) != 0u;
 }
 
 fn accumulatePointEdgeDelta(i: u32, delta: vec2<f32>, average: bool) {
@@ -38,12 +38,12 @@ fn accumulatePointEdgeDelta(i: u32, delta: vec2<f32>, average: bool) {
     if (average) {
         // Solver więzów opróżnił te bufory przed fazą kontaktów. applyMeshDeltas
         // opróżni je ponownie po każdej iteracji kontaktów.
-        atomicAdd(&xpbd_acc.jacobiDelta[i].x, fixed.x);
-        atomicAdd(&xpbd_acc.jacobiDelta[i].y, fixed.y);
-        atomicAdd(&xpbd_acc.jacobiCount[i], 1u);
+        xpbd_acc_jacobiDelta_x_add(i, fixed.x);
+        xpbd_acc_jacobiDelta_y_add(i, fixed.y);
+        xpbd_acc_jacobiCount_add(i, 1u);
     } else {
-        atomicAdd(&xpbd_acc.deltas[i].x, fixed.x);
-        atomicAdd(&xpbd_acc.deltas[i].y, fixed.y);
+        xpbd_acc_deltas_x_add(i, fixed.x);
+        xpbd_acc_deltas_y_add(i, fixed.y);
     }
 }
 
@@ -58,13 +58,13 @@ fn groupFoot(g: u32) -> Foot {
     if (g == 0u || g > 255u) { return Foot(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0); }
     let k = g * 8u;
     return Foot(
-        bitcast<f32>(xpbd_acc.groupTraction[k]),
-        bitcast<f32>(xpbd_acc.groupTraction[k + 1u]),
-        bitcast<f32>(xpbd_acc.groupTraction[k + 2u]),
-        bitcast<f32>(xpbd_acc.groupTraction[k + 3u]),
-        bitcast<f32>(xpbd_acc.groupTraction[k + 4u]),
-        bitcast<f32>(xpbd_acc.groupTraction[k + 5u]),
-        bitcast<f32>(xpbd_acc.groupTraction[k + 6u]),
+        bitcast<f32>(xpbd_acc_groupTraction(k)),
+        bitcast<f32>(xpbd_acc_groupTraction(k + 1u)),
+        bitcast<f32>(xpbd_acc_groupTraction(k + 2u)),
+        bitcast<f32>(xpbd_acc_groupTraction(k + 3u)),
+        bitcast<f32>(xpbd_acc_groupTraction(k + 4u)),
+        bitcast<f32>(xpbd_acc_groupTraction(k + 5u)),
+        bitcast<f32>(xpbd_acc_groupTraction(k + 6u)),
     );
 }
 
@@ -84,7 +84,7 @@ fn footAccelLimit(f: Foot, along: f32, goal: f32) -> f32 {
 // Raport kontaktów grupy (Physics.setGroupContactReport): `n` od powierzchni do ciała grupy.
 // Kopia w solveColliders (wspólny include nie ma bindingu xpbd_acc).
 fn reportContact(g: u32, n: vec2<f32>, kind: u32) {
-    if (g == 0u || g > 255u || (xpbd_acc.contactReport[g >> 5u] & (1u << (g & 31u))) == 0u) { return; }
+    if (g == 0u || g > 255u || (xpbd_acc_contactReport(g >> 5u) & (1u << (g & 31u))) == 0u) { return; }
     let k = g * CONTACT_WORDS;
     contactAdd(k + 8u, bitcast<u32>(i32(round(n.x * CONTACT_NORMAL_SCALE))));
     contactAdd(k + 9u, bitcast<u32>(i32(round(n.y * CONTACT_NORMAL_SCALE))));
@@ -110,7 +110,7 @@ fn reportProbe(flags: u32, n: vec2<f32>, kind: u32) {
 fn pairTangled(a: u32, b: u32) -> bool {
     if (a == 0u || b == 0u || a == b) { return false; }
     let key = min(a, b) * 256u + max(a, b);
-    return (atomicLoad(&xpbd_acc.tangled[key >> 5u]) & (1u << (key & 31u))) != 0u;
+    return (xpbd_acc_tangled(key >> 5u) & (1u << (key & 31u))) != 0u;
 }
 
 // Przejście punktu przez krawędź w tym podkroku (CCD): ruch punktu i końców krawędzi od prevPos do
@@ -242,13 +242,13 @@ fn solveColliderCorners(pA: Particle, pB: Particle, idxA: u32, idxB: u32, wA: f3
             let corr = n * lambda - tang * lambdaT;
             if (wA > 0.0) {
                 let dA = corr * (wA * u);
-                atomicAdd(&xpbd_acc.deltas[idxA].x, bitcast<u32>(i32(dA.x * MPM_FP_SCALE)));
-                atomicAdd(&xpbd_acc.deltas[idxA].y, bitcast<u32>(i32(dA.y * MPM_FP_SCALE)));
+                xpbd_acc_deltas_x_add(idxA, bitcast<u32>(i32(dA.x * MPM_FP_SCALE)));
+                xpbd_acc_deltas_y_add(idxA, bitcast<u32>(i32(dA.y * MPM_FP_SCALE)));
             }
             if (wB > 0.0) {
                 let dB = corr * (wB * v);
-                atomicAdd(&xpbd_acc.deltas[idxB].x, bitcast<u32>(i32(dB.x * MPM_FP_SCALE)));
-                atomicAdd(&xpbd_acc.deltas[idxB].y, bitcast<u32>(i32(dB.y * MPM_FP_SCALE)));
+                xpbd_acc_deltas_x_add(idxB, bitcast<u32>(i32(dB.x * MPM_FP_SCALE)));
+                xpbd_acc_deltas_y_add(idxB, bitcast<u32>(i32(dB.y * MPM_FP_SCALE)));
             }
         }
     }
@@ -309,15 +309,15 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var cy = cellMin.y; cy <= cellMax.y; cy++) {
         for (var cx = cellMin.x; cx <= cellMax.x; cx++) {
             let ncell = gridCellKey(vec2<u32>(cx, cy));
-            if (edgeStatic && (atomicLoad(&xpbd_acc.dynamicCells[ncell >> 5u]) & (1u << (ncell & 31u))) == 0u) { continue; }
-            if (ghostEdge && (atomicLoad(&xpbd_acc.staticCells[ncell >> 5u]) & (1u << (ncell & 31u))) == 0u) { continue; }
+            if (edgeStatic && (xpbd_acc_dynamicCells(ncell >> 5u) & (1u << (ncell & 31u))) == 0u) { continue; }
+            if (ghostEdge && (xpbd_acc_staticCells(ncell >> 5u) & (1u << (ncell & 31u))) == 0u) { continue; }
 
-            let range = atomicLoad(&spatials.collision_grid[ncell]);
+            let range = spatials_collision_grid(ncell);
             if (range == 0u) { continue; }
             let start = range & 0xffffu;
             let count = range >> 16u;
             for (var item = start; item < start + count; item++) {
-                let j = spatials.collision_next[item];
+                let j = spatials_collision_next(item);
                 
                 // Pomijamy własne końce krawędzi
                 if (j == idxA || j == idxB) { continue; }
@@ -382,7 +382,7 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                 // rozpędzały się do tysięcy wu/s (5.63). Bez cofania i bez kontaktu (wyciszona w całości) para
                 // przepuszczała jednak ciężką bryłę przez drugą na wylot — „przepleciona” jest już przy jednym
                 // rogu wbitym w sąsiada (5.68). Kontakt cząstek na zewnątrz zostaje, ale tylko hamuje zbliżanie (niżej).
-                if (crossing.y == 0.0 && insideGroup(xpbd_acc.inside[j], groupA)) { continue; }
+                if (crossing.y == 0.0 && insideGroup(xpbd_acc_inside(j), groupA)) { continue; }
                 let tangledPair = pairTangled(pj.collisionGroupId, groupA);
                 let dist = sqrt(dist_sq);
 

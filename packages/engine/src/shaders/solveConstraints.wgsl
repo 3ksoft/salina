@@ -33,9 +33,9 @@ fn tearScale(at: vec2<f32>) -> f32 {
 // stanu; przesunięcie trafia do akumulatora (fixed-point), applyJacobi uśrednia je po przebiegu.
 fn commitPos(i: u32, before: vec2<f32>, after: vec2<f32>) {
     let d = after - before;
-    atomicAdd(&xpbd_acc.jacobiDelta[i].x, bitcast<u32>(i32(round(d.x * JACOBI_SCALE))));
-    atomicAdd(&xpbd_acc.jacobiDelta[i].y, bitcast<u32>(i32(round(d.y * JACOBI_SCALE))));
-    atomicAdd(&xpbd_acc.jacobiCount[i], 1u);
+    xpbd_acc_jacobiDelta_x_add(i, bitcast<u32>(i32(round(d.x * JACOBI_SCALE))));
+    xpbd_acc_jacobiDelta_y_add(i, bitcast<u32>(i32(round(d.y * JACOBI_SCALE))));
+    xpbd_acc_jacobiCount_add(i, 1u);
 }
 
 // Jacobi (główny przebieg): applyJacobi nakłada średnią przesunięć, czyli na cząstkę o n więzach
@@ -47,7 +47,7 @@ fn commitPos(i: u32, before: vec2<f32>, after: vec2<f32>) {
 var<private> jacobiMain: bool;
 
 fn jacobiDegree(i: u32) -> f32 {
-    return f32(max(1u, atomicLoad(&xpbd_acc.deltas[i].x) - atomicLoad(&xpbd_acc.deltas[i].y)));
+    return f32(max(1u, xpbd_acc_deltas_x(i) - xpbd_acc_deltas_y(i)));
 }
 
 // Udział Δλ nałożony na pozycje: `applied` = Σ w|∇C|²/n, `full` = Σ w|∇C|².

@@ -14,20 +14,20 @@ import { ENGINE } from "../../schema/src/engine";
  * pól Sandblastera (`simulation_params_dt()`) albo całe, generowanym `unpack_*`. Reszta jest widziana
  * jako natywny struct.
  *
- * `simulation` jest packed, bo ma 58 KB, a Adreno 610 źle adresuje pola structa od 32 KiB w górę
- * (sandblaster/docs/device-quirks.md). Leżą tam m.in. `transfers` i całe `params`.
+ * `simulation`, `spatials`, `xpbd_acc`, `mesh_topology` i `spatial_sort` są packed, bo mają pola od 32 KiB
+ * w górę, a Adreno 610 źle adresuje pola structa `storage` powyżej tej granicy (sandblaster/docs/device-quirks.md).
  */
 export const PHYSICS_BUFFERS = {
   simulation: { group: 0, type: "Simulation", access: "read-only-storage", representation: "packed" },
   state_raw: { group: 0, type: "SimulationState", representation: "packed" },
-  spatials: { group: 0, type: "Spatials" },
+  spatials: { group: 0, type: "Spatials", representation: "packed" },
 
   particles: { group: 1, type: "Particle", count: ENGINE.MAX_PARTICLES, representation: "packed" },
   particles_snap: { group: 1, type: "Particle", count: ENGINE.MAX_PARTICLES, representation: "packed" },
   constraints: { group: 1, type: "Constraint", count: ENGINE.MAX_CONSTRAINTS },
-  xpbd_acc: { group: 1, type: "XpbdAccumulators" },
+  xpbd_acc: { group: 1, type: "XpbdAccumulators", representation: "packed" },
   mesh_faces: { group: 1, type: "MeshFace", count: ENGINE.MAX_CONSTRAINTS, representation: "packed" },
-  mesh_topology: { group: 1, type: "MeshTopology" },
+  mesh_topology: { group: 1, type: "MeshTopology", representation: "packed" },
   structural_degree: { group: 1, type: "StructuralDegrees" },
   structural_degree_snapshot: { group: 1, type: "u32", count: ENGINE.MAX_PARTICLES },
   xpbd_alloc: { group: 1, type: "XpbdAllocator" },
@@ -59,7 +59,7 @@ export const PHYSICS_BUFFERS = {
   // Physics podmienia go per dispatch (kolor szachownicy) — jak state_raw.
   air_pass: { group: 2, type: "AirPass", access: "read-only-storage" },
 
-  spatial_sort: { group: 3, type: "SpatialSortWorkspace" },
+  spatial_sort: { group: 3, type: "SpatialSortWorkspace", representation: "packed" },
   queries: { group: 3, type: "Query", count: 4 },
   spawnRequest: { group: 3, type: "SpawnRequest" },
   audioSignals: { group: 3, type: "AudioSignals" },

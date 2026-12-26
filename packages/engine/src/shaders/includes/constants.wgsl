@@ -1,4 +1,11 @@
 const MPM_FP_SCALE: f32 = 1048576.0;
+// Skale fixed-point dla akumulatorów XPBD (xpbd_acc.thermal i xpbd_acc.forces): zwykłe atomicAdd
+// bez pętli CAS (Safari iOS nie kompiluje CAS, a na Adreno 610 CAS w solveMpmXpbdCollisions
+// wpadał w kontencję > 1 s).
+// thermal: krok 1/4096 K (0.00024 K), zakres i32 ±524k K (~524 jednoczesne kontakty po 1000 K bez zawinięcia); clamp ±1000 K przy odczycie.
+const XPBD_THERMAL_FP_SCALE: f32 = 4096.0;
+// forces: krok 1/1024 (~0.001), zakres i32 ±2.09M (1024× większy zapas niż MPM_FP_SCALE). Lustro w XpbdWorld.cs.
+const XPBD_FORCE_FP_SCALE: f32 = 1024.0;
 // Pola MpmGridNode sumowane w P2G są w stałym przecinku (atomicAdd na i32 przez bitcast): suma nie zależy od
 // kolejności wątków, więc krok MPM jest deterministyczny. Masy, pędy i sumy wag: ±8192 na węzeł, krok 3.8e-6.
 const MPM_GRID_FP_SCALE: f32 = 262144.0;

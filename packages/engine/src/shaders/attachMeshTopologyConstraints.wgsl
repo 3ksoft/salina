@@ -30,9 +30,9 @@ fn attachMeshTopologyConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
     let start = topologyHash(key) & TOPOLOGY_EDGE_MASK;
     for (var probe = 0u; probe < TOPOLOGY_MAX_PROBES; probe++) {
         let slot = (start + probe) & TOPOLOGY_EDGE_MASK;
-        let found = atomicLoad(&mesh_topology.edges[slot].key);
+        let found = mesh_topology_edges_key(slot);
         if (found == key) {
-            atomicStore(&mesh_topology.edges[slot].constraintIdx, constraintIdx + 1u);
+            mesh_topology_set_edges_constraintIdx(slot, constraintIdx + 1u);
             return;
         }
         if (found == 0u) { return; }

@@ -14,7 +14,7 @@ fn applyZonesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
         if (sdfInside(pt.pos, abs.pos, abs.rotation, abs.shape, abs.size)) {
             if (materialInMask(abs.filterMaterials, pt.material)) {
                 if (abs.tally != 0u) {
-                    atomicAdd(&spatials.absorbed[absorbedSlot(abs.tally, pt.material)], 1u);
+                    spatials_absorbed_add(absorbedSlot(abs.tally, pt.material), 1u);
                 }
                 pt.mass = 0.0;
                 pt.vel = vec2<f32>(0.0);
@@ -28,16 +28,16 @@ fn applyZonesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
     // Pierwszy pasujący wlot z wolnym budżetem przestawia cząstkę do swojego wylotu.
     if (pt.mass > 0.0 && simulation_transferCount() > 0u) {
         let key = gridCellKey(getCellIDClamp(pt.pos));
-        if ((atomicLoad(&spatials.transferCells[key >> 5u]) & (1u << (key & 31u))) != 0u) {
+        if ((spatials_transferCells(key >> 5u) & (1u << (key & 31u))) != 0u) {
             let count = min(simulation_transferCount(), SIMULATION_TRANSFERS_LEN);
             for (var i = 0u; i < count; i++) {
                 let t = simulation_transfers(i);
                 if (t.enabled == 0u) { continue; }
                 if (!materialInMask(t.filterMaterials, pt.material)) { continue; }
                 if (!sdfInside(pt.pos, t.pos, t.rotation, t.shape, t.size)) { continue; }
-                if (atomicAdd(&spatials.transferTaken[i], 1u) >= spatials.transferBudget[i]) { continue; }
+                if (spatials_transferTaken_add(i, 1u) >= spatials_transferBudget(i)) { continue; }
                 if (t.tally != 0u) {
-                    atomicAdd(&spatials.absorbed[absorbedSlot(t.tally, pt.material)], 1u);
+                    spatials_absorbed_add(absorbedSlot(t.tally, pt.material), 1u);
                 }
                 // Losowo w kole wylotu (równomiernie po polu): cząstek w jednym punkcie siatka już nie
                 // rozdzieli.

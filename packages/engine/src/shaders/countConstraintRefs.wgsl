@@ -25,30 +25,30 @@ fn countConstraintRefs(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         atomicAdd(&structural_degree.values[dc.idxA], 1u);
         atomicAdd(&structural_degree.values[dc.idxB], 1u);
-        atomicAdd(&xpbd_acc.deltas[dc.idxA].x, 1u);
-        atomicAdd(&xpbd_acc.deltas[dc.idxB].x, 1u);
+        xpbd_acc_deltas_x_add(dc.idxA, 1u);
+        xpbd_acc_deltas_x_add(dc.idxB, 1u);
     } else if (tag == ConstraintTag_AreaConstraint) {
         var ac = unpack_constraint_as_area_constraint(c);
         if (ac.broken != 0u) { return; }
         constraints_set_area_constraint_lambda(i, 0.0);
-        atomicAdd(&xpbd_acc.deltas[ac.idxA].x, 1u);
-        atomicAdd(&xpbd_acc.deltas[ac.idxB].x, 1u);
-        atomicAdd(&xpbd_acc.deltas[ac.idxC].x, 1u);
+        xpbd_acc_deltas_x_add(ac.idxA, 1u);
+        xpbd_acc_deltas_x_add(ac.idxB, 1u);
+        xpbd_acc_deltas_x_add(ac.idxC, 1u);
     } else if (tag == ConstraintTag_BendingConstraint) {
         var bc = unpack_constraint_as_bending_constraint(c);
         if (bc.broken != 0u) { return; }
         constraints_set_bending_constraint_lambda(i, 0.0);
-        atomicAdd(&xpbd_acc.deltas[bc.idxA].x, 1u);
-        atomicAdd(&xpbd_acc.deltas[bc.idxB].x, 1u);
-        atomicAdd(&xpbd_acc.deltas[bc.idxC].x, 1u);
+        xpbd_acc_deltas_x_add(bc.idxA, 1u);
+        xpbd_acc_deltas_x_add(bc.idxB, 1u);
+        xpbd_acc_deltas_x_add(bc.idxC, 1u);
     } else if (tag == ConstraintTag_AnchorConstraint) {
         var anc = unpack_constraint_as_anchor_constraint(c);
         if (anc.broken != 0u) { return; }
         constraints_set_anchor_constraint_lambda(i, 0.0);
         atomicOr(&structural_degree.values[anc.idxA], 0x40000000u);
-        atomicAdd(&xpbd_acc.deltas[anc.idxA].x, 1u);
+        xpbd_acc_deltas_x_add(anc.idxA, 1u);
         // Kotwice osobno w .y: Jacobi dzieli masę cząstki między jej więzy bez kotwic (x − y).
-        atomicAdd(&xpbd_acc.deltas[anc.idxA].y, 1u);
+        xpbd_acc_deltas_y_add(anc.idxA, 1u);
     } else if (tag == ConstraintTag_AngleConstraint) {
         var jc = unpack_constraint_as_angle_constraint(c);
         if (jc.broken != 0u) { return; }
@@ -72,8 +72,8 @@ fn countConstraintRefs(@builtin(global_invocation_id) id: vec3<u32>) {
             constraints_set_angle_constraint_restValue(i, rest);
         }
         // worldAxis: A nieużywane (idxA = idxB) — bez drugiego wpisu B w stopniu Jacobiego.
-        if (jc.worldAxis == 0u) { atomicAdd(&xpbd_acc.deltas[jc.idxA].x, 1u); }
-        atomicAdd(&xpbd_acc.deltas[jc.idxB].x, 1u);
-        atomicAdd(&xpbd_acc.deltas[jc.idxC].x, 1u);
+        if (jc.worldAxis == 0u) { xpbd_acc_deltas_x_add(jc.idxA, 1u); }
+        xpbd_acc_deltas_x_add(jc.idxB, 1u);
+        xpbd_acc_deltas_x_add(jc.idxC, 1u);
     }
 }

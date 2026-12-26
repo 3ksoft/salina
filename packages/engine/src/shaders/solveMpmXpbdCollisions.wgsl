@@ -1,23 +1,18 @@
 // Raport kontaktów: suma z kroku (groupContacts, dla CPU) i z bieżącego podkroku (substepContacts, dla kodu gry
 // w Physics.onSubstep) — ten sam układ słów.
 fn contactAdd(i: u32, v: u32) {
-    atomicAdd(&xpbd_acc.groupContacts[i], v);
-    atomicAdd(&xpbd_acc.substepContacts[i], v);
+    xpbd_acc_groupContacts_add(i, v);
+    xpbd_acc_substepContacts_add(i, v);
 }
 fn contactOr(i: u32, v: u32) {
-    atomicOr(&xpbd_acc.groupContacts[i], v);
-    atomicOr(&xpbd_acc.substepContacts[i], v);
+    xpbd_acc_groupContacts_or(i, v);
+    xpbd_acc_substepContacts_or(i, v);
 }
 
-// Ciepło do cząstki XPBD: suma w stałym przecinku z nasyceniem (fixedClampedSum w helpers.wgsl).
+// Ciepło do cząstki XPBD: zwykłe atomicAdd w skali XPBD_THERMAL_FP_SCALE (bez CAS; suma clampowana przy odczycie w integrate).
 fn addXpbdHeat(i: u32, val: f32, limit: f32) {
-    let max_fixed = fixedClampLimit(limit);
-    var old = atomicLoad(&xpbd_acc.thermal[i]);
-    loop {
-        let r = atomicCompareExchangeWeak(&xpbd_acc.thermal[i], old, fixedClampedSum(old, val, max_fixed));
-        if (r.exchanged) { break; }
-        old = r.old_value;
-    }
+    let bits = toXpbdThermalFixed(val, limit);
+    if (bits != 0u) { xpbd_acc_thermal_add(i, bits); }
 }
 
 // Raport kontaktów grupy krawędzi (Physics.setGroupContactReport) od MPM: `n` od MPM do ciała.
@@ -27,7 +22,7 @@ fn addXpbdHeat(i: u32, val: f32, limit: f32) {
 // cząstek, czyli prąd wokół ciała. Sypkie tak samo liczbę i normalne (16–18): zasypanie, a w 19
 // sumę gęstości (lekkie trociny łatwiej rozgarnąć niż żwir). Gaz tylko jako flaga.
 fn reportMpmContact(g: u32, n: vec2<f32>, phase: u32, vel: vec2<f32>, density: f32) {
-    if (g == 0u || g > 255u || (xpbd_acc.contactReport[g >> 5u] & (1u << (g & 31u))) == 0u) { return; }
+    if (g == 0u || g > 255u || (xpbd_acc_contactReport(g >> 5u) & (1u << (g & 31u))) == 0u) { return; }
     let k = g * CONTACT_WORDS;
     var kind = CONTACT_MPM_FLUID;
     if (phase == MaterialPhase_solid) {
@@ -58,7 +53,7 @@ fn reportMpmContact(g: u32, n: vec2<f32>, phase: u32, vel: vec2<f32>, density: f
 // 0 = pełna reakcja na bryłę, 1 = żadna.
 fn mpmDecoupling(g: u32) -> vec2<f32> {
     if (g == 0u || g > 255u) { return vec2<f32>(0.0); }
-    return vec2<f32>(bitcast<f32>(xpbd_acc.groupMpmCoupling[g * 2u]), bitcast<f32>(xpbd_acc.groupMpmCoupling[g * 2u + 1u]));
+    return vec2<f32>(bitcast<f32>(xpbd_acc_groupMpmCoupling(g * 2u)), bitcast<f32>(xpbd_acc_groupMpmCoupling(g * 2u + 1u)));
 }
 
 // Kwas żre cząstkę bryły (XpbdMaterial.acidRate): +rate·dt pełnej korozji (255) z losowym zaokrągleniem —
@@ -90,10 +85,10 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     // Start zapisuje G2P. Odtwarzany z pos − vel·dt bywał po złej stronie krawędzi: szum gazu i płynu
     // zmienia prędkość już po adwekcji, a mpmFluidDiffusion rusza samą pozycję. CCD nie widziało wtedy
     // przejścia albo wypychało cząstkę na zewnątrz — gaz uciekał z zamkniętego pudła (test 5.4g).
-    let path_start = vec2<f32>(spatial_sort.mpmStart[2u * p], spatial_sort.mpmStart[2u * p + 1u]);
+    let path_start = vec2<f32>(spatial_sort_mpmStart(2u * p), spatial_sort_mpmStart(2u * p + 1u));
     // Rozsunięcie skupiska (mpmDeclump) wchodzi w tor kroku — CCD łapie przejście przez krawędź.
     // Związana (MpmParticle.stuck) stoi — rozsunięcie jej nie rusza.
-    if (simulation_params_mpmDeclumpSpacing() > 0.0 && pt.stuck == 0u) { pt.pos += unpack2x16float(spatial_sort.mpmShift[p]); }
+    if (simulation_params_mpmDeclumpSpacing() > 0.0 && pt.stuck == 0u) { pt.pos += unpack2x16float(spatial_sort_mpmShift(p)); }
     // Lepkie (MpmMaterial.sticky): dotknęło nieruchomego brzegu — wiąże się na końcu (stuck).
     let sticky = mat.sticky != 0u;
     let stick_skin = simulation_params_mpmStickSkin();
@@ -128,12 +123,12 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var cy = cMin.y; cy <= cMax.y; cy++) {
         for (var cx = cMin.x; cx <= cMax.x; cx++) {
             let ncell = gridCellKey(vec2<u32>(cx, cy));
-            let range = atomicLoad(&spatials.constraint_grid[ncell]);
+            let range = spatials_constraint_grid(ncell);
             if (range == 0u) { continue; }
             let start = select(range & 0xffffu, 0u, range == 0xffffffffu);
             let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);
             for (var item = start; item < start + count; item++) {
-                let ci = spatials.constraint_next[item];
+                let ci = spatials_constraint_next(item);
                 let c = constraints[ci];
                 let dc = unpack_constraint_as_distance_constraint(c);
                 if (dc.collidesWithMpm == 0u) { continue; }
@@ -144,7 +139,7 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                 let particleB = unpack_particle(particles[idxB]);
                 // Duch (np. niesiony przedmiot) przechodzi przez płyn bez rozbryzgu.
                 let ghostG = particleA.collisionGroupId;
-                if (ghostG != 0u && (xpbd_acc.collisionGhost[ghostG >> 5u] & (1u << (ghostG & 31u))) != 0u) { continue; }
+                if (ghostG != 0u && (xpbd_acc_collisionGhost(ghostG >> 5u) & (1u << (ghostG & 31u))) != 0u) { continue; }
                 let a = particleA.pos;
                 let b = particleB.pos;
 
@@ -231,9 +226,10 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
 
                 // Zachowująca energię wymiana cieplna MPM↔XPBD. Efektywna przewodność jest
                 // harmoniczną obu materiałów, więc izolator po dowolnej stronie ogranicza kontakt.
+                let contactTemp = mix(particleA.temp, particleB.temp, t);
+                if (abs(contactTemp - pt.temp) < 1e-4) { continue; }
                 let xpbdMatA = simulation_xpbd_materials(min(particleA.material, SIMULATION_XPBD_MATERIALS_LEN - 1u));
                 let xpbdMatB = simulation_xpbd_materials(min(particleB.material, SIMULATION_XPBD_MATERIALS_LEN - 1u));
-                let contactTemp = mix(particleA.temp, particleB.temp, t);
                 let contactConductivity = mix(xpbdMatA.conductivity, xpbdMatB.conductivity, t);
                 let contactSpecificHeat = mix(xpbdMatA.specificHeat, xpbdMatB.specificHeat, t);
                 let contactMass = max(mix(particleA.mass, particleB.mass, t), 1e-6);
@@ -358,12 +354,16 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
         let fA = force_vec * (1.0 - hit_t);
         let fB = force_vec * hit_t;
         if (hit_a < XPBD_ACCUMULATORS_FORCES_LEN) {
-            atomicAdd(&xpbd_acc.forces[hit_a].x, bitcast<u32>(i32(fA.x * MPM_FP_SCALE)));
-            atomicAdd(&xpbd_acc.forces[hit_a].y, bitcast<u32>(i32(fA.y * MPM_FP_SCALE)));
+            let fx = toXpbdForceFixed(fA.x, 1e5);
+            let fy = toXpbdForceFixed(fA.y, 1e5);
+            if (fx != 0u) { xpbd_acc_forces_x_add(hit_a, fx); }
+            if (fy != 0u) { xpbd_acc_forces_y_add(hit_a, fy); }
         }
         if (hit_b < XPBD_ACCUMULATORS_FORCES_LEN) {
-            atomicAdd(&xpbd_acc.forces[hit_b].x, bitcast<u32>(i32(fB.x * MPM_FP_SCALE)));
-            atomicAdd(&xpbd_acc.forces[hit_b].y, bitcast<u32>(i32(fB.y * MPM_FP_SCALE)));
+            let fx = toXpbdForceFixed(fB.x, 1e5);
+            let fy = toXpbdForceFixed(fB.y, 1e5);
+            if (fx != 0u) { xpbd_acc_forces_x_add(hit_b, fx); }
+            if (fy != 0u) { xpbd_acc_forces_y_add(hit_b, fy); }
         }
     }
 

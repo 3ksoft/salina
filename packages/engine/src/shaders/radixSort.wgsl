@@ -46,7 +46,7 @@ fn radixHistogram(
 var<workgroup> bin_totals: array<u32, 16>;
 var<workgroup> bin_offsets: array<u32, 16>;
 
-@compute @workgroup_size(256)
+@compute @workgroup_size(64)
 fn radixScanGlobal(
     @builtin(local_invocation_id) local_id: vec3<u32>
 ) {

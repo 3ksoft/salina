@@ -1,12 +1,12 @@
 // Raport kontaktów: suma z kroku (groupContacts, dla CPU) i z bieżącego podkroku (substepContacts, dla kodu gry
 // w Physics.onSubstep) — ten sam układ słów.
 fn contactAdd(i: u32, v: u32) {
-    atomicAdd(&xpbd_acc.groupContacts[i], v);
-    atomicAdd(&xpbd_acc.substepContacts[i], v);
+    xpbd_acc_groupContacts_add(i, v);
+    xpbd_acc_substepContacts_add(i, v);
 }
 fn contactOr(i: u32, v: u32) {
-    atomicOr(&xpbd_acc.groupContacts[i], v);
-    atomicOr(&xpbd_acc.substepContacts[i], v);
+    xpbd_acc_groupContacts_or(i, v);
+    xpbd_acc_substepContacts_or(i, v);
 }
 
 // Kolidery (Simulation.colliders) dla cząstek XPBD: wypchnięcie wzdłuż normalnej z odległości
@@ -31,13 +31,13 @@ fn groupFoot(g: u32) -> Foot {
     if (g == 0u || g > 255u) { return Foot(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0); }
     let k = g * 8u;
     return Foot(
-        bitcast<f32>(xpbd_acc.groupTraction[k]),
-        bitcast<f32>(xpbd_acc.groupTraction[k + 1u]),
-        bitcast<f32>(xpbd_acc.groupTraction[k + 2u]),
-        bitcast<f32>(xpbd_acc.groupTraction[k + 3u]),
-        bitcast<f32>(xpbd_acc.groupTraction[k + 4u]),
-        bitcast<f32>(xpbd_acc.groupTraction[k + 5u]),
-        bitcast<f32>(xpbd_acc.groupTraction[k + 6u]),
+        bitcast<f32>(xpbd_acc_groupTraction(k)),
+        bitcast<f32>(xpbd_acc_groupTraction(k + 1u)),
+        bitcast<f32>(xpbd_acc_groupTraction(k + 2u)),
+        bitcast<f32>(xpbd_acc_groupTraction(k + 3u)),
+        bitcast<f32>(xpbd_acc_groupTraction(k + 4u)),
+        bitcast<f32>(xpbd_acc_groupTraction(k + 5u)),
+        bitcast<f32>(xpbd_acc_groupTraction(k + 6u)),
     );
 }
 
@@ -50,7 +50,7 @@ fn footAccelLimit(f: Foot, along: f32, goal: f32) -> f32 {
 
 // Kopia z solveMeshCollisions: raport kontaktów grupy, `n` od powierzchni do ciała.
 fn reportContact(g: u32, n: vec2<f32>, kind: u32) {
-    if (g == 0u || g > 255u || (xpbd_acc.contactReport[g >> 5u] & (1u << (g & 31u))) == 0u) { return; }
+    if (g == 0u || g > 255u || (xpbd_acc_contactReport(g >> 5u) & (1u << (g & 31u))) == 0u) { return; }
     let k = g * CONTACT_WORDS;
     contactAdd(k + 8u, bitcast<u32>(i32(round(n.x * CONTACT_NORMAL_SCALE))));
     contactAdd(k + 9u, bitcast<u32>(i32(round(n.y * CONTACT_NORMAL_SCALE))));
@@ -80,10 +80,10 @@ fn solveColliders(@builtin(global_invocation_id) id: vec3<u32>) {
     var pi = unpack_particle(particles[i]);
     if (invMassOfParticle(pi) == 0.0) { return; }
     let g = min(pi.collisionGroupId, 255u);
-    let members = select(0u, atomicLoad(&xpbd_acc.groupCount[g]), g != 0u);
+    let members = select(0u, xpbd_acc_groupCount(g), g != 0u);
     let foot = groupFoot(pi.collisionGroupId);
     // Grupa schodząca z półki (Physics.setGroupDropThrough) przelatuje przez wszystkie półki.
-    let dropThrough = g != 0u && (xpbd_acc.dropThrough[g >> 5u] & (1u << (g & 31u))) != 0u;
+    let dropThrough = g != 0u && (xpbd_acc_dropThrough(g >> 5u) & (1u << (g & 31u))) != 0u;
     var moved = false;
     for (var k = 0u; k < count; k++) {
         // Odwrotna kratka (passXpbd) zatrzymuje tylko MPM — pomijana, zanim przypięty kolider
@@ -104,7 +104,7 @@ fn solveColliders(@builtin(global_invocation_id) id: vec3<u32>) {
             let before = colliderShelf(c, pi.prevPos, pi.radius);
             if (before.y == 0.0 || before.x < pi.radius - ONE_WAY_SLOP) { continue; }
             let bit = g * SIMULATION_COLLIDERS_LEN + k;
-            if (members > 1u && (atomicLoad(&xpbd_acc.shelfBelow[bit >> 5u]) & (1u << (bit & 31u))) != 0u) { continue; }
+            if (members > 1u && (xpbd_acc_shelfBelow(bit >> 5u) & (1u << (bit & 31u))) != 0u) { continue; }
             let now = colliderShelf(c, pi.pos, pi.radius);
             depth = pi.radius - now.x;
             n = rotate(vec2<f32>(0.0, 1.0), c.rotation);

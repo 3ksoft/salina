@@ -5,6 +5,7 @@ fn conductXpbdHeat(idxA: u32, idxB: u32, dt: f32) {
 
     let particleA = unpack_particle(particles[idxA]);
     let particleB = unpack_particle(particles[idxB]);
+    if (abs(particleB.temp - particleA.temp) < 1e-4) { return; }
     let materialA = simulation_xpbd_materials(min(particleA.material, SIMULATION_XPBD_MATERIALS_LEN - 1u));
     let materialB = simulation_xpbd_materials(min(particleB.material, SIMULATION_XPBD_MATERIALS_LEN - 1u));
 
@@ -30,8 +31,10 @@ fn conductXpbdHeat(idxA: u32, idxB: u32, dt: f32) {
         deltaTempA *= s;
         deltaTempB *= s;
     }
-    atomicAdd(&xpbd_acc.thermal[idxA], bitcast<u32>(i32(deltaTempA * MPM_FP_SCALE)));
-    atomicAdd(&xpbd_acc.thermal[idxB], bitcast<u32>(i32(deltaTempB * MPM_FP_SCALE)));
+    let bitsA = toXpbdThermalFixed(deltaTempA, 1000.0);
+    let bitsB = toXpbdThermalFixed(deltaTempB, 1000.0);
+    if (bitsA != 0u) { xpbd_acc_thermal_add(idxA, bitsA); }
+    if (bitsB != 0u) { xpbd_acc_thermal_add(idxB, bitsB); }
 }
 
 @compute @workgroup_size(64)

@@ -34,30 +34,30 @@ const PEN_TIE_EPS: f32 = 1e-5;
 const PARTICLE_FLAG_MESH_BIT: u32 = 1u;
 
 fn groupCentroid(g: u32) -> vec2<f32> {
-    let n = f32(max(atomicLoad(&xpbd_acc.groupCount[g]), 1u));
-    let x = f32(bitcast<i32>(atomicLoad(&xpbd_acc.groupSum[g].x)));
-    let y = f32(bitcast<i32>(atomicLoad(&xpbd_acc.groupSum[g].y)));
+    let n = f32(max(xpbd_acc_groupCount(g), 1u));
+    let x = f32(bitcast<i32>(xpbd_acc_groupSum_x(g)));
+    let y = f32(bitcast<i32>(xpbd_acc_groupSum_y(g)));
     return vec2<f32>(x, y) / (GROUP_CENTROID_SCALE * n);
 }
 
 // Komórka siatki krawędzi z krawędzią ruchomej bryły (bitmapa z buildConstraintGrid).
 fn cellHasDynamicEdge(key: u32) -> bool {
-    return (atomicLoad(&xpbd_acc.dynamicCells[key >> 5u]) & (1u << (key & 31u))) != 0u;
+    return (xpbd_acc_dynamicCells(key >> 5u) & (1u << (key & 31u))) != 0u;
 }
 
 // Komórka z nieruchomą krawędzią albo cząstką (bitmapa z buildConstraintGrid i buildGridSnap).
 fn cellHasStatic(key: u32) -> bool {
-    return (atomicLoad(&xpbd_acc.staticCells[key >> 5u]) & (1u << (key & 31u))) != 0u;
+    return (xpbd_acc_staticCells(key >> 5u) & (1u << (key & 31u))) != 0u;
 }
 
 @compute @workgroup_size(64)
 fn resolvePenetrations(@builtin(global_invocation_id) id: vec3<u32>) {
     let j = id.x; if (j >= XPBD_ACCUMULATORS_INSIDE_LEN) { return; }
-    let wasInside = xpbd_acc.inside[j];
+    let wasInside = xpbd_acc_inside(j);
     let pj = unpack_particle(particles_snap[j]);
     // Koniec liny przypięty do bryły siedzi w niej z założenia (jak w solveMeshCollisions).
     if (pj.mass <= 0.0 || pj.collisionGroupId == 0u || pj.topoIndex.y > 0.5) {
-        xpbd_acc.inside[j] = 0u;
+        xpbd_acc_set_inside(j, 0u);
         return;
     }
     let wP = invMassOfParticle(pj);
@@ -69,7 +69,7 @@ fn resolvePenetrations(@builtin(global_invocation_id) id: vec3<u32>) {
     // Ruchomy duch rozplątuje się tylko z krawędziami nieruchomymi: przegląda wyłącznie komórki
     // z czymś nieruchomym (xpbd_acc.staticCells) — kopie postaci w jednym miejscu nie skanują siebie.
     let g0 = pj.collisionGroupId;
-    let ghostP = pj.isStatic == 0u && (xpbd_acc.collisionGhost[g0 >> 5u] & (1u << (g0 & 31u))) != 0u;
+    let ghostP = pj.isStatic == 0u && (xpbd_acc_collisionGhost(g0 >> 5u) & (1u << (g0 & 31u))) != 0u;
 
     var slotGroup: array<u32, 4>;   // 0 = wolny
     var slotDist: array<f32, 4>;
@@ -99,12 +99,12 @@ fn resolvePenetrations(@builtin(global_invocation_id) id: vec3<u32>) {
             let ncell = gridCellKey(vec2<u32>(cx, cy));
             if (staticP && !cellHasDynamicEdge(ncell)) { continue; }
             if (ghostP && !cellHasStatic(ncell)) { continue; }
-            let range = atomicLoad(&spatials.constraint_grid[ncell]);
+            let range = spatials_constraint_grid(ncell);
             if (range == 0u) { continue; }
             let start = select(range & 0xffffu, 0u, range == 0xffffffffu);
             let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);
             for (var item = start; item < start + count; item++) {
-                let ci = spatials.constraint_next[item];
+                let ci = spatials_constraint_next(item);
                 let raw = constraints[ci];
                 if (get_constraint_tag(raw) != ConstraintTag_DistanceConstraint) { continue; }
                 let e = unpack_constraint_as_distance_constraint(raw);
@@ -115,14 +115,14 @@ fn resolvePenetrations(@builtin(global_invocation_id) id: vec3<u32>) {
                 if (g == 0u || g == pj.collisionGroupId) { continue; }
                 // Para wyłączona z kolizji (Physics.setGroupsCollide) — nie rozplątujemy jej też.
                 let fkey = min(g, pj.collisionGroupId) * 256u + max(g, pj.collisionGroupId);
-                if ((xpbd_acc.collisionFilter[fkey >> 5u] & (1u << (fkey & 31u))) != 0u) { continue; }
+                if ((xpbd_acc_collisionFilter(fkey >> 5u) & (1u << (fkey & 31u))) != 0u) { continue; }
                 let pB = unpack_particle(particles_snap[e.idxB]);
                 if (pA.mass <= 0.0 || pB.mass <= 0.0) { continue; }
                 // Nieruchoma cząstka w nieruchomej bryle — nie ma czego przesuwać.
                 if (wP <= 0.0 && invMassOfParticle(pA) <= 0.0 && invMassOfParticle(pB) <= 0.0) { continue; }
                 // Duch (Physics.setGroupGhost) rozplątuje się tylko z nieruchomymi.
-                let ghostPair = (xpbd_acc.collisionGhost[g >> 5u] & (1u << (g & 31u))) != 0u ||
-                    (xpbd_acc.collisionGhost[pj.collisionGroupId >> 5u] & (1u << (pj.collisionGroupId & 31u))) != 0u;
+                let ghostPair = (xpbd_acc_collisionGhost(g >> 5u) & (1u << (g & 31u))) != 0u ||
+                    (xpbd_acc_collisionGhost(pj.collisionGroupId >> 5u) & (1u << (pj.collisionGroupId & 31u))) != 0u;
                 if (ghostPair && pj.isStatic == 0u && !(pA.isStatic != 0u && pB.isStatic != 0u)) { continue; }
 
                 // Szybkie odrzucenie po AABB odcinka zanim policzymy rzut i pierwiastki.
@@ -231,7 +231,7 @@ fn resolvePenetrations(@builtin(global_invocation_id) id: vec3<u32>) {
         insideCount++;
         if (inside && wP > 0.0 && wEdge > 0.0) {
             let key = min(pj.collisionGroupId, slotGroup[k]) * 256u + max(pj.collisionGroupId, slotGroup[k]);
-            atomicOr(&xpbd_acc.tangled[key >> 5u], 1u << (key & 31u));
+            xpbd_acc_tangled_or(key >> 5u, 1u << (key & 31u));
         }
         if (!mayPush) { continue; }
         if (inside && wP > 0.0 && wEdge > 0.0) {
@@ -268,18 +268,18 @@ fn resolvePenetrations(@builtin(global_invocation_id) id: vec3<u32>) {
         let lambda = corr / denom * PEN_RELAX;
 
         let dP = n * (lambda * wP);
-        atomicAdd(&xpbd_acc.deltas[j].x, bitcast<u32>(i32(dP.x * MPM_FP_SCALE)));
-        atomicAdd(&xpbd_acc.deltas[j].y, bitcast<u32>(i32(dP.y * MPM_FP_SCALE)));
+        xpbd_acc_deltas_x_add(j, bitcast<u32>(i32(dP.x * MPM_FP_SCALE)));
+        xpbd_acc_deltas_y_add(j, bitcast<u32>(i32(dP.y * MPM_FP_SCALE)));
         if (wA > 0.0) {
             let dA = -n * (lambda * wA * u);
-            atomicAdd(&xpbd_acc.deltas[e.idxA].x, bitcast<u32>(i32(dA.x * MPM_FP_SCALE)));
-            atomicAdd(&xpbd_acc.deltas[e.idxA].y, bitcast<u32>(i32(dA.y * MPM_FP_SCALE)));
+            xpbd_acc_deltas_x_add(e.idxA, bitcast<u32>(i32(dA.x * MPM_FP_SCALE)));
+            xpbd_acc_deltas_y_add(e.idxA, bitcast<u32>(i32(dA.y * MPM_FP_SCALE)));
         }
         if (wB > 0.0) {
             let dB = -n * (lambda * wB * t);
-            atomicAdd(&xpbd_acc.deltas[e.idxB].x, bitcast<u32>(i32(dB.x * MPM_FP_SCALE)));
-            atomicAdd(&xpbd_acc.deltas[e.idxB].y, bitcast<u32>(i32(dB.y * MPM_FP_SCALE)));
+            xpbd_acc_deltas_x_add(e.idxB, bitcast<u32>(i32(dB.x * MPM_FP_SCALE)));
+            xpbd_acc_deltas_y_add(e.idxB, bitcast<u32>(i32(dB.y * MPM_FP_SCALE)));
         }
     }
-    xpbd_acc.inside[j] = insideMask;
+    xpbd_acc_set_inside(j, insideMask);
 }

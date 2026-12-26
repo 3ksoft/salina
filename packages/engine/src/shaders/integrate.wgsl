@@ -17,21 +17,25 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
     let state = unpack_words_to_simulation_state(state_raw);
     let i = id.x; if (i >= XPBD_ACCUMULATORS_FORCES_LEN) { return; }
     var pi = unpack_particle(particles[i]);
-    let thermalDelta = f32(bitcast<i32>(atomicExchange(&xpbd_acc.thermal[i], 0u))) / MPM_FP_SCALE;
+    let thermalDelta = clamp(
+        f32(bitcast<i32>(xpbd_acc_thermal_exchange(i, 0u))) / XPBD_THERMAL_FP_SCALE,
+        -1000.0,
+        1000.0,
+    );
     pi.temp += thermalDelta;
     let w = invMassOfParticle(pi);
     if (w <= 0.0) {
         // Statyczne (np. teren): zmienia się tylko temperatura.
         particles_set_temp(i, pi.temp);
         particles_snap[i] = particles[i];
-        atomicStore(&xpbd_acc.forces[i].x, 0u);
-        atomicStore(&xpbd_acc.forces[i].y, 0u);
+        xpbd_acc_set_forces_x(i, 0u);
+        xpbd_acc_set_forces_y(i, 0u);
         return;
     }
     // Fixed-point atomics: applyZonesXpbd zapisuje bitcast<u32>(i32(force*SCALE)). Odczyt MUSI być
     // bitcast<i32> (nie f32(u32) — to konwersja wartości bez znaku, psuła ujemne siły np. grawitację).
-    var fx = f32(bitcast<i32>(atomicExchange(&xpbd_acc.forces[i].x, 0u))) / MPM_FP_SCALE;
-    var fy = f32(bitcast<i32>(atomicExchange(&xpbd_acc.forces[i].y, 0u))) / MPM_FP_SCALE;
+    var fx = f32(bitcast<i32>(xpbd_acc_forces_x_exchange(i, 0u))) / XPBD_FORCE_FP_SCALE;
+    var fy = f32(bitcast<i32>(xpbd_acc_forces_y_exchange(i, 0u))) / XPBD_FORCE_FP_SCALE;
 
     var ax = fx * w;
     var ay = fy * w;

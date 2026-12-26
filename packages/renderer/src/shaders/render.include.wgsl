@@ -932,8 +932,10 @@ fn make_zone_vertex(
 }
 
 fn vs_force_zone(vi: u32, ii: u32) -> ZoneVertex {
-	let obj = simulation_forces(ii);
-	let f = unpack_game_object_as_force(obj);
+	if (simulation_forces_tag(ii) != GameObjectTag_Force) {
+		return make_zone_vertex(vi, vec2<f32>(0.0), 0.0, vec4<f32>(0.0), 0u, vec4<f32>(0.0), false);
+	}
+	let f = unpack_game_object_as_force(simulation_forces(ii));
 	return make_zone_vertex(
 		vi,
 		f.pos,
@@ -941,13 +943,15 @@ fn vs_force_zone(vi: u32, ii: u32) -> ZoneVertex {
 		f.size,
 		f.shape,
 		vec4<f32>(0.35, 0.58, 1.0, 0.22),
-		get_game_object_tag(obj) == GameObjectTag_Force && f.enabled != 0u,
+		f.enabled != 0u,
 	);
 }
 
 fn vs_heater_zone(vi: u32, ii: u32) -> ZoneVertex {
-	let obj = simulation_heaters(ii);
-	let h = unpack_game_object_as_heater(obj);
+	if (simulation_heaters_tag(ii) != GameObjectTag_Heater) {
+		return make_zone_vertex(vi, vec2<f32>(0.0), 0.0, vec4<f32>(0.0), 0u, vec4<f32>(0.0), false);
+	}
+	let h = unpack_game_object_as_heater(simulation_heaters(ii));
 	return make_zone_vertex(
 		vi,
 		h.pos,
@@ -955,13 +959,15 @@ fn vs_heater_zone(vi: u32, ii: u32) -> ZoneVertex {
 		h.size,
 		h.shape,
 		vec4<f32>(1.0, 0.42, 0.12, 0.24),
-		get_game_object_tag(obj) == GameObjectTag_Heater && h.enabled != 0u,
+		h.enabled != 0u,
 	);
 }
 
 fn vs_absorber_zone(vi: u32, ii: u32) -> ZoneVertex {
-	let obj = simulation_absorbers(ii);
-	let a = unpack_game_object_as_absorber(obj);
+	if (simulation_absorbers_tag(ii) != GameObjectTag_Absorber) {
+		return make_zone_vertex(vi, vec2<f32>(0.0), 0.0, vec4<f32>(0.0), 0u, vec4<f32>(0.0), false);
+	}
+	let a = unpack_game_object_as_absorber(simulation_absorbers(ii));
 	return make_zone_vertex(
 		vi,
 		a.pos,
@@ -969,7 +975,7 @@ fn vs_absorber_zone(vi: u32, ii: u32) -> ZoneVertex {
 		a.size,
 		a.shape,
 		vec4<f32>(0.20, 0.92, 0.65, 0.24),
-		get_game_object_tag(obj) == GameObjectTag_Absorber && a.enabled != 0u,
+		a.enabled != 0u,
 	);
 }
 

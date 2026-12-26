@@ -1,16 +1,16 @@
 @compute @workgroup_size(64)
 fn updateMeshBoundaries(@builtin(global_invocation_id) id: vec3<u32>) {
     let activeIdx = id.x;
-    let activeCount = atomicLoad(&mesh_topology.activeCount);
+    let activeCount = mesh_topology_activeCount();
     if (activeIdx >= activeCount || activeIdx >= 131072u) { return; }
-    let slot = mesh_topology.activeSlots[activeIdx];
-    if (atomicLoad(&mesh_topology.edges[slot].key) == 0u) { return; }
+    let slot = mesh_topology_activeSlots(activeIdx);
+    if (mesh_topology_edges_key(slot) == 0u) { return; }
 
-    let faceA = atomicLoad(&mesh_topology.edges[slot].faceA);
-    let faceB = atomicLoad(&mesh_topology.edges[slot].faceB);
-    let aliveA = faceA != 0u && atomicLoad(&mesh_topology.faceAlive[faceA - 1u]) != 0u;
-    let aliveB = faceB != 0u && atomicLoad(&mesh_topology.faceAlive[faceB - 1u]) != 0u;
-    let constraintRef = atomicLoad(&mesh_topology.edges[slot].constraintIdx);
+    let faceA = mesh_topology_edges_faceA(slot);
+    let faceB = mesh_topology_edges_faceB(slot);
+    let aliveA = faceA != 0u && mesh_topology_faceAlive(faceA - 1u) != 0u;
+    let aliveB = faceB != 0u && mesh_topology_faceAlive(faceB - 1u) != 0u;
+    let constraintRef = mesh_topology_edges_constraintIdx(slot);
     if (constraintRef == 0u) { return; }
     let constraintIdx = constraintRef - 1u;
     let raw = constraints[constraintIdx];

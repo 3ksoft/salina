@@ -70,12 +70,12 @@ fn nearest_mpm_edge(pos: vec2<f32>, skin: f32, dx: f32, dt: f32) -> MpmEdgeHit {
     for (var cy = cMin.y; cy <= cMax.y; cy++) {
         for (var cx = cMin.x; cx <= cMax.x; cx++) {
             let ncell = gridCellKey(vec2<u32>(cx, cy));
-            let range = atomicLoad(&spatials.constraint_grid[ncell]);
+            let range = spatials_constraint_grid(ncell);
             if (range == 0u) { continue; }
             let start = select(range & 0xffffu, 0u, range == 0xffffffffu);
             let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);
             for (var item = start; item < start + count; item++) {
-                let raw_constraint = constraints[spatials.constraint_next[item]];
+                let raw_constraint = constraints[spatials_constraint_next(item)];
                 if (get_constraint_tag(raw_constraint) != ConstraintTag_DistanceConstraint) { continue; }
                 let edge = unpack_constraint_as_distance_constraint(raw_constraint);
                 if (edge.isBoundary == 0u || edge.collidesWithMpm == 0u) { continue; }
@@ -112,8 +112,8 @@ fn nearest_mpm_edge(pos: vec2<f32>, skin: f32, dx: f32, dt: f32) -> MpmEdgeHit {
 fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     let state = unpack_words_to_simulation_state(state_raw);
     let sorted_i = id.x; if (sorted_i >= arrayLength(&mpm_particles)) { return; }
-    if (atomicLoad(&spatial_sort.keys[sorted_i]) == 0xffffffffu) { return; }
-    let p = atomicLoad(&spatial_sort.values[sorted_i]);
+    if (spatial_sort_keys(sorted_i) == 0xffffffffu) { return; }
+    let p = spatial_sort_values(sorted_i);
     var pt = unpack_mpm_particle(mpm_particles[p]); if (pt.mass <= 0.0) { return; }
     let mat = simulation_materials(min(pt.material, SIMULATION_MATERIALS_LEN - 1u));
     let gridRes = i32(state.mpmGridRes);
@@ -135,8 +135,8 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     pt.pos.x = clamp(pt.pos.x, wall.x + half_r, wall.z - half_r);
     pt.pos.y = clamp(pt.pos.y, wall.y + half_r, wall.w - half_r);
     // Początek toru dla CCD (solveMpmXpbdCollisions), zanim cokolwiek niżej ruszy cząstkę.
-    spatial_sort.mpmStart[2u * p] = pt.pos.x;
-    spatial_sort.mpmStart[2u * p + 1u] = pt.pos.y;
+    spatial_sort_set_mpmStart(2u * p, pt.pos.x);
+    spatial_sort_set_mpmStart(2u * p + 1u, pt.pos.y);
 
     let base_x = clamp(i32(floor((pt.pos.x - domain_offset.x) * invDx - 0.5)), 0i, gridRes - 3);
     let base_y = clamp(i32(floor((pt.pos.y - domain_offset.y) * invDx - 0.5)), 0i, gridRes - 3);
@@ -596,12 +596,12 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
                     for (var cy = bcMin.y; cy <= bcMax.y; cy++) {
                         for (var cx = bcMin.x; cx <= bcMax.x; cx++) {
                             let ncell = gridCellKey(vec2<u32>(cx, cy));
-                            let range = atomicLoad(&spatials.constraint_grid[ncell]);
+                            let range = spatials_constraint_grid(ncell);
                             if (range == 0u) { continue; }
                             let start = select(range & 0xffffu, 0u, range == 0xffffffffu);
                             let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);
                             for (var item = start; item < start + count; item++) {
-                                let ci = spatials.constraint_next[item];
+                                let ci = spatials_constraint_next(item);
                                 let raw_constraint = constraints[ci];
                                 if (get_constraint_tag(raw_constraint) != ConstraintTag_DistanceConstraint) { continue; }
                                 let edge = unpack_constraint_as_distance_constraint(raw_constraint);
@@ -833,9 +833,9 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
             atomicAdd(&mpm_grid[center_grid_idx].air_burn, u32(round(burnt * MPM_GRID_FP_SCALE)));
         }
         if (burnt > 0.0) {
-            let slot = atomicAdd(&spatials.burns.cursor, 1u);
+            let slot = spatials_burns_cursor_add(1u);
             if (slot < MPM_BURNS_EVENTS_LEN) {
-                spatials.burns.events[slot] = pack_mpm_burn(MpmBurn(pt.pos.x, pt.pos.y, burnt, fuel));
+                spatials_set_burns_events(slot, MpmBurn(pt.pos.x, pt.pos.y, burnt, fuel));
             }
         }
     }
@@ -856,9 +856,9 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
                 return;
             }
         } else if (k > 1.0) {
-            let slot = atomicAdd(&spatials.burns.cursor, 1u);
+            let slot = spatials_burns_cursor_add(1u);
             if (slot < MPM_BURNS_EVENTS_LEN) {
-                spatials.burns.events[slot] = pack_mpm_burn(MpmBurn(pt.pos.x, pt.pos.y, pt.mass, MpmType_brine));
+                spatials_set_burns_events(slot, MpmBurn(pt.pos.x, pt.pos.y, pt.mass, MpmType_brine));
             }
         }
     }

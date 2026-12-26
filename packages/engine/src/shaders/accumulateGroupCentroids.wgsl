@@ -9,9 +9,9 @@ fn accumulateGroupCentroids(@builtin(global_invocation_id) id: vec3<u32>) {
     let p = unpack_particle(particles_snap[i]);
     if (p.mass <= 0.0 || p.isStatic != 0u || p.collisionGroupId == 0u) { return; }
     let g = min(p.collisionGroupId, 255u);
-    atomicAdd(&xpbd_acc.groupSum[g].x, bitcast<u32>(i32(round(p.pos.x * GROUP_CENTROID_SCALE))));
-    atomicAdd(&xpbd_acc.groupSum[g].y, bitcast<u32>(i32(round(p.pos.y * GROUP_CENTROID_SCALE))));
-    atomicAdd(&xpbd_acc.groupCount[g], 1u);
+    xpbd_acc_groupSum_x_add(g, bitcast<u32>(i32(round(p.pos.x * GROUP_CENTROID_SCALE))));
+    xpbd_acc_groupSum_y_add(g, bitcast<u32>(i32(round(p.pos.y * GROUP_CENTROID_SCALE))));
+    xpbd_acc_groupCount_add(g, 1u);
     // Cząstka w zasięgu półki, która na POCZĄTKU substepu (prevPos) nie była cała nad jej wierzchem —
     // ten sam test co dla pojedynczej cząstki w solveColliders. Z pozycji po kroku szybko spadająca
     // bryła miała spód już w półce i przelatywała przez nią.
@@ -22,6 +22,6 @@ fn accumulateGroupCentroids(@builtin(global_invocation_id) id: vec3<u32>) {
         let s = colliderShelf(colliderPlaced(c0), p.prevPos, p.radius);
         if (s.y == 0.0 || s.x >= p.radius - ONE_WAY_SLOP) { continue; }
         let bit = g * SIMULATION_COLLIDERS_LEN + k;
-        atomicOr(&xpbd_acc.shelfBelow[bit >> 5u], 1u << (bit & 31u));
+        xpbd_acc_shelfBelow_or(bit >> 5u, 1u << (bit & 31u));
     }
 }

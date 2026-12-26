@@ -19,6 +19,6 @@ fn buildMpmSortKeys(@builtin(global_invocation_id) id: vec3<u32>) {
         );
         key = u32(base_x + base_y * grid_res);
     }
-    atomicStore(&spatial_sort.keys[i], key);
-    atomicStore(&spatial_sort.values[i], i);
+    spatial_sort_set_keys(i, key);
+    spatial_sort_set_values(i, i);
 }

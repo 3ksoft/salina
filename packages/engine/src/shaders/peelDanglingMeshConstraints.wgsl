@@ -7,8 +7,8 @@ fn peelDanglingMeshConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
     var edge = unpack_constraint_as_distance_constraint(raw);
     if (edge.broken != 0u || edge.isRope != 0u) { return; }
 
-    let inMeshA = atomicLoad(&mesh_topology.particleInMesh[edge.idxA]) != 0u;
-    let inMeshB = atomicLoad(&mesh_topology.particleInMesh[edge.idxB]) != 0u;
+    let inMeshA = mesh_topology_particleInMesh(edge.idxA) != 0u;
+    let inMeshB = mesh_topology_particleInMesh(edge.idxB) != 0u;
     if (!inMeshA || !inMeshB) { return; } // standalone constraint
     let degreeA = atomicLoad(&structural_degree.values[edge.idxA]);
     let degreeB = atomicLoad(&structural_degree.values[edge.idxB]);

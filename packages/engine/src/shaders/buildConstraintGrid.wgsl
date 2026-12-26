@@ -26,15 +26,15 @@ fn buildConstraintGrid(@builtin(global_invocation_id) id: vec3<u32>) {
             if (a.mass > 0.0 && b.mass > 0.0 && boundaryEdgeLive(flags, a.pos, b.pos)) {
                 key = gridCellKey(getCellIDClamp((a.pos + b.pos) * 0.5));
                 if (invMassOfParticle(a) > 0.0 || invMassOfParticle(b) > 0.0) {
-                    atomicOr(&xpbd_acc.dynamicCells[key >> 5u], 1u << (key & 31u));
+                    xpbd_acc_dynamicCells_or(key >> 5u, 1u << (key & 31u));
                 }
                 // Krawędź nieruchoma (oba końce isStatic) — tylko z takimi rozplątuje się duch.
                 if (a.isStatic != 0u && b.isStatic != 0u) {
-                    atomicOr(&xpbd_acc.staticCells[key >> 5u], 1u << (key & 31u));
+                    xpbd_acc_staticCells_or(key >> 5u, 1u << (key & 31u));
                 }
             }
         }
     }
-    atomicStore(&spatial_sort.keys[i], key);
-    atomicStore(&spatial_sort.values[i], i);
+    spatial_sort_set_keys(i, key);
+    spatial_sort_set_values(i, i);
 }

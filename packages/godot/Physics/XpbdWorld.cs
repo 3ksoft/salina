@@ -698,7 +698,7 @@ public sealed partial class XpbdWorld : IDisposable
     private void UploadForces()
     {
         if (_forces.Count == 0) return;
-        const float scale = 1048576f; // MPM_FP_SCALE in constants.wgsl
+        const float scale = 1024f; // XPBD_FORCE_FP_SCALE in constants.wgsl
         Span<byte> words = stackalloc byte[AtomicVec2iCodec.Stride];
         foreach (var (index, force) in _forces)
         {

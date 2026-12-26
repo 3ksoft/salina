@@ -33,7 +33,7 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
     let state = unpack_words_to_simulation_state(state_raw);
     let sorted_i = id.x;
     let local_i = sorted_i & 63u;
-    let sorted_key = atomicLoad(&spatial_sort.keys[sorted_i]);
+    let sorted_key = spatial_sort_keys(sorted_i);
 
     if (local_i == 0u) {
         atomicStore(&p2g_min_x, 0xffffffffu);
@@ -83,16 +83,16 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
     let tile_height = atomicLoad(&p2g_max_y) - tile_min_y + 3u;
     let reduce_in_workgroup = tile_min_x != 0xffffffffu && tile_width * tile_height <= P2G_SHARED_NODES;
     if (local_i == 0u && state.collectSpatialStats != 0u) {
-        atomicAdd(&spatial_sort.p2gTotalWorkgroups, 1u);
+        spatial_sort_p2gTotalWorkgroups_add(1u);
         if (reduce_in_workgroup) {
-            atomicAdd(&spatial_sort.p2gSharedWorkgroups, 1u);
+            spatial_sort_p2gSharedWorkgroups_add(1u);
         } else {
-            atomicAdd(&spatial_sort.p2gFallbackWorkgroups, 1u);
+            spatial_sort_p2gFallbackWorkgroups_add(1u);
         }
     }
 
     if (sorted_key != 0xffffffffu) {
-    let p = atomicLoad(&spatial_sort.values[sorted_i]);
+    let p = spatial_sort_values(sorted_i);
     var pt = unpack_mpm_particle(mpm_particles[p]);
     let mat = simulation_materials(min(pt.material, SIMULATION_MATERIALS_LEN - 1u));
     let gridRes = i32(state.mpmGridRes);
