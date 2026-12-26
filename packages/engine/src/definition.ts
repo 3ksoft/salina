@@ -25,7 +25,7 @@ import {
 
 export * from "./physics.layout";
 
-/** Nazwy include'ów utrzymywanych ręcznie (schema.wgsl i codec.wgsl generuje Sandblaster). */
+/** Nazwy include'ów utrzymywanych ręcznie; typy i pack/unpack dokłada linker Sandblastera. */
 export const PHYSICS_INCLUDE_NAMES = [
   "constants",
   "helpers",
@@ -79,9 +79,8 @@ function entryBuiltin(
  * `sdf.wgsl` porównuje `shape == SdfShape_circle`, a `SdfShape` siedzi wewnątrz
  * `GameObject`, więc program biorący same `particles` nigdy by tam nie dotarł.
  *
- * Stary build rozwiązywał to hurtem: wklejał całe schema.wgsl i codec.wgsl do każdego
- * z 44 shaderów. Zamiast tego skanujemy tekst i deklarujemy to, co faktycznie woła.
- * Nazwy generowane przez schema-pop są przewidywalne (`Typ`, `Typ_wariant`,
+ * Dlatego skanujemy tekst i deklarujemy to, co faktycznie woła.
+ * Nazwy generowane przez Sandblaster są przewidywalne (`Typ`, `Typ_wariant`,
  * `unpack_typ`, `get_typ_tag`, `SIZEOF_Typ`), więc wystarczy szukać nazwy typu w
  * wersji PascalCase i snake_case. Nadmiar jest nieszkodliwy — braki łapie Dawn.
  */

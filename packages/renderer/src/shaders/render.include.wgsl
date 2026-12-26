@@ -31,8 +31,8 @@ fn view_proj() -> mat4x4<f32> {
 	return mat4x4<f32>(m[0], m[1], m[2], m[3]);
 }
 
-// Kolory MPM switchują po WYGENEROWANYCH stałych MpmType_* (schema.wgsl, prependowany przed
-// tym plikiem). Wcześniej lokalne stałe (water=0, methane=1, …) były rozjechane z kanonicznym
+// Kolory MPM switchują po WYGENEROWANYCH stałych MpmType_* (Sandblaster dokleja je ze scope
+// przy linkowaniu). Wcześniej lokalne stałe (water=0, methane=1, …) były rozjechane z kanonicznym
 // enumem (co=0 … water=10) → materiały renderowały się CUDZYMI kolorami.
 
 
