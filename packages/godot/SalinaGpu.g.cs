@@ -12516,14 +12516,15 @@ namespace Salina.Gpu
 		public uint P2gSharedWorkgroups;
 		public uint P2gFallbackWorkgroups;
 		public uint[] MpmShift;
+		public float[] MpmStart;
 	}
 
 	public static partial class SpatialSortWorkspaceCodec
 	{
-		public const int Size = 1703952;
+		public const int Size = 1835024;
 		public const int Align = 4;
 		/// <summary>Distance between consecutive records in an array buffer.</summary>
-		public const int Stride = 1703952;
+		public const int Stride = 1835024;
 
 		public static class Offsets
 		{
@@ -12536,6 +12537,7 @@ namespace Salina.Gpu
 			public const int P2gSharedWorkgroups = 1638408;
 			public const int P2gFallbackWorkgroups = 1638412;
 			public const int MpmShift = 1638416;
+			public const int MpmStart = 1703952;
 		}
 
 		public static class Lengths
@@ -12545,6 +12547,7 @@ namespace Salina.Gpu
 			public const int MpmCellRanges = 262144;
 			public const int MpmActiveCells = 16384;
 			public const int MpmShift = 16384;
+			public const int MpmStart = 32768;
 		}
 
 		public static class Strides
@@ -12554,6 +12557,7 @@ namespace Salina.Gpu
 			public const int MpmCellRanges = 4;
 			public const int MpmActiveCells = 4;
 			public const int MpmShift = 4;
+			public const int MpmStart = 4;
 		}
 
 		public static SpatialSortWorkspace Read(ReadOnlySpan<byte> src)
@@ -12569,6 +12573,7 @@ namespace Salina.Gpu
 			value.P2gSharedWorkgroups = BP.ReadUInt32LittleEndian(src.Slice(1638408));
 			value.P2gFallbackWorkgroups = BP.ReadUInt32LittleEndian(src.Slice(1638412));
 			value.MpmShift = ReadArray2(src.Slice(1638416));
+			value.MpmStart = ReadArray3(src.Slice(1703952));
 			return value;
 		}
 
@@ -12586,6 +12591,7 @@ namespace Salina.Gpu
 			BP.WriteUInt32LittleEndian(dst.Slice(1638408), (uint)(value.P2gSharedWorkgroups));
 			BP.WriteUInt32LittleEndian(dst.Slice(1638412), (uint)(value.P2gFallbackWorkgroups));
 			WriteArray2(dst.Slice(1638416), value.MpmShift, "SpatialSortWorkspace.mpmShift");
+			WriteArray3(dst.Slice(1703952), value.MpmStart, "SpatialSortWorkspace.mpmStart");
 		}
 
 		/// <summary>Reads record <paramref name="index"/> of an array buffer (stride <see cref="Stride"/>).</summary>
@@ -12789,6 +12795,34 @@ namespace Salina.Gpu
 			BP.WriteUInt32LittleEndian(dst.Slice(o), (uint)(value));
 		}
 
+		public static float[] ReadMpmStart(ReadOnlySpan<byte> src)
+		{
+			if (src.Length < Size) throw new ArgumentException($"SpatialSortWorkspace.MpmStart: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
+			return ReadArray3(src.Slice(1703952));
+		}
+
+		public static void WriteMpmStart(Span<byte> dst, float[] value)
+		{
+			if (dst.Length < Size) throw new ArgumentException($"SpatialSortWorkspace.MpmStart: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
+			WriteArray3(dst.Slice(1703952), value, "SpatialSortWorkspace.mpmStart");
+		}
+
+		public static float ReadMpmStartAt(ReadOnlySpan<byte> src, int index)
+		{
+			if (src.Length < Size) throw new ArgumentException($"SpatialSortWorkspace.MpmStart: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
+			if ((uint)index >= 32768u) throw new ArgumentOutOfRangeException(nameof(index), $"SpatialSortWorkspace.MpmStart: index {index} outside 0..32767");
+			int o = 1703952 + index * 4;
+			return BP.ReadSingleLittleEndian(src.Slice(o));
+		}
+
+		public static void WriteMpmStartAt(Span<byte> dst, int index, float value)
+		{
+			if (dst.Length < Size) throw new ArgumentException($"SpatialSortWorkspace.MpmStart: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
+			if ((uint)index >= 32768u) throw new ArgumentOutOfRangeException(nameof(index), $"SpatialSortWorkspace.MpmStart: index {index} outside 0..32767");
+			int o = 1703952 + index * 4;
+			BP.WriteSingleLittleEndian(dst.Slice(o), value);
+		}
+
 		private static uint[] ReadArray0(ReadOnlySpan<byte> src)
 		{
 			var v = new uint[65536];
@@ -12829,6 +12863,20 @@ namespace Salina.Gpu
 			if (v is null) { dst.Slice(0, 65536).Clear(); return; }
 			if (v.Length != 16384) throw new ArgumentException($"{path}: expected 16384 items, got {v.Length}", nameof(v));
 			for (int i = 0, o = 0; i < 16384; i++, o += 4) { BP.WriteUInt32LittleEndian(dst.Slice(o), (uint)(v[i])); }
+		}
+
+		private static float[] ReadArray3(ReadOnlySpan<byte> src)
+		{
+			var v = new float[32768];
+			for (int i = 0, o = 0; i < 32768; i++, o += 4) v[i] = BP.ReadSingleLittleEndian(src.Slice(o));
+			return v;
+		}
+
+		private static void WriteArray3(Span<byte> dst, float[]? v, string path)
+		{
+			if (v is null) { dst.Slice(0, 131072).Clear(); return; }
+			if (v.Length != 32768) throw new ArgumentException($"{path}: expected 32768 items, got {v.Length}", nameof(v));
+			for (int i = 0, o = 0; i < 32768; i++, o += 4) { BP.WriteSingleLittleEndian(dst.Slice(o), v[i]); }
 		}
 
 	}

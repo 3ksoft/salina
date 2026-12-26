@@ -311,12 +311,13 @@ export const SPATIALS_TRANSFERCELLS_LEN = 2048;
 export const SPATIALS_TRANSFERBUDGET_LEN = 256;
 export const SPATIALS_TRANSFERTAKEN_LEN = 256;
 export const SPATIALS_TRANSFERCREDIT_LEN = 256;
-export const SIZEOF_SpatialSortWorkspace = 1703952;
+export const SIZEOF_SpatialSortWorkspace = 1835024;
 export const SPATIAL_SORT_WORKSPACE_KEYS_LEN = 65536;
 export const SPATIAL_SORT_WORKSPACE_VALUES_LEN = 65536;
 export const SPATIAL_SORT_WORKSPACE_MPMCELLRANGES_LEN = 262144;
 export const SPATIAL_SORT_WORKSPACE_MPMACTIVECELLS_LEN = 16384;
 export const SPATIAL_SORT_WORKSPACE_MPMSHIFT_LEN = 16384;
+export const SPATIAL_SORT_WORKSPACE_MPMSTART_LEN = 32768;
 export const SIZEOF_AudioImpact = 24;
 export const AUDIO_IMPACT_POS_LEN = 2;
 export const SIZEOF_RenderParams = 96;
@@ -5949,6 +5950,10 @@ export function deserializeSpatialSortWorkspace(view: DataView, offset: number, 
 		for (let i = 0, _off_mpmShift = offset + 1638416; i < 16384; i++, _off_mpmShift += 4) {
 			_arr_mpmShift[i] = view.getUint32(_off_mpmShift, true);
 		}
+		const _arr_mpmStart = new Array(32768);
+		for (let i = 0, _off_mpmStart = offset + 1703952; i < 32768; i++, _off_mpmStart += 4) {
+			_arr_mpmStart[i] = view.getFloat32(_off_mpmStart, true);
+		}
 		return {
 			keys: _arr_keys,
 			values: _arr_values,
@@ -5959,6 +5964,7 @@ export function deserializeSpatialSortWorkspace(view: DataView, offset: number, 
 			p2gSharedWorkgroups: view.getUint32(offset + 1638408, true),
 			p2gFallbackWorkgroups: view.getUint32(offset + 1638412, true),
 			mpmShift: _arr_mpmShift,
+			mpmStart: _arr_mpmStart,
 		} as any;
 	}
 	const _arr_keys = new Array(65536);
@@ -5981,6 +5987,10 @@ export function deserializeSpatialSortWorkspace(view: DataView, offset: number, 
 	for (let i = 0, _off_mpmShift = offset + 1638416; i < 16384; i++, _off_mpmShift += 4) {
 		_arr_mpmShift[i] = view.getUint32(_off_mpmShift, true);
 	}
+	const _arr_mpmStart = new Array(32768);
+	for (let i = 0, _off_mpmStart = offset + 1703952; i < 32768; i++, _off_mpmStart += 4) {
+		_arr_mpmStart[i] = view.getFloat32(_off_mpmStart, true);
+	}
 	outObj.keys = _arr_keys;
 	outObj.values = _arr_values;
 	outObj.mpmCellRanges = _arr_mpmCellRanges;
@@ -5990,6 +6000,7 @@ export function deserializeSpatialSortWorkspace(view: DataView, offset: number, 
 	outObj.p2gSharedWorkgroups = view.getUint32(offset + 1638408, true);
 	outObj.p2gFallbackWorkgroups = view.getUint32(offset + 1638412, true);
 	outObj.mpmShift = _arr_mpmShift;
+	outObj.mpmStart = _arr_mpmStart;
 	return outObj;
 }
 
@@ -6003,6 +6014,7 @@ export function serializeSpatialSortWorkspace(val: SpatialSortWorkspace, view: D
 	view.setUint32(offset + 1638408, val.p2gSharedWorkgroups, true);
 	view.setUint32(offset + 1638412, val.p2gFallbackWorkgroups, true);
 	{ for (let i = 0, __o = offset + 1638416; i < 16384; i++, __o += 4) { const __e = val.mpmShift[i]!; view.setUint32(__o, __e, true); } }
+	{ for (let i = 0, __o = offset + 1703952; i < 32768; i++, __o += 4) { const __e = val.mpmStart[i]!; view.setFloat32(__o, __e, true); } }
 }
 
 export function patchSpatialSortWorkspace(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -6038,6 +6050,9 @@ export function patchSpatialSortWorkspace(path: (string | number)[], pathIdx: nu
 			break;
 		case "mpmShift":
 			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 1638416; i < 16384; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 1638416 + (idx * 4), val, true); }
+			break;
+		case "mpmStart":
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 1703952; i < 32768; i++, __o += 4) { const __e = val[i]!; view.setFloat32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setFloat32(offset + 1703952 + (idx * 4), val, true); }
 			break;
 		default: break;
 	}

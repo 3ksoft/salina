@@ -70,6 +70,14 @@ Zmiana API (stąd 0.x.0):
 
 Poprawka, którą widać w grach:
 
+- Gaz MPM nie ucieka przez krawędzie zamkniętych brył. CCD w `solveMpmXpbdCollisions` odtwarzało początek toru
+  cząstki z `pos − vel·dt`, a szum gazu (`mpmGasJitter`) zmienia prędkość już po adwekcji, więc przy ściance
+  początek wypadał po jej drugiej stronie. Z pudła 3 × 2 wu bez `solidSide` po 300 krokach wychodziło 76–95 ze
+  170 cząstek pary albo metanu, teraz 0. Tak samo działał szum płynu (`mpmFluidJitter`) i `mpmFluidDiffusion`,
+  domyślnie wyłączone. `mpmG2p` zapisuje teraz początek podkroku w `SpatialSortWorkspace.mpmStart` (nowe pole na
+  końcu bufora, 128 KiB). Gra, która liczyła na to, że gaz sam się ulatnia z zamkniętej bryły, musi go wypuścić
+  absorberem albo otworem. Test 5.4g. Test 5.4f (losowy, bo para z parowania uciekała ze zbiornika) liczy
+  samą wodę i mierzy jej odstęp od ścian.
 - Fizyka kompiluje się w Chromium 159. Tint odrzucał prawie wszystkie programy („result type size (58624)
   exceeds maximum allowed (32768)”), bo codec miał nieużywane `pack_simulation` / `unpack_simulation`, które
   przenoszą całą strukturę `Simulation` przez wartość. Eksporter WGSL w schema-pop pomija teraz helpery, które

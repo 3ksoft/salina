@@ -984,6 +984,10 @@ export const $ = scope({
     // Przesunięcie z rozklejania skupisk (mpmDeclump, pack2x16float) na cząstkę MPM; nakłada je
     // solveMpmXpbdCollisions przed CCD.
     mpmShift: `u32[] == ${ENGINE.MPM_MAX_PARTICLES}`,
+    // Pozycja cząstki MPM (x, y) na początku podkroku (mpmG2p) — początek toru CCD w solveMpmXpbdCollisions.
+    // f32, nie vec2f: pole o większym wyrównaniu trafia na początek bufora, a Physics podpina keys i values
+    // do sortowania pod stałymi offsetami.
+    mpmStart: `f32[] == ${ENGINE.MPM_MAX_PARTICLES * 2}`,
   },
 
   XpbdAccumulators: {

@@ -623,6 +623,7 @@ export const LAYOUT = {
     p2gSharedWorkgroups: { offset: 1638408, size: 4 },
     p2gFallbackWorkgroups: { offset: 1638412, size: 4 },
     mpmShift: { offset: 1638416, size: 65536 },
+    mpmStart: { offset: 1703952, size: 131072 },
   },
   AudioImpact: {
     pos: { offset: 0, size: 8 },

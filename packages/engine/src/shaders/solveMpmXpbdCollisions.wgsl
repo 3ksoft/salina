@@ -87,7 +87,10 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     // promień kontaktu — w ostrym wcięciu węższym niż ten promień lądowała za drugą ścianką
     // i woda przeciekała (test 5.4e). Punkt toru przed pierwszym przecięciem leży po dobrej
     // stronie wszystkich krawędzi naraz.
-    let path_start = pt.pos - pt.vel * state.dt;
+    // Start zapisuje G2P. Odtwarzany z pos − vel·dt bywał po złej stronie krawędzi: szum gazu i płynu
+    // zmienia prędkość już po adwekcji, a mpmFluidDiffusion rusza samą pozycję. CCD nie widziało wtedy
+    // przejścia albo wypychało cząstkę na zewnątrz — gaz uciekał z zamkniętego pudła (test 5.4g).
+    let path_start = vec2<f32>(spatial_sort.mpmStart[2u * p], spatial_sort.mpmStart[2u * p + 1u]);
     // Rozsunięcie skupiska (mpmDeclump) wchodzi w tor kroku — CCD łapie przejście przez krawędź.
     // Związana (MpmParticle.stuck) stoi — rozsunięcie jej nie rusza.
     if (simulation.params.mpmDeclumpSpacing > 0.0 && pt.stuck == 0u) { pt.pos += unpack2x16float(spatial_sort.mpmShift[p]); }

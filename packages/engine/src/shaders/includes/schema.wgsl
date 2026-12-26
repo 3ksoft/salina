@@ -1084,6 +1084,7 @@ struct SpatialSortWorkspace {
 	p2gSharedWorkgroups: atomic<u32>,
 	p2gFallbackWorkgroups: atomic<u32>,
 	mpmShift: array<u32, 16384>,
+	mpmStart: array<f32, 32768>,
 };
 
 const SPATIAL_SORT_WORKSPACE_KEYS_LEN: u32 = 65536u;
@@ -1091,6 +1092,7 @@ const SPATIAL_SORT_WORKSPACE_VALUES_LEN: u32 = 65536u;
 const SPATIAL_SORT_WORKSPACE_MPMCELLRANGES_LEN: u32 = 262144u;
 const SPATIAL_SORT_WORKSPACE_MPMACTIVECELLS_LEN: u32 = 16384u;
 const SPATIAL_SORT_WORKSPACE_MPMSHIFT_LEN: u32 = 16384u;
+const SPATIAL_SORT_WORKSPACE_MPMSTART_LEN: u32 = 32768u;
 
 struct AudioImpact {
 	pos: vec2<f32>,

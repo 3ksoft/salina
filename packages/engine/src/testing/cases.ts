@@ -1989,6 +1989,8 @@ export const ALL_TESTS: UnitTest[] = [
       p.reset();
       p.mpmCellSize = cell;
       setParams(p, { worldBounds: [-8, -6, 8, 10], substeps: 4 });
+      // Sama woda: parowanie losowo robi z kilku cząstek parę, która psuje profil tafli (gaz: 5.4g).
+      p.simulation.params.mpmEvaporationRate = 0;
       setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: false });
       const outline: [number, number][] = [[-1.5, 2.5], [-1.5, 0], [1.5, 0], [1.5, 2.5]];
       const edges = outline.slice(0, -1).map((a, i) => {
@@ -2019,7 +2021,10 @@ export const ALL_TESTS: UnitTest[] = [
       const filled = prof.filter((h) => h > median * 0.5).length;
       const inner = prof.filter((h) => h > median * 0.5).slice(1, -1);
       const bumpiness = Math.max(...inner) - Math.min(...inner);
-      return { n: rb.length, spawned: fluid.length, speed, outside, filled, bumpiness, prof: prof.map((h) => h.toFixed(2)).join(" ") };
+      // Odstęp wody od dalszej ze ścian (poduszka siatki).
+      const xs = rb.map((q) => q.pos[0]);
+      const wallGap = Math.max(1.5 + Math.min(...xs), 1.5 - Math.max(...xs));
+      return { n: rb.length, spawned: fluid.length, speed, outside, filled, wallGap, bumpiness, prof: prof.map((h) => h.toFixed(2)).join(" ") };
     };
     try {
       const coarse = await run(0.5);
@@ -2027,10 +2032,46 @@ export const ALL_TESTS: UnitTest[] = [
       const info = `0.5: ${JSON.stringify(coarse)} · 0.25: ${JSON.stringify(fine)}`;
       assert(fine.n === fine.spawned && fine.outside === 0, `woda zginęła albo uciekła ze zbiornika: ${info}`);
       assert(fine.speed < 1, `woda przy drobnej siatce nie uspokoiła się (wybuch/drganie): ${info}`);
-      assert(fine.filled >= 10 && fine.filled > coarse.filled, `drobna siatka nie rozlała wody po zbiorniku (pasy z wodą z 12): ${info}`);
+      assert(fine.filled >= 10, `drobna siatka nie rozlała wody po zbiorniku (pasy z wodą z 12): ${info}`);
+      assert(fine.wallGap < 0.5 * coarse.wallGap, `drobna siatka nie zbliżyła wody do ścian: ${info}`);
       assert(fine.bumpiness < 0.2, `tafla przy drobnej siatce nie jest płaska: ${info}`);
     } finally {
       p.mpmCellSize = 0.5;
+    }
+  }),
+
+  // Szum gazu (mpmGasJitter) zmienia prędkość po adwekcji. CCD odtwarzało początek toru z pos − vel·dt, więc
+  // przy ściance wypadał po jej drugiej stronie: po 150 krokach na zewnątrz było ~50 z 170 cząstek.
+  test("5.4g gaz nie ucieka z zamkniętego pudła z samych krawędzi (szum gazu nie myli CCD)", async (p) => {
+    for (const material of ["steam", "methane"] as const) {
+      p.reset();
+      p.mpmCellSize = 0.25;
+      setParams(p, { worldBounds: [-8, -6, 8, 10], substeps: 4 });
+      // Para zostaje parą, a samotne cząstki nie znikają.
+      p.simulation.params.mpmAmbientCooling = 0;
+      p.simulation.params.mpmIsolatedLifetime = 0;
+      setForce(p, 0, { force: [0, -9.81], size: [100, 100, 0, 0], affectMpm: true, affectXpbd: false });
+      const outline: [number, number][] = [[-1.5, 0], [1.5, 0], [1.5, 2], [-1.5, 2]];
+      const edges = outline.map((a, i) => {
+        const j = (i + 1) % outline.length;
+        const b = outline[j]!;
+        return { ...mkDistance(i, j, Math.hypot(b[0] - a[0], b[1] - a[1])), isBoundary: true } as S.Constraint;
+      });
+      spawnMesh(p, outline.map((pos) => mkParticle(pos, { isStatic: true, radius: 0.05 })), edges);
+      const gas: S.MpmParticle[] = [];
+      for (let x = -1.2; x <= 1.21; x += 0.15) {
+        for (let y = 0.3; y <= 1.71; y += 0.15) {
+          gas.push(mkMpmParticle([x, y], { material, mass: 0.02, radius: 0.05, temp: material === "steam" ? 150 : 20 }));
+        }
+      }
+      p.spawnMpm(gas);
+      for (let k = 1; k <= 3; k++) {
+        stepN(p, 50);
+        const rb = (await p.readMpmParticlesBack()).filter((q) => q.mass > 0);
+        assertFinite(rb, `5.4g ${material}`);
+        const outside = rb.filter((q) => Math.abs(q.pos[0]) > 1.5 || q.pos[1] < 0 || q.pos[1] > 2).length;
+        assert(rb.length === gas.length && outside === 0, `${material} po ${k * 50} krokach: ${outside} z ${gas.length} cząstek poza pudłem, zostało ${rb.length}`);
+      }
     }
   }),
 

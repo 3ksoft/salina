@@ -134,6 +134,9 @@ fn mpmG2p(@builtin(global_invocation_id) id: vec3<u32>) {
     let half_r = 0.5 * mpmRadius;
     pt.pos.x = clamp(pt.pos.x, wall.x + half_r, wall.z - half_r);
     pt.pos.y = clamp(pt.pos.y, wall.y + half_r, wall.w - half_r);
+    // Początek toru dla CCD (solveMpmXpbdCollisions), zanim cokolwiek niżej ruszy cząstkę.
+    spatial_sort.mpmStart[2u * p] = pt.pos.x;
+    spatial_sort.mpmStart[2u * p + 1u] = pt.pos.y;
 
     let base_x = clamp(i32(floor((pt.pos.x - domain_offset.x) * invDx - 0.5)), 0i, gridRes - 3);
     let base_y = clamp(i32(floor((pt.pos.y - domain_offset.y) * invDx - 0.5)), 0i, gridRes - 3);
