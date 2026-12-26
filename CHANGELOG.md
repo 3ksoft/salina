@@ -72,9 +72,9 @@ Poprawka, którą widać w grach:
 
 - Fizyka kompiluje się w Chromium 159. Tint odrzucał prawie wszystkie programy („result type size (58624)
   exceeds maximum allowed (32768)”), bo codec miał nieużywane `pack_simulation` / `unpack_simulation`, które
-  przenoszą całą strukturę `Simulation` przez wartość. Eksporter WGSL w schema-pop pomija teraz takie helpery
-  dla typów powyżej 8192 B. Układ buforów i reszta shaderów bez zmian. Kopia saliny ze starym artefaktem
-  wymaga `bun run build`.
+  przenoszą całą strukturę `Simulation` przez wartość. Eksporter WGSL w schema-pop pomija teraz helpery, które
+  potrzebują ponad 8192 B. Helpery `pack_*` nie zerują też `out` w pętli, bo WGSL zeruje `var` sam. Układ
+  buforów i wyniki bez zmian. Kopia saliny ze starym artefaktem wymaga `bun run build`.
 - Lina uwiązana do statycznej bryły nie rozciąga się pod ciężarem. Loader (`attachChainEndpoints`) dodaje
   od statycznej cząstki, do której przywiązał koniec liny, tethery (long-range attachments, `ropeTethers`):
   jednostronne distance (`maxRatio` 1) do każdego węzła liny i przez złącze drugiego końca do bryły,
