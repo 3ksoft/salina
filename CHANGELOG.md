@@ -31,6 +31,11 @@ Nowe (wstecznie zgodne):
   - `mpmMaxParticles` — miękki limit aktywnych cząstek MPM (pierścień nadpisujący najstarsze).
   - Gotowe presety: `desktop` (`4/2/8, full`), `balanced` (`3/1/8, full, cap 4096`), `mobile`
     (`3/1/8, effect, every2, cap 1500`), `mobileLite` (`2/1/8, ballistic, every1, cap 1000`).
+  - Lekki shader `solveMpmXpbdCollisionsLite` dla trybów `"effect"` i `"ballistic"` (`xpbd_acc` jako
+    `read-only-storage`, bez kwasu/ciepła/raportu/sił zwrotnych — mniejsze zużycie rejestrów na GPU
+    mobilnych: w `bosho-trash` na Redmi 10C `38,8 ms → 2,8 ms`/substep).
+  - Akcesory pól i wczesny reject po grupie/AABB w `tearCrossedConstraints` (w `bosho-trash` na
+    Adreno 610: `8,5 ms → 1,7 ms`) i `resolvePenetrations` (`5,3 ms → 3,0 ms`).
   - Na Redmi 10C (Adreno 610) `mixed-s` (360 P / 2032 zrywalnych C + 2000 MPM): `137,7 ms` (`4/3/16`)
     → `62,8 ms` (`mobile`) → `22,5 ms` / ~44 FPS (`mobileLite`); `mpm-3k`: `79,1 ms` → `2,88 ms`.
 

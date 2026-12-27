@@ -940,7 +940,7 @@ export class Physics {
       if (this.mpmParticleCount > 0) {
         this.runComputeWithState(enc, "applyZonesMpm", stateBuf);
         this.runComputeWithState(enc, "mpmBallistic", stateBuf);
-        this.runComputeWithState(enc, "solveMpmXpbdCollisions", stateBuf);
+        this.runComputeWithState(enc, "solveMpmXpbdCollisionsLite", stateBuf);
       }
       return;
     }
@@ -995,8 +995,10 @@ export class Physics {
       if (this.mpmMode === "full") {
         this.runComputeWithState(enc, "mpmReactions", stateBuf);
         if (this.simulation.params.mpmDeclumpSpacing > 0) this.runComputeWithState(enc, "mpmDeclump", stateBuf);
+        this.runComputeWithState(enc, "solveMpmXpbdCollisions", stateBuf);
+      } else {
+        this.runComputeWithState(enc, "solveMpmXpbdCollisionsLite", stateBuf);
       }
-      this.runComputeWithState(enc, "solveMpmXpbdCollisions", stateBuf);
       // Pompy: budżet, zatkany wylot (siatka po P2G tego podkroku) i mapa komórek wlotów.
       if (this.simulation.transferCount > 0) this.runComputeWithState(enc, "prepareTransfers", stateBuf);
       this.runComputeWithState(enc, "applyZonesMpm", stateBuf);
@@ -1845,6 +1847,7 @@ export class Physics {
         return groups(this.meshFaceCount);
 
       case "solveMpmXpbdCollisions":
+      case "solveMpmXpbdCollisionsLite":
       case "mpmDeclump":
       case "mpmErase":
       case "buildMpmSortKeys":

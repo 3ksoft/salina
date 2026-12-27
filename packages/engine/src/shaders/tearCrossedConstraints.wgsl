@@ -50,6 +50,8 @@ fn tearCrossedConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
     if ((xpbd_acc_collisionGhost(g >> 5u) & (1u << (g & 31u))) != 0u) { return; }
     let soft = 0.5 * (tearSoftness(pA) + tearSoftness(pB));
 
+    let abMin = min(pA.pos, pB.pos);
+    let abMax = max(pA.pos, pB.pos);
     let cell = getCellIDClamp((pA.pos + pB.pos) * 0.5);
     for (var dy = -2; dy <= 2; dy++) {
         for (var dx = -2; dx <= 2; dx++) {
@@ -58,25 +60,32 @@ fn tearCrossedConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
             let ncell = gridCellKeyAt(cx, cy);
             if (ncell == NO_IDX) { continue; }
             let range = spatials_constraint_grid(ncell);
+            if (range == 0u) { continue; }
             let start = select(range & 0xffffu, 0u, range == 0xffffffffu);
             let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);
             for (var item = start; item < start + count; item++) {
                 let ci = spatials_constraint_next(item);
                 if (ci == i) { continue; }
-                let other = constraints[ci];
-                if (get_constraint_tag(other) != ConstraintTag_DistanceConstraint) { continue; }
-                let e = unpack_constraint_as_distance_constraint(other);
-                if (e.isBoundary == 0u || e.isRope != 0u || e.broken != 0u) { continue; }
-                let qC = unpack_particle(particles[e.idxA]);
-                let h = qC.collisionGroupId;
+                if (constraints_tag(ci) != ConstraintTag_DistanceConstraint) { continue; }
+                let idxC = constraints_distance_constraint_idxA(ci);
+                let h = particles_collisionGroupId(idxC);
                 if (h == 0u || h == g) { continue; }
+                let idxD = constraints_distance_constraint_idxB(ci);
+                let cPos = particles_pos(idxC);
+                let dPos = particles_pos(idxD);
+                if (max(cPos.x, dPos.x) < abMin.x || min(cPos.x, dPos.x) > abMax.x ||
+                    max(cPos.y, dPos.y) < abMin.y || min(cPos.y, dPos.y) > abMax.y) { continue; }
+                if (!tearSegmentsCross(pA.pos, pB.pos, cPos, dPos)) { continue; }
+
+                let e = unpack_constraint_as_distance_constraint(constraints[ci]);
+                if (e.isBoundary == 0u || e.isRope != 0u || e.broken != 0u) { continue; }
                 // Para wyłączona z kolizji (Physics.setGroupsCollide) i duchy — przenikają się z założenia.
                 let fkey = min(g, h) * 256u + max(g, h);
                 if ((xpbd_acc_collisionFilter(fkey >> 5u) & (1u << (fkey & 31u))) != 0u) { continue; }
                 if ((xpbd_acc_collisionGhost(h >> 5u) & (1u << (h & 31u))) != 0u) { continue; }
-                let qD = unpack_particle(particles[e.idxB]);
+                let qC = unpack_particle(particles[idxC]);
+                let qD = unpack_particle(particles[idxD]);
                 if (qC.mass <= 0.0 || qD.mass <= 0.0) { continue; }
-                if (!tearSegmentsCross(pA.pos, pB.pos, qC.pos, qD.pos)) { continue; }
                 let staticOther = invMassOfParticle(qC) <= 0.0 && invMassOfParticle(qD) <= 0.0;
                 if (!staticOther && soft < 0.999 * 0.5 * (tearSoftness(qC) + tearSoftness(qD))) { continue; }
 

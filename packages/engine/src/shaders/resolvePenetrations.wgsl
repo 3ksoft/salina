@@ -105,39 +105,44 @@ fn resolvePenetrations(@builtin(global_invocation_id) id: vec3<u32>) {
             let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);
             for (var item = start; item < start + count; item++) {
                 let ci = spatials_constraint_next(item);
-                let raw = constraints[ci];
-                if (get_constraint_tag(raw) != ConstraintTag_DistanceConstraint) { continue; }
-                let e = unpack_constraint_as_distance_constraint(raw);
-                if (e.isBoundary == 0u || e.isRope != 0u || e.solidSide == 0u) { continue; }
-                if (e.idxA == j || e.idxB == j) { continue; }
-                let pA = unpack_particle(particles_snap[e.idxA]);
-                let g = pA.collisionGroupId;
-                if (g == 0u || g == pj.collisionGroupId) { continue; }
+                if (constraints_tag(ci) != ConstraintTag_DistanceConstraint) { continue; }
+                if (constraints_distance_constraint_solidSide(ci) == 0u ||
+                    constraints_distance_constraint_isRope(ci) != 0u ||
+                    constraints_distance_constraint_isBoundary(ci) == 0u) { continue; }
+                let idxA = constraints_distance_constraint_idxA(ci);
+                let idxB = constraints_distance_constraint_idxB(ci);
+                if (idxA == j || idxB == j) { continue; }
+                let g = particles_snap_collisionGroupId(idxA);
+                if (g == 0u || g == g0) { continue; }
+
+                // Szybkie odrzucenie po AABB odcinka zanim rozpakujemy cząstki i policzymy rzut.
+                let aPos = particles_snap_pos(idxA);
+                let bPos = particles_snap_pos(idxB);
+                let eMin = min(aPos, bPos);
+                let eMax = max(aPos, bPos);
+                if (posP.x < eMin.x - PEN_SEARCH_RADIUS || posP.x > eMax.x + PEN_SEARCH_RADIUS ||
+                    posP.y < eMin.y - PEN_SEARCH_RADIUS || posP.y > eMax.y + PEN_SEARCH_RADIUS) { continue; }
+
                 // Para wyłączona z kolizji (Physics.setGroupsCollide) — nie rozplątujemy jej też.
-                let fkey = min(g, pj.collisionGroupId) * 256u + max(g, pj.collisionGroupId);
+                let fkey = min(g, g0) * 256u + max(g, g0);
                 if ((xpbd_acc_collisionFilter(fkey >> 5u) & (1u << (fkey & 31u))) != 0u) { continue; }
-                let pB = unpack_particle(particles_snap[e.idxB]);
+                let pA = unpack_particle(particles_snap[idxA]);
+                let pB = unpack_particle(particles_snap[idxB]);
                 if (pA.mass <= 0.0 || pB.mass <= 0.0) { continue; }
                 // Nieruchoma cząstka w nieruchomej bryle — nie ma czego przesuwać.
                 if (wP <= 0.0 && invMassOfParticle(pA) <= 0.0 && invMassOfParticle(pB) <= 0.0) { continue; }
                 // Duch (Physics.setGroupGhost) rozplątuje się tylko z nieruchomymi.
                 let ghostPair = (xpbd_acc_collisionGhost(g >> 5u) & (1u << (g & 31u))) != 0u ||
-                    (xpbd_acc_collisionGhost(pj.collisionGroupId >> 5u) & (1u << (pj.collisionGroupId & 31u))) != 0u;
+                    (xpbd_acc_collisionGhost(g0 >> 5u) & (1u << (g0 & 31u))) != 0u;
                 if (ghostPair && pj.isStatic == 0u && !(pA.isStatic != 0u && pB.isStatic != 0u)) { continue; }
 
-                // Szybkie odrzucenie po AABB odcinka zanim policzymy rzut i pierwiastki.
-                let eMin = min(pA.pos, pB.pos);
-                let eMax = max(pA.pos, pB.pos);
-                if (posP.x < eMin.x - PEN_SEARCH_RADIUS || posP.x > eMax.x + PEN_SEARCH_RADIUS ||
-                    posP.y < eMin.y - PEN_SEARCH_RADIUS || posP.y > eMax.y + PEN_SEARCH_RADIUS) { continue; }
-
-                let ab = pB.pos - pA.pos;
+                let ab = bPos - aPos;
                 let lenSq = dot(ab, ab);
                 if (lenSq <= 1e-8) { continue; }
-                let tRaw = dot(posP - pA.pos, ab) / lenSq;
+                let tRaw = dot(posP - aPos, ab) / lenSq;
                 // Końce dokładnie (bez a + 1·ab), żeby wspólny wierzchołek dał z obu krawędzi tę
                 // samą odległość.
-                let q = select(select(pA.pos + tRaw * ab, pB.pos, tRaw >= 1.0), pA.pos, tRaw <= 0.0);
+                let q = select(select(aPos + tRaw * ab, bPos, tRaw >= 1.0), aPos, tRaw <= 0.0);
                 let pq = posP - q;
                 let dSq = dot(pq, pq);
                 if (dSq >= penRadiusSq) { continue; }

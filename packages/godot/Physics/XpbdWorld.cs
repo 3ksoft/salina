@@ -187,7 +187,7 @@ public sealed partial class XpbdWorld : IDisposable
         "initFaceComponents", "unionFaceComponents", "compressFaceComponents", "initVertexSplit",
         "findPrimaryFaceComponents", "claimVertexSplits", "planVertexSplit", "rewriteSplitConstraints", "applyVertexSplit",
         "buildMpmSortKeys", "finalizeMpmSortRanges", "mpmP2g", "mpmGridSolve", "mpmG2p", "mpmReactions", "mpmDeclump", "mpmBallistic",
-        "solveMpmXpbdCollisions", "prepareTransfers", "applyZonesMpm",
+        "solveMpmXpbdCollisions", "solveMpmXpbdCollisionsLite", "prepareTransfers", "applyZonesMpm",
     ];
 
     public GpuRuntime Runtime => _runtime;
@@ -2078,7 +2078,7 @@ public sealed partial class XpbdWorld : IDisposable
         // Only the used part of the collision grid (nobody reads the rest of the capacity).
         "clearGrid" or "clearConstraintGrid" => program.WorkgroupsFor(_collisionGridCells),
         "buildMpmSortKeys" or "finalizeMpmSortRanges" or "mpmP2g" or "mpmG2p" or "mpmReactions" or "mpmDeclump" or "mpmBallistic" or
-            "solveMpmXpbdCollisions" or "applyZonesMpm" => program.WorkgroupsFor(MpmParticleCount),
+            "solveMpmXpbdCollisions" or "solveMpmXpbdCollisionsLite" or "applyZonesMpm" => program.WorkgroupsFor(MpmParticleCount),
         "mpmGridSolve" => program.WorkgroupsFor(_mpmGridRes * _mpmGridRes),
         "scanGridSnap" or "prepareTransfers" => 1,
         "reportObjectAnchors" or "reportObjectParticles" => program.WorkgroupsFor(ParticleCount),

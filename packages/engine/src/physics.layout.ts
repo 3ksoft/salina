@@ -101,6 +101,7 @@ export const PHYSICS_PROGRAMS = {
   applyZonesXpbd: ["simulation", "state_raw", "spatials", "particles", "xpbd_acc"],
   solveXpbdHeatConduction: ["simulation", "state_raw", "spatials", "particles", "constraints", "xpbd_acc"],
   solveMpmXpbdCollisions: ["simulation", "state_raw", "spatials", "particles", "constraints", "xpbd_acc", "mpm_particles", "spatial_sort"],
+  solveMpmXpbdCollisionsLite: ["simulation", "state_raw", "spatials", "particles", "constraints", "xpbd_acc", "mpm_particles", "spatial_sort"],
   mpmDeclump: ["simulation", "state_raw", "spatials", "particles", "constraints", "mpm_particles", "spatial_sort"],
   mpmErase: ["simulation", "state_raw", "spatials", "mpm_particles"],
   mpmClearGrid: ["mpm_grid"],
