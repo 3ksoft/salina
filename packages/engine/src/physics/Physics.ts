@@ -44,8 +44,81 @@ export type SensorSpec = Exclude<S.Sensor, S.AbsorbSensor> | (Omit<S.AbsorbSenso
 
 /** Bit w SimulationState.phase: przebieg kotwic solvera Jacobiego (JACOBI_ANCHOR_PASS w constants.wgsl). */
 const JACOBI_ANCHOR_PASS = 0x40000000;
+/** Bit w SimulationState.mpmFlags: bez sił zwrotnych, ciepła, kwasu i raportu kontaktu MPM→XPBD (MPM_FLAG_NO_XPBD_FEEDBACK w constants.wgsl). */
+const MPM_FLAG_NO_XPBD_FEEDBACK = 1;
 /** Dzielnik dispatchy — @workgroup_size shaderów fizyki. */
 const WORKGROUP = 64;
+
+/**
+ * Tryb symulacji MPM — ile kosztuje na GPU i jak sprzęga się ze światem XPBD:
+ * - `"full"` (domyślny): pełne MPM (siatka, reakcje chemiczne, declump, dwustronne siły MPM↔XPBD).
+ * - `"effect"`: MPM jako wizualny efekt z własną fizyką (siatka, ciśnienie, odbicie od brył XPBD), ale bez
+ *   reakcji chemicznych, declumpu i bez sił zwrotnych na bryły XPBD.
+ * - `"ballistic"`: ultralekki efekt bez siatki i sortowania MPM — grawitacja/strefy, tłumienie, adwekcja,
+ *   CCD i odbicie od krawędzi XPBD oraz koliderów (bez sił zwrotnych na XPBD).
+ */
+export type MpmMode = "full" | "effect" | "ballistic";
+
+/** Profil jakości/wydajności fizyki — gra może nałożyć gotowy preset (`PHYSICS_PROFILES`) albo własny zestaw
+ * przez `physics.applyProfile(...)`. Zrywanie więzów i pękanie brył XPBD działają w każdym profilu. */
+export interface PhysicsProfile {
+  substeps?: number;
+  collisionIterations?: number;
+  constraintIterations?: number;
+  mpmMode?: MpmMode;
+  /** Co ile podkroków XPBD liczyć MPM (1 = każdy, 2 = co drugi z proporcjonalnie większym dt). */
+  mpmEveryN?: number;
+  /** Miękki limit aktywnych cząstek MPM (0..MPM_MAX_PARTICLES); po zapełnieniu nadpisuje najstarsze. */
+  mpmMaxParticles?: number;
+  /** Opcjonalny rozmiar komórki siatki MPM (wu). */
+  mpmCellSize?: number;
+  /** Czy pękające ścianki sypią ziarna MPM (samo pękanie brył działa niezależnie). */
+  fractureGrains?: boolean;
+}
+
+export type PhysicsProfileName = "desktop" | "balanced" | "mobile" | "mobileLite";
+
+type CoreProfile = Readonly<Required<Omit<PhysicsProfile, "mpmCellSize" | "fractureGrains">>>;
+
+/** Gotowe profile fizyki — wszystkie zachowują pełne XPBD oraz zrywanie więzów/pękanie brył. */
+export const PHYSICS_PROFILES: Record<PhysicsProfileName, CoreProfile> = {
+  /** Pełna fizyka i reakcje MPM (212/212 testów silnika). */
+  desktop: {
+    substeps: 4,
+    collisionIterations: 2,
+    constraintIterations: 8,
+    mpmMode: "full",
+    mpmEveryN: 1,
+    mpmMaxParticles: S.ENGINE.MPM_MAX_PARTICLES,
+  },
+  /** Słabsze iGPU (Vega / Intel): 3 podkroki, pełne MPM, 0 regresji pękania. */
+  balanced: {
+    substeps: 3,
+    collisionIterations: 1,
+    constraintIterations: 8,
+    mpmMode: "full",
+    mpmEveryN: 1,
+    mpmMaxParticles: 4096,
+  },
+  /** Mobilne GPU: pełne XPBD z pękaniem, MPM jako wizualny efekt (co 2. podkrok, bez sił zwrotnych). */
+  mobile: {
+    substeps: 3,
+    collisionIterations: 1,
+    constraintIterations: 8,
+    mpmMode: "effect",
+    mpmEveryN: 2,
+    mpmMaxParticles: 1500,
+  },
+  /** Najlżejszy profil (np. Adreno 610): 2 podkroki XPBD z pękaniem, MPM balistyczne bez siatki. */
+  mobileLite: {
+    substeps: 2,
+    collisionIterations: 1,
+    constraintIterations: 8,
+    mpmMode: "ballistic",
+    mpmEveryN: 1,
+    mpmMaxParticles: 1000,
+  },
+};
 
 /** Bity klucza sortowania, gdy kluczami są indeksy z [0, n) albo 0xffffffff (pusty slot): radix
  * sortuje tylko tyle młodszych bitów (po 4 na przebieg), a pusty slot i tak ląduje na końcu. */
@@ -109,6 +182,79 @@ export class Physics {
   private iterationStateBuffers: GPUBuffer[] = [];
   /** Stany przebiegu kotwic, po jednym na iterację (phase = k | JACOBI_ANCHOR_PASS). */
   private anchorStateBuffers: GPUBuffer[] = [];
+  /** Stan przebiegów MPM, gdy mpmMode != "full" lub mpmEveryN > 1 (własne dt i mpmFlags). */
+  private mpmStateBuffer!: GPUBuffer;
+
+  /** Tryb MPM (full / effect / ballistic) — patrz PhysicsProfile i applyProfile. */
+  public mpmMode: MpmMode = "full";
+  /** Co ile podkroków XPBD liczyć MPM (1 = każdy podkrok). */
+  public mpmEveryN = 1;
+  /** Miękki limit aktywnych cząstek MPM (0..MPM_MAX_PARTICLES). */
+  public mpmMaxParticles = S.ENGINE.MPM_MAX_PARTICLES;
+
+  private get effectiveMpmMaxParticles(): number {
+    return Math.max(0, Math.min(Math.floor(this.mpmMaxParticles), S.ENGINE.MPM_MAX_PARTICLES));
+  }
+
+  /**
+   * Nakłada gotowy profil (`"desktop" | "balanced" | "mobile" | "mobileLite"`) albo własny zestaw
+   * ustawień gry, z opcjonalnym nadpisaniem wybranych pól (`overrides`). Zachowuje zrywanie więzów
+   * i pękanie brył XPBD. Można wywołać przed lub po `init()` oraz w locie między krokami.
+   */
+  public applyProfile(profile: PhysicsProfileName | PhysicsProfile, overrides?: PhysicsProfile) {
+    const base = typeof profile === "string" ? PHYSICS_PROFILES[profile] : profile;
+    const cfg: PhysicsProfile = overrides ? { ...base, ...overrides } : base;
+    let paramsChanged = false;
+    if (cfg.substeps !== undefined) {
+      const v = Math.max(1, Math.floor(cfg.substeps));
+      if (this.params.substeps !== v) { this.params.substeps = v; paramsChanged = true; }
+    }
+    if (cfg.collisionIterations !== undefined) {
+      const v = Math.max(1, Math.floor(cfg.collisionIterations));
+      if (this.params.collisionIterations !== v) { this.params.collisionIterations = v; paramsChanged = true; }
+    }
+    if (cfg.constraintIterations !== undefined) {
+      const v = Math.max(1, Math.min(Math.floor(cfg.constraintIterations), S.ENGINE.MAX_SOLVER_ITERATIONS));
+      if (this.params.constraintIterations !== v) { this.params.constraintIterations = v; paramsChanged = true; }
+    }
+    if (cfg.mpmMode !== undefined) this.mpmMode = cfg.mpmMode;
+    if (cfg.mpmEveryN !== undefined) this.mpmEveryN = Math.max(1, Math.floor(cfg.mpmEveryN));
+    if (cfg.mpmCellSize !== undefined) this.mpmCellSize = cfg.mpmCellSize;
+    if (cfg.fractureGrains !== undefined) this.fractureGrains = cfg.fractureGrains;
+    if (cfg.mpmMaxParticles !== undefined) {
+      const nextMax = Math.max(0, Math.min(Math.floor(cfg.mpmMaxParticles), S.ENGINE.MPM_MAX_PARTICLES));
+      this.mpmMaxParticles = nextMax;
+      if (nextMax < this.mpmParticleCount) {
+        if (this.ready) {
+          const enc = this.device.createCommandEncoder();
+          enc.clearBuffer(
+            this.buffers.mpmParticlesBuffer,
+            nextMax * S.SIZEOF_MpmParticle,
+            (this.mpmParticleCount - nextMax) * S.SIZEOF_MpmParticle,
+          );
+          this.device.queue.submit([enc.finish()]);
+        }
+        this.mpmParticleCount = nextMax;
+        this.mpmWriteCursor = nextMax > 0 ? this.mpmWriteCursor % nextMax : 0;
+        this.mpmFreeSlots = this.mpmFreeSlots.filter((i) => i < nextMax);
+      }
+    }
+    if (paramsChanged) this.simulationDirty = true;
+  }
+
+  /** Bieżące ustawienia objęte profilem fizyki. */
+  public getProfile(): Required<PhysicsProfile> {
+    return {
+      substeps: this.params.substeps,
+      collisionIterations: this.params.collisionIterations,
+      constraintIterations: this.params.constraintIterations,
+      mpmMode: this.mpmMode,
+      mpmEveryN: Math.max(1, Math.floor(this.mpmEveryN)),
+      mpmMaxParticles: this.effectiveMpmMaxParticles,
+      mpmCellSize: this.mpmCellSize,
+      fractureGrains: this.fractureGrains,
+    };
+  }
 
   // Lekkie tablice stanu na CPU
   public particles: S.Particle[] = [];
@@ -307,6 +453,9 @@ export class Physics {
   /** Konfiguracja CPU (PhysicsConfig) i pola powietrza z powrotem domyślna. Stanu świata nie rusza. */
   public resetConfig() {
     Object.assign(this, S.api.PhysicsConfig.assert({}));
+    this.mpmMode = "full";
+    this.mpmEveryN = 1;
+    this.mpmMaxParticles = S.ENGINE.MPM_MAX_PARTICLES;
     this.air.resetConfig();
   }
 
@@ -407,6 +556,7 @@ export class Physics {
       this.iterationStateBuffers.push(make(`simulation_state_iteration_${i}`));
       this.anchorStateBuffers.push(make(`simulation_state_anchors_${i}`));
     }
+    this.mpmStateBuffer = make("simulation_state_mpm");
   }
 
   /** Kopia CPU więzu `idx` na GPU. */
@@ -698,13 +848,16 @@ export class Physics {
   /** Zwraca true, gdy po wysłaniu komend trzeba zsynchronizować alokator XPBD. */
   private encodeSimulation(enc: GPUCommandEncoder, substeps: number, subDt: number): boolean {
     this.frameCount++;
-    this.uploadStatesAndParams(subDt);
+    this.uploadStatesAndParams(subDt, substeps);
     // Raport kontaktów grup zbiera cały krok (wszystkie substepy) — czyścimy go raz, tu.
     enc.clearBuffer(this.buffers.xpbdAccBuffer, CONTACTS_OFFSET, CONTACTS_BYTES);
     // Strefy spin (silnik koła) potrzebują środka masy obiektu — przebieg tylko, gdy jakaś działa.
     const spinZones = this.simulation.forces.some((f) => f.kind === "force" && f.enabled && f.affectXpbd && f.field === "spin");
     const focus = this.activeFocus;
+    const mpmEveryN = Math.max(1, Math.floor(this.mpmEveryN));
+    const mpmState = this.mpmMode !== "full" || mpmEveryN > 1 ? this.mpmStateBuffer : undefined;
     let worldSubsteps = 0;
+    let mpmTick = 0;
 
     for (let s = 0; s < substeps; s++) {
       // Skupienie (Physics.focus): świat robi podkrok co 1/timeScale podkroków obiektu; w pozostałych
@@ -728,7 +881,7 @@ export class Physics {
       // właśnie wychodzi).
       enc.clearBuffer(this.buffers.xpbdAccBuffer, 0, XPBD_ACC_PERSISTENT_OFFSET);
       this.encodeConstraintGrid(enc);
-      if (world) this.encodeMpmStep(enc);
+      if (world && mpmTick++ % mpmEveryN === 0) this.encodeMpmStep(enc, mpmState);
       this.encodeIntegration(enc, spinZones, world);
       const fracture = world && !this.disableFractureMachinery;
       this.encodeConstraints(enc, fracture);
@@ -778,10 +931,23 @@ export class Physics {
     this.constraintGridDirty = true;
   }
 
-  private encodeMpmStep(enc: GPUCommandEncoder) {
+  private encodeMpmStep(enc: GPUCommandEncoder, stateBuf?: GPUBuffer) {
+    if (this.mpmMode === "ballistic") {
+      if (this.mpmGridDirty) {
+        enc.clearBuffer(this.buffers.mpmGridBuffer);
+        this.mpmGridDirty = false;
+      }
+      if (this.mpmParticleCount > 0) {
+        this.runComputeWithState(enc, "applyZonesMpm", stateBuf);
+        this.runComputeWithState(enc, "mpmBallistic", stateBuf);
+        this.runComputeWithState(enc, "solveMpmXpbdCollisions", stateBuf);
+      }
+      return;
+    }
+
     const needsMpmGrid = this.mpmParticleCount > 0 || this.air.enabled || this.simulation.transferCount > 0 || this.collectSpatialStats;
     if (needsMpmGrid) {
-      this.runCompute(enc, "buildMpmSortKeys");
+      this.runComputeWithState(enc, "buildMpmSortKeys", stateBuf);
       this.mpmRadixSort.encodeSortBindings(
         enc,
         {
@@ -806,10 +972,10 @@ export class Physics {
       // Zerujemy licznik kafli i 512 B bitmaski seen, potem wpisujemy (0, 1, 1) dla dispatchWorkgroupsIndirect.
       enc.clearBuffer(this.buffers.mpmGridTilesBuffer, 0, S.LAYOUT.MpmGridTiles.tiles.offset);
       enc.copyBufferToBuffer(this.mpmGridTilesInitBuffer, 0, this.buffers.mpmGridTilesBuffer, 0, 12);
-      this.runCompute(enc, "finalizeMpmSortRanges");
+      this.runComputeWithState(enc, "finalizeMpmSortRanges", stateBuf);
       // Lista niepustych komórek służy tylko diagnostyce (readMpmActiveCells) — żaden przebieg
       // jej nie czyta, a jedna grupa robocza skanująca całą siatkę kosztowała ~0.5 ms na substep.
-      if (this.collectSpatialStats) this.runCompute(enc, "compactMpmActiveCells");
+      if (this.collectSpatialStats) this.runComputeWithState(enc, "compactMpmActiveCells", stateBuf);
       // Tylko używana część gridu (rozdzielczość z mpmCellSize, bufor ma pojemność 512²). Z polem powietrza
       // shader, który zostawia trwałe pola węzła (air_*: prędkość i zużycie powietrza z airGas, liczniki
       // spalania dla airPrepare) — memset by je kasował.
@@ -823,15 +989,17 @@ export class Physics {
         );
       }
 
-      this.runCompute(enc, "mpmP2g");
-      this.runComputeIndirect(enc, "mpmGridSolve", this.runtime.engine.resource("mpm_grid_tiles"));
-      this.runCompute(enc, "mpmG2p");
-      this.runCompute(enc, "mpmReactions");
-      if (this.simulation.params.mpmDeclumpSpacing > 0) this.runCompute(enc, "mpmDeclump");
-      this.runCompute(enc, "solveMpmXpbdCollisions");
+      this.runComputeWithState(enc, "mpmP2g", stateBuf);
+      this.runComputeIndirect(enc, "mpmGridSolve", this.runtime.engine.resource("mpm_grid_tiles"), stateBuf);
+      this.runComputeWithState(enc, "mpmG2p", stateBuf);
+      if (this.mpmMode === "full") {
+        this.runComputeWithState(enc, "mpmReactions", stateBuf);
+        if (this.simulation.params.mpmDeclumpSpacing > 0) this.runComputeWithState(enc, "mpmDeclump", stateBuf);
+      }
+      this.runComputeWithState(enc, "solveMpmXpbdCollisions", stateBuf);
       // Pompy: budżet, zatkany wylot (siatka po P2G tego podkroku) i mapa komórek wlotów.
-      if (this.simulation.transferCount > 0) this.runCompute(enc, "prepareTransfers");
-      this.runCompute(enc, "applyZonesMpm");
+      if (this.simulation.transferCount > 0) this.runComputeWithState(enc, "prepareTransfers", stateBuf);
+      this.runComputeWithState(enc, "applyZonesMpm", stateBuf);
       this.mpmGridDirty = true;
     } else if (this.mpmGridDirty) {
       // Po zakończeniu pracy wyzeruj siatkę raz, w tym trwałe pola wyłączonego powietrza.
@@ -1151,7 +1319,8 @@ export class Physics {
         out.push({ kind: "mpm_particle", material: "saltgrain", pos, vel: [0, 0], C0: [0, 0], C1: [0, 0], F0: [1, 0], F1: [0, 1], mass, radius: 1.4 * sp, temp: 20, J: 1, solidFraction: 1, idle: 0, stuck: false });
       }
     }
-    if (out.length > 0 && this.mpmParticleCount + out.length <= S.ENGINE.MPM_MAX_PARTICLES) this.spawnMpm(out);
+    const cap = this.effectiveMpmMaxParticles;
+    if (out.length > 0 && cap > 0 && (this.mpmMode !== "full" || this.mpmParticleCount + out.length <= cap)) this.spawnMpm(out);
   }
 
   /** Ziarna MPM na trójkątach martwych ścianek z kopii pierścienia (fractureGrains). */
@@ -1167,7 +1336,8 @@ export class Physics {
       if (e.group > 0) this.fragmentCandidates.add(e.group);
       grains.push(...this.faceGrains(e));
     }
-    if (grains.length > 0 && this.mpmParticleCount + grains.length <= S.ENGINE.MPM_MAX_PARTICLES) this.spawnMpm(grains);
+    const cap = this.effectiveMpmMaxParticles;
+    if (grains.length > 0 && cap > 0 && (this.mpmMode !== "full" || this.mpmParticleCount + grains.length <= cap)) this.spawnMpm(grains);
   }
 
   /** Ziarna na trójkącie martwej ścianki: pole przy spawnie (restArea) × fractureGrainFill / odstęp² (zaokrąglone
@@ -1337,7 +1507,7 @@ export class Physics {
     }
   }
 
-  private uploadStatesAndParams(subDt: number) {
+  private uploadStatesAndParams(subDt: number, substeps: number) {
     const dev = this.device;
 
     // WAŻNE: integrate.wgsl clampuje pozycje do state.worldBounds — musi być zsynchronizowane
@@ -1363,6 +1533,7 @@ export class Physics {
       collectSpatialStats: this.collectSpatialStats ? 1 : 0,
       tick: this.frameCount >>> 0,
       maxZoneTear,
+      mpmFlags: 0,
     };
 
     if (this.constraintOrderDirty) {
@@ -1382,6 +1553,18 @@ export class Physics {
       state.constraintCount = this.anchorConstraintCount;
       S.serializeSimulationState(state, this.stateDataView, 0);
       dev.queue.writeBuffer(this.anchorStateBuffers[k]!, 0, this.stateCpuBuffer);
+    }
+
+    const mpmEveryN = Math.max(1, Math.floor(this.mpmEveryN));
+    if (this.mpmMode !== "full" || mpmEveryN > 1) {
+      const mpmRuns = Math.ceil(substeps / mpmEveryN);
+      state.dt = (subDt * substeps) / mpmRuns;
+      state.phase = 0;
+      state.constraintOffset = 0;
+      state.constraintCount = this.mainConstraintCount;
+      state.mpmFlags = this.mpmMode === "full" ? 0 : MPM_FLAG_NO_XPBD_FEEDBACK;
+      S.serializeSimulationState(state, this.stateDataView, 0);
+      dev.queue.writeBuffer(this.mpmStateBuffer, 0, this.stateCpuBuffer);
     }
   }
 
@@ -1539,17 +1722,22 @@ export class Physics {
     enc: GPUCommandEncoder,
     entry: PhysicsProgramName,
     indirectBuffer: ReturnType<PhysicsRuntime["engine"]["resource"]>,
+    stateBuffer?: GPUBuffer,
   ) {
     const program = this.runtime.programs[entry];
     if (!program) return;
     if (this.batchedEncoders.has(enc)) {
-      this.pendingRuns.push({ program, entry, indirectBuffer });
+      this.pendingRuns.push({ program, entry, indirectBuffer, ...(stateBuffer ? { state: stateBuffer } : {}) });
       return;
     }
     this.runtime.engine.encodeComputePass(
       enc,
       (pass) => {
-        pass.run(program, { indirectBuffer });
+        pass.run(
+          program,
+          { indirectBuffer },
+          stateBuffer ? { resources: { state_raw: stateBuffer } } : undefined,
+        );
       },
       { label: `pass_${entry}` },
     );
@@ -1664,6 +1852,7 @@ export class Physics {
       case "mpmP2g":
       case "mpmG2p":
       case "mpmReactions":
+      case "mpmBallistic":
       case "applyZonesMpm":
         return groups(this.mpmParticleCount);
 
@@ -2183,8 +2372,9 @@ export class Physics {
 
     if (activeMpm.length === 0) return;
 
-    const maxParticles = S.ENGINE.MPM_MAX_PARTICLES;
-    // Gdy batch jest większy od całego bufora, zachowujemy jego najnowszą część.
+    const maxParticles = this.effectiveMpmMaxParticles;
+    if (maxParticles === 0) return;
+    // Gdy batch jest większy od całego limitu, zachowujemy jego najnowszą część.
     const batch =
       activeMpm.length > maxParticles
         ? activeMpm.slice(activeMpm.length - maxParticles)
@@ -2195,7 +2385,7 @@ export class Physics {
     for (let i = 0; i < batch.length; i++) {
       S.serializeMpmParticle(batch[i], view, i * S.SIZEOF_MpmParticle);
     }
-    const slots = this.takeMpmSlots(batch.length);
+    const slots = this.takeMpmSlots(batch.length, maxParticles);
     const serial = ++this.mpmSpawnSerial;
     let run = 0;
     for (let k = 1; k <= slots.length; k++) {
@@ -2213,11 +2403,15 @@ export class Physics {
   }
 
   /** Sloty na n nowych cząstek: martwe z odczytu, potem nieużyte za końcem; dopiero przy pełnym
-   * buforze bez znanych martwych nadpisuje po kolei (najstarsze). */
-  private takeMpmSlots(n: number): number[] {
-    const maxParticles = S.ENGINE.MPM_MAX_PARTICLES;
-    const slots = this.mpmFreeSlots.splice(Math.max(0, this.mpmFreeSlots.length - n));
+   * limicie bez znanych martwych nadpisuje po kolei (najstarsze). */
+  private takeMpmSlots(n: number, maxParticles: number): number[] {
+    const slots: number[] = [];
+    while (slots.length < n && this.mpmFreeSlots.length > 0) {
+      const s = this.mpmFreeSlots.pop()!;
+      if (s < maxParticles) slots.push(s);
+    }
     while (slots.length < n && this.mpmParticleCount < maxParticles) slots.push(this.mpmParticleCount++);
+    if (this.mpmWriteCursor >= maxParticles) this.mpmWriteCursor = 0;
     while (slots.length < n) {
       slots.push(this.mpmWriteCursor);
       this.mpmWriteCursor = (this.mpmWriteCursor + 1) % maxParticles;
@@ -2483,7 +2677,8 @@ export class Physics {
           }
         }
       }
-      if (this.mpmParticleCount + spawned.length > S.ENGINE.MPM_MAX_PARTICLES) return false;
+      const cap = this.effectiveMpmMaxParticles;
+      if (this.mpmMode === "full" && cap > 0 && this.mpmParticleCount + spawned.length > cap) return false;
 
       const remap = new Int32Array(gpuParticles.length).fill(-1);
       const particles: S.Particle[] = [];

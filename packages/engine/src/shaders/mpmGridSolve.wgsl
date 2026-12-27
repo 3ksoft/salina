@@ -333,7 +333,7 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // Equal-and-opposite momentum exchange for a dynamic XPBD owner. Multiple grid
     // nodes may hit one edge, hence the existing saturating fixed-point accumulator.
-    if (boundary_is_xpbd && minD <= 0.0) {
+    if (boundary_is_xpbd && minD <= 0.0 && (state.mpmFlags & MPM_FLAG_NO_XPBD_FEEDBACK) == 0u) {
         // Odsprzężona grupa (Physics.setGroupMpmCoupling): płyn z gazem i sypkie liczone osobno.
         // Każda faza i tak dostaje warunek brzegowy — bryła ją wypiera, tylko reakcja nie wraca.
         let decouple = mpmDecoupling(boundary_group);

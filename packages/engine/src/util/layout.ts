@@ -533,6 +533,7 @@ export const LAYOUT = {
     dt: { offset: 76, size: 4 },
     tick: { offset: 80, size: 4 },
     maxZoneTear: { offset: 84, size: 4 },
+    mpmFlags: { offset: 88, size: 4 },
   },
   Simulation: {
     absorbers: { offset: 0, size: 3072 },

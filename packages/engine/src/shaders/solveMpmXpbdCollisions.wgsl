@@ -114,7 +114,8 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     var solid_found = false;
     // Kwas przy bryle z acidRate > 0: suma rate·waga z kontaktów — z niej szansa zobojętnienia po pętli.
     // mpmAcidRate 0 wyłącza kwas w ogóle (gruz i bryły).
-    let is_acid = pt.material == MpmType_acid && simulation_params_mpmAcidRate() > 0.0;
+    let no_xpbd_feedback = (state.mpmFlags & MPM_FLAG_NO_XPBD_FEEDBACK) != 0u;
+    let is_acid = !no_xpbd_feedback && pt.material == MpmType_acid && simulation_params_mpmAcidRate() > 0.0;
     var acid_work = 0.0;
 
     let scanR = vec2<f32>(2.0 + length(path));
@@ -198,7 +199,7 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
 
                 // Raport kontaktów: MPM w pasie, w którym siatka trzyma je przy krawędzi (~1.5 komórki
                 // poza zasięgiem kontaktu) — ciało leżące na żwirze podpiera głównie siatka, nie CCD.
-                if (dist < coll_r + 1.5 * state.mpm_dx && dist > 1e-5) {
+                if (!no_xpbd_feedback && dist < coll_r + 1.5 * state.mpm_dx && dist > 1e-5) {
                     reportMpmContact(particleA.collisionGroupId, -d_vec / dist, mat.phase, pt.vel, mat.density);
                     // Sonda kontaktu (contactChannel w constants.wgsl): także do raportu kanału cząstki.
                     let probe = contactChannel(particleA.flags);
@@ -222,7 +223,7 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                 if (sticky && dist < coll_r + stick_skin && invMassOfParticle(particleA) == 0.0 && invMassOfParticle(particleB) == 0.0) { stick = true; }
                 // Zwykły kontakt rozwiązuje grid MPM (widzi go APIC C i J); tu zostaje tylko
                 // wymiana ciepła z krawędzią w zasięgu kontaktu.
-                if (dist >= coll_r || dist <= 1e-5) { continue; }
+                if (no_xpbd_feedback || dist >= coll_r || dist <= 1e-5) { continue; }
 
                 // Zachowująca energię wymiana cieplna MPM↔XPBD. Efektywna przewodność jest
                 // harmoniczną obu materiałów, więc izolator po dowolnej stronie ogranicza kontakt.
@@ -347,23 +348,25 @@ fn solveMpmXpbdCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
 
         pt.vel += impulse * inv_mass_mpm;
 
-        // Bryła odsprzężona od tej fazy (Physics.setGroupMpmCoupling) reakcji nie dostaje.
-        let decouple = mpmDecoupling(particleA.collisionGroupId);
-        let reaction_scale = 1.0 - select(decouple.x, decouple.y, mat.phase == MaterialPhase_solid);
-        let force_vec = -impulse * (reaction_scale / max(state.dt, 1e-6));
-        let fA = force_vec * (1.0 - hit_t);
-        let fB = force_vec * hit_t;
-        if (hit_a < XPBD_ACCUMULATORS_FORCES_LEN) {
-            let fx = toXpbdForceFixed(fA.x, 1e5);
-            let fy = toXpbdForceFixed(fA.y, 1e5);
-            if (fx != 0u) { xpbd_acc_forces_x_add(hit_a, fx); }
-            if (fy != 0u) { xpbd_acc_forces_y_add(hit_a, fy); }
-        }
-        if (hit_b < XPBD_ACCUMULATORS_FORCES_LEN) {
-            let fx = toXpbdForceFixed(fB.x, 1e5);
-            let fy = toXpbdForceFixed(fB.y, 1e5);
-            if (fx != 0u) { xpbd_acc_forces_x_add(hit_b, fx); }
-            if (fy != 0u) { xpbd_acc_forces_y_add(hit_b, fy); }
+        // Bryła odsprzężona od tej fazy (Physics.setGroupMpmCoupling) lub tryb efektu reakcji nie dostaje.
+        if (!no_xpbd_feedback) {
+            let decouple = mpmDecoupling(particleA.collisionGroupId);
+            let reaction_scale = 1.0 - select(decouple.x, decouple.y, mat.phase == MaterialPhase_solid);
+            let force_vec = -impulse * (reaction_scale / max(state.dt, 1e-6));
+            let fA = force_vec * (1.0 - hit_t);
+            let fB = force_vec * hit_t;
+            if (hit_a < XPBD_ACCUMULATORS_FORCES_LEN) {
+                let fx = toXpbdForceFixed(fA.x, 1e5);
+                let fy = toXpbdForceFixed(fA.y, 1e5);
+                if (fx != 0u) { xpbd_acc_forces_x_add(hit_a, fx); }
+                if (fy != 0u) { xpbd_acc_forces_y_add(hit_a, fy); }
+            }
+            if (hit_b < XPBD_ACCUMULATORS_FORCES_LEN) {
+                let fx = toXpbdForceFixed(fB.x, 1e5);
+                let fy = toXpbdForceFixed(fB.y, 1e5);
+                if (fx != 0u) { xpbd_acc_forces_x_add(hit_b, fx); }
+                if (fy != 0u) { xpbd_acc_forces_y_add(hit_b, fy); }
+            }
         }
     }
 

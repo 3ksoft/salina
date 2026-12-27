@@ -80,3 +80,7 @@ const MPM_SOLID_SEARCH: f32 = 3.0;
 // z siatki jak kupka, pomiędzy — mieszanka.
 const SPARSE_GRAIN_LO: f32 = 0.15;
 const SPARSE_GRAIN_HI: f32 = 0.4;
+
+// Bity w SimulationState.mpmFlags:
+// 1 — MPM jako efekt wizualny (bez reakcji siłowej, cieplnej, korozji i raportu kontaktów na bryły XPBD).
+const MPM_FLAG_NO_XPBD_FEEDBACK: u32 = 1u;

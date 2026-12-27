@@ -16,6 +16,24 @@ commitem sandblastera było sprawdzone.
 
 ## Niewydane (0.3.0)
 
+Nowe (wstecznie zgodne):
+
+- Profile jakości fizyki i tryby MPM (`PHYSICS_PROFILES`, `physics.applyProfile(name | config, overrides?)`,
+  `physics.getProfile()`, eksportowane z `@salina/runtime`). Każdy profil zachowuje pełne XPBD oraz
+  zrywanie więzów/pękanie brył; na słabszych GPU można ograniczyć MPM do roli efektu wizualnego bez
+  oddziaływania zwrotnego na bryły XPBD:
+  - `mpmMode: "full" | "effect" | "ballistic"` — `"effect"` zostawia siatkę i kolizje MPM z bryłami,
+    ale pomija reakcje chemiczne, declump i siły/ciepło/kwas/kontakt zwrotny na XPBD; `"ballistic"`
+    pomija całą siatkę i sortowanie MPM (zostawia grawitację/strefy, adwekcję `mpmBallistic`, CCD
+    i odbicia od brył oraz wygasanie po `mpmIsolatedLifetime`).
+  - `mpmEveryN` — uruchamia MPM co N-ty podkrok XPBD z proporcjonalnie powiększonym `dt` (osobny
+    bufor stanu `mpmStateBuffer`).
+  - `mpmMaxParticles` — miękki limit aktywnych cząstek MPM (pierścień nadpisujący najstarsze).
+  - Gotowe presety: `desktop` (`4/2/8, full`), `balanced` (`3/1/8, full, cap 4096`), `mobile`
+    (`3/1/8, effect, every2, cap 1500`), `mobileLite` (`2/1/8, ballistic, every1, cap 1000`).
+  - Na Redmi 10C (Adreno 610) `mixed-s` (360 P / 2032 zrywalnych C + 2000 MPM): `137,7 ms` (`4/3/16`)
+    → `62,8 ms` (`mobile`) → `22,5 ms` / ~44 FPS (`mobileLite`); `mpm-3k`: `79,1 ms` → `2,88 ms`.
+
 Zmiana API (stąd 0.x.0):
 
 - ArkType 3.0.11 (schema-pop `4ef88ad4`, sandblaster `0a2ec7e`). Gry podbijają `arktype` do

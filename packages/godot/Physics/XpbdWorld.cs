@@ -186,7 +186,7 @@ public sealed partial class XpbdWorld : IDisposable
         "snapshotStructuralDegree", "peelDanglingMeshConstraints", "markDeadFaces", "tearCrossedConstraints",
         "initFaceComponents", "unionFaceComponents", "compressFaceComponents", "initVertexSplit",
         "findPrimaryFaceComponents", "claimVertexSplits", "planVertexSplit", "rewriteSplitConstraints", "applyVertexSplit",
-        "buildMpmSortKeys", "finalizeMpmSortRanges", "mpmP2g", "mpmGridSolve", "mpmG2p", "mpmReactions", "mpmDeclump",
+        "buildMpmSortKeys", "finalizeMpmSortRanges", "mpmP2g", "mpmGridSolve", "mpmG2p", "mpmReactions", "mpmDeclump", "mpmBallistic",
         "solveMpmXpbdCollisions", "prepareTransfers", "applyZonesMpm",
     ];
 
@@ -2077,7 +2077,7 @@ public sealed partial class XpbdWorld : IDisposable
         "clearStructuralDegree" or "snapshotStructuralDegree" => program.WorkgroupsFor(ParticleCount),
         // Only the used part of the collision grid (nobody reads the rest of the capacity).
         "clearGrid" or "clearConstraintGrid" => program.WorkgroupsFor(_collisionGridCells),
-        "buildMpmSortKeys" or "finalizeMpmSortRanges" or "mpmP2g" or "mpmG2p" or "mpmReactions" or "mpmDeclump" or
+        "buildMpmSortKeys" or "finalizeMpmSortRanges" or "mpmP2g" or "mpmG2p" or "mpmReactions" or "mpmDeclump" or "mpmBallistic" or
             "solveMpmXpbdCollisions" or "applyZonesMpm" => program.WorkgroupsFor(MpmParticleCount),
         "mpmGridSolve" => program.WorkgroupsFor(_mpmGridRes * _mpmGridRes),
         "scanGridSnap" or "prepareTransfers" => 1,

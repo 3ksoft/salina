@@ -841,6 +841,8 @@ export const $ = scope({
     // trocin), losowała z samej pozycji i temperatury co krok to samo i nie płonęła nigdy.
     tick: "u32",
     maxZoneTear: "f32",
+    // Flagi trybu MPM (constants.wgsl: MPM_FLAG_*), np. wyłączenie sprzężenia zwrotnego MPM→XPBD w trybie efektu.
+    mpmFlags: "u32",
   },
 
   Simulation: {
@@ -1301,4 +1303,5 @@ export const SimulationStateDefaults = {
   dt: 0,
   tick: 0,
   maxZoneTear: 0,
+  mpmFlags: 0,
 } satisfies typeof schema.SimulationState.infer;

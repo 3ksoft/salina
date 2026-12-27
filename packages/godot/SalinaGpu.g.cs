@@ -10094,6 +10094,7 @@ namespace Salina.Gpu
 		public float Dt;
 		public uint Tick;
 		public float MaxZoneTear;
+		public uint MpmFlags;
 	}
 
 	public static partial class SimulationStateCodec
@@ -10122,6 +10123,7 @@ namespace Salina.Gpu
 			public const int Dt = 76;
 			public const int Tick = 80;
 			public const int MaxZoneTear = 84;
+			public const int MpmFlags = 88;
 		}
 
 		public static SimulationState Read(ReadOnlySpan<byte> src)
@@ -10145,6 +10147,7 @@ namespace Salina.Gpu
 			value.Dt = BP.ReadSingleLittleEndian(src.Slice(76));
 			value.Tick = BP.ReadUInt32LittleEndian(src.Slice(80));
 			value.MaxZoneTear = BP.ReadSingleLittleEndian(src.Slice(84));
+			value.MpmFlags = BP.ReadUInt32LittleEndian(src.Slice(88));
 			return value;
 		}
 
@@ -10170,6 +10173,7 @@ namespace Salina.Gpu
 			BP.WriteSingleLittleEndian(dst.Slice(76), value.Dt);
 			BP.WriteUInt32LittleEndian(dst.Slice(80), (uint)(value.Tick));
 			BP.WriteSingleLittleEndian(dst.Slice(84), value.MaxZoneTear);
+			BP.WriteUInt32LittleEndian(dst.Slice(88), (uint)(value.MpmFlags));
 		}
 
 		/// <summary>Reads record <paramref name="index"/> of an array buffer (stride <see cref="Stride"/>).</summary>
@@ -10387,6 +10391,18 @@ namespace Salina.Gpu
 		{
 			if (dst.Length < Size) throw new ArgumentException($"SimulationState.MaxZoneTear: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
 			BP.WriteSingleLittleEndian(dst.Slice(84), value);
+		}
+
+		public static uint ReadMpmFlags(ReadOnlySpan<byte> src)
+		{
+			if (src.Length < Size) throw new ArgumentException($"SimulationState.MpmFlags: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
+			return BP.ReadUInt32LittleEndian(src.Slice(88));
+		}
+
+		public static void WriteMpmFlags(Span<byte> dst, uint value)
+		{
+			if (dst.Length < Size) throw new ArgumentException($"SimulationState.MpmFlags: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
+			BP.WriteUInt32LittleEndian(dst.Slice(88), (uint)(value));
 		}
 
 	}

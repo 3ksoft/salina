@@ -111,6 +111,7 @@ export const PHYSICS_PROGRAMS = {
   mpmGridSolve: ["simulation", "state_raw", "spatials", "particles", "constraints", "xpbd_acc", "mpm_grid", "mpm_grid_tiles"],
   mpmG2p: ["simulation", "state_raw", "spatials", "particles", "constraints", "mpm_particles", "mpm_grid", "spatial_sort"],
   mpmReactions: ["simulation", "state_raw", "spatials", "mpm_particles", "mpm_grid", "spatial_sort"],
+  mpmBallistic: ["simulation", "state_raw", "mpm_particles", "spatial_sort"],
   prepareTransfers: ["simulation", "state_raw", "spatials", "mpm_grid"],
   airPrepare: ["mpm_grid", "air_cells", "air_k", "air_phi", "air_ports", "air_pass", "air_gas"],
   airSolve: ["air_cells", "air_k", "air_phi", "air_ports", "air_pass", "air_gas"],

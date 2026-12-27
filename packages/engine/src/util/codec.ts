@@ -4975,6 +4975,7 @@ export function deserializeSimulationState(view: DataView, offset: number, outOb
 			dt: view.getFloat32(offset + 76, true),
 			tick: view.getUint32(offset + 80, true),
 			maxZoneTear: view.getFloat32(offset + 84, true),
+			mpmFlags: view.getUint32(offset + 88, true),
 		} as any;
 	}
 	const _arr_worldBounds = new Array(4);
@@ -5006,6 +5007,7 @@ export function deserializeSimulationState(view: DataView, offset: number, outOb
 	outObj.dt = view.getFloat32(offset + 76, true);
 	outObj.tick = view.getUint32(offset + 80, true);
 	outObj.maxZoneTear = view.getFloat32(offset + 84, true);
+	outObj.mpmFlags = view.getUint32(offset + 88, true);
 	return outObj;
 }
 
@@ -5027,6 +5029,7 @@ export function serializeSimulationState(val: SimulationState, view: DataView, o
 	view.setFloat32(offset + 76, val.dt, true);
 	view.setUint32(offset + 80, val.tick, true);
 	view.setFloat32(offset + 84, val.maxZoneTear, true);
+	view.setUint32(offset + 88, val.mpmFlags, true);
 }
 
 export function patchSimulationState(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -5086,6 +5089,9 @@ export function patchSimulationState(path: (string | number)[], pathIdx: number,
 			break;
 		case "maxZoneTear":
 			view.setFloat32(offset + 84, val, true);
+			break;
+		case "mpmFlags":
+			view.setUint32(offset + 88, val, true);
 			break;
 		default: break;
 	}
