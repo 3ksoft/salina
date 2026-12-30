@@ -19,7 +19,7 @@ fn findRewriteEdge(a: u32, b: u32) -> u32 {
     let start = rewriteHash(key) & REWRITE_EDGE_MASK;
     for (var probe = 0u; probe < 128u; probe++) {
         let slot = (start + probe) & REWRITE_EDGE_MASK;
-        let found = atomicLoad(&mesh_topology.edges[slot].key);
+        let found = mesh_topology_edges_key(slot);
         if (found == key) { return slot; }
         if (found == 0u) { break; }
     }
@@ -34,19 +34,19 @@ fn findRewriteEdge(a: u32, b: u32) -> u32 {
 // więz wyglądał jak przekątna między komponentami i pękał przy każdym przebiegu (test 5.53).
 fn componentVertex(sourceIdx: u32, component: u32) -> u32 {
     if (sourceIdx < MESH_TOPOLOGY_PRIMARYCOMPONENT_LEN &&
-        atomicLoad(&mesh_topology.primaryComponent[sourceIdx]) == 0xffffffffu) {
+        mesh_topology_primaryComponent(sourceIdx) == 0xffffffffu) {
         return sourceIdx + 1u;
     }
     if (component == 0xffffffffu || sourceIdx >= MESH_TOPOLOGY_PRIMARYCOMPONENT_LEN) { return 0u; }
-    if (atomicLoad(&mesh_topology.primaryComponent[sourceIdx]) == component) {
+    if (mesh_topology_primaryComponent(sourceIdx) == component) {
         return sourceIdx + 1u;
     }
     let key = component * 16384u + sourceIdx + 1u;
     let start = rewriteHash(key) & REWRITE_EDGE_MASK;
     for (var probe = 0u; probe < 128u; probe++) {
         let slot = (start + probe) & REWRITE_EDGE_MASK;
-        let found = atomicLoad(&mesh_topology.splitKeys[slot]);
-        if (found == key) { return atomicLoad(&mesh_topology.splitValues[slot]); }
+        let found = mesh_topology_splitKeys(slot);
+        if (found == key) { return mesh_topology_splitValues(slot); }
         if (found == 0u) { return 0u; }
     }
     return 0u;
@@ -58,30 +58,30 @@ fn faceContains(face: MeshFace, idx: u32) -> bool {
 
 fn rewrittenFromFace(faceIdx: u32, oldIdx: u32) -> u32 {
     let face = unpack_mesh_face(mesh_faces[faceIdx]);
-    if (face.idxA == oldIdx) { return mesh_topology.faceRewriteA[faceIdx]; }
-    if (face.idxB == oldIdx) { return mesh_topology.faceRewriteB[faceIdx]; }
-    if (face.idxC == oldIdx) { return mesh_topology.faceRewriteC[faceIdx]; }
+    if (face.idxA == oldIdx) { return mesh_topology_faceRewriteA(faceIdx); }
+    if (face.idxB == oldIdx) { return mesh_topology_faceRewriteB(faceIdx); }
+    if (face.idxC == oldIdx) { return mesh_topology_faceRewriteC(faceIdx); }
     return oldIdx;
 }
 
 fn aliveFaceOnEdge(slot: u32) -> u32 {
     if (slot == 0xffffffffu) { return 0xffffffffu; }
-    let aRef = atomicLoad(&mesh_topology.edges[slot].faceA);
-    let bRef = atomicLoad(&mesh_topology.edges[slot].faceB);
-    if (aRef != 0u && atomicLoad(&mesh_topology.faceAlive[aRef - 1u]) != 0u) { return aRef - 1u; }
-    if (bRef != 0u && atomicLoad(&mesh_topology.faceAlive[bRef - 1u]) != 0u) { return bRef - 1u; }
+    let aRef = mesh_topology_edges_faceA(slot);
+    let bRef = mesh_topology_edges_faceB(slot);
+    if (aRef != 0u && mesh_topology_faceAlive(aRef - 1u) != 0u) { return aRef - 1u; }
+    if (bRef != 0u && mesh_topology_faceAlive(bRef - 1u) != 0u) { return bRef - 1u; }
     return 0xffffffffu;
 }
 
 fn matchingTriangleFace(slot: u32, a: u32, b: u32, c: u32) -> u32 {
     if (slot == 0xffffffffu) { return 0xffffffffu; }
-    let refs = vec2<u32>(atomicLoad(&mesh_topology.edges[slot].faceA),
-                         atomicLoad(&mesh_topology.edges[slot].faceB));
+    let refs = vec2<u32>(mesh_topology_edges_faceA(slot),
+                         mesh_topology_edges_faceB(slot));
     for (var i = 0u; i < 2u; i++) {
         let faceRef = refs[i];
         if (faceRef == 0u) { continue; }
         let faceIdx = faceRef - 1u;
-        if (atomicLoad(&mesh_topology.faceAlive[faceIdx]) == 0u) { continue; }
+        if (mesh_topology_faceAlive(faceIdx) == 0u) { continue; }
         let face = unpack_mesh_face(mesh_faces[faceIdx]);
         if (faceContains(face, a) && faceContains(face, b) && faceContains(face, c)) {
             return faceIdx;
@@ -115,11 +115,11 @@ fn rewriteSplitConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         } else if (edge.broken == 0u) {
             // Cross-brace nie jest krawędzią żadnego face. Zachowujemy go tylko,
             // jeśli oba końce nadal występują w tym samym komponencie.
-            var component = atomicLoad(&mesh_topology.primaryComponent[edge.idxA]);
+            var component = mesh_topology_primaryComponent(edge.idxA);
             var a = componentVertex(edge.idxA, component);
             var b = componentVertex(edge.idxB, component);
             if (a == 0u || b == 0u) {
-                component = atomicLoad(&mesh_topology.primaryComponent[edge.idxB]);
+                component = mesh_topology_primaryComponent(edge.idxB);
                 a = componentVertex(edge.idxA, component);
                 b = componentVertex(edge.idxB, component);
             }
@@ -143,18 +143,18 @@ fn rewriteSplitConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
     } else if (tag == ConstraintTag_BendingConstraint) {
         var bend = unpack_constraint_as_bending_constraint(raw);
         if (bend.broken != 0u) { return; }
-        var component = atomicLoad(&mesh_topology.primaryComponent[bend.idxA]);
+        var component = mesh_topology_primaryComponent(bend.idxA);
         var a = componentVertex(bend.idxA, component);
         var b = componentVertex(bend.idxB, component);
         var c = componentVertex(bend.idxC, component);
         if (a == 0u || b == 0u || c == 0u) {
-            component = atomicLoad(&mesh_topology.primaryComponent[bend.idxB]);
+            component = mesh_topology_primaryComponent(bend.idxB);
             a = componentVertex(bend.idxA, component);
             b = componentVertex(bend.idxB, component);
             c = componentVertex(bend.idxC, component);
         }
         if (a == 0u || b == 0u || c == 0u) {
-            component = atomicLoad(&mesh_topology.primaryComponent[bend.idxC]);
+            component = mesh_topology_primaryComponent(bend.idxC);
             a = componentVertex(bend.idxA, component);
             b = componentVertex(bend.idxB, component);
             c = componentVertex(bend.idxC, component);
@@ -172,18 +172,18 @@ fn rewriteSplitConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         var joint = unpack_constraint_as_angle_constraint(raw);
         if (joint.broken != 0u || joint.isJoint != 0u ||
             betweenObjects(joint.idxA, joint.idxB) || betweenObjects(joint.idxB, joint.idxC)) { return; }
-        var component = atomicLoad(&mesh_topology.primaryComponent[joint.idxA]);
+        var component = mesh_topology_primaryComponent(joint.idxA);
         var a = componentVertex(joint.idxA, component);
         var b = componentVertex(joint.idxB, component);
         var c = componentVertex(joint.idxC, component);
         if (a == 0u || b == 0u || c == 0u) {
-            component = atomicLoad(&mesh_topology.primaryComponent[joint.idxB]);
+            component = mesh_topology_primaryComponent(joint.idxB);
             a = componentVertex(joint.idxA, component);
             b = componentVertex(joint.idxB, component);
             c = componentVertex(joint.idxC, component);
         }
         if (a == 0u || b == 0u || c == 0u) {
-            component = atomicLoad(&mesh_topology.primaryComponent[joint.idxC]);
+            component = mesh_topology_primaryComponent(joint.idxC);
             a = componentVertex(joint.idxA, component);
             b = componentVertex(joint.idxB, component);
             c = componentVertex(joint.idxC, component);

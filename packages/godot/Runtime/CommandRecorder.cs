@@ -49,6 +49,24 @@ public sealed class CommandRecorder
         _device.ComputeListAddBarrier(_list);
     }
 
+    public void DispatchIndirect(GpuProgram program, Rid indirectBuffer, uint offset = 0, Bindings? bindings = null)
+    {
+        if (_list < 0)
+        {
+            _list = _device.ComputeListBegin();
+            _pipeline = default;
+        }
+        if (_pipeline != program.Pipeline)
+        {
+            _device.ComputeListBindComputePipeline(_list, program.Pipeline);
+            _pipeline = program.Pipeline;
+        }
+        foreach (var group in program.Groups)
+            _device.ComputeListBindUniformSet(_list, _runtime.UniformSet(program, group, bindings), group);
+        _device.ComputeListDispatchIndirect(_list, indirectBuffer, offset);
+        _device.ComputeListAddBarrier(_list);
+    }
+
     public void Clear(Rid buffer, uint offset, uint size)
     {
         if (size == 0) return;

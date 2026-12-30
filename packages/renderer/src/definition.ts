@@ -47,6 +47,13 @@ export function defineRenderer(include: string, fieldInclude: string, imageInclu
   // struktury pod innymi offsetami, niż zapisał je solver.
   const engine = Sandblaster.create($, {
     schema: { schemaName: "gpu", layout: "std430", autoSort: true, autoPack: false },
+    compactGroups: true,
+    limits: {
+      maxStructMemberOffset: 32768,
+      maxStorageBuffersPerShaderStage: 8,
+      maxStorageBuffersInFragmentStage: 4,
+      denseBindGroups: true,
+    },
   });
   const schemaTypeNames = Object.keys($.export()).filter((name) => /^[A-Z]/.test(name));
   const support = referencedTypes(include + fieldInclude, schemaTypeNames).map((name) =>

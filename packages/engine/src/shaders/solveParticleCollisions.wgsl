@@ -14,11 +14,11 @@ fn solveParticleCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
         for (var cx = -1; cx <= 1; cx++) {
             let ncell = gridCellKeyAt(i32(cell.x) + cx, i32(cell.y) + cy);
             if (ncell == NO_IDX) { continue; }
-            let range = atomicLoad(&spatials.collision_grid[ncell]);
+            let range = spatials_collision_grid(ncell);
             let start = range & 0xffffu;
             let count = range >> 16u;
             for (var item = start; item < start + count; item++) {
-                let j = spatials.collision_next[item];
+                let j = spatials_collision_next(item);
                 if (i == j) { continue; }
                 let pj = unpack_particle(particles_snap[j]);
                 let delta = pos - pj.pos;

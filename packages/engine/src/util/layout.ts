@@ -533,6 +533,7 @@ export const LAYOUT = {
     dt: { offset: 76, size: 4 },
     tick: { offset: 80, size: 4 },
     maxZoneTear: { offset: 84, size: 4 },
+    mpmFlags: { offset: 88, size: 4 },
   },
   Simulation: {
     absorbers: { offset: 0, size: 3072 },
@@ -624,6 +625,14 @@ export const LAYOUT = {
     p2gFallbackWorkgroups: { offset: 1638412, size: 4 },
     mpmShift: { offset: 1638416, size: 65536 },
     mpmStart: { offset: 1703952, size: 131072 },
+  },
+  MpmGridTiles: {
+    dispatchX: { offset: 0, size: 4 },
+    dispatchY: { offset: 4, size: 4 },
+    dispatchZ: { offset: 8, size: 4 },
+    _pad: { offset: 12, size: 4 },
+    seen: { offset: 16, size: 512 },
+    tiles: { offset: 528, size: 16384 },
   },
   AudioImpact: {
     pos: { offset: 0, size: 8 },

@@ -11,7 +11,7 @@ fn reportObjectParticles(@builtin(global_invocation_id) id: vec3<u32>) {
     let o = min(p.objectId, 255u);
     let anchor = unpack_particle(particles[0xFFFFFFFFu - atomicLoad(&object_report.objects[o].anchor)]).pos;
     let d = (p.pos - anchor) * p.mass * OBJECT_REPORT_SCALE;
-    let v = (p.pos - p.prevPos) / simulation.params.dt * p.mass * OBJECT_REPORT_SCALE;
+    let v = (p.pos - p.prevPos) / simulation_params_dt() * p.mass * OBJECT_REPORT_SCALE;
     atomicAdd(&object_report.objects[o].count, 1u);
     atomicAdd(&object_report.objects[o].mass, u32(round(p.mass * OBJECT_REPORT_MASS_SCALE)));
     atomicAdd(&object_report.objects[o].sum.x, bitcast<u32>(i32(round(d.x))));

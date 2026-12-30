@@ -25,7 +25,7 @@ import {
 
 export * from "./physics.layout";
 
-/** Nazwy include'ów utrzymywanych ręcznie (schema.wgsl i codec.wgsl generuje Sandblaster). */
+/** Nazwy include'ów utrzymywanych ręcznie; typy i pack/unpack dokłada linker Sandblastera. */
 export const PHYSICS_INCLUDE_NAMES = [
   "constants",
   "helpers",
@@ -45,12 +45,16 @@ export type PhysicsIncludeName = (typeof PHYSICS_INCLUDE_NAMES)[number];
  * wrzucenie ich do programu, który tych buforów nie ma, to niezadeklarowany identyfikator.
  * `grid.wgsl` (siatka kolizji z params.collisionGrid*) czyta samo `simulation`.
  */
-export function includesFor(resources: readonly PhysicsBufferName[]): PhysicsIncludeName[] {
+export function includesFor(
+  resources: readonly PhysicsBufferName[],
+  program?: PhysicsProgramName,
+): PhysicsIncludeName[] {
   const has = (name: PhysicsBufferName) => resources.includes(name);
   const usesSimulation = has("simulation") || has("state_raw");
   return [
     "constants",
-    ...(usesSimulation ? (["helpers", "reactions"] as const) : []),
+    ...(usesSimulation ? (["helpers"] as const) : []),
+    ...(program === "mpmReactions" ? (["reactions"] as const) : []),
     ...(has("simulation") ? (["grid"] as const) : []),
     ...(usesSimulation && has("particles") ? (["xpbdHelpers"] as const) : []),
     "sdf",
@@ -79,9 +83,8 @@ function entryBuiltin(
  * `sdf.wgsl` porównuje `shape == SdfShape_circle`, a `SdfShape` siedzi wewnątrz
  * `GameObject`, więc program biorący same `particles` nigdy by tam nie dotarł.
  *
- * Stary build rozwiązywał to hurtem: wklejał całe schema.wgsl i codec.wgsl do każdego
- * z 44 shaderów. Zamiast tego skanujemy tekst i deklarujemy to, co faktycznie woła.
- * Nazwy generowane przez schema-pop są przewidywalne (`Typ`, `Typ_wariant`,
+ * Dlatego skanujemy tekst i deklarujemy to, co faktycznie woła.
+ * Nazwy generowane przez Sandblaster są przewidywalne (`Typ`, `Typ_wariant`,
  * `unpack_typ`, `get_typ_tag`, `SIZEOF_Typ`), więc wystarczy szukać nazwy typu w
  * wersji PascalCase i snake_case. Nadmiar jest nieszkodliwy — braki łapie Dawn.
  */
@@ -108,6 +111,13 @@ export interface PhysicsDefinitionSources {
   readonly includes: Record<PhysicsIncludeName, string>;
 }
 
+/** Płaskie bufory z atomikami: w programie, który ich nie pisze, wiążemy je read-only (zwykłe u32 zamiast atomicLoad). */
+const FLAT_ATOMIC_BUFFERS = new Set<PhysicsBufferName>(["spatials", "xpbd_acc", "mesh_topology", "spatial_sort", "mpm_grid_tiles"]);
+
+function writesFlatBuffer(code: string, name: PhysicsBufferName): boolean {
+  return new RegExp(`\\b${name}_(set_[a-zA-Z0-9_]+|[a-zA-Z0-9_]+_(add|sub|min|max|and|or|xor|exchange|word))\\s*\\(`).test(code);
+}
+
 /**
  * Zbuduj silnik fizyki. Wołane przez skrypt budujący artefakt (build time) — runtime
  * bierze gotowy artefakt przez `Sandblaster.fromArtifact()` i nie dotyka arktype.
@@ -116,7 +126,16 @@ export function definePhysics({ sources, includes }: PhysicsDefinitionSources) {
   // Te same ustawienia analizatora co codegen w packages/schema/src/cli.ts. Rozjazd tutaj
   // znaczy, że plan layoutu w artefakcie liczy inne offsety niż wygenerowany codec.ts —
   // czyli dokładnie ta klasa desynchronizacji, którą ta migracja ma zlikwidować.
-  const engine = Sandblaster.create($, { schema: PHYSICS_SCHEMA_OPTIONS });
+  const engine = Sandblaster.create($, {
+    schema: PHYSICS_SCHEMA_OPTIONS,
+    compactGroups: true,
+    limits: {
+      maxStructMemberOffset: 32768,
+      maxStorageBuffersPerShaderStage: 8,
+      maxComputeInvocationsPerWorkgroup: 128,
+      denseBindGroups: true,
+    },
+  });
   const schemaTypeNames = Object.keys($.export()).filter((name) => /^[A-Z]/.test(name));
 
   // Tabela jest deklarowana `as const`, więc Object.entries oddaje unię literałów, w której
@@ -142,11 +161,9 @@ export function definePhysics({ sources, includes }: PhysicsDefinitionSources) {
       // odczytać z oryginalnego pliku — dwa shadery (compactMpmActiveCells, scanGridSnap)
       // dispatchują po `local_invocation_id`, reszta po globalnym.
       const builtin = entryBuiltin(source, label);
-      const usedIncludes = includesFor(names);
-      const supportTypes = referencedTypes(
-        [source, ...usedIncludes.map((include) => includes[include])].join("\n"),
-        schemaTypeNames,
-      );
+      const usedIncludes = includesFor(names, label as PhysicsProgramName);
+      const programText = [source, ...usedIncludes.map((include) => includes[include])].join("\n");
+      const supportTypes = referencedTypes(programText, schemaTypeNames);
       return [
         label,
         engine.compute({
@@ -154,12 +171,16 @@ export function definePhysics({ sources, includes }: PhysicsDefinitionSources) {
           resources: Object.fromEntries(
             names.map((name) => {
               const spec: PhysicsBufferSpec = PHYSICS_BUFFERS[name];
+              const access = spec.access
+                ?? (FLAT_ATOMIC_BUFFERS.has(name) && !writesFlatBuffer(programText, name)
+                  ? "read-only-storage"
+                  : "storage");
               return [
                 name,
                 {
                   resource: buffers[name],
                   group: spec.group,
-                  buffer: { type: spec.access ?? "storage" },
+                  buffer: { type: access },
                 },
               ];
             }),

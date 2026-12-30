@@ -10094,6 +10094,7 @@ namespace Salina.Gpu
 		public float Dt;
 		public uint Tick;
 		public float MaxZoneTear;
+		public uint MpmFlags;
 	}
 
 	public static partial class SimulationStateCodec
@@ -10122,6 +10123,7 @@ namespace Salina.Gpu
 			public const int Dt = 76;
 			public const int Tick = 80;
 			public const int MaxZoneTear = 84;
+			public const int MpmFlags = 88;
 		}
 
 		public static SimulationState Read(ReadOnlySpan<byte> src)
@@ -10145,6 +10147,7 @@ namespace Salina.Gpu
 			value.Dt = BP.ReadSingleLittleEndian(src.Slice(76));
 			value.Tick = BP.ReadUInt32LittleEndian(src.Slice(80));
 			value.MaxZoneTear = BP.ReadSingleLittleEndian(src.Slice(84));
+			value.MpmFlags = BP.ReadUInt32LittleEndian(src.Slice(88));
 			return value;
 		}
 
@@ -10170,6 +10173,7 @@ namespace Salina.Gpu
 			BP.WriteSingleLittleEndian(dst.Slice(76), value.Dt);
 			BP.WriteUInt32LittleEndian(dst.Slice(80), (uint)(value.Tick));
 			BP.WriteSingleLittleEndian(dst.Slice(84), value.MaxZoneTear);
+			BP.WriteUInt32LittleEndian(dst.Slice(88), (uint)(value.MpmFlags));
 		}
 
 		/// <summary>Reads record <paramref name="index"/> of an array buffer (stride <see cref="Stride"/>).</summary>
@@ -10387,6 +10391,18 @@ namespace Salina.Gpu
 		{
 			if (dst.Length < Size) throw new ArgumentException($"SimulationState.MaxZoneTear: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
 			BP.WriteSingleLittleEndian(dst.Slice(84), value);
+		}
+
+		public static uint ReadMpmFlags(ReadOnlySpan<byte> src)
+		{
+			if (src.Length < Size) throw new ArgumentException($"SimulationState.MpmFlags: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
+			return BP.ReadUInt32LittleEndian(src.Slice(88));
+		}
+
+		public static void WriteMpmFlags(Span<byte> dst, uint value)
+		{
+			if (dst.Length < Size) throw new ArgumentException($"SimulationState.MpmFlags: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
+			BP.WriteUInt32LittleEndian(dst.Slice(88), (uint)(value));
 		}
 
 	}
@@ -12877,6 +12893,218 @@ namespace Salina.Gpu
 			if (v is null) { dst.Slice(0, 131072).Clear(); return; }
 			if (v.Length != 32768) throw new ArgumentException($"{path}: expected 32768 items, got {v.Length}", nameof(v));
 			for (int i = 0, o = 0; i < 32768; i++, o += 4) { BP.WriteSingleLittleEndian(dst.Slice(o), v[i]); }
+		}
+
+	}
+
+	public partial record struct MpmGridTiles
+	{
+		public uint DispatchX;
+		public uint DispatchY;
+		public uint DispatchZ;
+		public uint Pad;
+		public uint[] Seen;
+		public uint[] Tiles;
+	}
+
+	public static partial class MpmGridTilesCodec
+	{
+		public const int Size = 16912;
+		public const int Align = 4;
+		/// <summary>Distance between consecutive records in an array buffer.</summary>
+		public const int Stride = 16912;
+
+		public static class Offsets
+		{
+			public const int DispatchX = 0;
+			public const int DispatchY = 4;
+			public const int DispatchZ = 8;
+			public const int Pad = 12;
+			public const int Seen = 16;
+			public const int Tiles = 528;
+		}
+
+		public static class Lengths
+		{
+			public const int Seen = 128;
+			public const int Tiles = 4096;
+		}
+
+		public static class Strides
+		{
+			public const int Seen = 4;
+			public const int Tiles = 4;
+		}
+
+		public static MpmGridTiles Read(ReadOnlySpan<byte> src)
+		{
+			if (src.Length < Size) throw new ArgumentException($"MpmGridTiles: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
+			var value = new MpmGridTiles();
+			value.DispatchX = BP.ReadUInt32LittleEndian(src);
+			value.DispatchY = BP.ReadUInt32LittleEndian(src.Slice(4));
+			value.DispatchZ = BP.ReadUInt32LittleEndian(src.Slice(8));
+			value.Pad = BP.ReadUInt32LittleEndian(src.Slice(12));
+			value.Seen = ReadArray0(src.Slice(16));
+			value.Tiles = ReadArray1(src.Slice(528));
+			return value;
+		}
+
+		/// <summary>Writes the whole record; padding and unused bits are zeroed.</summary>
+		public static void Write(Span<byte> dst, in MpmGridTiles value)
+		{
+			if (dst.Length < Size) throw new ArgumentException($"MpmGridTiles: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
+			dst.Slice(0, Size).Clear();
+			BP.WriteUInt32LittleEndian(dst, (uint)(value.DispatchX));
+			BP.WriteUInt32LittleEndian(dst.Slice(4), (uint)(value.DispatchY));
+			BP.WriteUInt32LittleEndian(dst.Slice(8), (uint)(value.DispatchZ));
+			BP.WriteUInt32LittleEndian(dst.Slice(12), (uint)(value.Pad));
+			WriteArray0(dst.Slice(16), value.Seen, "MpmGridTiles.seen");
+			WriteArray1(dst.Slice(528), value.Tiles, "MpmGridTiles.tiles");
+		}
+
+		/// <summary>Reads record <paramref name="index"/> of an array buffer (stride <see cref="Stride"/>).</summary>
+		public static MpmGridTiles ReadAt(ReadOnlySpan<byte> buffer, int index) => Read(buffer.Slice(RecordOffset(buffer.Length, index)));
+
+		/// <summary>Writes record <paramref name="index"/> of an array buffer, leaving the other records untouched.</summary>
+		public static void WriteAt(Span<byte> buffer, int index, in MpmGridTiles value) => Write(buffer.Slice(RecordOffset(buffer.Length, index)), value);
+
+		private static int RecordOffset(int length, int index)
+		{
+			if (index < 0 || (long)(index + 1) * Stride > length)
+				throw new ArgumentOutOfRangeException(nameof(index), $"MpmGridTiles: record {index} needs {(long)(index + 1) * Stride} bytes, buffer has {length}");
+			return index * Stride;
+		}
+
+		public static uint ReadDispatchX(ReadOnlySpan<byte> src)
+		{
+			if (src.Length < Size) throw new ArgumentException($"MpmGridTiles.DispatchX: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
+			return BP.ReadUInt32LittleEndian(src);
+		}
+
+		public static void WriteDispatchX(Span<byte> dst, uint value)
+		{
+			if (dst.Length < Size) throw new ArgumentException($"MpmGridTiles.DispatchX: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
+			BP.WriteUInt32LittleEndian(dst, (uint)(value));
+		}
+
+		public static uint ReadDispatchY(ReadOnlySpan<byte> src)
+		{
+			if (src.Length < Size) throw new ArgumentException($"MpmGridTiles.DispatchY: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
+			return BP.ReadUInt32LittleEndian(src.Slice(4));
+		}
+
+		public static void WriteDispatchY(Span<byte> dst, uint value)
+		{
+			if (dst.Length < Size) throw new ArgumentException($"MpmGridTiles.DispatchY: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
+			BP.WriteUInt32LittleEndian(dst.Slice(4), (uint)(value));
+		}
+
+		public static uint ReadDispatchZ(ReadOnlySpan<byte> src)
+		{
+			if (src.Length < Size) throw new ArgumentException($"MpmGridTiles.DispatchZ: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
+			return BP.ReadUInt32LittleEndian(src.Slice(8));
+		}
+
+		public static void WriteDispatchZ(Span<byte> dst, uint value)
+		{
+			if (dst.Length < Size) throw new ArgumentException($"MpmGridTiles.DispatchZ: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
+			BP.WriteUInt32LittleEndian(dst.Slice(8), (uint)(value));
+		}
+
+		public static uint ReadPad(ReadOnlySpan<byte> src)
+		{
+			if (src.Length < Size) throw new ArgumentException($"MpmGridTiles.Pad: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
+			return BP.ReadUInt32LittleEndian(src.Slice(12));
+		}
+
+		public static void WritePad(Span<byte> dst, uint value)
+		{
+			if (dst.Length < Size) throw new ArgumentException($"MpmGridTiles.Pad: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
+			BP.WriteUInt32LittleEndian(dst.Slice(12), (uint)(value));
+		}
+
+		public static uint[] ReadSeen(ReadOnlySpan<byte> src)
+		{
+			if (src.Length < Size) throw new ArgumentException($"MpmGridTiles.Seen: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
+			return ReadArray0(src.Slice(16));
+		}
+
+		public static void WriteSeen(Span<byte> dst, uint[] value)
+		{
+			if (dst.Length < Size) throw new ArgumentException($"MpmGridTiles.Seen: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
+			WriteArray0(dst.Slice(16), value, "MpmGridTiles.seen");
+		}
+
+		public static uint ReadSeenAt(ReadOnlySpan<byte> src, int index)
+		{
+			if (src.Length < Size) throw new ArgumentException($"MpmGridTiles.Seen: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
+			if ((uint)index >= 128u) throw new ArgumentOutOfRangeException(nameof(index), $"MpmGridTiles.Seen: index {index} outside 0..127");
+			int o = 16 + index * 4;
+			return BP.ReadUInt32LittleEndian(src.Slice(o));
+		}
+
+		public static void WriteSeenAt(Span<byte> dst, int index, uint value)
+		{
+			if (dst.Length < Size) throw new ArgumentException($"MpmGridTiles.Seen: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
+			if ((uint)index >= 128u) throw new ArgumentOutOfRangeException(nameof(index), $"MpmGridTiles.Seen: index {index} outside 0..127");
+			int o = 16 + index * 4;
+			BP.WriteUInt32LittleEndian(dst.Slice(o), (uint)(value));
+		}
+
+		public static uint[] ReadTiles(ReadOnlySpan<byte> src)
+		{
+			if (src.Length < Size) throw new ArgumentException($"MpmGridTiles.Tiles: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
+			return ReadArray1(src.Slice(528));
+		}
+
+		public static void WriteTiles(Span<byte> dst, uint[] value)
+		{
+			if (dst.Length < Size) throw new ArgumentException($"MpmGridTiles.Tiles: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
+			WriteArray1(dst.Slice(528), value, "MpmGridTiles.tiles");
+		}
+
+		public static uint ReadTilesAt(ReadOnlySpan<byte> src, int index)
+		{
+			if (src.Length < Size) throw new ArgumentException($"MpmGridTiles.Tiles: buffer too short, need {Size} bytes, got {src.Length}", nameof(src));
+			if ((uint)index >= 4096u) throw new ArgumentOutOfRangeException(nameof(index), $"MpmGridTiles.Tiles: index {index} outside 0..4095");
+			int o = 528 + index * 4;
+			return BP.ReadUInt32LittleEndian(src.Slice(o));
+		}
+
+		public static void WriteTilesAt(Span<byte> dst, int index, uint value)
+		{
+			if (dst.Length < Size) throw new ArgumentException($"MpmGridTiles.Tiles: buffer too short, need {Size} bytes, got {dst.Length}", nameof(dst));
+			if ((uint)index >= 4096u) throw new ArgumentOutOfRangeException(nameof(index), $"MpmGridTiles.Tiles: index {index} outside 0..4095");
+			int o = 528 + index * 4;
+			BP.WriteUInt32LittleEndian(dst.Slice(o), (uint)(value));
+		}
+
+		private static uint[] ReadArray0(ReadOnlySpan<byte> src)
+		{
+			var v = new uint[128];
+			for (int i = 0, o = 0; i < 128; i++, o += 4) v[i] = BP.ReadUInt32LittleEndian(src.Slice(o));
+			return v;
+		}
+
+		private static void WriteArray0(Span<byte> dst, uint[]? v, string path)
+		{
+			if (v is null) { dst.Slice(0, 512).Clear(); return; }
+			if (v.Length != 128) throw new ArgumentException($"{path}: expected 128 items, got {v.Length}", nameof(v));
+			for (int i = 0, o = 0; i < 128; i++, o += 4) { BP.WriteUInt32LittleEndian(dst.Slice(o), (uint)(v[i])); }
+		}
+
+		private static uint[] ReadArray1(ReadOnlySpan<byte> src)
+		{
+			var v = new uint[4096];
+			for (int i = 0, o = 0; i < 4096; i++, o += 4) v[i] = BP.ReadUInt32LittleEndian(src.Slice(o));
+			return v;
+		}
+
+		private static void WriteArray1(Span<byte> dst, uint[]? v, string path)
+		{
+			if (v is null) { dst.Slice(0, 16384).Clear(); return; }
+			if (v.Length != 4096) throw new ArgumentException($"{path}: expected 4096 items, got {v.Length}", nameof(v));
+			for (int i = 0, o = 0; i < 4096; i++, o += 4) { BP.WriteUInt32LittleEndian(dst.Slice(o), (uint)(v[i])); }
 		}
 
 	}

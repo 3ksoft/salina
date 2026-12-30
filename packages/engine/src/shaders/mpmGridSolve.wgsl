@@ -2,24 +2,15 @@
 // 0 = pełna reakcja na bryłę, 1 = żadna.
 fn mpmDecoupling(g: u32) -> vec2<f32> {
     if (g == 0u || g > 255u) { return vec2<f32>(0.0); }
-    return vec2<f32>(bitcast<f32>(xpbd_acc.groupMpmCoupling[g * 2u]), bitcast<f32>(xpbd_acc.groupMpmCoupling[g * 2u + 1u]));
+    return vec2<f32>(bitcast<f32>(xpbd_acc_groupMpmCoupling(g * 2u)), bitcast<f32>(xpbd_acc_groupMpmCoupling(g * 2u + 1u)));
 }
 
-// Siła na cząstkę XPBD: suma w stałym przecinku z nasyceniem każdej osi (fixedClampedSum w helpers.wgsl).
+// Siła na cząstkę XPBD: zwykłe atomicAdd w skali XPBD_FORCE_FP_SCALE (bez CAS).
 fn addXpbdForce(i: u32, f: vec2<f32>, limit: f32) {
-    let max_fixed = fixedClampLimit(limit);
-    var old_x = atomicLoad(&xpbd_acc.forces[i].x);
-    loop {
-        let r = atomicCompareExchangeWeak(&xpbd_acc.forces[i].x, old_x, fixedClampedSum(old_x, f.x, max_fixed));
-        if (r.exchanged) { break; }
-        old_x = r.old_value;
-    }
-    var old_y = atomicLoad(&xpbd_acc.forces[i].y);
-    loop {
-        let r = atomicCompareExchangeWeak(&xpbd_acc.forces[i].y, old_y, fixedClampedSum(old_y, f.y, max_fixed));
-        if (r.exchanged) { break; }
-        old_y = r.old_value;
-    }
+    let fx = toXpbdForceFixed(f.x, limit);
+    let fy = toXpbdForceFixed(f.y, limit);
+    if (fx != 0u) { xpbd_acc_forces_x_add(i, fx); }
+    if (fy != 0u) { xpbd_acc_forces_y_add(i, fy); }
 }
 
 // Wymiana pędu między dwiema fazami jednego węzła: pęd się zachowuje, prędkość względna maleje o
@@ -36,7 +27,7 @@ fn exchangePhases(va: ptr<function, vec2<f32>>, vb: ptr<function, vec2<f32>>, ma
 // Opór ośrodka (gaz) wobec cięższej fazy: liniowy, ten sam rachunek co dla pojedynczej fazy ciężkiej.
 fn dragAgainstGas(vh: ptr<function, vec2<f32>>, vg: ptr<function, vec2<f32>>, m_phase: f32, m_gas: f32, dt: f32) {
     let m_pair = m_phase + m_gas;
-    let drag = min(simulation.params.mpmDrag * dt, 1.0);
+    let drag = min(simulation_params_mpmDrag() * dt, 1.0);
     let delta_v = ((*vh) - (*vg)) * drag;
     let max_transfer = 0.45;
     let scale_phase = clamp(m_gas / m_pair, 0.0, max_transfer);
@@ -56,8 +47,17 @@ fn clipIntoBoundary(v: vec2<f32>, boundary_vel: vec2<f32>, n: vec2<f32>) -> vec2
 
 @compute @workgroup_size(64)
 fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
-    let state = unpack_words_to_simulation_state(state_raw);
-    let gridRes = i32(state.mpmGridRes); let idx = i32(id.x); if (idx >= gridRes * gridRes) { return; }
+    // Dispatch indirect: 1 workgroup (64 wątki) = 1 aktywny kafel 8×8 z mpm_grid_tiles.
+    let gridRes = i32(state_raw_mpmGridRes());
+    let tile_slot = id.x >> 6u;
+    let lid = id.x & 63u;
+    let tid = mpm_grid_tiles_tiles(tile_slot);
+    let tiles_x = u32(gridRes + 7) >> 3u;
+    let cx = i32((tid % tiles_x) * 8u + (lid & 7u));
+    let cy = i32((tid / tiles_x) * 8u + (lid >> 3u));
+    if (cx >= gridRes || cy >= gridRes) { return; }
+    let idx = cy * gridRes + cx;
+
     let m_fluid = fromGridFixed(atomicLoad(&mpm_grid[idx].fluid_mass));
     let m_grain = fromGridFixed(atomicLoad(&mpm_grid[idx].grain_mass));
     let m_gas = fromGridFixed(atomicLoad(&mpm_grid[idx].gas_mass));
@@ -78,30 +78,32 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
 
+    let state = unpack_words_to_simulation_state(state_raw);
+
     var v_fluid = vec2<f32>(0.0);
     if (m_fluid > 1e-6) {
         v_fluid = vec2<f32>(fromGridFixed(atomicLoad(&mpm_grid[idx].fluid_velX)), fromGridFixed(atomicLoad(&mpm_grid[idx].fluid_velY))) / m_fluid;
-        v_fluid *= simulation.params.mpmDamping;
+        v_fluid *= simulation_params_mpmDamping();
     }
     var v_grain = vec2<f32>(0.0);
     if (m_grain > 1e-6) {
         v_grain = vec2<f32>(fromGridFixed(atomicLoad(&mpm_grid[idx].grain_velX)), fromGridFixed(atomicLoad(&mpm_grid[idx].grain_velY))) / m_grain;
-        v_grain *= simulation.params.mpmDamping;
+        v_grain *= simulation_params_mpmDamping();
     }
     // Wiatr (mpmAirField): prędkość powietrza w otwartym węźle pola; niebo i węzły poza polem (air_k = 0) — spokojne.
-    let in_air = simulation.params.mpmAirField != 0u && bitcast<f32>(atomicLoad(&mpm_grid[idx].air_k)) > 0.0;
+    let in_air = simulation_params_mpmAirField() != 0u && bitcast<f32>(atomicLoad(&mpm_grid[idx].air_k)) > 0.0;
     let v_air = select(vec2<f32>(0.0), vec2<f32>(bitcast<f32>(atomicLoad(&mpm_grid[idx].air_velX)), bitcast<f32>(atomicLoad(&mpm_grid[idx].air_velY))), in_air);
     var v_gas = vec2<f32>(0.0);
     if (m_gas > 1e-6) {
         v_gas = vec2<f32>(fromGridFixed(atomicLoad(&mpm_grid[idx].gas_velX)), fromGridFixed(atomicLoad(&mpm_grid[idx].gas_velY))) / m_gas;
         // Tłumienie gazu to opór powietrza — względem wiatru, nie względem nieruchomego tła (inaczej hamowało dym
         // w przeciągu do ~1/3 prędkości powietrza).
-        v_gas = v_air + (v_gas - v_air) * simulation.params.mpmGasDamping;
+        v_gas = v_air + (v_gas - v_air) * simulation_params_mpmGasDamping();
     }
 
     // Przesiąkanie: ciecz i sypkie w jednym węźle wymieniają pęd (mpmPorousDrag).
     if (m_fluid > 1e-6 && m_grain > 1e-6) {
-        exchangePhases(&v_fluid, &v_grain, m_fluid, m_grain, exp(-simulation.params.mpmPorousDrag * state.dt));
+        exchangePhases(&v_fluid, &v_grain, m_fluid, m_grain, exp(-simulation_params_mpmPorousDrag() * state.dt));
     }
     // Opór gazu wobec każdej z faz ciężkich osobno.
     if (m_fluid > 1e-6 && m_gas > 1e-6) { dragAgainstGas(&v_fluid, &v_gas, m_fluid, m_gas, state.dt); }
@@ -109,11 +111,9 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     // Przeciąg (mpmAirField): gaz w otwartym węźle pola powietrza dochodzi do prędkości powietrza z oporem
     // mpmAirDrag — dym i para lecą z wentylacją. Niebo i węzły poza polem (air_k = 0) bez oporu.
     if (in_air && m_gas > 1e-6) {
-        v_gas = v_air + (v_gas - v_air) * exp(-simulation.params.mpmAirDrag * state.dt);
+        v_gas = v_air + (v_gas - v_air) * exp(-simulation_params_mpmAirDrag() * state.dt);
     }
 
-    let cx = idx % gridRes;
-    let cy = idx / gridRes;
     // Dyfuzja zachowuje energię cieplną: T = Σ(m*c*T) / Σ(m*c). Wcześniej mianownikiem
     // była sama masa, przez co mieszaniny gazów o różnym specificHeat widziały różne temperatury.
     // Energia jest względem MPM_HEAT_REF_TEMP (stały przecinek, patrz constants.wgsl).
@@ -192,12 +192,12 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var cy = cMin.y; cy <= cMax.y; cy++) {
         for (var cx = cMin.x; cx <= cMax.x; cx++) {
             let ncell = gridCellKey(vec2<u32>(cx, cy));
-            let range = atomicLoad(&spatials.constraint_grid[ncell]);
+            let range = spatials_constraint_grid(ncell);
             if (range == 0u) { continue; }
             let start = select(range & 0xffffu, 0u, range == 0xffffffffu);
             let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);
             for (var item = start; item < start + count; item++) {
-                let ci = spatials.constraint_next[item];
+                let ci = spatials_constraint_next(item);
                 let raw_constraint = constraints[ci];
                 if (get_constraint_tag(raw_constraint) != ConstraintTag_DistanceConstraint) { continue; }
                 let edge = unpack_constraint_as_distance_constraint(raw_constraint);
@@ -208,7 +208,7 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
                 let pb = unpack_particle(particles[idx_b]);
                 // Duch (np. niesiony przedmiot) nie jest ścianą dla płynu.
                 let ghostG = pa.collisionGroupId;
-                if (ghostG != 0u && (xpbd_acc.collisionGhost[ghostG >> 5u] & (1u << (ghostG & 31u))) != 0u) { continue; }
+                if (ghostG != 0u && (xpbd_acc_collisionGhost(ghostG >> 5u) & (1u << (ghostG & 31u))) != 0u) { continue; }
                 let ab = pb.pos - pa.pos;
                 let ab_len_sq = dot(ab, ab);
                 if (ab_len_sq <= 1e-8) { continue; }
@@ -220,7 +220,7 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
                 // Grid contact must cover the transfer support, not only the visible
                 // XPBD particle radius. One grid cell keeps the centre-side stencil
                 // constrained while CCD still handles a true one-step crossing.
-                let edge_dist = delta_len - edge_radius - simulation.params.mpmEdgeSkin * state.mpm_dx;
+                let edge_dist = delta_len - edge_radius - simulation_params_mpmEdgeSkin() * state.mpm_dx;
                 if (edge.solidSide != 0u && invMassOfParticle(pa) == 0.0 && invMassOfParticle(pb) == 0.0) {
                     // Remis odległości (wspólny wierzchołek) rozstrzyga krawędź, na którą węzeł rzutuje
                     // bardziej prostopadle — jak w solveMpmXpbdCollisions.
@@ -269,7 +269,7 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     // krawędzi) zabierał tu ruch w górę — węzły pod linią i nad nią trzymały gęstą wodę, która
     // dotknęła konturu, dokładnie na linii (w mniam ~60% wody przy gruncie; test 5.46).
     if (solid_inside) {
-        let d_in = -solid_len - solid_r - simulation.params.mpmEdgeSkin * state.mpm_dx;
+        let d_in = -solid_len - solid_r - simulation_params_mpmEdgeSkin() * state.mpm_dx;
         if (d_in < minD) {
             minD = d_in;
             bestN = solid_n;
@@ -286,9 +286,9 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
     // (pół komórki od brzegu) — pod niego skalibrowana jest kotwica gęstości w G2P (test 9.1).
     // Półka trzyma tylko wodę nad sobą: węzły w jej zakresie i nad dolną krawędzią dostają
     // normalną w górę, a warunek zabiera wyłącznie ruch w dół — woda od dołu przechodzi.
-    let collider_count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
+    let collider_count = min(simulation_colliderCount(), SIMULATION_COLLIDERS_LEN);
     for (var k = 0u; k < collider_count; k++) {
-        let c = colliderPlaced(simulation.colliders[k]);
+        let c = colliderPlaced(simulation_colliders(k));
         // Kratka (passMpm / passMask) — siatka jej nie widzi; zatrzymane materiały odbija rzut cząstek.
         if (c.enabled == 0u || colliderGridBlind(c)) { continue; }
         var cd = 0.0;
@@ -320,7 +320,7 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
             v_fluid = clipIntoBoundary(v_fluid, boundary_vel, bestN);
             // Opór płynu przy ścianie (mpmWallDrag): prędkość styczna względem brzegu maleje z czasem.
             // Sypkie ma własne tarcie na cząstkach.
-            let drag = simulation.params.mpmWallDrag;
+            let drag = simulation_params_mpmWallDrag();
             if (drag > 0.0) {
                 let rel = v_fluid - boundary_vel;
                 let vt = rel - dot(rel, bestN) * bestN;
@@ -333,7 +333,7 @@ fn mpmGridSolve(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // Equal-and-opposite momentum exchange for a dynamic XPBD owner. Multiple grid
     // nodes may hit one edge, hence the existing saturating fixed-point accumulator.
-    if (boundary_is_xpbd && minD <= 0.0) {
+    if (boundary_is_xpbd && minD <= 0.0 && (state.mpmFlags & MPM_FLAG_NO_XPBD_FEEDBACK) == 0u) {
         // Odsprzężona grupa (Physics.setGroupMpmCoupling): płyn z gazem i sypkie liczone osobno.
         // Każda faza i tak dostaje warunek brzegowy — bryła ją wypiera, tylko reakcja nie wraca.
         let decouple = mpmDecoupling(boundary_group);

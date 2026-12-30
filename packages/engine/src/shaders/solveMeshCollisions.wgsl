@@ -1,12 +1,12 @@
 // Raport kontaktów: suma z kroku (groupContacts, dla CPU) i z bieżącego podkroku (substepContacts, dla kodu gry
 // w Physics.onSubstep) — ten sam układ słów.
 fn contactAdd(i: u32, v: u32) {
-    atomicAdd(&xpbd_acc.groupContacts[i], v);
-    atomicAdd(&xpbd_acc.substepContacts[i], v);
+    xpbd_acc_groupContacts_add(i, v);
+    xpbd_acc_substepContacts_add(i, v);
 }
 fn contactOr(i: u32, v: u32) {
-    atomicOr(&xpbd_acc.groupContacts[i], v);
-    atomicOr(&xpbd_acc.substepContacts[i], v);
+    xpbd_acc_groupContacts_or(i, v);
+    xpbd_acc_substepContacts_or(i, v);
 }
 
 fn emit_audio_impact(pos: vec2<f32>, energy: f32, material: u32, group_id: u32) {
@@ -25,11 +25,11 @@ fn emit_audio_impact(pos: vec2<f32>, energy: f32, material: u32, group_id: u32) 
 fn pairFiltered(a: u32, b: u32) -> bool {
     if (a == 0u || b == 0u || a == b) { return false; }
     let key = min(a, b) * 256u + max(a, b);
-    return (xpbd_acc.collisionFilter[key >> 5u] & (1u << (key & 31u))) != 0u;
+    return (xpbd_acc_collisionFilter(key >> 5u) & (1u << (key & 31u))) != 0u;
 }
 
 fn isGhost(g: u32) -> bool {
-    return g != 0u && (xpbd_acc.collisionGhost[g >> 5u] & (1u << (g & 31u))) != 0u;
+    return g != 0u && (xpbd_acc_collisionGhost(g >> 5u) & (1u << (g & 31u))) != 0u;
 }
 
 fn accumulatePointEdgeDelta(i: u32, delta: vec2<f32>, average: bool) {
@@ -38,12 +38,12 @@ fn accumulatePointEdgeDelta(i: u32, delta: vec2<f32>, average: bool) {
     if (average) {
         // Solver więzów opróżnił te bufory przed fazą kontaktów. applyMeshDeltas
         // opróżni je ponownie po każdej iteracji kontaktów.
-        atomicAdd(&xpbd_acc.jacobiDelta[i].x, fixed.x);
-        atomicAdd(&xpbd_acc.jacobiDelta[i].y, fixed.y);
-        atomicAdd(&xpbd_acc.jacobiCount[i], 1u);
+        xpbd_acc_jacobiDelta_x_add(i, fixed.x);
+        xpbd_acc_jacobiDelta_y_add(i, fixed.y);
+        xpbd_acc_jacobiCount_add(i, 1u);
     } else {
-        atomicAdd(&xpbd_acc.deltas[i].x, fixed.x);
-        atomicAdd(&xpbd_acc.deltas[i].y, fixed.y);
+        xpbd_acc_deltas_x_add(i, fixed.x);
+        xpbd_acc_deltas_y_add(i, fixed.y);
     }
 }
 
@@ -58,13 +58,13 @@ fn groupFoot(g: u32) -> Foot {
     if (g == 0u || g > 255u) { return Foot(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0); }
     let k = g * 8u;
     return Foot(
-        bitcast<f32>(xpbd_acc.groupTraction[k]),
-        bitcast<f32>(xpbd_acc.groupTraction[k + 1u]),
-        bitcast<f32>(xpbd_acc.groupTraction[k + 2u]),
-        bitcast<f32>(xpbd_acc.groupTraction[k + 3u]),
-        bitcast<f32>(xpbd_acc.groupTraction[k + 4u]),
-        bitcast<f32>(xpbd_acc.groupTraction[k + 5u]),
-        bitcast<f32>(xpbd_acc.groupTraction[k + 6u]),
+        bitcast<f32>(xpbd_acc_groupTraction(k)),
+        bitcast<f32>(xpbd_acc_groupTraction(k + 1u)),
+        bitcast<f32>(xpbd_acc_groupTraction(k + 2u)),
+        bitcast<f32>(xpbd_acc_groupTraction(k + 3u)),
+        bitcast<f32>(xpbd_acc_groupTraction(k + 4u)),
+        bitcast<f32>(xpbd_acc_groupTraction(k + 5u)),
+        bitcast<f32>(xpbd_acc_groupTraction(k + 6u)),
     );
 }
 
@@ -84,7 +84,7 @@ fn footAccelLimit(f: Foot, along: f32, goal: f32) -> f32 {
 // Raport kontaktów grupy (Physics.setGroupContactReport): `n` od powierzchni do ciała grupy.
 // Kopia w solveColliders (wspólny include nie ma bindingu xpbd_acc).
 fn reportContact(g: u32, n: vec2<f32>, kind: u32) {
-    if (g == 0u || g > 255u || (xpbd_acc.contactReport[g >> 5u] & (1u << (g & 31u))) == 0u) { return; }
+    if (g == 0u || g > 255u || (xpbd_acc_contactReport(g >> 5u) & (1u << (g & 31u))) == 0u) { return; }
     let k = g * CONTACT_WORDS;
     contactAdd(k + 8u, bitcast<u32>(i32(round(n.x * CONTACT_NORMAL_SCALE))));
     contactAdd(k + 9u, bitcast<u32>(i32(round(n.y * CONTACT_NORMAL_SCALE))));
@@ -110,7 +110,7 @@ fn reportProbe(flags: u32, n: vec2<f32>, kind: u32) {
 fn pairTangled(a: u32, b: u32) -> bool {
     if (a == 0u || b == 0u || a == b) { return false; }
     let key = min(a, b) * 256u + max(a, b);
-    return (atomicLoad(&xpbd_acc.tangled[key >> 5u]) & (1u << (key & 31u))) != 0u;
+    return (xpbd_acc_tangled(key >> 5u) & (1u << (key & 31u))) != 0u;
 }
 
 // Przejście punktu przez krawędź w tym podkroku (CCD): ruch punktu i końców krawędzi od prevPos do
@@ -179,13 +179,13 @@ fn edgeCrossing(p0: vec2<f32>, p1: vec2<f32>, a0: vec2<f32>, b0: vec2<f32>, a1: 
 // przez oś krawędzi (edgeCrossing — napięta lina przeciągana przez cienką ściankę, bryła na
 // słupku), wraca na stronę z początku podkroku w całości.
 fn solveColliderCorners(pA: Particle, pB: Particle, idxA: u32, idxB: u32, wA: f32, wB: f32, solid: u32) {
-    let count = min(simulation.colliderCount, SIMULATION_COLLIDERS_LEN);
+    let count = min(simulation_colliderCount(), SIMULATION_COLLIDERS_LEN);
     let ab = pB.pos - pA.pos;
     let ab_len_sq = dot(ab, ab);
     if (ab_len_sq <= 1e-8) { return; }
     let thickMax = max(pA.radius, pB.radius);
     for (var k = 0u; k < count; k++) {
-        let c0 = simulation.colliders[k];
+        let c0 = simulation_colliders(k);
         if (c0.enabled == 0u || c0.oneWay != 0u || c0.passXpbd != 0u) { continue; }
         if (c0.onlyGroup != 0u && c0.onlyGroup != pA.collisionGroupId) { continue; }
         let c = colliderPlaced(c0);
@@ -237,18 +237,18 @@ fn solveColliderCorners(pA: Particle, pB: Particle, idxA: u32, idxB: u32, wA: f3
             // Tarcie Coulomba pozycyjne jak w kontakcie punkt–odcinek (kolider stoi).
             let tang = vec2<f32>(n.y, -n.x);
             let edgeMove = mix(pA.pos - contactPrevPos(pA), pB.pos - contactPrevPos(pB), t);
-            let mu = sqrt(max(mix(pA.friction, pB.friction, t) * c.friction, 0.0)) * simulation.params.contactFriction;
+            let mu = sqrt(max(mix(pA.friction, pB.friction, t) * c.friction, 0.0)) * simulation_params_contactFriction();
             let lambdaT = clamp(dot(edgeMove, tang) / denom * 0.4, -mu * lambda, mu * lambda);
             let corr = n * lambda - tang * lambdaT;
             if (wA > 0.0) {
                 let dA = corr * (wA * u);
-                atomicAdd(&xpbd_acc.deltas[idxA].x, bitcast<u32>(i32(dA.x * MPM_FP_SCALE)));
-                atomicAdd(&xpbd_acc.deltas[idxA].y, bitcast<u32>(i32(dA.y * MPM_FP_SCALE)));
+                xpbd_acc_deltas_x_add(idxA, bitcast<u32>(i32(dA.x * MPM_FP_SCALE)));
+                xpbd_acc_deltas_y_add(idxA, bitcast<u32>(i32(dA.y * MPM_FP_SCALE)));
             }
             if (wB > 0.0) {
                 let dB = corr * (wB * v);
-                atomicAdd(&xpbd_acc.deltas[idxB].x, bitcast<u32>(i32(dB.x * MPM_FP_SCALE)));
-                atomicAdd(&xpbd_acc.deltas[idxB].y, bitcast<u32>(i32(dB.y * MPM_FP_SCALE)));
+                xpbd_acc_deltas_x_add(idxB, bitcast<u32>(i32(dB.x * MPM_FP_SCALE)));
+                xpbd_acc_deltas_y_add(idxB, bitcast<u32>(i32(dB.y * MPM_FP_SCALE)));
             }
         }
     }
@@ -287,7 +287,7 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     // Obramowanie segmentu AB rozszerzone tak, by broad-phase objęło pełen zasięg kontaktu:
     // grubość liny + maksymalny promień cząstki (grid zakłada max interakcji ~0.5). Za mały pad
     // = narrow phase poprawny, ale część kontaktów nigdy nie trafia do przeszukiwanych komórek.
-    let pad = max(pA.radius, pB.radius) + max(simulation.params.maxParticleRadius, 0.5);
+    let pad = max(pA.radius, pB.radius) + max(simulation_params_maxParticleRadius(), 0.5);
     let minX = min(posA.x, posB.x) - pad;
     let maxX = max(posA.x, posB.x) + pad;
     let minY = min(posA.y, posB.y) - pad;
@@ -309,15 +309,15 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var cy = cellMin.y; cy <= cellMax.y; cy++) {
         for (var cx = cellMin.x; cx <= cellMax.x; cx++) {
             let ncell = gridCellKey(vec2<u32>(cx, cy));
-            if (edgeStatic && (atomicLoad(&xpbd_acc.dynamicCells[ncell >> 5u]) & (1u << (ncell & 31u))) == 0u) { continue; }
-            if (ghostEdge && (atomicLoad(&xpbd_acc.staticCells[ncell >> 5u]) & (1u << (ncell & 31u))) == 0u) { continue; }
+            if (edgeStatic && (xpbd_acc_dynamicCells(ncell >> 5u) & (1u << (ncell & 31u))) == 0u) { continue; }
+            if (ghostEdge && (xpbd_acc_staticCells(ncell >> 5u) & (1u << (ncell & 31u))) == 0u) { continue; }
 
-            let range = atomicLoad(&spatials.collision_grid[ncell]);
+            let range = spatials_collision_grid(ncell);
             if (range == 0u) { continue; }
             let start = range & 0xffffu;
             let count = range >> 16u;
             for (var item = start; item < start + count; item++) {
-                let j = spatials.collision_next[item];
+                let j = spatials_collision_next(item);
                 
                 // Pomijamy własne końce krawędzi
                 if (j == idxA || j == idxB) { continue; }
@@ -382,7 +382,7 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                 // rozpędzały się do tysięcy wu/s (5.63). Bez cofania i bez kontaktu (wyciszona w całości) para
                 // przepuszczała jednak ciężką bryłę przez drugą na wylot — „przepleciona” jest już przy jednym
                 // rogu wbitym w sąsiada (5.68). Kontakt cząstek na zewnątrz zostaje, ale tylko hamuje zbliżanie (niżej).
-                if (crossing.y == 0.0 && insideGroup(xpbd_acc.inside[j], groupA)) { continue; }
+                if (crossing.y == 0.0 && insideGroup(xpbd_acc_inside(j), groupA)) { continue; }
                 let tangledPair = pairTangled(pj.collisionGroupId, groupA);
                 let dist = sqrt(dist_sq);
 
@@ -422,7 +422,7 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                         let relativeVel = (pj.pos - contactPrevPos(pj)) - edgeVel;
                         // Styczna dla tarcia i napędu stopy: ruch świata w czasie obiektu skupienia (focusMotion).
                         let slideVel = focusMotion(pj, pA) - mix(focusMotion(pA, pj), focusMotion(pB, pj), t);
-                        let impactSpeed = max(-dot(relativeVel, n) / max(simulation.params.dt, 1e-5), 0.0);
+                        let impactSpeed = max(-dot(relativeVel, n) / max(simulation_params_dt(), 1e-5), 0.0);
                         if (impactSpeed > 4.0) { // próg anty-plumkowy: jitter osadzonego stosu ~1.5–3 wu/s, realne hity ≥10
                             let lo = min(pj.objectId, pA.objectId);
                             let hi = max(pj.objectId, pA.objectId);
@@ -447,7 +447,7 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                         // (P pod nią: −n w górę) — cel wzdłuż stycznej wychodzi ten sam. Ta sama
                         // relaksacja co normalna: wierzchołek konturu daje P dwa kontakty naraz.
                         let tang = vec2<f32>(n.y, -n.x);
-                        var mu = sqrt(max(pj.friction * mix(pA.friction, pB.friction, t), 0.0)) * simulation.params.contactFriction;
+                        var mu = sqrt(max(pj.friction * mix(pA.friction, pB.friction, t), 0.0)) * simulation_params_contactFriction();
                         var slipGoal = 0.0;
                         var limitT = mu * lambda;
                         let footP = groupFoot(pj.collisionGroupId);
@@ -463,14 +463,14 @@ fn solveMeshCollisions(@builtin(global_invocation_id) id: vec3<u32>) {
                             limitT = mu * lambda;
                             // Napęd tylko na podłożu; stromsze zbocze ma samo tarcie stopy (zjeżdża się
                             // hamowanym poślizgiem, nie po lodzie).
-                            if (up >= foot.minNy) { slipGoal = foot.speed * simulation.params.dt; }
+                            if (up >= foot.minNy) { slipGoal = foot.speed * simulation_params_dt(); }
                             // Noga ma skończoną siłę: względna prędkość styczna zmienia się najwyżej
                             // o accel·dt na substep (rozłożone na iteracje kolizji; λT·denom to zmiana
                             // względnego przemieszczenia). Lądowanie z pędem hamuje poślizgiem.
                             let accel = footAccelLimit(foot, dot(slideVel, tang), slipGoal);
                             if (accel > 0.0) {
-                                let iters = f32(max(simulation.params.collisionIterations, 1u));
-                                let dt = simulation.params.dt;
+                                let iters = f32(max(simulation_params_collisionIterations(), 1u));
+                                let dt = simulation_params_dt();
                                 limitT = min(limitT, accel * dt * dt / (denom * iters));
                             }
                         }

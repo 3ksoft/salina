@@ -14,6 +14,7 @@
     "pack:godot": "bun packages/godot/pack-plugin.ts",
     "check": "bun --filter @sandblaster/engine check:abi && bun --filter @sandblaster/engine check:shaders && bun --filter @sandblaster/renderer check:shaders",
     "dev": "bun --filter @sandblaster/sandbox dev",
+    "bench:app": "bun --filter salina-bench dev",
     "test": "bun packages/engine/scripts/test.ts",
     "bench": "bun packages/engine/scripts/test.ts --suite bench",
     "typecheck": "bun --filter '*' typecheck"

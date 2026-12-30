@@ -43,7 +43,7 @@ fn colliderVelocity(c: Collider, p: vec2<f32>, dt: f32) -> vec2<f32> {
 
 fn invMassOfParticle(p: Particle) -> f32 {
     if (p.isStatic != 0u) { return 0.0; }
-    if (simulation.params.isPaused == 1u) { return 0.0; }
+    if (simulation_params_isPaused() == 1u) { return 0.0; }
     if (frozenParticle(p)) { return 0.0; }
     if (p.mass <= 0.0) { return 0.0; }
     return 1.0 / p.mass;
@@ -51,13 +51,13 @@ fn invMassOfParticle(p: Particle) -> f32 {
 
 // Podkrok samego obiektu skupienia (Physics.focus): reszta świata stoi jak statyczna.
 fn frozenParticle(p: Particle) -> bool {
-    return simulation.params.focusFrozen != 0u && p.objectId != simulation.params.focusObjectId;
+    return simulation_params_focusFrozen() != 0u && p.objectId != simulation_params_focusObjectId();
 }
 
 // Więz bez dynamicznego końca w podkroku skupienia: pomijamy go w całości. Inaczej zamrożone
 // odkształcenie świata dalej zbierałoby uszkodzenia i płynięcie (restValue) w czasie gracza.
 fn frozenInFocus(wSum: f32) -> bool {
-    return simulation.params.focusFrozen != 0u && wSum <= 0.0;
+    return simulation_params_focusFrozen() != 0u && wSum <= 0.0;
 }
 
 // Poprzednia pozycja dla geometrii kontaktu (CCD, strona krawędzi): faktyczne przesunięcie w tym podkroku.
@@ -75,14 +75,14 @@ fn contactPrevPos(p: Particle) -> vec2<f32> {
 // ani prawie wcale (0 w podkrokach skupienia i skok w podkroku świata, który napęd stopy uśrednia).
 // Pary bez obiektu skupienia — zwykłe pos − prevPos.
 fn focusMotion(p: Particle, other: Particle) -> vec2<f32> {
-    let focus = simulation.params.focusObjectId;
+    let focus = simulation_params_focusObjectId();
     let v = p.pos - p.prevPos;
     if (focus == 0u || p.objectId == focus || other.objectId != focus) { return v; }
-    return v * simulation.params.focusTimeScale;
+    return v * simulation_params_focusTimeScale();
 }
 
 fn materialOfParticle(p: Particle) -> XpbdMaterial {
-    return simulation.xpbd_materials[min(p.material, SIMULATION_XPBD_MATERIALS_LEN - 1u)];
+    return simulation_xpbd_materials(min(p.material, SIMULATION_XPBD_MATERIALS_LEN - 1u));
 }
 
 fn materialScalesVec(m: XpbdMaterial) -> vec4<f32> {
@@ -95,7 +95,7 @@ fn fractureScalesVec(m: XpbdMaterial) -> vec4<f32> {
 
 fn getParticleMaterial(i: u32) -> XpbdMaterial {
     let p = unpack_particle(particles[i]);
-    return simulation.xpbd_materials[min(p.material, SIMULATION_XPBD_MATERIALS_LEN - 1u)];
+    return simulation_xpbd_materials(min(p.material, SIMULATION_XPBD_MATERIALS_LEN - 1u));
 }
 
 fn getConstraintMaterialScales(ia: u32, ib: u32, ic: u32) -> vec4<f32> {
@@ -147,5 +147,5 @@ fn getConstraintPropagationRate(ia: u32, ib: u32, ic: u32) -> f32 {
 }
 
 fn fractureStepDt() -> f32 {
-    return simulation.params.dt / max(f32(simulation.params.constraintIterations), 1.0);
+    return simulation_params_dt() / max(f32(simulation_params_constraintIterations()), 1.0);
 }

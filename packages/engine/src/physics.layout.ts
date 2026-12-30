@@ -10,21 +10,24 @@ import { ENGINE } from "../../schema/src/engine";
  * Bufory fizyki. `group` odpowiada podziałowi z oryginalnego schematu:
  *   0 — stan globalny symulacji, 1 — XPBD, 2 — MPM, 3 — usługi (sort/query/spawn/audio).
  *
- * `representation: "packed"` to bufory, które shadery czytają jako słowa `array<u32, N>`
- * i rozpakowują generowanym `unpack_*` — reszta jest widziana jako natywny struct.
- * To odwzorowanie stanu sprzed migracji, nie nowa decyzja.
+ * `representation: "packed"` to bufory, które shadery czytają jako słowa `array<u32, N>`: przez akcesory
+ * pól Sandblastera (`simulation_params_dt()`) albo całe, generowanym `unpack_*`. Reszta jest widziana
+ * jako natywny struct.
+ *
+ * `simulation`, `spatials`, `xpbd_acc`, `mesh_topology` i `spatial_sort` są packed, bo mają pola od 32 KiB
+ * w górę, a Adreno 610 źle adresuje pola structa `storage` powyżej tej granicy (sandblaster/docs/device-quirks.md).
  */
 export const PHYSICS_BUFFERS = {
-  simulation: { group: 0, type: "Simulation", access: "read-only-storage" },
+  simulation: { group: 0, type: "Simulation", access: "read-only-storage", representation: "packed" },
   state_raw: { group: 0, type: "SimulationState", representation: "packed" },
-  spatials: { group: 0, type: "Spatials" },
+  spatials: { group: 0, type: "Spatials", representation: "packed" },
 
   particles: { group: 1, type: "Particle", count: ENGINE.MAX_PARTICLES, representation: "packed" },
   particles_snap: { group: 1, type: "Particle", count: ENGINE.MAX_PARTICLES, representation: "packed" },
   constraints: { group: 1, type: "Constraint", count: ENGINE.MAX_CONSTRAINTS },
-  xpbd_acc: { group: 1, type: "XpbdAccumulators" },
+  xpbd_acc: { group: 1, type: "XpbdAccumulators", representation: "packed" },
   mesh_faces: { group: 1, type: "MeshFace", count: ENGINE.MAX_CONSTRAINTS, representation: "packed" },
-  mesh_topology: { group: 1, type: "MeshTopology" },
+  mesh_topology: { group: 1, type: "MeshTopology", representation: "packed" },
   structural_degree: { group: 1, type: "StructuralDegrees" },
   structural_degree_snapshot: { group: 1, type: "u32", count: ENGINE.MAX_PARTICLES },
   xpbd_alloc: { group: 1, type: "XpbdAllocator" },
@@ -56,7 +59,8 @@ export const PHYSICS_BUFFERS = {
   // Physics podmienia go per dispatch (kolor szachownicy) — jak state_raw.
   air_pass: { group: 2, type: "AirPass", access: "read-only-storage" },
 
-  spatial_sort: { group: 3, type: "SpatialSortWorkspace" },
+  spatial_sort: { group: 3, type: "SpatialSortWorkspace", representation: "packed" },
+  mpm_grid_tiles: { group: 3, type: "MpmGridTiles", representation: "packed" },
   queries: { group: 3, type: "Query", count: 4 },
   spawnRequest: { group: 3, type: "SpawnRequest" },
   audioSignals: { group: 3, type: "AudioSignals" },
@@ -97,15 +101,18 @@ export const PHYSICS_PROGRAMS = {
   applyZonesXpbd: ["simulation", "state_raw", "spatials", "particles", "xpbd_acc"],
   solveXpbdHeatConduction: ["simulation", "state_raw", "spatials", "particles", "constraints", "xpbd_acc"],
   solveMpmXpbdCollisions: ["simulation", "state_raw", "spatials", "particles", "constraints", "xpbd_acc", "mpm_particles", "spatial_sort"],
+  solveMpmXpbdCollisionsLite: ["simulation", "state_raw", "spatials", "particles", "constraints", "xpbd_acc", "mpm_particles", "spatial_sort"],
   mpmDeclump: ["simulation", "state_raw", "spatials", "particles", "constraints", "mpm_particles", "spatial_sort"],
   mpmErase: ["simulation", "state_raw", "spatials", "mpm_particles"],
   mpmClearGrid: ["mpm_grid"],
   buildMpmSortKeys: ["state_raw", "mpm_particles", "spatial_sort"],
-  finalizeMpmSortRanges: ["state_raw", "spatial_sort"],
+  finalizeMpmSortRanges: ["state_raw", "spatial_sort", "mpm_grid_tiles"],
   compactMpmActiveCells: ["state_raw", "spatial_sort"],
   mpmP2g: ["simulation", "state_raw", "spatials", "mpm_particles", "mpm_grid", "spatial_sort"],
-  mpmGridSolve: ["simulation", "state_raw", "spatials", "particles", "constraints", "xpbd_acc", "mpm_grid"],
+  mpmGridSolve: ["simulation", "state_raw", "spatials", "particles", "constraints", "xpbd_acc", "mpm_grid", "mpm_grid_tiles"],
   mpmG2p: ["simulation", "state_raw", "spatials", "particles", "constraints", "mpm_particles", "mpm_grid", "spatial_sort"],
+  mpmReactions: ["simulation", "state_raw", "spatials", "mpm_particles", "mpm_grid", "spatial_sort"],
+  mpmBallistic: ["simulation", "state_raw", "mpm_particles", "spatial_sort"],
   prepareTransfers: ["simulation", "state_raw", "spatials", "mpm_grid"],
   airPrepare: ["mpm_grid", "air_cells", "air_k", "air_phi", "air_ports", "air_pass", "air_gas"],
   airSolve: ["air_cells", "air_k", "air_phi", "air_ports", "air_pass", "air_gas"],

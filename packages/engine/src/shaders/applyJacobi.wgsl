@@ -31,12 +31,12 @@ fn applyJacobi(@builtin(global_invocation_id) id: vec3<u32>) {
     let state = unpack_words_to_simulation_state(state_raw);
     let i = id.x;
     if (i >= arrayLength(&particles) || i >= XPBD_ACCUMULATORS_JACOBICOUNT_LEN) { return; }
-    let n = atomicLoad(&xpbd_acc.jacobiCount[i]);
+    let n = xpbd_acc_jacobiCount(i);
     if ((state.phase & JACOBI_ANCHOR_PASS) != 0u) {
         if (n == 0u) { return; }
-        atomicStore(&xpbd_acc.jacobiCount[i], 0u);
-        let dx = bitcast<i32>(atomicExchange(&xpbd_acc.jacobiDelta[i].x, 0u));
-        let dy = bitcast<i32>(atomicExchange(&xpbd_acc.jacobiDelta[i].y, 0u));
+        xpbd_acc_set_jacobiCount(i, 0u);
+        let dx = bitcast<i32>(xpbd_acc_jacobiDelta_x_exchange(i, 0u));
+        let dy = bitcast<i32>(xpbd_acc_jacobiDelta_y_exchange(i, 0u));
         let p = unpack_particle(particles[i]);
         if (invMassOfParticle(p) == 0.0) { return; }
         particles_set_pos(i, p.pos + vec2<f32>(f32(dx), f32(dy)) / (JACOBI_SCALE * f32(n)));
@@ -45,21 +45,21 @@ fn applyJacobi(@builtin(global_invocation_id) id: vec3<u32>) {
     if (n == 0u) {
         let p = unpack_particle(particles[i]);
         if (invMassOfParticle(p) == 0.0) { return; }
-        xpbd_acc.jacobiPrev[2u * i] = bitcast<u32>(p.pos.x);
-        xpbd_acc.jacobiPrev[2u * i + 1u] = bitcast<u32>(p.pos.y);
+        xpbd_acc_set_jacobiPrev(2u * i, bitcast<u32>(p.pos.x));
+        xpbd_acc_set_jacobiPrev(2u * i + 1u, bitcast<u32>(p.pos.y));
         return;
     }
-    atomicStore(&xpbd_acc.jacobiCount[i], 0u);
-    let dx = bitcast<i32>(atomicExchange(&xpbd_acc.jacobiDelta[i].x, 0u));
-    let dy = bitcast<i32>(atomicExchange(&xpbd_acc.jacobiDelta[i].y, 0u));
+    xpbd_acc_set_jacobiCount(i, 0u);
+    let dx = bitcast<i32>(xpbd_acc_jacobiDelta_x_exchange(i, 0u));
+    let dy = bitcast<i32>(xpbd_acc_jacobiDelta_y_exchange(i, 0u));
     let p = unpack_particle(particles[i]);
     let q = p.pos;
-    let prev = vec2<f32>(bitcast<f32>(xpbd_acc.jacobiPrev[2u * i]), bitcast<f32>(xpbd_acc.jacobiPrev[2u * i + 1u]));
-    xpbd_acc.jacobiPrev[2u * i] = bitcast<u32>(q.x);
-    xpbd_acc.jacobiPrev[2u * i + 1u] = bitcast<u32>(q.y);
+    let prev = vec2<f32>(bitcast<f32>(xpbd_acc_jacobiPrev(2u * i)), bitcast<f32>(xpbd_acc_jacobiPrev(2u * i + 1u)));
+    xpbd_acc_set_jacobiPrev(2u * i, bitcast<u32>(q.x));
+    xpbd_acc_set_jacobiPrev(2u * i + 1u, bitcast<u32>(q.y));
     if (invMassOfParticle(p) == 0.0) { return; }
-    let step = vec2<f32>(f32(dx), f32(dy)) / (JACOBI_SCALE * f32(n)) * simulation.params.jacobiRelaxation;
-    let omega = chebyshevOmega(state.phase, simulation.params.chebyshevRho, simulation.params.chebyshevDelay);
+    let step = vec2<f32>(f32(dx), f32(dy)) / (JACOBI_SCALE * f32(n)) * simulation_params_jacobiRelaxation();
+    let omega = chebyshevOmega(state.phase, simulation_params_chebyshevRho(), simulation_params_chebyshevDelay());
     var next = q + step;
     if (omega != 1.0) { next = omega * (step + q - prev) + prev; }
     particles_set_pos(i, next);

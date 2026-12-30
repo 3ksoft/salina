@@ -65,6 +65,7 @@ export const {
 	MpmBurns,
 	Spatials,
 	SpatialSortWorkspace,
+	MpmGridTiles,
 	AudioImpact,
 	RenderParams,
 	AudioSignals,
@@ -136,6 +137,7 @@ export type MpmBurn = typeof MpmBurn.infer;
 export type MpmBurns = typeof MpmBurns.infer;
 export type Spatials = typeof Spatials.infer;
 export type SpatialSortWorkspace = typeof SpatialSortWorkspace.infer;
+export type MpmGridTiles = typeof MpmGridTiles.infer;
 export type AudioImpact = typeof AudioImpact.infer;
 export type RenderParams = typeof RenderParams.infer;
 export type AudioSignals = typeof AudioSignals.infer;
@@ -318,6 +320,9 @@ export const SPATIAL_SORT_WORKSPACE_MPMCELLRANGES_LEN = 262144;
 export const SPATIAL_SORT_WORKSPACE_MPMACTIVECELLS_LEN = 16384;
 export const SPATIAL_SORT_WORKSPACE_MPMSHIFT_LEN = 16384;
 export const SPATIAL_SORT_WORKSPACE_MPMSTART_LEN = 32768;
+export const SIZEOF_MpmGridTiles = 16912;
+export const MPM_GRID_TILES_SEEN_LEN = 128;
+export const MPM_GRID_TILES_TILES_LEN = 4096;
 export const SIZEOF_AudioImpact = 24;
 export const AUDIO_IMPACT_POS_LEN = 2;
 export const SIZEOF_RenderParams = 96;
@@ -4970,6 +4975,7 @@ export function deserializeSimulationState(view: DataView, offset: number, outOb
 			dt: view.getFloat32(offset + 76, true),
 			tick: view.getUint32(offset + 80, true),
 			maxZoneTear: view.getFloat32(offset + 84, true),
+			mpmFlags: view.getUint32(offset + 88, true),
 		} as any;
 	}
 	const _arr_worldBounds = new Array(4);
@@ -5001,6 +5007,7 @@ export function deserializeSimulationState(view: DataView, offset: number, outOb
 	outObj.dt = view.getFloat32(offset + 76, true);
 	outObj.tick = view.getUint32(offset + 80, true);
 	outObj.maxZoneTear = view.getFloat32(offset + 84, true);
+	outObj.mpmFlags = view.getUint32(offset + 88, true);
 	return outObj;
 }
 
@@ -5022,6 +5029,7 @@ export function serializeSimulationState(val: SimulationState, view: DataView, o
 	view.setFloat32(offset + 76, val.dt, true);
 	view.setUint32(offset + 80, val.tick, true);
 	view.setFloat32(offset + 84, val.maxZoneTear, true);
+	view.setUint32(offset + 88, val.mpmFlags, true);
 }
 
 export function patchSimulationState(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
@@ -5081,6 +5089,9 @@ export function patchSimulationState(path: (string | number)[], pathIdx: number,
 			break;
 		case "maxZoneTear":
 			view.setFloat32(offset + 84, val, true);
+			break;
+		case "mpmFlags":
+			view.setUint32(offset + 88, val, true);
 			break;
 		default: break;
 	}
@@ -6053,6 +6064,80 @@ export function patchSpatialSortWorkspace(path: (string | number)[], pathIdx: nu
 			break;
 		case "mpmStart":
 			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 1703952; i < 32768; i++, __o += 4) { const __e = val[i]!; view.setFloat32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setFloat32(offset + 1703952 + (idx * 4), val, true); }
+			break;
+		default: break;
+	}
+}
+
+export function deserializeMpmGridTiles(view: DataView, offset: number, outObj?: any): MpmGridTiles {
+	if (!outObj) {
+		const _arr_seen = new Array(128);
+		for (let i = 0, _off_seen = offset + 16; i < 128; i++, _off_seen += 4) {
+			_arr_seen[i] = view.getUint32(_off_seen, true);
+		}
+		const _arr_tiles = new Array(4096);
+		for (let i = 0, _off_tiles = offset + 528; i < 4096; i++, _off_tiles += 4) {
+			_arr_tiles[i] = view.getUint32(_off_tiles, true);
+		}
+		return {
+			dispatchX: view.getUint32(offset, true),
+			dispatchY: view.getUint32(offset + 4, true),
+			dispatchZ: view.getUint32(offset + 8, true),
+			_pad: view.getUint32(offset + 12, true),
+			seen: _arr_seen,
+			tiles: _arr_tiles,
+		} as any;
+	}
+	const _arr_seen = new Array(128);
+	for (let i = 0, _off_seen = offset + 16; i < 128; i++, _off_seen += 4) {
+		_arr_seen[i] = view.getUint32(_off_seen, true);
+	}
+	const _arr_tiles = new Array(4096);
+	for (let i = 0, _off_tiles = offset + 528; i < 4096; i++, _off_tiles += 4) {
+		_arr_tiles[i] = view.getUint32(_off_tiles, true);
+	}
+	outObj.dispatchX = view.getUint32(offset, true);
+	outObj.dispatchY = view.getUint32(offset + 4, true);
+	outObj.dispatchZ = view.getUint32(offset + 8, true);
+	outObj._pad = view.getUint32(offset + 12, true);
+	outObj.seen = _arr_seen;
+	outObj.tiles = _arr_tiles;
+	return outObj;
+}
+
+export function serializeMpmGridTiles(val: MpmGridTiles, view: DataView, offset: number): void {
+	view.setUint32(offset, val.dispatchX, true);
+	view.setUint32(offset + 4, val.dispatchY, true);
+	view.setUint32(offset + 8, val.dispatchZ, true);
+	view.setUint32(offset + 12, val._pad, true);
+	{ for (let i = 0, __o = offset + 16; i < 128; i++, __o += 4) { const __e = val.seen[i]!; view.setUint32(__o, __e, true); } }
+	{ for (let i = 0, __o = offset + 528; i < 4096; i++, __o += 4) { const __e = val.tiles[i]!; view.setUint32(__o, __e, true); } }
+}
+
+export function patchMpmGridTiles(path: (string | number)[], pathIdx: number, val: any, view: DataView, offset: number): void {
+	if (pathIdx >= path.length) {
+		serializeMpmGridTiles(val, view, offset);
+		return;
+	}
+	const key = path[pathIdx];
+	switch(key) {
+		case "dispatchX":
+			view.setUint32(offset + 0, val, true);
+			break;
+		case "dispatchY":
+			view.setUint32(offset + 4, val, true);
+			break;
+		case "dispatchZ":
+			view.setUint32(offset + 8, val, true);
+			break;
+		case "_pad":
+			view.setUint32(offset + 12, val, true);
+			break;
+		case "seen":
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 16; i < 128; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 16 + (idx * 4), val, true); }
+			break;
+		case "tiles":
+			if (pathIdx + 1 >= path.length) { { for (let i = 0, __o = offset + 528; i < 4096; i++, __o += 4) { const __e = val[i]!; view.setUint32(__o, __e, true); } } return; } { const idx = path[pathIdx + 1] as number; view.setUint32(offset + 528 + (idx * 4), val, true); }
 			break;
 		default: break;
 	}

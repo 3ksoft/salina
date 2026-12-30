@@ -8,13 +8,13 @@ fn applyZonesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // 1. Absorbers
     for (var i = 0u; i < SIMULATION_ABSORBERS_LEN; i++) {
-        if (get_game_object_tag(simulation.absorbers[i]) != GameObjectTag_Absorber) { continue; }
-        let abs = unpack_game_object_as_absorber(simulation.absorbers[i]);
+        if (simulation_absorbers_tag(i) != GameObjectTag_Absorber) { continue; }
+        let abs = unpack_game_object_as_absorber(simulation_absorbers(i));
         if (abs.enabled == 0u) { continue; }
         if (sdfInside(pt.pos, abs.pos, abs.rotation, abs.shape, abs.size)) {
             if (materialInMask(abs.filterMaterials, pt.material)) {
                 if (abs.tally != 0u) {
-                    atomicAdd(&spatials.absorbed[absorbedSlot(abs.tally, pt.material)], 1u);
+                    spatials_absorbed_add(absorbedSlot(abs.tally, pt.material), 1u);
                 }
                 pt.mass = 0.0;
                 pt.vel = vec2<f32>(0.0);
@@ -26,18 +26,18 @@ fn applyZonesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // 1b. Przeniesienia (pompy): tylko w komórkach, w które sięga jakiś wlot (prepareTransfers).
     // Pierwszy pasujący wlot z wolnym budżetem przestawia cząstkę do swojego wylotu.
-    if (pt.mass > 0.0 && simulation.transferCount > 0u) {
+    if (pt.mass > 0.0 && simulation_transferCount() > 0u) {
         let key = gridCellKey(getCellIDClamp(pt.pos));
-        if ((atomicLoad(&spatials.transferCells[key >> 5u]) & (1u << (key & 31u))) != 0u) {
-            let count = min(simulation.transferCount, SIMULATION_TRANSFERS_LEN);
+        if ((spatials_transferCells(key >> 5u) & (1u << (key & 31u))) != 0u) {
+            let count = min(simulation_transferCount(), SIMULATION_TRANSFERS_LEN);
             for (var i = 0u; i < count; i++) {
-                let t = simulation.transfers[i];
+                let t = simulation_transfers(i);
                 if (t.enabled == 0u) { continue; }
                 if (!materialInMask(t.filterMaterials, pt.material)) { continue; }
                 if (!sdfInside(pt.pos, t.pos, t.rotation, t.shape, t.size)) { continue; }
-                if (atomicAdd(&spatials.transferTaken[i], 1u) >= spatials.transferBudget[i]) { continue; }
+                if (spatials_transferTaken_add(i, 1u) >= spatials_transferBudget(i)) { continue; }
                 if (t.tally != 0u) {
-                    atomicAdd(&spatials.absorbed[absorbedSlot(t.tally, pt.material)], 1u);
+                    spatials_absorbed_add(absorbedSlot(t.tally, pt.material), 1u);
                 }
                 // Losowo w kole wylotu (równomiernie po polu): cząstek w jednym punkcie siatka już nie
                 // rozdzieli.
@@ -60,8 +60,8 @@ fn applyZonesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // 2. Heaters
     for (var i = 0u; i < SIMULATION_HEATERS_LEN; i++) {
-        if (get_game_object_tag(simulation.heaters[i]) != GameObjectTag_Heater) { continue; }
-        let heat = unpack_game_object_as_heater(simulation.heaters[i]);
+        if (simulation_heaters_tag(i) != GameObjectTag_Heater) { continue; }
+        let heat = unpack_game_object_as_heater(simulation_heaters(i));
         if (heat.enabled == 0u || heat.affectMpm == 0u) { continue; }
         if (sdfInside(pt.pos, heat.pos, heat.rotation, heat.shape, heat.size)) {
             let alpha = clamp(state.dt * heat.power * 0.1, 0.0, 1.0);
@@ -71,8 +71,8 @@ fn applyZonesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // 3. Forces
     for (var i = 0u; i < SIMULATION_FORCES_LEN; i++) {
-        if (get_game_object_tag(simulation.forces[i]) != GameObjectTag_Force) { continue; }
-        let f = unpack_game_object_as_force(simulation.forces[i]);
+        if (simulation_forces_tag(i) != GameObjectTag_Force) { continue; }
+        let f = unpack_game_object_as_force(simulation_forces(i));
         if (f.enabled == 0u || f.affectMpm == 0u) { continue; }
         // MPM nie ma objectId — strefa przypięta do obiektu XPBD go nie dotyczy.
         if (f.objectId != 0u) { continue; }
@@ -85,7 +85,7 @@ fn applyZonesMpm(@builtin(global_invocation_id) id: vec3<u32>) {
             continue;
         }
 
-        let mat = simulation.materials[min(pt.material, SIMULATION_MATERIALS_LEN - 1u)];
+        let mat = simulation_materials(min(pt.material, SIMULATION_MATERIALS_LEN - 1u));
         let base_dv = applyForceField(pt.pos, f);
         let is_gas = mat.phase == MaterialPhase_gas;
         let is_fluid = mat.phase == MaterialPhase_fluid;

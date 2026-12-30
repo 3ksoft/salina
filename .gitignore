@@ -15,8 +15,9 @@ artifacts/
 coverage
 *.lcov
 
-# raporty błędów z toy (POST /api/error-report)
+# raporty błędów z toy (POST /api/error-report) i raporty z bench (POST /api/bench-report)
 packages/toy/error-reports/
+packages/bench/reports/
 
 # logs
 logs

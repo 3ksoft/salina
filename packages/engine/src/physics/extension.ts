@@ -40,7 +40,7 @@ export type PhysicsResourceUse = {
 };
 
 /** Silnik na scope schematu saliny (typy fizyki pod ich nazwami i prymitywy WGSL), z jej ustawieniami layoutu. */
-const createEngine = () => Sandblaster.create($, { schema: PHYSICS_SCHEMA_OPTIONS });
+const createEngine = () => Sandblaster.create($, { schema: PHYSICS_SCHEMA_OPTIONS, compactGroups: true });
 export type PhysicsExtensionEngine = ReturnType<typeof createEngine>;
 
 export interface PhysicsExtension<N extends PhysicsBufferName> {

@@ -33,7 +33,7 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
     let state = unpack_words_to_simulation_state(state_raw);
     let sorted_i = id.x;
     let local_i = sorted_i & 63u;
-    let sorted_key = atomicLoad(&spatial_sort.keys[sorted_i]);
+    let sorted_key = spatial_sort_keys(sorted_i);
 
     if (local_i == 0u) {
         atomicStore(&p2g_min_x, 0xffffffffu);
@@ -83,18 +83,18 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
     let tile_height = atomicLoad(&p2g_max_y) - tile_min_y + 3u;
     let reduce_in_workgroup = tile_min_x != 0xffffffffu && tile_width * tile_height <= P2G_SHARED_NODES;
     if (local_i == 0u && state.collectSpatialStats != 0u) {
-        atomicAdd(&spatial_sort.p2gTotalWorkgroups, 1u);
+        spatial_sort_p2gTotalWorkgroups_add(1u);
         if (reduce_in_workgroup) {
-            atomicAdd(&spatial_sort.p2gSharedWorkgroups, 1u);
+            spatial_sort_p2gSharedWorkgroups_add(1u);
         } else {
-            atomicAdd(&spatial_sort.p2gFallbackWorkgroups, 1u);
+            spatial_sort_p2gFallbackWorkgroups_add(1u);
         }
     }
 
     if (sorted_key != 0xffffffffu) {
-    let p = atomicLoad(&spatial_sort.values[sorted_i]);
+    let p = spatial_sort_values(sorted_i);
     var pt = unpack_mpm_particle(mpm_particles[p]);
-    let mat = simulation.materials[min(pt.material, SIMULATION_MATERIALS_LEN - 1u)];
+    let mat = simulation_materials(min(pt.material, SIMULATION_MATERIALS_LEN - 1u));
     let gridRes = i32(state.mpmGridRes);
     let invDx = state.mpm_invDx;
     let dx = state.mpm_dx;
@@ -115,7 +115,7 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
     let wx = array<f32, 3>(0.5 * (1.5 - fx) * (1.5 - fx), 0.75 - (fx - 1.0) * (fx - 1.0), 0.5 * (fx - 0.5) * (fx - 0.5));
     let wy = array<f32, 3>(0.5 * (1.5 - fy) * (1.5 - fy), 0.75 - (fy - 1.0) * (fy - 1.0), 0.5 * (fy - 0.5) * (fy - 0.5));
 
-    let J_clamp = clamp(pt.J, simulation.params.jMin, simulation.params.jMax);
+    let J_clamp = clamp(pt.J, simulation_params_jMin(), simulation_params_jMax());
     let compression = pow(J_clamp, -mat.gamma);
     var pressure = mat.bulkModulus * (compression - 1.0);
     if (mat.phase == MaterialPhase_gas) {
@@ -311,7 +311,7 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
     // Najgorętsza cząstka przy węźle (MpmGridNode.temp_max) — od niej reakcje zapalają sąsiadów.
     // Tylko gorące i tylko do najbliższego węzła: jeden atomic na rzadką cząstkę, zasięg zapłonu
     // ~1.5 komórki (G2P bierze maksimum z 3×3).
-    if (simulation.params.enableReactions != 0u && pt.temp > REACTION_HOT_TEMP) {
+    if (simulation_params_enableReactions() != 0u && pt.temp > REACTION_HOT_TEMP) {
         atomicMax(&mpm_grid[(base_y + 1) * gridRes + (base_x + 1)].temp_max, bitcast<u32>(pt.temp));
     }
     mpm_particles[p] = pack_mpm_particle(pt);
@@ -324,28 +324,28 @@ fn mpmP2g (@builtin(global_invocation_id) id: vec3<u32>) {
             let node_x = i32(tile_min_x + local_node % tile_width);
             let node_y = i32(tile_min_y + local_node / tile_width);
             let grid_idx = node_y * i32(state.mpmGridRes) + node_x;
-            atomicAdd(&mpm_grid[grid_idx].fluid_mass, atomicLoad(&p2g_fluid_mass[local_node]));
-            atomicAdd(&mpm_grid[grid_idx].fluid_velX, atomicLoad(&p2g_fluid_vel_x[local_node]));
-            atomicAdd(&mpm_grid[grid_idx].fluid_velY, atomicLoad(&p2g_fluid_vel_y[local_node]));
-            atomicAdd(&mpm_grid[grid_idx].grain_mass, atomicLoad(&p2g_grain_mass[local_node]));
-            atomicAdd(&mpm_grid[grid_idx].grain_velX, atomicLoad(&p2g_grain_vel_x[local_node]));
-            atomicAdd(&mpm_grid[grid_idx].grain_velY, atomicLoad(&p2g_grain_vel_y[local_node]));
-            atomicAdd(&mpm_grid[grid_idx].grain_solid, atomicLoad(&p2g_grain_solid[local_node]));
-            atomicAdd(&mpm_grid[grid_idx].gas_mass, atomicLoad(&p2g_gas_mass[local_node]));
-            atomicAdd(&mpm_grid[grid_idx].gas_velX, atomicLoad(&p2g_gas_vel_x[local_node]));
-            atomicAdd(&mpm_grid[grid_idx].gas_velY, atomicLoad(&p2g_gas_vel_y[local_node]));
-            atomicAdd(&mpm_grid[grid_idx].temp, atomicLoad(&p2g_temp[local_node]));
-            atomicAdd(&mpm_grid[grid_idx].heat_capacity, atomicLoad(&p2g_heat_capacity[local_node]));
-            atomicAdd(&mpm_grid[grid_idx].steam, atomicLoad(&p2g_steam[local_node]));
-            atomicAdd(&mpm_grid[grid_idx].oxygen, atomicLoad(&p2g_oxygen[local_node]));
-            atomicAdd(&mpm_grid[grid_idx].methane, atomicLoad(&p2g_methane[local_node]));
-            atomicAdd(&mpm_grid[grid_idx].co, atomicLoad(&p2g_co[local_node]));
-            atomicAdd(&mpm_grid[grid_idx].water, atomicLoad(&p2g_water[local_node]));
-            atomicAdd(&mpm_grid[grid_idx].saltgrain, atomicLoad(&p2g_saltgrain[local_node]));
-            atomicAdd(&mpm_grid[grid_idx].water_n, atomicLoad(&p2g_water_n[local_node]));
-            atomicAdd(&mpm_grid[grid_idx].acid, atomicLoad(&p2g_acid[local_node]));
-            atomicAdd(&mpm_grid[grid_idx].debris, atomicLoad(&p2g_debris[local_node]));
-            atomicAdd(&mpm_grid[grid_idx].stuck, atomicLoad(&p2g_stuck[local_node]));
+            var v = atomicLoad(&p2g_fluid_mass[local_node]); if (v != 0u) { atomicAdd(&mpm_grid[grid_idx].fluid_mass, v); }
+            v = atomicLoad(&p2g_fluid_vel_x[local_node]); if (v != 0u) { atomicAdd(&mpm_grid[grid_idx].fluid_velX, v); }
+            v = atomicLoad(&p2g_fluid_vel_y[local_node]); if (v != 0u) { atomicAdd(&mpm_grid[grid_idx].fluid_velY, v); }
+            v = atomicLoad(&p2g_grain_mass[local_node]); if (v != 0u) { atomicAdd(&mpm_grid[grid_idx].grain_mass, v); }
+            v = atomicLoad(&p2g_grain_vel_x[local_node]); if (v != 0u) { atomicAdd(&mpm_grid[grid_idx].grain_velX, v); }
+            v = atomicLoad(&p2g_grain_vel_y[local_node]); if (v != 0u) { atomicAdd(&mpm_grid[grid_idx].grain_velY, v); }
+            v = atomicLoad(&p2g_grain_solid[local_node]); if (v != 0u) { atomicAdd(&mpm_grid[grid_idx].grain_solid, v); }
+            v = atomicLoad(&p2g_gas_mass[local_node]); if (v != 0u) { atomicAdd(&mpm_grid[grid_idx].gas_mass, v); }
+            v = atomicLoad(&p2g_gas_vel_x[local_node]); if (v != 0u) { atomicAdd(&mpm_grid[grid_idx].gas_velX, v); }
+            v = atomicLoad(&p2g_gas_vel_y[local_node]); if (v != 0u) { atomicAdd(&mpm_grid[grid_idx].gas_velY, v); }
+            v = atomicLoad(&p2g_temp[local_node]); if (v != 0u) { atomicAdd(&mpm_grid[grid_idx].temp, v); }
+            v = atomicLoad(&p2g_heat_capacity[local_node]); if (v != 0u) { atomicAdd(&mpm_grid[grid_idx].heat_capacity, v); }
+            v = atomicLoad(&p2g_steam[local_node]); if (v != 0u) { atomicAdd(&mpm_grid[grid_idx].steam, v); }
+            v = atomicLoad(&p2g_oxygen[local_node]); if (v != 0u) { atomicAdd(&mpm_grid[grid_idx].oxygen, v); }
+            v = atomicLoad(&p2g_methane[local_node]); if (v != 0u) { atomicAdd(&mpm_grid[grid_idx].methane, v); }
+            v = atomicLoad(&p2g_co[local_node]); if (v != 0u) { atomicAdd(&mpm_grid[grid_idx].co, v); }
+            v = atomicLoad(&p2g_water[local_node]); if (v != 0u) { atomicAdd(&mpm_grid[grid_idx].water, v); }
+            v = atomicLoad(&p2g_saltgrain[local_node]); if (v != 0u) { atomicAdd(&mpm_grid[grid_idx].saltgrain, v); }
+            v = atomicLoad(&p2g_water_n[local_node]); if (v != 0u) { atomicAdd(&mpm_grid[grid_idx].water_n, v); }
+            v = atomicLoad(&p2g_acid[local_node]); if (v != 0u) { atomicAdd(&mpm_grid[grid_idx].acid, v); }
+            v = atomicLoad(&p2g_debris[local_node]); if (v != 0u) { atomicAdd(&mpm_grid[grid_idx].debris, v); }
+            v = atomicLoad(&p2g_stuck[local_node]); if (v != 0u) { atomicAdd(&mpm_grid[grid_idx].stuck, v); }
         }
     }
 }

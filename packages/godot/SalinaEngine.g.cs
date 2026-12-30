@@ -10,6 +10,8 @@ public static class ENGINE
 	public const int MPM_MAX_PARTICLES = 16384;
 	public const int MPM_GRID_RES = 512;
 	public const int MPM_GRID_SIZE = 262144;
+	public const int MPM_GRID_TILES = 4096;
+	public const int MPM_GRID_TILE_WORDS = 128;
 	public const int MPM_DOMAIN = 128;
 	public const int MAX_SOLVER_ITERATIONS = 32;
 	public const int TOPOLOGY_EDGE_SLOTS = 131072;

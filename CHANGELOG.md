@@ -16,6 +16,29 @@ commitem sandblastera było sprawdzone.
 
 ## Niewydane (0.3.0)
 
+Nowe (wstecznie zgodne):
+
+- Profile jakości fizyki i tryby MPM (`PHYSICS_PROFILES`, `physics.applyProfile(name | config, overrides?)`,
+  `physics.getProfile()`, eksportowane z `@salina/runtime`). Każdy profil zachowuje pełne XPBD oraz
+  zrywanie więzów/pękanie brył; na słabszych GPU można ograniczyć MPM do roli efektu wizualnego bez
+  oddziaływania zwrotnego na bryły XPBD:
+  - `mpmMode: "full" | "effect" | "ballistic"` — `"effect"` zostawia siatkę i kolizje MPM z bryłami,
+    ale pomija reakcje chemiczne, declump i siły/ciepło/kwas/kontakt zwrotny na XPBD; `"ballistic"`
+    pomija całą siatkę i sortowanie MPM (zostawia grawitację/strefy, adwekcję `mpmBallistic`, CCD
+    i odbicia od brył oraz wygasanie po `mpmIsolatedLifetime`).
+  - `mpmEveryN` — uruchamia MPM co N-ty podkrok XPBD z proporcjonalnie powiększonym `dt` (osobny
+    bufor stanu `mpmStateBuffer`).
+  - `mpmMaxParticles` — miękki limit aktywnych cząstek MPM (pierścień nadpisujący najstarsze).
+  - Gotowe presety: `desktop` (`4/2/8, full`), `balanced` (`3/1/8, full, cap 4096`), `mobile`
+    (`3/1/8, effect, every2, cap 1500`), `mobileLite` (`2/1/8, ballistic, every1, cap 1000`).
+  - Lekki shader `solveMpmXpbdCollisionsLite` dla trybów `"effect"` i `"ballistic"` (`xpbd_acc` jako
+    `read-only-storage`, bez kwasu/ciepła/raportu/sił zwrotnych — mniejsze zużycie rejestrów na GPU
+    mobilnych: w `bosho-trash` na Redmi 10C `38,8 ms → 2,8 ms`/substep).
+  - Akcesory pól i wczesny reject po grupie/AABB w `tearCrossedConstraints` (w `bosho-trash` na
+    Adreno 610: `8,5 ms → 1,7 ms`) i `resolvePenetrations` (`5,3 ms → 3,0 ms`).
+  - Na Redmi 10C (Adreno 610) `mixed-s` (360 P / 2032 zrywalnych C + 2000 MPM): `137,7 ms` (`4/3/16`)
+    → `62,8 ms` (`mobile`) → `22,5 ms` / ~44 FPS (`mobileLite`); `mpm-3k`: `79,1 ms` → `2,88 ms`.
+
 Zmiana API (stąd 0.x.0):
 
 - ArkType 3.0.11 (schema-pop `4ef88ad4`, sandblaster `0a2ec7e`). Gry podbijają `arktype` do
@@ -124,6 +147,33 @@ Poprawka, którą widać w grach:
   (`extension.ts`), przechodzi na wzór z komentarza w `helpers.wgsl`. Żadna gra w `~/Projects/games` ich
   nie wołała. `bun run check` pod `nix develop` waliduje też każdy program nagą. Fizyka: 61/61 (dotąd 30/61),
   renderer: 17/17.
+- Fizyka liczy się w Firefoksie znacznie szybciej (RTX 3060, `--suite stress`): `mixed-heavy` 45 → 17 ms
+  na krok, `xpbd-m` 14 → 9 ms. Generowane `unpack_*` kopiowały słowa w pętli, której Firefox nie usuwał.
+  W Dawnie (kompilator WGSL Chromium) bez zmian. Gra z własnymi shaderami na `createPhysicsExtension`
+  dostaje to samo po `bun run build` w sandblasterze.
+- Bufory `simulation`, `spatials`, `xpbd_acc`, `mesh_topology` i `spatial_sort` są w WGSL płaskimi tablicami
+  słów (`array<u32>` / `array<atomic<u32>>`), a nie structami, bo Adreno 610 źle adresuje pola structa
+  `storage` od 32 KiB w górę. Bajty i API po stronie CPU bez zmian; build wymusza teraz limit
+  `maxStructMemberOffset: 32768` dla fizyki i renderera. Kod gry, który wiąże któryś z tych buforów przez
+  `createPhysicsExtension`, zamienia pola na akcesory (np. `xpbd_acc.groupTraction[k] = v` →
+  `xpbd_acc_set_groupTraction(k, v)`, `atomicLoad(&xpbd_acc.substepContacts[i])` →
+  `xpbd_acc_substepContacts(i)`). `bosho-rush` i `mniam` są już zmigrowane. Godot wymaga `bun run build:godot`.
+- Szybszy MPM na słabych i zintegrowanych GPU bez zmiany fizyki:
+  - `mpmGridSolve` odpala się przez `dispatchWorkgroupsIndirect` wyłącznie po aktywnych kaflach 8×8
+    (nowy wewnętrzny bufor `MpmGridTiles`, 16,9 KiB, wypełniany przez `finalizeMpmSortRanges`) zamiast po całej
+    siatce 256²: `mpmGridSolve(×4)` spadło z ~37 do **2,1–2,3 ms** na Adreno 610 (Redmi 10C) i z ~4,7 do
+    **0,17 ms** na AMD Vega 7.
+  - Przemiany i reakcje chemiczne MPM wydzielone z `mpmG2p` do osobnego przebiegu `mpmReactions`
+    (a `reactions.wgsl` nie jest już dołączane do ~30 innych shaderów; artefakt fizyki skurczył się o 352 KiB).
+    Dzięki temu `mpmG2p` wiąże `spatials` jako `read-only-storage` i ma niższy register pressure: na Adreno 610
+    `mpmG2p` spadło ponad 2× (40 → 19 ms w `mpm-3k`, 26,5 → 12,7 ms w `mixed-s`), a cały krok GPU w `mpm-3k`
+    spadł z 89,6 do **49,3 ms** (na Vega 7 z 8,4 do **3,40 ms**).
+  - `mpmP2g` pomija zerowe `atomicAdd` przy zrzucie ze shared memory; `buildMpmSortKeys` stosuje ten sam clamp
+    brzegu domeny co `mpmP2g`.
+  - Workgroupy `compactMpmActiveCells`, `scanGridSnap` i `radixScanGlobal` obniżone do ≤ 128 (`maxComputeInvocationsPerWorkgroup: 128`).
+  - Gęste numery `@group` (`compactGroups: true`, `denseBindGroups: true`) obchodzą błąd `OpArrayLength` na
+    Adreno 610 przy nieciągłych grupach (naprawiło `buildMpmSortKeys` w `mixed-s`, gdzie `solveMpmXpbdCollisions`
+    spadło z 1040 do 5,3 ms).
 
 Nowe (bez zmian dla gier, które ich nie włączą):
 

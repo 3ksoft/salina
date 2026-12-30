@@ -841,6 +841,8 @@ export const $ = scope({
     // trocin), losowała z samej pozycji i temperatury co krok to samo i nie płonęła nigdy.
     tick: "u32",
     maxZoneTear: "f32",
+    // Flagi trybu MPM (constants.wgsl: MPM_FLAG_*), np. wyłączenie sprzężenia zwrotnego MPM→XPBD w trybie efektu.
+    mpmFlags: "u32",
   },
 
   Simulation: {
@@ -988,6 +990,17 @@ export const $ = scope({
     // f32, nie vec2f: pole o większym wyrównaniu trafia na początek bufora, a Physics podpina keys i values
     // do sortowania pod stałymi offsetami.
     mpmStart: `f32[] == ${ENGINE.MPM_MAX_PARTICLES * 2}`,
+  },
+
+  // Aktywne kafle 8×8 siatki MPM: pierwsze 12 bajtów to argumenty dispatchWorkgroupsIndirect (x, 1, 1),
+  // potem 512 B bitmaski odwiedzonych kafli i lista aktywnych indeksów dla mpmGridSolve.
+  MpmGridTiles: {
+    dispatchX: "au32",
+    dispatchY: "u32",
+    dispatchZ: "u32",
+    _pad: "u32",
+    seen: `au32[] == ${ENGINE.MPM_GRID_TILE_WORDS}`,
+    tiles: `u32[] == ${ENGINE.MPM_GRID_TILES}`,
   },
 
   XpbdAccumulators: {
@@ -1290,4 +1303,5 @@ export const SimulationStateDefaults = {
   dt: 0,
   tick: 0,
   maxZoneTear: 0,
+  mpmFlags: 0,
 } satisfies typeof schema.SimulationState.infer;

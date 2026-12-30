@@ -19,21 +19,17 @@ fn fromHeatFixed(bits: u32) -> f32 {
     return f32(bitcast<i32>(bits)) / MPM_HEAT_FP_SCALE;
 }
 
-// Akumulatory XPBD przechowują signed fixed-point w atomic<u32>. Zwykłe atomicAdd
-// zawijało się po przekroczeniu i32 (wystarczało ~2048 kontaktów po 1000 K), zamieniając
-// dodatnie ciepło w wielomilionowe temperatury ujemne. CAS pozwala nasycić SUMĘ, a nie
-// tylko pojedynczy wkład. Pętla CAS jest u wołającego (bez wskaźnika w parametrze, patrz wyżej):
-//   let max_fixed = fixedClampLimit(limit);
-//   var old = atomicLoad(&pole);
-//   loop { let r = atomicCompareExchangeWeak(&pole, old, fixedClampedSum(old, v, max_fixed));
-//          if (r.exchanged) { break; } old = r.old_value; }
-fn fixedClampLimit(limit: f32) -> i32 {
-    return i32(min(max(limit, 0.0) * MPM_FP_SCALE, 2147483520.0));
+// Akumulatory XPBD (xpbd_acc.thermal, xpbd_acc.forces): signed fixed-point przez zwykłe atomicAdd
+// (bez CAS — deterministyczne, bez kontencji na Adreno i zgodne z Safari iOS). Skale w constants.wgsl
+// dają zapas przed zawinięciem i32; każdy wkład jest przycięty do ±limit, a suma thermal nasycana przy odczycie.
+fn toXpbdThermalFixed(val: f32, limit: f32) -> u32 {
+    let clamped = clamp(val, -limit, limit);
+    return bitcast<u32>(i32(round(clamped * XPBD_THERMAL_FP_SCALE)));
 }
 
-fn fixedClampedSum(old_bits: u32, val: f32, max_fixed: i32) -> u32 {
-    let delta_fixed = i32(clamp(round(val * MPM_FP_SCALE), -f32(max_fixed), f32(max_fixed)));
-    return bitcast<u32>(clamp(bitcast<i32>(old_bits) + delta_fixed, -max_fixed, max_fixed));
+fn toXpbdForceFixed(val: f32, limit: f32) -> u32 {
+    let clamped = clamp(val, -limit, limit);
+    return bitcast<u32>(i32(round(clamped * XPBD_FORCE_FP_SCALE)));
 }
 
 fn effectiveConductivity(a: f32, b: f32) -> f32 {

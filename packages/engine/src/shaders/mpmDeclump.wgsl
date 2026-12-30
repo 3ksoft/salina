@@ -24,11 +24,11 @@ fn declump_near_edges(pos: vec2<f32>, shift_in: vec2<f32>, mpm_radius: f32, dx: 
             let cell_y = i32(cell.y) + dy_c;
             let ncell = gridCellKeyAt(cell_x, cell_y);
             if (ncell == NO_IDX) { continue; }
-            let range = atomicLoad(&spatials.constraint_grid[ncell]);
+            let range = spatials_constraint_grid(ncell);
             let start = select(range & 0xffffu, 0u, range == 0xffffffffu);
             let count = select(range >> 16u, SPATIALS_CONSTRAINT_NEXT_LEN, range == 0xffffffffu);
             for (var item = start; item < start + count; item++) {
-                let raw_constraint = constraints[spatials.constraint_next[item]];
+                let raw_constraint = constraints[spatials_constraint_next(item)];
                 if (get_constraint_tag(raw_constraint) != ConstraintTag_DistanceConstraint) { continue; }
                 let edge = unpack_constraint_as_distance_constraint(raw_constraint);
                 if (edge.collidesWithMpm == 0u) { continue; }
@@ -58,24 +58,24 @@ fn declump_near_edges(pos: vec2<f32>, shift_in: vec2<f32>, mpm_radius: f32, dx: 
 fn mpmDeclump(@builtin(global_invocation_id) id: vec3<u32>) {
     let sorted_i = id.x;
     if (sorted_i >= arrayLength(&mpm_particles)) { return; }
-    let key = atomicLoad(&spatial_sort.keys[sorted_i]);
+    let key = spatial_sort_keys(sorted_i);
     if (key == 0xffffffffu) { return; }
-    let p = atomicLoad(&spatial_sort.values[sorted_i]);
+    let p = spatial_sort_values(sorted_i);
     let pt = unpack_mpm_particle(mpm_particles[p]);
-    let mat = simulation.materials[min(pt.material, SIMULATION_MATERIALS_LEN - 1u)];
+    let mat = simulation_materials(min(pt.material, SIMULATION_MATERIALS_LEN - 1u));
     var shift = vec2<f32>(0.0);
     if (pt.mass > 0.0 && mat.phase != MaterialPhase_gas) {
-        let h = simulation.params.mpmDeclumpSpacing * sqrt(pt.mass / max(mat.density, 1e-6));
+        let h = simulation_params_mpmDeclumpSpacing() * sqrt(pt.mass / max(mat.density, 1e-6));
         let n = arrayLength(&mpm_particles);
         for (var side = 0u; side < 2u; side++) {
             for (var k = 1u; k <= DECLUMP_SCAN; k++) {
                 if (side == 0u && k > sorted_i) { break; }
                 let j = select(sorted_i + k, sorted_i - k, side == 0u);
-                if (j >= n || atomicLoad(&spatial_sort.keys[j]) != key) { break; }
-                let q = atomicLoad(&spatial_sort.values[j]);
+                if (j >= n || spatial_sort_keys(j) != key) { break; }
+                let q = spatial_sort_values(j);
                 if (bitcast<f32>(mpm_particles[q][12u]) <= 0.0) { continue; }
                 let q_mat = extractBits(mpm_particles[q][18u], 8u, 8u);
-                if (simulation.materials[min(q_mat, SIMULATION_MATERIALS_LEN - 1u)].phase == MaterialPhase_gas) { continue; }
+                if (simulation_materials_phase(min(q_mat, SIMULATION_MATERIALS_LEN - 1u)) == MaterialPhase_gas) { continue; }
                 let d = pt.pos - vec2<f32>(bitcast<f32>(mpm_particles[q][0u]), bitcast<f32>(mpm_particles[q][1u]));
                 let dist = length(d);
                 if (dist >= h) { continue; }
@@ -95,5 +95,5 @@ fn mpmDeclump(@builtin(global_invocation_id) id: vec3<u32>) {
             shift = declump_near_edges(pt.pos, shift, pt.radius * sqrt(max(pt.J, 0.0)), state.mpm_dx, state.dt);
         }
     }
-    spatial_sort.mpmShift[p] = pack2x16float(shift);
+    spatial_sort_set_mpmShift(p, pack2x16float(shift));
 }

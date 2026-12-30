@@ -13,6 +13,9 @@ export const ENGINE = {
   // dla gier w mniejszej skali). Grid solve i czyszczenie idą tylko po używanej części.
   MPM_GRID_RES: 512,
   MPM_GRID_SIZE: 512 * 512,
+  // Kafle 8×8 węzłów siatki MPM (1 kafel = 1 workgroup 64 wątków w mpmGridSolve, dispatch indirect).
+  MPM_GRID_TILES: (512 / 8) * (512 / 8),
+  MPM_GRID_TILE_WORDS: ((512 / 8) * (512 / 8)) / 32,
   MPM_DOMAIN: 128,
   MAX_SOLVER_ITERATIONS: 32,
   TOPOLOGY_EDGE_SLOTS: 131072,

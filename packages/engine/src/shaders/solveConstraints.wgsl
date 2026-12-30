@@ -17,8 +17,8 @@ fn reportBreak(i: u32) {
 fn tearScale(at: vec2<f32>) -> f32 {
     var s = 1.0;
     for (var k = 0u; k < SIMULATION_FORCES_LEN; k++) {
-        if (get_game_object_tag(simulation.forces[k]) != GameObjectTag_Force) { continue; }
-        let f = unpack_game_object_as_force(simulation.forces[k]);
+        if (simulation_forces_tag(k) != GameObjectTag_Force) { continue; }
+        let f = unpack_game_object_as_force(simulation_forces(k));
         if (f.enabled == 0u || f.affectXpbd == 0u || f.tear <= 0.0) { continue; }
         if (!sdfInside(at, f.pos, f.rotation, f.shape, f.size)) { continue; }
         var reach = f.size.x;
@@ -33,9 +33,9 @@ fn tearScale(at: vec2<f32>) -> f32 {
 // stanu; przesunięcie trafia do akumulatora (fixed-point), applyJacobi uśrednia je po przebiegu.
 fn commitPos(i: u32, before: vec2<f32>, after: vec2<f32>) {
     let d = after - before;
-    atomicAdd(&xpbd_acc.jacobiDelta[i].x, bitcast<u32>(i32(round(d.x * JACOBI_SCALE))));
-    atomicAdd(&xpbd_acc.jacobiDelta[i].y, bitcast<u32>(i32(round(d.y * JACOBI_SCALE))));
-    atomicAdd(&xpbd_acc.jacobiCount[i], 1u);
+    xpbd_acc_jacobiDelta_x_add(i, bitcast<u32>(i32(round(d.x * JACOBI_SCALE))));
+    xpbd_acc_jacobiDelta_y_add(i, bitcast<u32>(i32(round(d.y * JACOBI_SCALE))));
+    xpbd_acc_jacobiCount_add(i, 1u);
 }
 
 // Jacobi (główny przebieg): applyJacobi nakłada średnią przesunięć, czyli na cząstkę o n więzach
@@ -47,7 +47,7 @@ fn commitPos(i: u32, before: vec2<f32>, after: vec2<f32>) {
 var<private> jacobiMain: bool;
 
 fn jacobiDegree(i: u32) -> f32 {
-    return f32(max(1u, atomicLoad(&xpbd_acc.deltas[i].x) - atomicLoad(&xpbd_acc.deltas[i].y)));
+    return f32(max(1u, xpbd_acc_deltas_x(i) - xpbd_acc_deltas_y(i)));
 }
 
 // Udział Δλ nałożony na pozycje: `applied` = Σ w|∇C|²/n, `full` = Σ w|∇C|².
@@ -79,7 +79,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
 
     if (tag == ConstraintTag_BendingConstraint) {
         // BendingConstraint
-        if (simulation.params.enableBendingConstraints == 0u) { return; }
+        if (simulation_params_enableBendingConstraints() == 0u) { return; }
         var bc = unpack_constraint_as_bending_constraint(c);
         if (bc.broken != 0u) { return; }
 
@@ -104,7 +104,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         if (frozenInFocus(wA + wB + wC)) { return; }
         let mA = materialOfParticle(pA); let mB = materialOfParticle(pB); let mC = materialOfParticle(pC);
         let matScales = (materialScalesVec(mA) + materialScalesVec(mB) + materialScalesVec(mC)) / 3.0;
-        let alpha = bc.compliance * matScales.x / (simulation.params.dt * simulation.params.dt);
+        let alpha = bc.compliance * matScales.x / (simulation_params_dt() * simulation_params_dt());
         let dx0 = pA.pos.x - pB.pos.x;
         let dy0 = pA.pos.y - pB.pos.y;
         let dx1 = pC.pos.x - pB.pos.x;
@@ -156,7 +156,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
                 bc.broken = 1u;
                 reportBreak(i);
             } else if (abs(diff) > eff_thresh * matScales.z) {
-                bc.restValue += diff * matScales.w * simulation.params.dt;
+                bc.restValue += diff * matScales.w * simulation_params_dt();
             }
         }
         constraints_set_bending_constraint_lambda(i, bc.lambda);
@@ -168,7 +168,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
 
     } else if (tag == ConstraintTag_AreaConstraint) {
         // AreaConstraint
-        if (simulation.params.enableAreaConstraints == 0u) { return; }
+        if (simulation_params_enableAreaConstraints() == 0u) { return; }
         var ac = unpack_constraint_as_area_constraint(c);
         if (ac.broken != 0u) { return; }
 
@@ -183,7 +183,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         if (frozenInFocus(wA + wB + wC)) { return; }
         let mA = materialOfParticle(pA); let mB = materialOfParticle(pB); let mC = materialOfParticle(pC);
         let matScales = (materialScalesVec(mA) + materialScalesVec(mB) + materialScalesVec(mC)) / 3.0;
-        let alpha = ac.compliance * matScales.x / (simulation.params.dt * simulation.params.dt);
+        let alpha = ac.compliance * matScales.x / (simulation_params_dt() * simulation_params_dt());
         let currentArea = 0.5 * ((pB.pos.x-pA.pos.x)*(pC.pos.y-pA.pos.y) - (pB.pos.y-pA.pos.y)*(pC.pos.x-pA.pos.x));
         let C_val = currentArea - ac.restValue;
         let gradA = vec2<f32>(0.5*(pB.pos.y-pC.pos.y), 0.5*(pC.pos.x-pB.pos.x));
@@ -228,7 +228,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
                 ac.broken = 1u;
                 reportBreak(i);
             } else if (abs(C_val) * inv_orig > eff_thresh * matScales.z) {
-                ac.restValue += C_val * matScales.w * simulation.params.dt;
+                ac.restValue += C_val * matScales.w * simulation_params_dt();
             }
         }
         constraints_set_area_constraint_lambda(i, ac.lambda);
@@ -240,7 +240,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
 
     } else if (tag == ConstraintTag_DistanceConstraint) {
         // DistanceConstraint
-        if (simulation.params.enableDistanceConstraints == 0u) { return; }
+        if (simulation_params_enableDistanceConstraints() == 0u) { return; }
         var dc = unpack_constraint_as_distance_constraint(c);
         if (dc.broken != 0u) { return; }
 
@@ -253,7 +253,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         if (frozenInFocus(wA + wB)) { return; }
         let mA = materialOfParticle(pA); let mB = materialOfParticle(pB);
         let matScales = (materialScalesVec(mA) + materialScalesVec(mB)) * 0.5;
-        let alpha = dc.compliance * matScales.x / (simulation.params.dt * simulation.params.dt);
+        let alpha = dc.compliance * matScales.x / (simulation_params_dt() * simulation_params_dt());
         let d = pA.pos - pB.pos;
         let dist = length(d);
         if (dist < 1e-6) { return; }
@@ -284,7 +284,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         var gamma = 0.0;
         var relMove = 0.0;
         if (dc.damping > 0.0 && alpha > 0.0) {
-            gamma = dc.compliance * matScales.x * dc.damping / simulation.params.dt;
+            gamma = dc.compliance * matScales.x * dc.damping / simulation_params_dt();
             relMove = dot(n, (pA.pos - pA.prevPos) - (pB.pos - pB.prevPos));
         }
         // XPBD: pełna forma z akumulacją λ (patrz komentarz w gałęzi bending).
@@ -338,12 +338,12 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
             }
             if (C_val > 0.0) {
                 if (C_val * inv_orig > eff_thresh * matScales.z) {
-                    dc.restValue += C_val * matScales.w * simulation.params.dt;
+                    dc.restValue += C_val * matScales.w * simulation_params_dt();
                 }
             } else {
                 let crush_threshold = eff_thresh * matScales.z * 0.5;
                 if (abs(C_val) * inv_orig > crush_threshold) {
-                    dc.restValue += C_val * matScales.w * simulation.params.dt;
+                    dc.restValue += C_val * matScales.w * simulation_params_dt();
                 }
             }
         }
@@ -356,7 +356,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
 
     } else if (tag == ConstraintTag_AnchorConstraint) {
         // AnchorConstraint
-        if (simulation.params.enableAnchorConstraints == 0u) { return; }
+        if (simulation_params_enableAnchorConstraints() == 0u) { return; }
         var ac = unpack_constraint_as_anchor_constraint(c);
         if (ac.broken != 0u) { return; }
 
@@ -366,7 +366,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         let wA = invMassOfParticle(pA);
         if (frozenInFocus(wA)) { return; }
         let matScales = materialScalesVec(materialOfParticle(pA));
-        let alpha = ac.compliance * matScales.x / (simulation.params.dt * simulation.params.dt);
+        let alpha = ac.compliance * matScales.x / (simulation_params_dt() * simulation_params_dt());
         let d = pA.pos - ac.pos;
         let dist = length(d);
         if (dist < 1e-6) { return; }
@@ -378,14 +378,14 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         var gamma = 0.0;
         var relMove = 0.0;
         if (ac.damping > 0.0 && alpha > 0.0) {
-            gamma = ac.compliance * matScales.x * ac.damping / simulation.params.dt;
-            relMove = dot(n, (pA.pos - pA.prevPos) - ac.vel * simulation.params.dt);
+            gamma = ac.compliance * matScales.x * ac.damping / simulation_params_dt();
+            relMove = dot(n, (pA.pos - pA.prevPos) - ac.vel * simulation_params_dt());
         }
         // XPBD: pełna forma z akumulacją λ (patrz komentarz w gałęzi bending).
         var dLambda = (-C_val - alpha * ac.lambda - gamma * relMove) / ((1.0 + gamma) * wA + alpha);
         // maxForce: limit impulsu na substep (λ ma jednostkę siła·dt²). 0 = bez limitu.
         if (ac.maxForce > 0.0) {
-            let maxLambda = ac.maxForce * simulation.params.dt * simulation.params.dt;
+            let maxLambda = ac.maxForce * simulation_params_dt() * simulation_params_dt();
             let capped = clamp(ac.lambda + dLambda, -maxLambda, maxLambda);
             dLambda = capped - ac.lambda;
         }
@@ -399,7 +399,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         // niezależne więzy XPBD na wspólnych gradientach: LIMIT (jednostronny do bliższej
         // granicy minAngle/maxAngle, podatność materiałowa) i MOTOR (napęd do restValue jako
         // celu, własne motorCompliance, |λ| ≤ motorTorque·dt²). Staw się nie kruszy.
-        if (simulation.params.enableAngleConstraints == 0u) { return; }
+        if (simulation_params_enableAngleConstraints() == 0u) { return; }
         var jc = unpack_constraint_as_angle_constraint(c);
         if (jc.broken != 0u) { return; }
 
@@ -414,7 +414,7 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
         if (frozenInFocus(wA + wB + wC)) { return; }
         let mA = materialOfParticle(pA); let mB = materialOfParticle(pB); let mC = materialOfParticle(pC);
         let matScales = (materialScalesVec(mA) + materialScalesVec(mB) + materialScalesVec(mC)) / 3.0;
-        let dt2 = simulation.params.dt * simulation.params.dt;
+        let dt2 = simulation_params_dt() * simulation_params_dt();
         let dx0 = pA.pos.x - pB.pos.x;
         let dy0 = pA.pos.y - pB.pos.y;
         let dx1 = pC.pos.x - pB.pos.x;
@@ -461,11 +461,11 @@ fn solveConstraints(@builtin(global_invocation_id) id: vec3<u32>) {
             var gammaM = 0.0;
             var relM = 0.0;
             if (jc.motorDamping > 0.0 && jc.motorCompliance > 0.0) {
-                gammaM = jc.motorCompliance * jc.motorDamping / simulation.params.dt;
+                gammaM = jc.motorCompliance * jc.motorDamping / simulation_params_dt();
                 relM = g_ix * (pA.pos.x - pA.prevPos.x) + g_iy * (pA.pos.y - pA.prevPos.y)
                      + g_kx * (pC.pos.x - pC.prevPos.x) + g_ky * (pC.pos.y - pC.prevPos.y)
                      + g_jx * (pB.pos.x - pB.prevPos.x) + g_jy * (pB.pos.y - pB.prevPos.y)
-                     - jc.motorRate * simulation.params.dt;
+                     - jc.motorRate * simulation_params_dt();
             }
             let want = (-diff - alphaM * jc.motorLambda - gammaM * relM) / ((1.0 + gammaM) * sumGradW + alphaM);
             let maxLambda = jc.motorTorque * dt2;

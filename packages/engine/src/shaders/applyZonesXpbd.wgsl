@@ -8,8 +8,8 @@ fn applyZonesXpbd(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // 1. Forces
     for (var k = 0u; k < SIMULATION_FORCES_LEN; k++) {
-        if (get_game_object_tag(simulation.forces[k]) != GameObjectTag_Force) { continue; }
-        let f = unpack_game_object_as_force(simulation.forces[k]);
+        if (simulation_forces_tag(k) != GameObjectTag_Force) { continue; }
+        let f = unpack_game_object_as_force(simulation_forces(k));
         if (f.enabled == 0u || f.affectXpbd == 0u) { continue; }
         if (f.objectId != 0u && p.objectId != f.objectId) { continue; }
         var dv = vec2<f32>(0.0);
@@ -23,15 +23,15 @@ fn applyZonesXpbd(@builtin(global_invocation_id) id: vec3<u32>) {
             // masy sumują się do zera — kręci bryłą bez pchania jej.
             if (f.objectId == 0u || !sdfInside(p.pos, f.pos, f.rotation, f.shape, f.size)) { continue; }
             let g = min(p.collisionGroupId, 255u);
-            let m = f32(atomicLoad(&xpbd_acc.groupMotionMass[g]));
+            let m = f32(xpbd_acc_groupMotionMass(g));
             if (m <= 0.0) { continue; }
             let c = vec2<f32>(
-                f32(bitcast<i32>(atomicLoad(&xpbd_acc.groupMotionPos[g].x))),
-                f32(bitcast<i32>(atomicLoad(&xpbd_acc.groupMotionPos[g].y))),
+                f32(bitcast<i32>(xpbd_acc_groupMotionPos_x(g))),
+                f32(bitcast<i32>(xpbd_acc_groupMotionPos_y(g))),
             ) / m;
             let vc = vec2<f32>(
-                f32(bitcast<i32>(atomicLoad(&xpbd_acc.groupMotionVel[g].x))),
-                f32(bitcast<i32>(atomicLoad(&xpbd_acc.groupMotionVel[g].y))),
+                f32(bitcast<i32>(xpbd_acc_groupMotionVel_x(g))),
+                f32(bitcast<i32>(xpbd_acc_groupMotionVel_y(g))),
             ) / m;
             let r = p.pos - c;
             let rl = length(r);
@@ -48,14 +48,16 @@ fn applyZonesXpbd(@builtin(global_invocation_id) id: vec3<u32>) {
             dv = applyForceField(p.pos, f);
         }
         let force_val = (p.mass * dv) / state.dt;
-        atomicAdd(&xpbd_acc.forces[i].x, bitcast<u32>(i32(force_val.x * MPM_FP_SCALE)));
-        atomicAdd(&xpbd_acc.forces[i].y, bitcast<u32>(i32(force_val.y * MPM_FP_SCALE)));
+        let fx = toXpbdForceFixed(force_val.x, 1e5);
+        let fy = toXpbdForceFixed(force_val.y, 1e5);
+        if (fx != 0u) { xpbd_acc_forces_x_add(i, fx); }
+        if (fy != 0u) { xpbd_acc_forces_y_add(i, fy); }
     }
 
     // 2. Heaters
     for (var k = 0u; k < SIMULATION_HEATERS_LEN; k++) {
-        if (get_game_object_tag(simulation.heaters[k]) != GameObjectTag_Heater) { continue; }
-        let heat = unpack_game_object_as_heater(simulation.heaters[k]);
+        if (simulation_heaters_tag(k) != GameObjectTag_Heater) { continue; }
+        let heat = unpack_game_object_as_heater(simulation_heaters(k));
         if (heat.enabled == 0u || heat.affectXpbd == 0u) { continue; }
         if (sdfInside(p.pos, heat.pos, heat.rotation, heat.shape, heat.size)) {
             let alpha = clamp(state.dt * heat.power * 0.1, 0.0, 1.0);

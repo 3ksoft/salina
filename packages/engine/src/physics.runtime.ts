@@ -44,6 +44,7 @@ export const BUFFER_FIELDS = {
   air_ports: "airPortsBuffer",
   air_pass: "airPassBuffer",
   spatial_sort: "spatialSortBuffer",
+  mpm_grid_tiles: "mpmGridTilesBuffer",
   queries: "queriesBuffer",
   spawnRequest: "spawnRequestBuffer",
   audioSignals: "audioSignalsBuffer",
@@ -83,7 +84,14 @@ export async function createPhysicsRuntime(
       ...Object.fromEntries(
         Object.keys(PHYSICS_BUFFERS)
           .filter((name) => name !== "state_raw")
-          .map((name) => [name, { usage: GPUBufferUsage.COPY_SRC }]),
+          .map((name) => [
+            name,
+            {
+              usage: name === "mpm_grid_tiles"
+                ? GPUBufferUsage.COPY_SRC | GPUBufferUsage.INDIRECT
+                : GPUBufferUsage.COPY_SRC,
+            },
+          ]),
       ),
       state_raw: { buffer: options.stateBuffer },
     },

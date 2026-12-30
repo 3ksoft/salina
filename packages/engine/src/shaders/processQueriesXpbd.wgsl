@@ -56,11 +56,11 @@ fn processQueriesXpbd(@builtin(global_invocation_id) id: vec3<u32>) {
             for (var cy = cell_min.y; cy <= cell_max.y; cy++) {
                 for (var cx = cell_min.x; cx <= cell_max.x; cx++) {
                     let ncell = gridCellKey(vec2<u32>(cx, cy));
-                    let range = atomicLoad(&spatials.collision_grid[ncell]);
+                    let range = spatials_collision_grid(ncell);
                     let start = range & 0xffffu;
                     let range_count = range >> 16u;
                     for (var item = start; item < start + range_count; item++) {
-                        let pi = spatials.collision_next[item];
+                        let pi = spatials_collision_next(item);
                         let p = particles[pi];
                         let unpacked_p = unpack_particle(p);
                         if (unpacked_p.mass <= 0.0) { continue; }

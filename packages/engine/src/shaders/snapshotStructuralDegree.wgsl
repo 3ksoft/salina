@@ -8,7 +8,7 @@ fn snapshotStructuralDegree(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     // Bit 28 odróżnia historyczne pochodzenie z mesha od faktycznego udziału
     // w przynajmniej jednym żywym face aktualnej topologii.
-    if (atomicLoad(&mesh_topology.particleInMesh[i]) != 0u) {
+    if (mesh_topology_particleInMesh(i) != 0u) {
         value |= 0x10000000u;
     }
     structural_degree_snapshot[i] = value;

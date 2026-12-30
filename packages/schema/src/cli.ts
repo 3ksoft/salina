@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fromModule, SchemaAnalyzer } from "@schema-pop/core";
-import { exportPlan, tsCodec, tsExports, wgsl } from "@schema-pop/exporter";
+import { exportPlan, tsCodec, tsExports } from "@schema-pop/exporter";
 import type { PopModule } from "@schema-pop/schema";
 import { schema } from "./";
 import { isShaderIoName } from "./shaderIo";
@@ -39,7 +39,7 @@ const assertSchema = (schema: any) => {
   }
 };
 // Aliasy shader-IO (l0_vec2f, f1_u32, …) to dekoracje interfejsu shadera, nie typy danych —
-// w codecu i schema.wgsl byłyby 50 śmieciowymi wpisami.
+// w codecu byłyby 50 śmieciowymi wpisami.
 // Object.fromEntries nie zachowuje symbolicznego brandu modułu ArkType. fromModule korzysta
 // wyłącznie z jego nazwanych eksportów, więc po odfiltrowaniu aliasów shader-IO przywracamy
 // typ modułu jawnie.
@@ -87,8 +87,6 @@ const layoutTable = (plan: typeof schemaIR): string => {
 const paths = {
   codec: "src/util/codec.ts",
   layout: "src/util/layout.ts",
-  wgslCodec: "src/shaders/includes/codec.wgsl",
-  wgslSchema: "src/shaders/includes/schema.wgsl",
 };
 
 // ENGINE NIE jest tu re-eksportowane: util/index.ts robi `export * from "../../../schema/src/"`
@@ -104,8 +102,6 @@ saveEngine(
   schemaContent + tsCodec({ importPath: "./schema", generatePatches: true }).generate(schemaIR),
 );
 saveEngine(paths.layout, layoutTable(schemaIR));
-saveEngine(paths.wgslSchema, wgsl({ outputStyle: "types" }).generate(schemaIR));
-saveEngine(paths.wgslCodec, wgsl({ outputStyle: "helpers" }).generate(schemaIR));
 save("godot/SalinaGpu.g.cs", exportPlan(schemaIR, "csharp", { namespace: "Salina.Gpu" }));
 // Stałe pojemności i bitów flag dla hosta w C#. Nazwy jak w TS i constants.wgsl, żeby grep znajdował wszystkie trzy.
 // int, gdy wartość się mieści (indeksy, pojemności), inaczej uint (maski bitowe na 31. bicie).
