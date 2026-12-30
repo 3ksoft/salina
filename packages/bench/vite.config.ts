@@ -54,6 +54,10 @@ function benchReportEndpoint(): Plugin {
 export default defineConfig({
   plugins: [benchReportEndpoint()],
   server: {
+    fs: {
+      // Vite zastępuje domyślne deny, więc zachowujemy reguły Vite 8.
+      deny: [".env", ".env.*", "*.{crt,pem,key,p12,pfx,cer,der}", ".npmrc", ".yarnrc.yml", "**/.git/**", "**/reports/**"],
+    },
     port: 5185,
     strictPort: true,
     host: true,

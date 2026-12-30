@@ -817,7 +817,7 @@ export async function runDeviceProbes(): Promise<ProbeSuiteResult> {
 
   const capabilities: DeviceCapabilities = {
     timestamp: new Date().toISOString(),
-    url: location.href,
+    url: location.origin + location.pathname,
     userAgent: navigator.userAgent,
     clientHints,
     hardwareConcurrency: navigator.hardwareConcurrency || 0,

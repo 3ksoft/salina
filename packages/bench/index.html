@@ -613,7 +613,11 @@
             <button class="btn btn-sm" id="btn-copy-md">📋 Copy Markdown</button>
             <button class="btn btn-sm" id="btn-copy-json">{ } Copy JSON</button>
             <button class="btn btn-sm" id="btn-dl-json">⬇ Download JSON</button>
-            <button class="btn btn-sm" id="btn-upload" style="display: none">☁ Save to Server</button>
+            <div id="upload" style="display: none; flex-basis: 100%">
+              <p>Raport zawiera dane urządzenia, systemu, przeglądarki i GPU, wyniki testów oraz logi błędów.
+                Możesz go sprawdzić przez Download JSON. Wysyłka do autora Saliny jest dobrowolna.</p>
+              <button class="btn btn-share btn-sm" id="btn-upload">Wyślij raport do autora</button>
+            </div>
           </div>
           <details class="caps-details" id="diag-details" style="display: none">
             <summary id="diag-summary">Log diagnostyczny i błędy</summary>

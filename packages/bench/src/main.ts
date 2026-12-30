@@ -224,7 +224,7 @@ function fpsClass(fps: number): string {
 
 function renderShareBar(report: BenchReport | null) {
   elShareBar.style.display = report ? "flex" : "none";
-  elBtnUpload.style.display = report && uploadAvailable ? "inline-flex" : "none";
+  document.getElementById("upload")!.style.display = report && uploadAvailable ? "block" : "none";
   if (!report) {
     elDiagDetails.style.display = "none";
     return;
@@ -532,7 +532,7 @@ async function boot() {
   } else {
     elProgLabel.textContent = "Salina nie wystartowała — możesz nadal wysłać raport urządzenia i quirków!";
     showError(
-      `Salina nie mogła się uruchomić na tym GPU (${bootRes.salinaError ?? "nieznany błąd"}).\nRaport możliwości GPU i sond quirków jest gotowy poniżej — kliknij Share / Copy JSON, żeby dodać to urządzenie do bazy.`,
+      `Salina nie mogła się uruchomić na tym GPU (${bootRes.salinaError ?? "nieznany błąd"}).\nRaport możliwości GPU i sond quirków jest gotowy poniżej.`,
     );
   }
 }
