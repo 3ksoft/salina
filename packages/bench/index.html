@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pl">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -541,7 +541,7 @@
           </div>
         </div>
         <div class="gpu-bar" id="gpu-bar">
-          <span class="badge">Inicjalizacja WebGPU…</span>
+          <span class="badge">Initializing WebGPU…</span>
         </div>
       </header>
 
@@ -553,10 +553,10 @@
           <div class="gpu-bar" id="device-meta"></div>
         </div>
         <div class="quirk-grid" id="quirk-grid">
-          <div class="muted-empty" style="grid-column: 1 / -1">Uruchamianie sond WebGPU…</div>
+          <div class="muted-empty" style="grid-column: 1 / -1">Running WebGPU probes…</div>
         </div>
         <details class="caps-details" id="caps-details" style="display: none">
-          <summary>Pokaż wszystkie limity i rozszerzenia WebGPU</summary>
+          <summary>Show all WebGPU limits and features</summary>
           <div class="caps-grid" id="caps-limits"></div>
           <div class="feat-list" id="caps-features"></div>
         </details>
@@ -564,20 +564,20 @@
 
       <section class="card controls">
         <div class="ctrl-row">
-          <span class="ctrl-label">Profil</span>
+          <span class="ctrl-label">Profile</span>
           <div class="pills" id="profile-pills"></div>
         </div>
         <div class="ctrl-row">
-          <span class="ctrl-label">Rozmiar</span>
+          <span class="ctrl-label">Size</span>
           <div class="pills" id="size-pills"></div>
         </div>
         <div class="ctrl-row">
-          <span class="ctrl-label">Sceny</span>
+          <span class="ctrl-label">Scenes</span>
           <div class="pills" id="scene-pills"></div>
         </div>
         <div class="actions">
-          <button class="btn btn-primary" id="btn-run" disabled>▶ Uruchom benchmark</button>
-          <button class="btn btn-danger" id="btn-stop" style="display: none">■ Przerwij</button>
+          <button class="btn btn-primary" id="btn-run" disabled>▶ Run benchmark</button>
+          <button class="btn btn-danger" id="btn-stop" style="display: none">■ Stop</button>
           <span class="badge" id="profile-desc"></span>
         </div>
       </section>
@@ -587,13 +587,13 @@
           <div class="canvas-wrap" id="canvas-wrap">
             <canvas id="canvas"></canvas>
             <div class="stage-hud">
-              <span class="hud-chip" id="hud-scene">Gotowy</span>
+              <span class="hud-chip" id="hud-scene">Ready</span>
               <span class="hud-chip" id="hud-counts">P 0 · C 0 · MPM 0</span>
             </div>
           </div>
           <div class="progress-wrap">
             <div class="progress-top">
-              <span id="progress-label">Wybierz profil i kliknij Uruchom</span>
+              <span id="progress-label">Pick a profile and click Run</span>
               <span id="progress-pct">0%</span>
             </div>
             <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
@@ -604,8 +604,8 @@
           <div class="verdict" id="verdict" style="display: none"></div>
           <div class="table-wrap" id="results-wrap">
             <div class="muted-empty">
-              Wyniki pojawią się tutaj na żywo podczas testu.<br />
-              Kliknij wiersz po zakończeniu, żeby rozwinąć czasy passów GPU (Sandometer).
+              Results appear here live during the test.<br />
+              When it finishes, click a row to expand GPU pass timings (Sandometer).
             </div>
           </div>
           <div class="share-bar" id="share-bar" style="display: none">
@@ -614,13 +614,13 @@
             <button class="btn btn-sm" id="btn-copy-json">{ } Copy JSON</button>
             <button class="btn btn-sm" id="btn-dl-json">⬇ Download JSON</button>
             <div id="upload" style="display: none; flex-basis: 100%">
-              <p>Raport zawiera dane urządzenia, systemu, przeglądarki i GPU, wyniki testów oraz logi błędów.
-                Możesz go sprawdzić przez Download JSON. Wysyłka do autora Saliny jest dobrowolna.</p>
-              <button class="btn btn-share btn-sm" id="btn-upload">Wyślij raport do autora</button>
+              <p>The report contains device, OS, browser and GPU data, test results and error logs.
+                You can inspect it with Download JSON. Sending it to the Salina author is optional. Submitted reports may be published in a public database.</p>
+              <button class="btn btn-share btn-sm" id="btn-upload">Send report to the author</button>
             </div>
           </div>
           <details class="caps-details" id="diag-details" style="display: none">
-            <summary id="diag-summary">Log diagnostyczny i błędy</summary>
+            <summary id="diag-summary">Diagnostic log and errors</summary>
             <pre id="diag-log" style="margin-top:8px;padding:10px;background:#0e131d;border:1px solid var(--border);border-radius:8px;font:11px/1.4 var(--mono);color:#cbd5e1;max-height:220px;overflow:auto;white-space:pre-wrap;"></pre>
           </details>
         </section>

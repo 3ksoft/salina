@@ -63,6 +63,7 @@ export interface BenchDiagnostics {
 export interface BenchReport {
   tool: "salina-bench";
   version: "0.3.0";
+  engineCommit: string;
   reportId: string;
   timestamp: string;
   profileKey: BenchProfileKey | null;
@@ -146,6 +147,7 @@ export function formatMarkdown(report: BenchReport): string {
     `- **Key Limits:** storage/stage=${lim.maxStorageBuffersPerShaderStage ?? "?"} (dev=${c.deviceDefaultLimits?.maxStorageBuffersPerShaderStage ?? "?"}), vertexStorage=${lim.maxStorageBuffersInVertexStage ?? "?"}, maxWG=${lim.maxComputeInvocationsPerWorkgroup ?? "?"}, wgMem=${lim.maxComputeWorkgroupStorageSize ?? "?"}, maxBuf=${lim.maxBufferSize ? `${Math.round(lim.maxBufferSize / 1048576)} MiB` : "?"}`,
     `- **Salina Init:** ${report.salinaInit.ok ? `OK (${report.salinaInit.initMs?.toFixed(0) ?? "?"} ms)` : `FAILED — ${report.salinaInit.error ?? "unknown"}`}`,
     `- **Health:** deviceLost=${diag.deviceLost ? `YES (${diag.deviceLost.reason})` : "no"} · gpuErrors=${report.summary.totalGpuErrors} · shaderErrors=${diag.shaderErrors.length} · jsErrors=${diag.jsErrors.length} · corruptCases=${report.summary.casesCorrupt}`,
+    `- **Engine commit:** \`${report.engineCommit}\``,
     `- **WebGL Renderer:** ${c.webgl.renderer ?? "n/a"}`,
     `- **UA:** \`${c.userAgent}\``,
     ``,

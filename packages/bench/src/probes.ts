@@ -729,7 +729,7 @@ export async function runDeviceProbes(): Promise<ProbeSuiteResult> {
       }
     }
   } else {
-    coreError = "navigator.gpu niedostępne w tej przeglądarce (wymagany Chrome/Edge/Safari przez HTTPS lub localhost).";
+    coreError = "navigator.gpu is not available in this browser (needs Chrome/Edge/Safari over HTTPS or localhost).";
   }
 
   let device: GPUDevice | null = null;
@@ -789,8 +789,8 @@ export async function runDeviceProbes(): Promise<ProbeSuiteResult> {
     }
   } else if (!coreError) {
     coreError = compatAdapter
-      ? "Brak rdzeniowego adaptera WebGPU (dostępny wyłącznie tryb compatibility — patrz Adreno 630 / Android < 12)."
-      : "Nie znaleziono żadnego adaptera WebGPU.";
+      ? "No core WebGPU adapter (only compatibility mode is available — see Adreno 630 / Android < 12)."
+      : "No WebGPU adapter found.";
   }
 
   if (device && coreAdapter) {

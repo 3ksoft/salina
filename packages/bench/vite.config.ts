@@ -1,6 +1,24 @@
 import { defineConfig, type Plugin } from "vite";
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
+
+// Commit silnika wbudowany w stronę, żeby dało się porównywać FPS między raportami.
+// "-dirty" = niezacommitowane zmiany w kodzie, który trafia do benchmarku (testy się nie liczą).
+function engineCommit(): string {
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: path.join(import.meta.dirname, "../.."), encoding: "utf8" }).trim();
+  try {
+    const dirty = git(
+      "status", "--porcelain", "--",
+      "packages/engine/src", "packages/renderer/src", "packages/sandbox/src", "packages/bench/src",
+      ":!packages/engine/src/testing",
+    );
+    return git("rev-parse", "--short", "HEAD") + (dirty ? "-dirty" : "");
+  } catch {
+    return "unknown";
+  }
+}
 
 // Opcjonalny odbiór raportów z urządzeń w sieci LAN / przez tunel (POST /api/bench-report).
 // Zapisuje pełny JSON do packages/bench/reports/ + dopisuje 1 linię do devices.jsonl (gitignored).
@@ -53,6 +71,7 @@ function benchReportEndpoint(): Plugin {
 
 export default defineConfig({
   plugins: [benchReportEndpoint()],
+  define: { __ENGINE_COMMIT__: JSON.stringify(engineCommit()) },
   server: {
     fs: {
       // Vite zastępuje domyślne deny, więc zachowujemy reguły Vite 8.

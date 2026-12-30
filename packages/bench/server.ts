@@ -10,6 +10,7 @@ const adapter = type({
 const report = type({
   tool: "'salina-bench'",
   version: "string",
+  "engineCommit?": "string", // brak w raportach ze starszych buildów strony
   reportId: "string",
   timestamp: "string",
   profileKey: "string | null",

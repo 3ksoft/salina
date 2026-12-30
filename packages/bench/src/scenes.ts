@@ -24,25 +24,25 @@ export const SCENARIOS: readonly ScenarioMeta[] = [
     id: "cloth",
     label: "Cloth (XPBD)",
     short: "Cloth",
-    description: "Tkanina XPBD z cloth.excalidraw opadająca na 3 słupki — solver więzów i kolizje siatki",
+    description: "XPBD cloth from cloth.excalidraw falling onto 3 posts — constraint solver and mesh collisions",
   },
   {
     id: "break",
     label: "Break (Fracture)",
     short: "Break",
-    description: "Pękanie brył z break.excalidraw + zrywanie więzów, rozszczepienia wierzchołków i gruz",
+    description: "Fracturing solids from break.excalidraw + constraint breaking, vertex splits and debris",
   },
   {
     id: "mpm",
     label: "MPM (Fluid + Gravel)",
     short: "MPM",
-    description: "Woda + żwir w niecce — sortowanie MPM, P2G, GridSolve, G2P i kolizje z koliderami",
+    description: "Water + gravel in a basin — MPM sorting, P2G, GridSolve, G2P and collider collisions",
   },
   {
     id: "mixed",
     label: "MPM + XPBD",
     short: "Mixed",
-    description: "Łamliwe klocki XPBD + liny + woda i żwir — pełne sprzężenie jak w grach",
+    description: "Breakable XPBD blocks + ropes + water and gravel — full coupling as in games",
   },
 ];
 
@@ -59,10 +59,10 @@ export interface BenchCaseSpec {
 
 export function buildCaseList(scenarios: readonly ScenarioId[], sizes: readonly SizeTier[]): BenchCaseSpec[] {
   const hints: Record<ScenarioId, Record<SizeTier, string>> = {
-    cloth: { S: "~850 P tkaniny", M: "~2.6k P tkaniny", L: "~5.5k P tkaniny" },
-    break: { S: "~400 P pękania", M: "break.excalidraw (~1k P)", L: "wieża + prasa (~1.7k P)" },
+    cloth: { S: "~850 P cloth", M: "~2.6k P cloth", L: "~5.5k P cloth" },
+    break: { S: "~400 P fracture", M: "break.excalidraw (~1k P)", L: "tower + crusher (~1.7k P)" },
     mpm: { S: "1 000 MPM", M: "3 000 MPM", L: "8 000 MPM" },
-    mixed: { S: "6 brył + 1k MPM", M: "10 brył + 2.5k MPM", L: "16 brył + 5k MPM" },
+    mixed: { S: "6 solids + 1k MPM", M: "10 solids + 2.5k MPM", L: "16 solids + 5k MPM" },
   };
   const out: BenchCaseSpec[] = [];
   for (const scenario of scenarios) {

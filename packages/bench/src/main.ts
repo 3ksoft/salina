@@ -240,8 +240,8 @@ function renderShareBar(report: BenchReport | null) {
   elDiagDetails.style.display = "block";
   elDiagSummary.textContent =
     errCount > 0
-      ? `⚠️ Log diagnostyczny — wykryto ${errCount} błędów / ostrzeżeń`
-      : `Log diagnostyczny (${d.events.length} zdarzeń, 0 błędów)`;
+      ? `⚠️ Diagnostic log — ${errCount} errors / warnings found`
+      : `Diagnostic log (${d.events.length} events, 0 errors)`;
   const lines: string[] = [];
   if (d.deviceLost) lines.push(`DEVICE LOST (${d.deviceLost.reason}): ${d.deviceLost.message}`);
   for (const se of d.shaderErrors) lines.push(`WGSL [${se.shader}:${se.line}:${se.column}] ${se.message}`);
@@ -267,26 +267,26 @@ function renderVerdict(report: BenchReport | null) {
       <div class="s">avg ${s.avgEstFps.toFixed(1)} FPS</div>
     </div>
     <div class="metric">
-      <div class="k">Rekomendacja</div>
+      <div class="k">Recommended</div>
       <div class="v">${escapeHtml(report.recommendedProfile ?? "—")}</div>
-      <div class="s">profil: ${escapeHtml(report.profileKey ?? "—")}</div>
+      <div class="s">profile: ${escapeHtml(report.profileKey ?? "—")}</div>
     </div>
     <div class="metric">
-      <div class="k">Najcięższa</div>
+      <div class="k">Heaviest</div>
       <div class="v">${s.worstStepMs.toFixed(1)} ms</div>
       <div class="s">${escapeHtml(s.worstCaseId ?? "—")}</div>
     </div>
     <div class="metric">
-      <div class="k">Poprawność / Błędy</div>
+      <div class="k">Corrupt / Errors</div>
       <div class="v" style="color:${s.totalGpuErrors === 0 && s.casesCorrupt === 0 && s.casesErrored === 0 && !s.deviceLost ? "var(--good)" : "var(--bad)"}">${s.casesCorrupt + s.casesErrored} / ${s.totalGpuErrors}</div>
-      <div class="s">${s.deviceLost ? "DEVICE LOST!" : `quirki: ${s.quirksDetected.length} · ${s.casesRun} scen`}</div>
+      <div class="s">${s.deviceLost ? "DEVICE LOST!" : `quirks: ${s.quirksDetected.length} · scenes: ${s.casesRun}`}</div>
     </div>
   `;
 }
 
 function renderResultsTable(rows: readonly BenchCaseResult[]) {
   if (rows.length === 0) {
-    elResultsWrap.innerHTML = `<div class="muted-empty">Trwa uruchamianie pierwszej sceny…</div>`;
+    elResultsWrap.innerHTML = `<div class="muted-empty">Starting the first scene…</div>`;
     return;
   }
   const body = rows
@@ -326,18 +326,18 @@ function renderResultsTable(rows: readonly BenchCaseResult[]) {
                 )
                 .join("")}
             </div>`
-          : `<span style="color:var(--muted)">Brak danych timestamp-query na tym GPU.</span>`;
+          : `<span style="color:var(--muted)">No timestamp-query data on this GPU.</span>`;
 
       const sanityLine = r.sanity
         ? r.sanity.ok
-          ? `<span style="color:var(--good)">sanity OK</span> (Δ=${r.sanity.centroidShift} wu${r.sanity.brokenConstraints > 0 ? `, zerwane więzy: ${r.sanity.brokenConstraints}` : ""})`
+          ? `<span style="color:var(--good)">sanity OK</span> (Δ=${r.sanity.centroidShift} wu${r.sanity.brokenConstraints > 0 ? `, broken constraints: ${r.sanity.brokenConstraints}` : ""})`
           : `<span style="color:var(--bad)">sanity FAIL: ${escapeHtml(r.sanity.issues.join("; "))}</span>`
         : "";
 
       const detailRow = `<tr class="pass-detail">
         <td colspan="6">
           <div style="margin-bottom:6px;color:var(--muted)">
-            GPU: <strong>${r.gpuMs !== null ? `${r.gpuMs.toFixed(2)} ms` : "—"}</strong> · p50: <strong>${r.stepP50Ms.toFixed(2)} ms</strong> · p95: <strong>${r.stepP95Ms.toFixed(2)} ms</strong> · render: <strong>${r.renderMs.toFixed(2)} ms</strong> · kroki: ${r.stepsMeasured} · ścianki: ${r.counts.faces}${sanityLine ? ` · ${sanityLine}` : ""}${r.gpuErrors.length ? ` · <span style="color:var(--bad)">GPU errors: ${r.gpuErrors.length}</span>` : ""}
+            GPU: <strong>${r.gpuMs !== null ? `${r.gpuMs.toFixed(2)} ms` : "—"}</strong> · p50: <strong>${r.stepP50Ms.toFixed(2)} ms</strong> · p95: <strong>${r.stepP95Ms.toFixed(2)} ms</strong> · render: <strong>${r.renderMs.toFixed(2)} ms</strong> · steps: ${r.stepsMeasured} · faces: ${r.counts.faces}${sanityLine ? ` · ${sanityLine}` : ""}${r.gpuErrors.length ? ` · <span style="color:var(--bad)">GPU errors: ${r.gpuErrors.length}</span>` : ""}
           </div>
           ${passHtml}
         </td>
@@ -351,9 +351,9 @@ function renderResultsTable(rows: readonly BenchCaseResult[]) {
     <table>
       <thead>
         <tr>
-          <th>Scena</th>
+          <th>Scene</th>
           <th class="num">P/C/MPM</th>
-          <th class="num">Krok</th>
+          <th class="num">Step</th>
           <th class="num col-gpu">GPU</th>
           <th class="num">FPS</th>
           <th class="col-top">Top pass</th>
@@ -401,7 +401,7 @@ async function runBenchmark() {
     const report = await runner.runSuite(cases, selectedProfile, {
       onCaseStart(spec, idx, total) {
         elHudScene.textContent = `${spec.title} (${idx + 1}/${total})`;
-        elProgLabel.textContent = `${spec.title} — ładowanie (${spec.hint})…`;
+        elProgLabel.textContent = `${spec.title} — loading (${spec.hint})…`;
       },
       onCaseProgress(spec, phase, counts, pct) {
         elHudScene.textContent = `${spec.title} · ${phase}`;
@@ -415,16 +415,16 @@ async function runBenchmark() {
         renderResultsTable(liveResults);
       },
       onDeviceLost(info) {
-        showError(`GPU device lost (${info.reason}): ${info.message}\nCzęściowy raport + log błędów są gotowe do udostępnienia poniżej.`);
+        showError(`GPU device lost (${info.reason}): ${info.message}\nA partial report and error log are ready to share below.`);
       },
     });
     lastReport = report;
     (window as any).__salinaBenchReport = report;
     renderVerdict(report);
-    elProgLabel.textContent = `Gotowe — ${report.summary.casesRun} scen · rekomendacja: ${report.recommendedProfile ?? "—"}`;
+    elProgLabel.textContent = `Done — scenes: ${report.summary.casesRun} · recommended: ${report.recommendedProfile ?? "—"}`;
     elProgPct.textContent = "100%";
     elProgFill.style.width = "100%";
-    elHudScene.textContent = `Zakończono · GeoMean ${report.summary.geoMeanFps.toFixed(1)} FPS`;
+    elHudScene.textContent = `Finished · GeoMean${report.summary.geoMeanFps.toFixed(1)} FPS`;
   } catch (err) {
     showError(err instanceof Error ? err.message : String(err));
   } finally {
@@ -436,32 +436,32 @@ async function runBenchmark() {
 elBtnRun.onclick = () => void runBenchmark();
 elBtnStop.onclick = () => {
   runner.abort();
-  elProgLabel.textContent = "Przerywanie po bieżącym kroku…";
+  elProgLabel.textContent = "Stopping after the current step…";
 };
 
 elBtnShare.onclick = async () => {
   if (!lastReport) return;
   const outcome = await shareReport(lastReport);
-  if (outcome === "shared") showToast("Udostępniono raport!");
-  else if (outcome === "copied") showToast("Skopiowano raport Markdown do schowka");
+  if (outcome === "shared") showToast("Report shared!");
+  else if (outcome === "copied") showToast("Markdown report copied to clipboard");
 };
 
 elBtnCopyMd.onclick = async () => {
   if (!lastReport) return;
   await copyText(formatMarkdown(lastReport));
-  showToast("Skopiowano raport Markdown");
+  showToast("Markdown report copied");
 };
 
 elBtnCopyJson.onclick = async () => {
   if (!lastReport) return;
   await copyText(JSON.stringify(lastReport, null, 2));
-  showToast("Skopiowano pełny JSON urządzenia i benchmarku");
+  showToast("Full device and benchmark JSON copied");
 };
 
 elBtnDlJson.onclick = () => {
   if (!lastReport) return;
   downloadJson(lastReport);
-  showToast("Pobrano plik JSON");
+  showToast("JSON file downloaded");
 };
 
 elBtnUpload.onclick = async () => {
@@ -475,9 +475,9 @@ elBtnUpload.onclick = async () => {
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json().catch(() => ({}))) as { file?: string };
-    showToast(`Wysłano raport: ${data.file ?? "OK"}`);
+    showToast(`Report sent: ${data.file ?? "OK"}`);
   } catch (err) {
-    showToast(`Błąd wysyłki: ${err instanceof Error ? err.message : String(err)}`);
+    showToast(`Upload failed:${err instanceof Error ? err.message : String(err)}`);
   } finally {
     elBtnUpload.disabled = false;
   }
@@ -526,13 +526,13 @@ async function boot() {
 
   if (bootRes.salinaReady) {
     runnerReady = true;
-    elProgLabel.textContent = "Sondy GPU zakończone — wybierz profil i kliknij Uruchom";
+    elProgLabel.textContent = "GPU probes done — pick a profile and click Run";
     renderControls();
     if (qs.get("autorun") === "1") void runBenchmark();
   } else {
-    elProgLabel.textContent = "Salina nie wystartowała — możesz nadal wysłać raport urządzenia i quirków!";
+    elProgLabel.textContent = "Salina did not start — you can still send the device and quirk report!";
     showError(
-      `Salina nie mogła się uruchomić na tym GPU (${bootRes.salinaError ?? "nieznany błąd"}).\nRaport możliwości GPU i sond quirków jest gotowy poniżej.`,
+      `Salina could not start on this GPU (${bootRes.salinaError ?? "unknown error"}).\nThe GPU capability and quirk probe report is ready below.`,
     );
   }
 }

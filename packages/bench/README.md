@@ -1,7 +1,7 @@
 # Salina WebGPU Bench
 
 [Uruchom test automatycznie](https://bench.3ksoft.org/?autorun=1) lub
-[wybierz profil i sceny](https://bench.3ksoft.org/). Po teście kliknij **Wyślij raport do autora**.
+[wybierz profil i sceny](https://bench.3ksoft.org/). Po teście kliknij **Send report to the author**.
 Jeśli silnik nie wystartuje, można wysłać sam raport urządzenia. Download JSON pozwala
 wcześniej sprawdzić zawartość. Samo otwarcie strony ani uruchomienie testu nie wysyła raportu.
 

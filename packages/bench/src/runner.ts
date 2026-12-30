@@ -48,6 +48,8 @@ export interface BootResult {
   salinaError: string | null;
 }
 
+declare const __ENGINE_COMMIT__: string; // z `define` w vite.config.ts
+
 const DT = 1 / 60;
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 
@@ -130,7 +132,7 @@ export class BenchRunner {
 
   async init(onStage?: (msg: string) => void): Promise<BootResult> {
     this.recordEvent("boot", "starting GPU probes");
-    onStage?.("Sondowanie GPU i quirków WebGPU…");
+    onStage?.("Probing GPU and WebGPU quirks…");
     const probe = await runDeviceProbes();
     this.capabilities = probe.capabilities;
     this.quirks = probe.quirks;
@@ -156,7 +158,7 @@ export class BenchRunner {
     this.recordEvent("probes", `done (${this.quirks.length} probes, quirks=${detected.join(",") || "none"})`);
 
     if (!this.device) {
-      this.salinaError = probe.coreError ?? "Brak rdzeniowego urządzenia WebGPU.";
+      this.salinaError = probe.coreError ?? "No core WebGPU device.";
       this.recordEvent("init-skip", this.salinaError);
       return {
         capabilities: this.capabilities,
@@ -167,7 +169,7 @@ export class BenchRunner {
       };
     }
 
-    onStage?.("Kompilacja shaderów Saliny…");
+    onStage?.("Compiling Salina shaders…");
     const t0 = performance.now();
     try {
       const physics = new Physics();
@@ -204,6 +206,7 @@ export class BenchRunner {
     return {
       tool: "salina-bench",
       version: "0.3.0",
+      engineCommit: __ENGINE_COMMIT__,
       reportId: crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       timestamp: new Date().toISOString(),
       profileKey: null,
@@ -296,6 +299,7 @@ export class BenchRunner {
     return {
       tool: "salina-bench",
       version: "0.3.0",
+      engineCommit: __ENGINE_COMMIT__,
       reportId: crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       timestamp: new Date().toISOString(),
       profileKey,
